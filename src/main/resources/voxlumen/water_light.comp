@@ -1,0 +1,57 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "shadow.glsl"
+#include "water.glsl"
+
+// Do not stop at cutout holes or at the return face of a liquid quad.
+float clearance(vec3 p,vec3 d,float limit){
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,1u,p,.006,d,limit);
+    while(rayQueryProceedEXT(q)) {
+        if(rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
+           acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+                     rayQueryGetIntersectionGeometryIndexEXT(q,false),
+                     rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
+                     rayQueryGetIntersectionBarycentricsEXT(q,false),true,false))
+            rayQueryConfirmIntersectionEXT(q);
+    }
+    return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT?
+        limit:rayQueryGetIntersectionTEXT(q,true);
+}
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    int layer=int(gl_GlobalInvocationID.z);
+    int i=sunIndex(p,layer);
+    ivec2 c=p/LIGHT_SUB;
+    int block=columnIndex(c);
+    float top=sea.columns[block][layer];
+    sea.beam[i]=0u;
+    if(top==DRY)return;
+    vec2 xz=(vec2(p)+.5)/LIGHT_SUB-scene.tide.xy;
+    vec3 o=vec3(xz.x,top-scene.tide.z,xz.y);
+    if(all(equal(p%LIGHT_SUB,ivec2(0)))){
+        vec3 center=vec3(c.x+.5-scene.tide.x,o.y,c.y+.5-scene.tide.y);
+        float depth=clearance(center,vec3(0,-1,0),24.);
+        float fetch=mod(sea.columns[block][layer+2],2.);
+        float sky=1.;
+        if(occluded(center,vec3(0,1,0),min(80.,scene.forwardFar.w))) {
+            sky=.035;
+            for(int i=0;i<4;i++){
+                vec2 axis=(i&1)==0?vec2(.8,.0):vec2(.0,.8);
+                if(i>1)axis=-axis;
+                if(!occluded(center,vec3(axis.x,.6,axis.y),min(64.,scene.forwardFar.w)))sky+=.16;
+            }
+        }
+        float exposure=fetch*sky*smoothstep(.07,2.8,depth);
+        sea.shore[block+AREA*layer]=vec2(depth,uintBitsToFloat(packHalf2x16(vec2(exposure,sky))));
+    }
+    if((scene.water.x&WATER_SUN)==0u)return;
+    float visible=sunDiskVisibility(o+vec3(0,.005,0),scene.waterSun.xyz,false);
+    if(visible>0.)
+        sea.beam[i]=packHalf2x16(vec2(clearance(o,-sunlightDirection(),36.),visible));
+}

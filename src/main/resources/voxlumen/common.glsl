@@ -7,15 +7,18 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass / waves, camera submerged
+    uvec4 mode;    // frame, path length, filter / samples / glass, camera submerged
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
     vec4 balance;  // linear RGB gain minus one, vibrance
     vec4 color;    // cosine minus one, sine of hue angle, shadows, highlights
     vec4 shadow;   // celestial radius, block face spread, point radius, PCF strength
-    vec4 waves;    // periodic eye xz, inverse wavelength scale, slope multiplier
-    vec4 phases[4];
+    uvec4 water;   // flags, local sheets, wave state index, harmonics per band
+    vec4 tide;     // camera XZ in the local grid, world Y, surface over the camera
+    vec4 waterSun; // light-cache direction, weather transmission
+    ivec2 scroll;  // movement of the grid in blocks
+    float waterDt, waveStrength;
     vec4 cloudOrigin; // periodic wind-relative eye xz, eye altitude, shadow strength
     vec4 cloudLayer;  // bottom, thickness, coverage, extinction
     vec4 cloudShape;  // frequency, octaves, map side, march steps
@@ -44,6 +47,11 @@ uint addressOf(ivec2 p) {
 vec3 rayDirection(ivec2 p) {
     vec2 uv=(vec2(p)+.5+scene.jitter.xy)*2.0/vec2(scene.dims.xy)-1.0;
     return normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
+}
+bool stationaryCamera() {
+    return scene.eyeDeltaValid.w>0 && all(equal(scene.eyeDeltaValid.xyz,vec3(0))) &&
+        all(equal(scene.rightX,scene.oldRightX)) && all(equal(scene.upY,scene.oldUpY)) &&
+        all(equal(scene.forwardFar.xyz,scene.oldForward.xyz));
 }
 // Axis-aligned static faces need only six normal codes. Use the remaining
 // bits for a separate local irradiance estimate in both noisy and history.
@@ -80,6 +88,19 @@ Sample decodeSample(uvec4 a) {
     return Sample(vec3(unpackHalf2x16(a.x),ba.x),ba.y,uintBitsToFloat(a.z),a.w);
 }
 float luma(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
+// Guide.w is nonnegative irradiance for PCF. A water segment is integrated
+// separately and can instead carry a tagged path without touching LOCAL_MASK.
+const uint WET_GUIDE=1u<<31, WATER_SURFACE=1u<<30;
+uint waterGuide(vec2 segment,bool surface,float velocity) {
+    uint len=uint(round(clamp(segment.x,0.,24.)*512.));
+    uint weight=uint(round(clamp(segment.y,0.,1.)*255.));
+    uint speed=packSnorm4x8(vec4(velocity*.4,0,0,0))&255u;
+    return WET_GUIDE|(surface?WATER_SURFACE:0u)|(speed<<22)|(weight<<14)|len;
+}
+float verticalSpeed(uint tag){
+    return (tag&(WET_GUIDE|WATER_SURFACE))==(WET_GUIDE|WATER_SURFACE)
+        ? unpackSnorm4x8(tag>>22).x*2.5:0.;
+}
 bool usePcf() { return scene.shadow.w>0; }
 // Radius is continuous. Only the number of rays is discrete.
 uint shadowBudget() {

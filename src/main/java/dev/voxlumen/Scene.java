@@ -20,16 +20,18 @@ final class Scene implements AutoCloseable {
     private final ArrayList<Upload> uploads = new ArrayList<>();
     private boolean warned;
     private final LightSet lights = new LightSet();
+    private final WaterPass water;
     private static final int UPLOAD_BUDGET = 6<<20;
     private record Candidate(RenderSection section, SectionMesh mesh, Geometry.Terrain terrain, double score) {}
     private record Upload(Entry entry, Accel.Build build) {}
-    private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas, int opaque) {
+    private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas, int opaque,WaterMap.Tile water) {
         void free() { blas.close(); slice.release(); }
     }
     Scene(Gpu gpu, Accel accel, Config config) {
         this.gpu=gpu;
         this.accel=accel;
         this.config=config;
+        water=new WaterPass(gpu);
         arena=new Arena(gpu,config.memoryMiB());
     }
     private static double distance(RenderSection s,Vec3 eye) {
@@ -49,7 +51,7 @@ final class Scene implements AutoCloseable {
             if (entry.source!=section.getSectionMesh() || entry.node!=section.getSectionNode()
                     || distance(section,eye)>radius*radius) {
                 it.remove();
-                gpu.later(entry::free);
+                retire(entry);
             }
         }
         for (var section:renderer.visibleSections()) {
@@ -93,7 +95,11 @@ final class Scene implements AutoCloseable {
             double d=distance(section,eye);
             if (d>far) { victim=section; far=d; }
         }
-        if (victim!=null) gpu.later(resident.remove(victim)::free);
+        if (victim!=null) retire(resident.remove(victim));
+    }
+    private void retire(Entry entry) {
+        if(entry.water!=null)water.map.remove(entry.node);
+        gpu.later(entry::free);
     }
     private void stageTerrain(VkCommandBuffer cmd,Frame frame,Vec3 eye,MemoryStack s) {
         uploads.clear();
@@ -118,13 +124,16 @@ final class Scene implements AutoCloseable {
             if (staging.mapped.position()-offset!=dataBytes) throw new IllegalStateException("Terrain byte count");
             Gpu.copy(cmd,staging,offset,slice.buffer(),slice.offset(),dataBytes);
             var blas=accel.new Structure(slice.buffer(),slice.offset()+asOffset,build.bytes,false);
-            var entry=new Entry(c.section.getSectionNode(),c.mesh,slice,blas,t.opaque());
+            long node=c.section.getSectionNode();
+            var entry=new Entry(node,c.mesh,slice,blas,t.opaque(),water.map.insert(node,t.translucent()));
             resident.put(c.section,entry);
             uploads.add(new Upload(entry,build));
         }
     }
 
-    Accel.Structure build(VkCommandBuffer cmd, Frame frame, LevelRenderer renderer, Vec3 eye, Dynamic geometry) {
+    Accel.Structure build(VkCommandBuffer cmd,Frame frame,LevelRenderer renderer,View view,Dynamic geometry,
+                          double seconds,WaterContacts.Snapshot events) {
+        Vec3 eye=view.eye();
         accel.begin();
         lights.reset();
         if(config.handLighting()) geometry.addLights(lights);
@@ -143,10 +152,12 @@ final class Scene implements AutoCloseable {
             uploads.clear();
         }
         frame.sceneUpload.mapped.position(Frame.HEADER);
+        boolean rebuild=water.map.begin(eye.x,eye.y,eye.z);
         // Position subtraction is double precision, before conversion to the TLAS's float space.
         for (var section:resident.keySet()) {
             var entry=resident.get(section);
             var pos=section.getRenderOrigin();
+            if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
             float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.opaque,1,x,y,z);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
@@ -155,6 +166,8 @@ final class Scene implements AutoCloseable {
             }
         }
         lights.write(frame.sceneUpload.mapped);
+        if(rebuild)water.map.finish();
+        water.prepare(frame,eye,view.size(),seconds,config.water(),rebuild,water.map.present(),view.underWater(),events);
         if (actors>0) {
             var blas=accel.rebuild(cmd,frame.actors,false,actors,frame.dynamic.address);
             frame.add(blas,frame.dynamic.address,0,1,0,0,0);
@@ -176,6 +189,7 @@ final class Scene implements AutoCloseable {
     @Override public void close() {
         resident.values().forEach(Entry::free);
         resident.clear();
+        water.close();
         arena.close();
     }
 }

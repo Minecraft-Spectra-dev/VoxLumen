@@ -6,7 +6,10 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** A submission owns this slot until RenderPearl retires it. */
 final class Frame implements AutoCloseable {
-    static final int MAX_INSTANCES = 16384, VIEW_BYTES = 26*16, LIGHTS = 64, HEADER = VIEW_BYTES + LIGHTS*32;
+    static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
+    static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16, VIEW_BYTES = WATER_OFFSET+WATER_BYTES+4*16;
+    static final int LIGHTS = 64, HEADER = VIEW_BYTES + LIGHTS*32;
+    WaterPass water; // Borrowed from the current scene for command recording.
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, hands, tlas;
@@ -42,6 +45,7 @@ final class Frame implements AutoCloseable {
     void start(VkCommandBuffer cmd,FrameStats stats) {
         instances.mapped.clear();
         sceneUpload.mapped.clear();
+        water=null;
         if (timestamps==0) return;
         if (measured) try (var s=MemoryStack.stackPush()) {
             var result=s.callocLong(2);

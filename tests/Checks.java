@@ -31,6 +31,7 @@ public final class Checks {
         MenuChecks.run();
         testIndigoStream();
         TerrainProbe.checkCpu();
+        WaterChecks.run();
         testStatistics();
         testFeatures();
         testDescriptorLimits();
@@ -102,7 +103,7 @@ public final class Checks {
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXPERSTAGEDESCRIPTORACCELERATIONSTRUCTURES,
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXDESCRIPTORSETACCELERATIONSTRUCTURES
             };
-            int[] min={65,65,7,7,2,2,75,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
+            int[] min={65,65,8,8,2,2,76,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
             String[] names={"maxPerStageDescriptorSampledImages","maxDescriptorSetSampledImages",
                 "maxPerStageDescriptorStorageBuffers","maxDescriptorSetStorageBuffers","maxPerStageDescriptorSamplers",
                 "maxDescriptorSetSamplers","maxPerStageResources","maxStorageBufferRange",
@@ -523,7 +524,8 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish")) {
+        for (String name:List.of("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",
+                "wind","water_step","water_normals","water_light","water_focus","water_volume")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
                 bytes=Objects.requireNonNull(stream,name).readAllBytes();
@@ -545,17 +547,23 @@ public final class Checks {
                 i+=words;
             }
             check(compute && local,name+" dispatch shape");
-            check(ray==(name.equals("trace") || name.equals("local")) && traceOp==ray,"Missing or misplaced hardware ray query");
+            check(ray==Set.of("trace","local","water_light").contains(name) && traceOp==ray,"Missing or misplaced hardware ray query");
             var expected=switch (name) {
                 case "clouds" -> Set.of(1,9,10,11);
-                case "trace" -> Set.of(0,1,2,3,4,8,9,10,11);
+                case "trace" -> Set.of(0,1,2,3,4,8,9,10,11,12);
                 case "local" -> Set.of(0,1,2,3,4);
-                case "resolve" -> Set.of(1,4,5,6,8);
+                case "resolve" -> Set.of(1,4,5,6,8,12);
+                case "water_light" -> Set.of(0,1,2,3,12);
+                case "water_volume" -> Set.of(1,9,12);
+                case "wind","water_step","water_normals","water_focus" -> Set.of(1,12);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
                 case "sr_finish" -> Set.of(1,3,7);
                 default -> Set.of(1,6,7,8);
             };
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
+            if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
+                    WaterPass.IMPULSES,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.BEAM_OFFSET,
+                    WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER),"Vertex or scene ABI "+offsets);
         }
     }

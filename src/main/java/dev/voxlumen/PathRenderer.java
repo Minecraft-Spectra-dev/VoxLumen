@@ -74,8 +74,12 @@ public final class PathRenderer implements AutoCloseable {
         boolean reset=view.write(frame.sceneUpload.mapped,previous,state.levelRenderState,width,height,number,config,visible,
                 images.dlss!=null && images.dlss.available());
         view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.worldQuads());
-        var tlas=scene.build(cmd,frame,level,view.eye(),dynamic);
+        var state3d=state.levelRenderState;
+        var contacts=minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot():null;
+        var tlas=scene.build(cmd,frame,level,view,dynamic,(state3d.gameTime+(double)state3d.worldPartialTicks)/20,contacts);
         kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset);
+        // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
+        if(view.underWater())state3d.playerRenderState.waterOverlay=null;
         if (reset) Config.LOG.info("VoxLumen | {} | {}x{} -> {}x{} | {} spp | denoise {}",
                 images.mode(),size.width(),size.height(),width,height,config.samples(),config.denoise());
         frame.end(cmd);

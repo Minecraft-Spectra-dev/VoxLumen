@@ -5,6 +5,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #include "common.glsl"
 #include "hit.glsl"
+#include "shadow.glsl"
 #include "local_light.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 

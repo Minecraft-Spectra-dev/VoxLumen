@@ -8,12 +8,15 @@ layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
-    Sample s=decodeSample(filtered.data[addressOf(p)]);
+    uint idx=addressOf(p);
+    Sample s=decodeSample(filtered.data[idx]);
+    uvec4 guide=guides.data[idx];
     bool sky=(s.packed&SKY_BIT)!=0u;
     vec3 dir=rayDirection(p);
     vec3 point=dir*s.depth;
     float z=max(.05,dot(point,scene.forwardFar.xyz));
     float reversed=(s.packed&HAND_BIT)!=0u ? 1.0 : (sky ? 0.0 : .05/z);
+    point.y-=verticalSpeed(guide.w)*scene.waterDt;
     if (!sky) point+=scene.eyeDeltaValid.xyz;
     float oldZ=dot(point,scene.oldForward.xyz);
     vec2 motionPx=vec2(0);
@@ -24,7 +27,7 @@ void main() {
         motionPx=(ndc*.5+.5)*vec2(scene.dims.xy)-(vec2(p)+.5+scene.jitter.xy);
         motionPx=clamp(motionPx,-vec2(scene.dims.xy),vec2(scene.dims.xy));
     }
-    imageStore(hdr,p,vec4(composeLight(s.rgb,guides.data[addressOf(p)]),1));
+    imageStore(hdr,p,vec4(composeLight(s.rgb,guide),1));
     imageStore(depth,p,vec4(reversed,0,0,0));
     imageStore(motion,p,vec4(motionPx,0,0));
 }

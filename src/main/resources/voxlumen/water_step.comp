@@ -1,0 +1,70 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+
+layout(push_constant) uniform Step { int readIndex; int mode; int pad0; int pad1; } stepper;
+const float dt=1./60.;
+vec2 state(ivec2 p,int layer){
+    if((stepper.mode&1)!=0)return vec2(0);
+    if((stepper.mode&2)!=0){
+        int source=int(sea.columns[columnIndex(p/SUB)][2+layer]*.5)-1;
+        p+=scene.scroll.xy*SUB;
+        if(source<0 || !inside(p,GRID))return vec2(0);
+        layer=source;
+    }
+    return unpackHalf2x16(sea.pair[stepper.readIndex*(2*CELLS)+gridIndex(p,layer)]);
+}
+float speed2(ivec2 c,int layer){
+    return min(4.84,9.81*sea.shore[columnIndex(c)+layer*AREA].x);
+}
+float fluxTo(ivec2 n,ivec2 c,int layer,float y,float h,float speed){
+    if(!inside(n,GRID))return 0.;
+    ivec2 other=n/SUB;
+    if(all(equal(other,c)))return speed*(state(n,layer).x-h);
+    int j=layerAt(other,y);
+    if(j<0)return 0.; // Dry wall, ledge or an independent sheet.
+    float s=speed2(other,j);
+    return (2.*s*speed/max(.00001,s+speed))*(state(n,j).x-h);
+}
+float pressure(vec2 xz,float y,uvec2 pending) {
+    float result=0;
+    for(int halfWord=0;halfWord<2;halfWord++){
+        uint bits=pending[halfWord];
+        while(bits!=0u) {
+            int j=(32*halfWord+findLSB(bits))*2;
+            bits&=bits-1u;
+            vec4 site=sea.impulses[j];
+            vec2 d=(xz-site.xy)/site.w;
+            float r2=dot(d,d);
+            if(abs(y-site.z)>STEP_HEIGHT || r2>7.84)continue;
+            // A broad boat kick must not seed the pool on the other side of a narrow wall.
+            if(layerAt(ivec2(floor(mix(xz,site.xy,.5))),y)<0)continue;
+            vec3 impulse=sea.impulses[j+1].xyz;
+            float dipole=dot(d,impulse.yz);
+            result+=impulse.x*(r2-1.-.85*dipole)*exp(-r2);
+        }
+    }
+    return result;
+}
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy),c=p/SUB;
+    int j=int(gl_GlobalInvocationID.z),k=columnIndex(c);
+    int dst=(1-stepper.readIndex)*2*CELLS+gridIndex(p,j);
+    float top=sea.columns[k][j];
+    if(top==DRY){sea.pair[dst]=0u;return;}
+    vec2 q=state(p,j);
+    float h=q.x,v=q.y;
+    vec2 xz=(vec2(p)+.5)/SUB;
+    if((stepper.mode&4)!=0)v+=pressure(xz,top,sea.eventMasks[k]);
+    if((stepper.mode&8)!=0) {
+        float s=speed2(c,j);
+        float flux=fluxTo(p+ivec2(1,0),c,j,top,h,s)+fluxTo(p-ivec2(1,0),c,j,top,h,s)
+                  +fluxTo(p+ivec2(0,1),c,j,top,h,s)+fluxTo(p-ivec2(0,1),c,j,top,h,s);
+        float d=min(min(xz.x,xz.y),min(SIDE-xz.x,SIDE-xz.y));
+        float damping=1.18+10.*(1.-smoothstep(0.,2.,d));
+        // Symplectic Euler. Maximum Courant number 2.2 * 10 / 60 = 0.367.
+        v=(v+dt*float(SUB*SUB)*flux)*exp(-dt*damping);
+        h+=dt*v;
+    }
+    sea.pair[dst]=packHalf2x16(clamp(vec2(h,v),vec2(-.17,-5.),vec2(.17,5.)));
+}

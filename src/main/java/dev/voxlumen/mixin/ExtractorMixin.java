@@ -1,6 +1,8 @@
 package dev.voxlumen.mixin;
 
 import net.minecraft.client.renderer.LevelRenderer;
+import dev.voxlumen.Config;
+import dev.voxlumen.WaterContacts;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -27,6 +29,8 @@ abstract class ExtractorMixin {
     @Inject(method="extract", at=@At("RETURN"))
     private void vl$sky(DeltaTracker delta, Camera camera, float partial, CallbackInfo ci) {
         if (level == null) return;
+        var water=Config.current().water();
+        ((WaterContacts.Source)level).vl$contacts().camera(water.enabled() && water.strength()>0 && water.speed()>0 ? camera.position():null);
         var sky = levelRenderState.skyRenderState;
         sky.skybox = level.dimensionType().skybox();
         sky.skyColor = null;

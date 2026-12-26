@@ -1,8 +1,3 @@
-vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
-    vec3 a=normalize(cross(dir,abs(dir.y)<.9?vec3(0,1,0):vec3(1,0,0)));
-    float phi=float(k)*2.39996323;
-    return (a*cos(phi)+cross(dir,a)*sin(phi))*radius*sqrt((float(k)+.5)/float(taps));
-}
 // Each block light carries a mask of the unit faces emitted by the chunk compiler.
 // Position is camera-relative. The target is on the face, never behind the emitter shell.
 int visibleFaces(vec3 fromLight,uint exposed) {

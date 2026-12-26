@@ -1,0 +1,26 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+void deposit(ivec2 p,float top,float w){
+    if(!inside(p,LIGHT))return;
+    int j=layerAt(p/LIGHT_SUB,top);
+    if(j>=0)atomicAdd(sea.flux[sunIndex(p,j)],uint(1024.*w+.5));
+}
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    int j=int(gl_GlobalInvocationID.z);
+    if(sea.beam[sunIndex(p,j)]==0u)return;
+    float top=sea.columns[columnIndex(p/LIGHT_SUB)][j];
+    vec2 local=(vec2(p)+.5)/LIGHT_SUB;
+    vec4 wave=wake(local,j)*scene.waveStrength;
+    vec3 n=normalize(vec3(-wave.x,1,-wave.y));
+    vec3 r=refract(-scene.waterSun.xyz,n,ETA);
+    vec3 mean=sunlightDirection();
+    // Store flux in mean-beam coordinates; receivers project back along that same beam.
+    vec2 target=vec2(p)+float(LIGHT_SUB)*(r.xz*((3.2+wave.z)/max(.28,-r.y))+mean.xz*(3.2/mean.y));
+    ivec2 a=ivec2(floor(target));vec2 f=fract(target);
+    deposit(a,top,(1.-f.x)*(1.-f.y));
+    deposit(a+ivec2(1,0),top,f.x*(1.-f.y));
+    deposit(a+ivec2(0,1),top,(1.-f.x)*f.y);
+    deposit(a+1,top,f.x*f.y);
+}

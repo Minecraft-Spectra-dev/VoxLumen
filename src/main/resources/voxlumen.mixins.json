@@ -6,7 +6,7 @@
   "client": [
     "FeaturesMixin", "InstanceMixin", "DeviceAccess", "GameMixin", "LevelMixin",
     "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
-    "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin",
+    "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin", "ClientLevelMixin",
     "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "ExtractorMixin",
     "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin"
   ],

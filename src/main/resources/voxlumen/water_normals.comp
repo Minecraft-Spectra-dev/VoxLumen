@@ -1,0 +1,32 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+vec2 state(ivec2 p,int j){
+    return unpackHalf2x16(sea.pair[int(scene.water.z)*2*CELLS+gridIndex(p,j)]);
+}
+float elevation(ivec2 p,float y,float fallback){
+    if (!inside(p,GRID))return fallback;
+    int layer=layerAt(p/SUB,y);
+    return layer<0?fallback:state(p,layer).x;
+}
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    int j=int(gl_GlobalInvocationID.z);
+    int k=gridIndex(p,j);
+    // The normal grid covers the whole (smaller) light grid. Clear irradiance here
+    // so the next dispatch can accumulate it without a separate full-grid pass.
+    if((scene.water.x&WATER_SUN)!=0u && inside(p,LIGHT))sea.flux[sunIndex(p,j)]=0u;
+    float top=sea.columns[columnIndex(p/SUB)][j];
+    if(top==DRY){sea.surface[k]=uvec2(0);return;}
+    vec2 local=(vec2(p)+.5)/SUB;
+    float blend=apron(local);
+    float exposure=mix(.92,windExposure(local,top),blend);
+    vec4 result=swellAt(local-scene.tide.xy,exposure,0.);
+    if((scene.water.x&RIPPLES)!=0u){
+        vec2 q=state(p,j);
+        float dx=elevation(p+ivec2(1,0),top,q.x)-elevation(p-ivec2(1,0),top,q.x);
+        float dz=elevation(p+ivec2(0,1),top,q.x)-elevation(p-ivec2(0,1),top,q.x);
+        result+=vec4(vec2(dx,dz)*(.5*SUB),q)*blend;
+    }
+    sea.surface[k]=uvec2(packHalf2x16(result.xy),packHalf2x16(result.zw));
+}

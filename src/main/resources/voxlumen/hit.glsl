@@ -127,7 +127,8 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hi
     float footprint=32.0*scene.upY.w*hit.distance/float(scene.dims.y);
     float lod=(hit.flags&DYNAMIC)!=0u ? 0.0 : clamp(log2(max(.6,footprint)),0.0,4.0);
     vec4 tint=unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
-    vec4 albedo=texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
+    // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
+    vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
     if((hit.flags&(GLASS|WATER))==GLASS) {
         uint dye=hit.flags>>24;
         if(dye>=1u && dye<=16u && (scene.mode.z&(1u<<16))==0u)

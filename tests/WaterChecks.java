@@ -1,0 +1,83 @@
+package dev.voxlumen;
+
+import java.nio.*;
+import java.util.*;
+import net.minecraft.world.phys.Vec3;
+import static dev.voxlumen.WaterContacts.*;
+import static dev.voxlumen.WaterMap.*;
+
+/** Invariants that do not need a running client, GPU or Minecraft registries. */
+final class WaterChecks {
+    static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private static List<Kick> pass(Kind kind,Vec3 a,Vec3 b,Surface surface){
+        var queue=new WaterContacts();
+        queue.begin(null);
+        queue.trail(kind,1.57f,a,b,.6f,1.8f,surface);
+        queue.publish();
+        var list=queue.snapshot().recent();
+        return list.isEmpty()?List.of():list.getFirst().kicks();
+    }
+    private static void contacts(){
+        Surface water=(x,z,low,high)->low<=1 && high>=1?1:DRY;
+        Vec3 still=new Vec3(.2,.83,1),moving=new Vec3(.45,.83,1);
+        for(var kind:Kind.values()){
+            require(pass(kind,still,still,water).isEmpty(),"Idle contact "+kind);
+            require(pass(kind,still,moving,(x,z,lo,hi)->DRY).isEmpty(),"Dry ground "+kind);
+            require(pass(kind,still,new Vec3(240,2,-40),water).isEmpty(),"Teleport trail");
+            if(kind!=Kind.PROJECTILE)
+                require(pass(kind,still,new Vec3(5,.83,1),water).isEmpty(),"Position correction trail");
+            var kicks=pass(kind,new Vec3(0,1.9,0),new Vec3(.17,.93,.01),water);
+            require(kicks.stream().anyMatch(k->k.kind()==kind && k.y()==1 && k.force()>0),"Water entry "+kind);
+        }
+        var projectile=pass(Kind.PROJECTILE,new Vec3(0,3,1),new Vec3(4,-1,1),water);
+        require(projectile.size()==1 && Math.abs(projectile.getFirst().x()-2)<.0001,"Swept crossing");
+        var wake=pass(Kind.BOAT,still,moving,water);
+        require(wake.size()==3 && wake.get(0).x()>wake.get(1).x() && wake.get(1).alongZ()*wake.get(2).alongZ()<0,"Bow and stern");
+        var contacts=new WaterContacts();
+        contacts.begin(null);
+        for(int i=0;i<120;i++)contacts.trail(Kind.ITEM,0,new Vec3(i,2,0),new Vec3(i,.98,0),.2f,.2f,water);
+        contacts.publish();
+        var frozen=contacts.snapshot();
+        require(frozen.recent().getFirst().kicks().size()==LIMIT,"Bounded contact queue");
+        for(int i=0;i<3;i++){contacts.begin(null);contacts.publish();}
+        require(contacts.snapshot().recent().size()==2,"Secondary pressure pulse");
+        for(int i=0;i<5;i++){contacts.begin(null);contacts.publish();}
+        require(contacts.snapshot().recent().isEmpty() && frozen.recent().size()==1,"Batch retirement");
+    }
+    static void patch(WaterMap map,boolean wall,boolean two) {
+        for(int z=map.z-16;z<=map.z+SIDE;z+=16)for(int x=map.x-16;x<=map.x+SIDE;x+=16){
+            float[] cols=new float[256*(two?6:3)];
+            int pos=0;
+            for(int v=0;v<16;v++)for(int u=0;u<16;u++){
+                if(wall && x+u==0)continue;
+                cols[pos++]=u+.5f;cols[pos++]=0;cols[pos++]=v+.5f;
+                if(two){cols[pos++]=u+.5f;cols[pos++]=-8;cols[pos++]=v+.5f;}
+            }
+            map.add(new Tile(Arrays.copyOf(cols,pos)),x,0,z);
+        }
+        map.finish();
+    }
+    static void run() {
+        contacts();
+        WaterMap m=new WaterMap();
+        require(m.begin(.3,1,0),"Initial grid");patch(m,true,true);
+        int center=16*SIDE+16;
+        require(m.layers==2 && m.slot(center,0)<0,"Solid wall");
+        require(m.slot(center-1,0)==0 && m.slot(center-1,-8)==1,"Vertical separation");
+        require(m.fetch(center-1,0)<.12f && m.fetch(center-9,0)>.95,"Fetch follows shore");
+        require(!m.begin(.85,1.2,.3),"Rebuild on every camera move");
+        require(m.begin(4,-7,0),"Grid shift");patch(m,true,true);
+        require(m.moveX==4 && m.slot(center-5,0)==1 && m.slot(center-5,-8)==0,"Slot reversal");
+        require(m.surfaceAbove(-.5,-1,.3)==0 && m.surfaceAbove(-.5,-9,.3)==-8,"Camera sheet selection");
+        var bytes=ByteBuffer.allocate(AREA*16).order(ByteOrder.nativeOrder());
+        m.write(bytes);
+        require((int)(bytes.getFloat((center-5)*16+8)*.5)==2,"Retain lower sheet across relabeling");
+        require((int)(bytes.getFloat((center-5)*16+12)*.5)==1,"Retain upper sheet across relabeling");
+        require(bytes.getFloat((AREA-1)*16+8)<2,"Newly exposed columns clear");
+        var wind=ByteBuffer.allocate(WindSpectrum.BYTES).order(ByteOrder.nativeOrder());
+        WindSpectrum.write(wind,29999999.9375,-29999999.625,1200.0,0,Config.defaults().water(),true);
+        require(!wind.hasRemaining(),"Spectrum layout");
+        for(int i=0;i<wind.capacity();i+=4)require(Float.isFinite(wind.getFloat(i)),"Spectrum at world edge");
+        System.out.println("  Water PASS: five contact kinds, sweep, wake, retirement, vertical sheets, shore, scrolling, wind");
+    }
+}

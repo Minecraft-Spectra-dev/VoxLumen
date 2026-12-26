@@ -163,7 +163,7 @@ public final class Geometry {
         flags|=glass(id);
         if (id.equals("block/grass_block_side")) flags|=GRASS_BASE;
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;
-        if (id.contains("water_still") || id.contains("water_flow")) flags |= WATER | GLASS;
+        if (id.contains("water_still") || id.contains("water_flow") || id.endsWith("/water_overlay")) flags |= WATER | GLASS;
         if (id.endsWith("block_of_iron") || id.endsWith("iron_block") || id.endsWith("gold_block")
                 || id.contains("polished_") || id.endsWith("diamond_block") || id.endsWith("copper_block")) flags |= METAL;
         if (id.contains("lava_") || id.contains("glowstone") || id.contains("sea_lantern")

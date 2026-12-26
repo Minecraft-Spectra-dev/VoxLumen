@@ -18,6 +18,7 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 
 ```powershell
 python tools/verify_archive.py build/libs/voxlumen-fabric-mc26.4-0.0.2.jar --require-dlss
+.\gradlew.bat gpuSmoke -PgpuCase=water
 .\gradlew.bat gpuSmoke -PgpuCase=weather
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-atmosphere
@@ -39,3 +40,7 @@ GPU 用例需要支持光追的显卡，DLSS 用例需要兼容的 NVIDIA RTX �
 `native-quality` 和 `quality` 检查静止与平移时的闪烁、对比度和边缘位置。`denoise` 和 `dlss-denoise` 各渲染 376 帧，检查暗墙噪声、屏幕四边的闪烁、细线、亮点、带间接光的开关灯、动态遮挡和静止半影。原生分辨率下，直接光硬阴影测试要求遮挡物移开后的第一帧与第 24 帧逐像素相同。用七盏灯和额外一盏强度为零的灯分别触发逐像素与密集光源路径，比较同一场景的 RGB 误差。`lighting` 还会在双手靠墙时逐像素比对全屏与局部手部查询。
 
 NVIDIA 组件适用 SDK 中的许可条款。打包时脚本会把相关许可文本写入 JAR。This software contains source code provided by NVIDIA Corporation.
+
+## 水体检查
+
+`water` 从 GPU 回读水面高度、速度、日照、焦散和体积散射，验证隔墙、不同高度的水面、窗口移动、定格、日夜切换和密集光源。可以加 `-Pvalidation=true` 启用已安装的 Vulkan 验证层。`weather` 还会检查三档水波细节、波长、强度以及关闭动态水波后的倒影。

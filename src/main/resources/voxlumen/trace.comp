@@ -11,26 +11,8 @@
 #include "cloud_density.glsl"
 layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
-layout(set=0,binding=9,std430) readonly buffer CloudMap { uvec2 pixels[]; } clouds;
-vec4 cloudTexel(int id) {
-    uvec2 c=clouds.pixels[id];
-    return vec4(unpackHalf2x16(c.x),unpackHalf2x16(c.y));
-}
-vec4 cloudAt(vec3 d) {
-    int side=int(scene.cloudShape.z);
-    float y=scene.cloudOrigin.z;
-    float base=scene.cloudLayer.x, top=base+scene.cloudLayer.y;
-    if(side==0 || (d.y<=0 && y<=base) || (d.y>=0 && y>=top)) return vec4(0);
-    vec2 q=d.xz/max(1e-6,dot(abs(d),vec3(1)));
-    vec2 texel=(vec2(q.x+q.y,q.x-q.y)*.5+.5)*side-.5;
-    texel=clamp(texel,vec2(0),vec2(float(side-1)-.001));
-    ivec2 cell=ivec2(texel);
-    int id=cell.y*side+cell.x;
-    if(d.y<0 && y<top) id+=side*side;
-    vec2 f=fract(texel);
-    return mix(mix(cloudTexel(id),cloudTexel(id+1),f.x),
-               mix(cloudTexel(id+side),cloudTexel(id+side+1),f.x),f.y);
-}
+#include "cloud_map.glsl"
+#include "optics.glsl"
 // A sphere through a jittered 3-D grid avoids poles and cube-face seams. Hash
 // only the cell, never screen coordinates or the path tracer's random state.
 vec3 stars(vec3 d) {
@@ -52,7 +34,7 @@ vec3 stars(vec3 d) {
     vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
     return tint*(.31+2.16*bright)*falloff*(size*size/variance);
 }
-vec3 skyLight(vec3 d,bool primary) {
+vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
     if(!primary) return color;
@@ -61,6 +43,10 @@ vec3 skyLight(vec3 d,bool primary) {
     float clear=scene.sun.w*scene.sun.w*horizon;
     vec3 disc=mix(vec3(10.0,2.35,.34),vec3(11,9.1,6.9),smoothstep(0,.31,scene.sun.y));
     color+=disc*(clear*smoothstep(.99947,.99960,mu));
+    if(waterReflection && scene.sun.y>0.) {
+        float glint=12.*exp2(-1420.*max(0.,1.-mu))+.39*exp2(-104.*max(0.,1.-mu));
+        color+=sunEnergy()*glint*clear;
+    }
     float moon=smoothstep(.99953,.99965,-mu);
     color+=vec3(1.04,1.26,1.74)*(clear*moon);
     float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
@@ -68,6 +54,8 @@ vec3 skyLight(vec3 d,bool primary) {
     vec4 c=cloudAt(d);
     return color*(1-c.a)+c.rgb;
 }
+vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
+#include "shadow.glsl"
 #include "local_light.glsl"
 // Use the same area samples throughout the smoothing range. Resolve filters
 // visibility before applying irradiance and albedo, without varying the rays.
@@ -78,34 +66,9 @@ float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,out float intensity) {
     vec3 l=normalize(sun);
     float nl=max(dot(l,n),0);
     if(nl<=0 || scene.sun.w<=0) return 0;
-    uint blur=shadowBudget();
-    float radius=scene.shadow.x;
-    int taps=int[](1,3,5,9)[blur];
-    float limit=min(130,scene.forwardFar.w);
-    float visibility=0;
-    if(blur==0u) {
-        visibility=occluded(p,l,limit)?0:1;
-    } else if (indirect && (scene.mode.z&255u)!=0u) {
-        // An indirect path already averages over pixels and frames in resolve.
-        vec3 d=normalize(l+diskOffset(l,int(random01()*16),16,radius));
-        visibility=occluded(p,d,limit)?0:1;
-    } else {
-        // Probe the outer ring first so the early exit keeps the full penumbra.
-        // Fill in the inner disk only where some probes were occluded.
-        for(int k=0;k<taps;k++) {
-            int j=k<3?taps-3+k:k-3;
-            vec3 d=normalize(l+diskOffset(l,j,taps,radius));
-            if(!occluded(p,d,limit)) visibility+=1;
-            if(k==2 && (visibility==0 || visibility==3)) {taps=3;break;}
-        }
-        visibility/=float(taps);
-    }
+    float visibility=sunDiskVisibility(p,l,indirect);
     intensity=nl*scene.sun.w*scene.sun.w;
-    if(scene.cloudShape.z>0 && scene.cloudOrigin.w>0 && (pcf || visibility>0)) {
-        float height=scene.cloudLayer.x+scene.cloudLayer.y*.4-scene.cloudOrigin.z;
-        if(height>p.y)
-            intensity*=1-scene.cloudOrigin.w*cloudAt(l*(height-p.y)+p*l.y).a;
-    }
+    if(pcf || visibility>0)intensity*=cloudTransmission(p,l);
     return visibility;
 }
 vec3 directSun(vec3 p,vec3 n,bool indirect) {
@@ -113,6 +76,7 @@ vec3 directSun(vec3 p,vec3 n,bool indirect) {
     float visibility=sunVisibility(p,n,indirect,false,intensity);
     return sunEnergy()*(intensity*visibility);
 }
+#include "water_transport.glsl"
 bool directlySampled(uint owner,vec3 from) {
     if(owner==NO_OWNER) return false;
     for(int i=0;i<int(scene.lightCount);i++) {
@@ -149,13 +113,14 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool under
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
         if(!traceSurface(origin,direction,1u,min(scene.forwardFar.w,72),hit)) {
+            if(underwater){light+=weight*waterAmbient();break;}
             vec3 ambient=skyLight(direction,false);
             // Diffuse bounce integrates a broader, less saturated patch of daylight.
             float clearDay=daylight()*scene.sky.w*scene.sun.w;
             light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
             break;
         }
-        if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
+        if (underwater && !glass) weight*=extinctionOver(hit.distance);
         vec3 p=origin+hit.distance*direction, n=hit.normal;
         // Direct light from the same sampled emitter has already been integrated.
         if (((hit.flags>>8)&15u)!=0u && (segment>0 || !directlySampled(hit.owner,origin)))
@@ -171,7 +136,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool under
             } else {
                 direction=normalize(r);
                 if (water) underwater=!underwater; else glass=!glass;
-                weight*=mix(vec3(1),sqrt(hit.base),water?.27:clamp(hit.alpha*.68,.03,.65));
+                weight*=mix(vec3(1),sqrt(hit.base),water?.05:clamp(hit.alpha*.68,.03,.65));
                 origin=p-n*BIAS;
             }
             continue;
@@ -223,14 +188,16 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     }
     return exp(-scene.cloudLayer.w*(7.2+rain*2)*density*dt/thickness);
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel) {
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,bool wet,float top,bool waterReflection) {
     Surface s;
-    if (!traceSurface(p,d,1u,max(.01,scene.forwardFar.w-travel),s)) return skyLight(d,true);
+    if (!traceSurface(p,d,1u,max(.01,scene.forwardFar.w-travel),s))
+        return wet?waterAmbient():skyLight(d,true,waterReflection);
     vec3 hit=p+d*s.distance+s.normal*BIAS;
-    vec3 lit=directSun(hit,s.normal,false)+localLight(hit,s.normal,pixel,false);
+    vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
     lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
-    float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
     vec3 color=emitted(s)+s.base*lit;
+    if(wet)return mix(waterAmbient(),color,extinctionOver(s.distance));
+    float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
     return visible>=1 ? color : mix(skyLight(d,false),color,visible);
 }
 
@@ -244,6 +211,11 @@ void main() {
     float depth=scene.forwardFar.w;
     uint packed=SKY_BIT;
     bool underwater=scene.mode.w!=0u,glass=false;
+    float top=scene.tide.w,surfaceSpeed=0.;
+    bool waterSurface=false;
+    vec2 wetGuide=vec2(0);
+    uvec4 waterPath=uvec4(0);
+    bool recordPath=(scene.water.x&WATER_SUN)!=0u && representative(pixel);
     bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
     float travel=0;
@@ -264,13 +236,26 @@ void main() {
             }
         }
         if(!found && !traceSurface(origin,direction,1u,scene.forwardFar.w,true,hit)) {
-            direct+=weight*skyLight(direction,true);
+            if(underwater)
+                throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
+            else direct+=weight*skyLight(direction,true);
             break;
         }
-        if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
         vec3 p=origin+hit.distance*direction,n=hit.normal;
+        bool water=(hit.flags&WATER)!=0u;
+        vec3 optical=n;
+        if(water && !foreground) {
+            float vertical;
+            optical=waveHit(p,direction,n,hit.distance,vertical);
+            if(segment==0) {
+                waterSurface=true;
+                surfaceSpeed=vertical;
+            }
+        }
+        if(underwater && !glass && !foreground)
+            throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            float visibility=segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
+            float visibility=underwater?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*skyLight(direction,false);
             weight*=visibility;
             travel+=hit.distance;
@@ -278,7 +263,7 @@ void main() {
         }
         if (segment==0) {
             depth=hit.distance;
-            packed=encodeNormal(n);
+            packed=encodeNormal(optical);
             if ((hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
             if ((hit.flags&HAND)!=0u) packed|=HAND_BIT;
             if ((hit.flags&(GLASS|METAL))!=0u) packed|=SPEC_BIT;
@@ -286,12 +271,10 @@ void main() {
         }
         direct+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
-            bool water=(hit.flags&WATER)!=0u;
             float before=glass?1.49:(underwater?1.333:1);
             float after=water?(underwater?1:1.333):(glass?(underwater?1.333:1):1.49);
-            vec3 optical=water?waveNormal(p,n,direction,travel):n;
             vec3 r=refract(direction,optical,before/after);
-            if(dot(r,n)>0) r=refract(direction,n,before/after);
+            if(dot(r,n)>0) {optical=n;r=refract(direction,n,before/after);}
             if (dot(r,r)<.01) {
                 direction=reflect(direction,optical);
                 origin=p+n*BIAS;
@@ -300,22 +283,31 @@ void main() {
             if (segment==0) {
                 float f0=(before-after)/(before+after);
                 f0*=f0;
-                float f=f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
-                direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),travel,index);
+                float f=water?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
+                direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),
+                                               travel,index,underwater,top,water);
                 weight*=1-f;
             }
             origin=p-n*BIAS;
             direction=normalize(r);
-            if(water) underwater=!underwater; else glass=!glass;
-            weight*=mix(vec3(1),sqrt(hit.base),water?.27:clamp(hit.alpha*.68,.03,.65));
+            if(water) {
+                underwater=!underwater;
+                if(underwater) {
+                    top=scene.tide.z+p.y;
+                    weight*=mix(vec3(1),sqrt(hit.base),.09);
+                }
+            } else {
+                glass=!glass;
+                weight*=mix(vec3(1),sqrt(hit.base),clamp(hit.alpha*.68,.03,.65));
+            }
             continue;
         }
         vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+BIAS*n;
         float metal=(hit.flags&METAL)!=0u ? .74:0;
         response=weight*hit.base*(1-metal);
-        if(usePcf() && segment==0 && !foreground) {
+        if(!underwater && usePcf() && segment==0 && !foreground) {
             comparison=sunVisibility(offset,n,false,true,irradiance);
-        } else direct+=response*directSun(offset,n,false);
+        } else direct+=response*surfaceSun(offset,n,underwater,top);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
         // exactly from packed normals in the dense light pass.
         bool planar=segment==0 && (packed&(MOVING_BIT|SPEC_BIT|HAND_BIT))==0u
@@ -325,7 +317,7 @@ void main() {
         vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,true);
         if(planar && !defer && scene.mode.y>1u && scene.lightCount>0 && (scene.mode.z&255u)!=0u)
             packed=withLight(packed,n,nearby);
-        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index);
+        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index,underwater,top,false);
         if(scene.mode.y>1u) {
             for(uint i=0;i<spp;i++) {
                 uint ordinal=((scene.mode.x&65535u)*spp+i)&65535u;
@@ -342,17 +334,13 @@ void main() {
         indirect+=nearby;
         break;
     }
-    if(scene.mode.w!=0u) {
-        float t=exp(-depth*.085);
-        direct=mix(vec3(.008,.115,.18),direct,t);
-        response*=t;
-    }
+    if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if((packed&EDGE_BIT)!=0u) { direct*=.22; response*=.22; }
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     if (any(isnan(direct)) || any(isinf(direct))) direct=vec3(0);
     if (any(isnan(response)) || any(isinf(response))) response=vec3(0);
     uvec4 guide=guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
-    guide.w=floatBitsToUint(irradiance);
+    guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed):floatBitsToUint(irradiance);
     guides.data[index]=guide;
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));

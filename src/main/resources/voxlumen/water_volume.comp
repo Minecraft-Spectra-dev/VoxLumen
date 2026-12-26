@@ -1,0 +1,47 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+#include "optics.glsl"
+#include "cloud_map.glsl"
+
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,volumeSize())))return;
+    uint id=pathIndex(p);
+    uvec4 path=sea.paths[id];
+    vec2 zt=unpackHalf2x16(path.y),dl=unpackHalf2x16(path.w);
+    float len=dl.y;
+    if(len<.008 || zt.y<-2048.){
+        sea.paths[id]=uvec4(0);return;
+    }
+    vec3 eye=vec3(unpackHalf2x16(path.x),zt.x);
+    vec3 d=normalize(vec3(unpackHalf2x16(path.z),dl.x));
+    vec3 l=sunlightDirection();
+    float top=zt.y+scene.tide.z;
+    // A weak broad lobe makes side scattering visible even when looking past the sun.
+    const float g=.6;
+    float phase=(.26+.74*(1.-g*g)/pow(max(.001,1.+g*g-2.*g*dot(d,l)),1.5))/(4.*PI);
+    float span=min(24.,len);
+    int samples=clamp(int(ceil(span*3.1)),4,32);
+    float ds=span/float(samples);
+    float dt=-d.y*ds/l.y;
+    float depth=(zt.y-eye.y)/l.y+.5*dt;
+    vec2 start=eye.xz+scene.tide.xy+.5*ds*d.xz+depth*l.xz;
+    vec2 increment=ds*d.xz+dt*l.xz;
+    // Both travel distances vary linearly. One exponential ratio covers the camera
+    // path and the path to the sun even when the viewing ray is heading up.
+    vec3 trans=extinctionOver(depth+.5*ds);
+    vec3 ratio=exp(-extinction*(ds+dt));
+    vec3 sum=vec3(0);
+    for(int i=0;i<samples;i++){
+        // Converging light also lights the suspended medium en route to the floor.
+        float visible=sunAccess(start,top,max(0.,depth));
+        sum+=trans*(visible*apron(start));
+        trans*=ratio;
+        start+=increment;
+        depth+=dt;
+    }
+    vec3 entry=eye+l*max(0.,(zt.y-eye.y)/l.y);
+    vec3 scatter=sum*ds*vec3(.092,.128,.133)*sunEnergy()*phase*sunStrength()*cloudTransmission(entry,scene.sun.xyz);
+    sea.paths[id]=floatBitsToUint(vec4(scatter,len));
+}

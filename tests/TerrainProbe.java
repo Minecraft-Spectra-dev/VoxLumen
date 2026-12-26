@@ -75,6 +75,13 @@ final class TerrainProbe {
         atlas.add(0,0,.5f,1,"block/water_still");
         require(material(GLASS,fluid,atlas)==(GLASS|WATER),"Missing vanilla fluid MaterialInfo");
         require(material(GLASS,fluid,new BlockSpriteIndex())==GLASS,"Missing atlas entry");
+        var surface=layer(new int[]{3,2,5},new int[]{position(5,2,6),position(5,2,6),position(5,2,6)},
+                new int[]{-1,-1,-1},"block/water_still",IDENTITY,GLASS);
+        for(var variant:List.of(surface,vanilla(surface))){
+            var tile=WaterMap.Tile.read(variant);
+            require(tile!=null && Arrays.equals(tile.tops(),new float[]{5.5f,3,6.5f}),"Isolate liquid tops");
+        }
+        require((Geometry.material(GLASS,"block/water_overlay",0)&WATER)!=0,"Water overlay");
         for (int side:new int[]{0,1,4,5}) for(int order:new int[]{IDENTITY,0x39,0x4e,0x93,0x1b,0xb1}) {
             Terrain terrain=grass(side,order);
             require(terrain.opaque()==2 && terrain.quads()==2 && terrain.storageBytes()==4*QUAD,"Paired primitive count");

@@ -21,7 +21,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         return new View(c.pos,rot.transform(new Vector3f(1,0,0)),rot.transform(new Vector3f(0,1,0)),
                 rot.transform(new Vector3f(0,0,-1)),1/Math.max(.01f,Math.abs(c.projectionMatrix.m00())),
                 1/Math.max(.01f,Math.abs(c.projectionMatrix.m11())),
-                mode.jitter(frame,2),mode.jitter(frame,3),size,level.playerRenderState.isUnderWater);
+                mode.jitter(frame,2),mode.jitter(frame,3),size,
+                c.fogType==net.minecraft.world.level.material.FogType.WATER);
     }
     private static void vec(ByteBuffer out,Vector3fc v,float w) {
         out.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(w);
@@ -64,15 +65,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     static void writeAtmosphere(ByteBuffer out, Vec3 eye, double seconds, Config cfg, boolean sky) {
         writeGrading(out,cfg.grading());
         writeShadows(out,cfg.shadowWidth(),cfg.sunShadowSmoothing());
-        var water=cfg.water();
-        double scale=100.0/water.scale();
-        out.putFloat(wrap(eye.x*scale,256)).putFloat(wrap(eye.z*scale,256))
-           .putFloat((float)scale).putFloat(water.enabled()?water.strength()*.01f:0);
-        double phase=seconds*water.speed()*.01;
-        for(int i=0;i<16;i++) {
-            out.putFloat(wrap(phase*(1.18+.13*(i%3))+i*2.17,2*Math.PI));
-            phase*=1.112;
-        }
+        // Scene fills this span after it knows which liquid surfaces are resident.
+        for(int i=0;i<Frame.WATER_BYTES;i+=8)out.putLong(0);
         var cloud=cfg.clouds();
         double wind=seconds*cloud.speed()*.01;
         double frequency=cloud.noiseDensity()/42000.0;
@@ -103,8 +97,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
                 state.cameraRenderState.fogData.color.z),0);
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
-        int flags=cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)
-                | (cfg.water().detail()<<19);
+        int flags=cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0);
         out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(underWater ? 1:0);
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState!=null) {

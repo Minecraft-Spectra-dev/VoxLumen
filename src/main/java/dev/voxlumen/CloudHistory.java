@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 /** Four interleaved sets of directions share one world-space cloud map. */
 final class CloudHistory {
-    private static final int SUN=7*16, MODE=10*16, ORIGIN=Frame.VIEW_BYTES-64;
+    private static final int SUN=Frame.SUN_OFFSET, MODE=10*16, ORIGIN=Frame.VIEW_BYTES-64;
     private final float[][] last=new float[4][16];
     private final float[] current=new float[16];
     private boolean ready;

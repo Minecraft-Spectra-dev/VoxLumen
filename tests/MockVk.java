@@ -72,7 +72,7 @@ public final class MockVk {
                 }
                 case "vkCreateDescriptorSetLayout" -> {
                     var di=(VkDescriptorSetLayoutCreateInfo)a[1];
-                    require(di.bindingCount()==12 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
+                    require(di.bindingCount()==13 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
                 }
                 case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==4,"Descriptor pool");
                 case "vkCreatePipelineLayout" -> require(((VkPipelineLayoutCreateInfo)a[1]).setLayoutCount()==1,"Pipeline layout");
@@ -126,8 +126,8 @@ public final class MockVk {
             }
             case "vkUpdateDescriptorSets" -> {
                 var writes=(VkWriteDescriptorSet.Buffer)a[1];
-                require(writes.remaining()==12,"Set write count");
-                for (int i=0;i<12;i++) {
+                require(writes.remaining()==13,"Set write count");
+                for (int i=0;i<13;i++) {
                     var w=writes.get(i);
                     require(w.dstBinding()==i && w.dstSet()==700 && w.descriptorCount()==(i==2?64:1),"Descriptor count "+i);
                     if (i==0) require(handles.contains(VkWriteDescriptorSetAccelerationStructureKHR.create(w.pNext()).pAccelerationStructures().get(0)),"TLAS");

@@ -1,10 +1,34 @@
 #version 460
 #extension GL_EXT_control_flow_attributes : require
 #include "common.glsl"
+#include "water.glsl"
+#include "optics.glsl"
 layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
 layout(set=0,binding=6,std430) writeonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
+
+// Reconstruct only the single-scattering term. Keep it out of diffuse history.
+void resolveWater(uint idx,ivec2 p,uvec4 g){
+    float len=float(g.w&16383u)/512.;
+    float throughput=float((g.w>>14)&255u)/255.;
+    if(len<.01 || throughput<=0.)return;
+    vec2 q=(vec2(p)-float(REDUCTION/2))/float(REDUCTION);
+    ivec2 a=ivec2(floor(q));vec2 f=fract(q);
+    vec3 sum=vec3(0);float total=0;
+    for(int i=0;i<4;i++){
+        ivec2 offset=ivec2(i&1,i>>1);
+        ivec2 xy=clamp(a+offset,ivec2(0),volumeSize()-1);
+        vec4 light=uintBitsToFloat(sea.paths[pathIndex(xy)]);
+        vec2 w=mix(1.-f,f,vec2(offset));
+        float weight=w.x*w.y/(1.+21.*abs(light.w-len)/(.1+len));
+        sum+=weight*light.rgb;
+        total+=weight;
+    }
+    vec2 pair=unpackHalf2x16(g.y);
+    vec3 rgb=vec3(unpackHalf2x16(g.x),pair.x)+sum*throughput/max(.05,total);
+    guides.data[idx]=uvec4(packHalf2x16(rgb.rg),packHalf2x16(vec2(rgb.b,pair.y)),g.zw);
+}
 
 // History keeps the age in seven bits and the local luminance deviation in
 // the exponent and three high mantissa bits of a positive half. Trace still
@@ -18,13 +42,13 @@ uvec4 historySample(Sample s,float frames,float noise) {
 
 // Reproject the current world point through the previous camera, using unjittered basis vectors.
 // Moving and disoccluded geometry is rejected instead of dragging a stationary shadow across it.
-bool reproject(ivec2 p,Sample center,ivec2 oldSize,out vec2 oldPixel,out vec3 point) {
+bool reproject(ivec2 p,Sample center,ivec2 oldSize,float dy,out vec2 oldPixel,out vec3 point) {
     if (scene.eyeDeltaValid.w==0 || (center.packed&MOVING_BIT)!=0u) return false;
     point=rayDirection(p)*center.depth;
+    point.y-=dy;
     // With a stationary camera only the reconstruction jitter changes. Keep
     // the border sample even if this frame's jitter spans a full pixel.
-    if(all(equal(scene.eyeDeltaValid.xyz,vec3(0))) && all(equal(scene.rightX,scene.oldRightX))
-            && all(equal(scene.upY,scene.oldUpY)) && all(equal(scene.forwardFar.xyz,scene.oldForward.xyz))) {
+    if(dy==0 && stationaryCamera()) {
         oldPixel=clamp(vec2(p)+(scene.jitter.xy-scene.jitter.zw),vec2(0),vec2(oldSize)-1);
         return true;
     }
@@ -46,6 +70,16 @@ shared float intensity[144];
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     ivec2 block=ivec2(gl_WorkGroupID.xy)*8;
+    float waveSpeed=0.;
+    if(scene.water.x!=0u && all(lessThan(p,ivec2(scene.dims.xy)))){
+        uint index=addressOf(p);
+        if(scene.mode.w!=0u || (noisy.data[index].w&SPEC_BIT)!=0u) {
+            uvec4 g=guides.data[index];
+            waveSpeed=verticalSpeed(g.w);
+            if((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u)
+                resolveWater(index,p,g);
+        }
+    }
     // A hard-shadow, direct-only path is deterministic. Reusing its history
     // would leave an outline after an occluder moves away.
     bool stochastic=scene.mode.y>=2u || (scene.lightCount>0 && scene.shadow.x>0);
@@ -156,7 +190,7 @@ void main() {
         if(spread>.002+.09*ref) currentCode=center.packed|LOCAL_MASK;
     }
     ivec2 oldSize=ivec2(scene.dims.xy);
-    if (reproject(p,center,oldSize,oldPixel,oldPoint)) {
+    if (reproject(p,center,oldSize,waveSpeed*scene.waterDt,oldPixel,oldPoint)) {
         vec2 frac=fract(oldPixel);
         // Native pixels have no reconstruction jitter. Use four symmetric
         // neighbors only on stable diffuse surfaces with high sample noise.
@@ -218,7 +252,7 @@ void main() {
         float relativeNoise=max(sigma,oldSigma)/(mean+.01);
         float stationary=mix(strong?36.0:18.0,strong?80.0:32.0,smoothstep(.25,1.1,relativeNoise));
         float maxAge=mix(stationary,strong?14.0:5.0,smoothstep(.35,12,motion));
-        if(specular) maxAge=min(maxAge,5);
+        if(specular) maxAge=min(maxAge,mix(5.,1.5,smoothstep(.09,.35,abs(waveSpeed))));
         retained=min(age/confidence,maxAge)*min(1,confidence*1.5);
 
         // Current variance alone vanishes between rare secondary hits. Keep

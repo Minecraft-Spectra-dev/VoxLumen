@@ -73,7 +73,8 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
         require(hashlib.sha256(bridge).hexdigest()==z.read("voxlumen/win64/bridge.sha256").decode().strip(),"NGX bridge")
         require("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt" in names,"NVIDIA notice")
         print("NVIDIA DLSS SDK runtime and JNI bridge hashes OK")
-    shaders=("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish")
+    shaders=("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",
+             "wind","water_step","water_normals","water_light","water_focus","water_volume")
     require({n for n in names if n.endswith(".spv")}=={f"voxlumen/{s}.spv" for s in shaders},"Unexpected shader manifest")
     for shader in shaders:
         raw = z.read(f"voxlumen/{shader}.spv")

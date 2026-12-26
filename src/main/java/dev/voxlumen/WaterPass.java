@@ -1,0 +1,213 @@
+package dev.voxlumen;
+
+import net.minecraft.world.phys.Vec3;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import static dev.voxlumen.WaterMap.*;
+import static org.lwjgl.vulkan.VK12.*;
+
+/** One persistent simulation per scene. Only the four view vectors travel with every frame. */
+final class WaterPass implements AutoCloseable {
+    static final int GRID=320, LIGHT=192, SCALE=4;
+    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8;
+    static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
+    static final int INPUT_BYTES=IMPULSES+WaterContacts.LIMIT*32;
+    static final int STATE_OFFSET=INPUT_BYTES+WindSpectrum.BANDS*WindSpectrum.RES*WindSpectrum.RES*8;
+    static final int BEAM_OFFSET=STATE_OFFSET+LAYERS*GRID*GRID*16;
+    static final int PATH_OFFSET=BEAM_OFFSET+LAYERS*(LIGHT*LIGHT*8+AREA*8);
+    final WaterMap map=new WaterMap();
+    private final Gpu gpu;
+    private final ByteBuffer input=ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.nativeOrder());
+    private final long[] masks=new long[AREA];
+    private Gpu.Buffer field,prior;
+    private Config.Water previous;
+    private long consumed,clock,quietAt;
+    private double lastTime=Double.NaN,waveTime,lastLightTime;
+    private int count,read,steps,passes,flags;
+    private double lastX,lastZ;
+    private float lightX,lightY,lightZ,lastRain,lastWidth;
+    private boolean rebuild,remap,reset,cache,wind,surface,originChanged;
+
+    WaterPass(Gpu gpu){this.gpu=gpu;}
+    Gpu.Buffer field(){return field;}
+    boolean sun(){return (flags&SUN)!=0;}
+    static int pathBytes(RenderSize size) {
+        return 16*((size.width()+SCALE-1)/SCALE)*((size.height()+SCALE-1)/SCALE);
+    }
+
+    // Each cell visits only the impulses whose pressure kernels overlap it.
+    private void collect(WaterContacts.Snapshot snapshot,boolean moving) {
+        count=0;
+        if(snapshot==null || snapshot.tick()<=consumed)return;
+        if(moving) {
+            var batches=snapshot.recent();
+            input.position(IMPULSES);
+            for(int j=batches.size()-1;j>=0 && count<WaterContacts.LIMIT;j--){
+                var batch=batches.get(j);
+                if(batch.tick()<=consumed)break;
+                for(var k:batch.kicks()) {
+                    int x=(int)Math.floor(k.x())-map.x,z=(int)Math.floor(k.z())-map.z;
+                    if(x<0||x>=SIDE||z<0||z>=SIDE || map.slot(z*SIDE+x,k.y())<0)continue;
+                    if(count==0)Arrays.fill(masks,0);
+                    int radius=(int)Math.ceil(k.radius()*2.8);
+                    for(int v=Math.max(0,z-radius);v<=Math.min(SIDE-1,z+radius);v++)
+                        for(int u=Math.max(0,x-radius);u<=Math.min(SIDE-1,x+radius);u++)
+                            masks[v*SIDE+u]|=1L<<count;
+                    input.putFloat((float)(k.x()-map.x)).putFloat((float)(k.z()-map.z)).putFloat(k.y()).putFloat(k.radius())
+                         .putFloat(k.force()).putFloat(k.alongX()).putFloat(k.alongZ()).putFloat(0);
+                    if(++count==WaterContacts.LIMIT)break;
+                }
+            }
+            if(count>0) {
+                input.position(MASKS);
+                for(long mask:masks)input.putLong(mask);
+            }
+        }
+        consumed=snapshot.tick();
+    }
+
+    private boolean reserve(int bytes){
+        if(field!=null && field.bytes>=bytes)return false;
+        if(bytes>gpu.maxStorage)throw new IllegalArgumentException("Water cache exceeds maxStorageBufferRange");
+        var replacement=gpu.buffer(bytes,Gpu.STORAGE|Gpu.COPY|Gpu.UPLOAD);
+        prior=field;
+        field=replacement;
+        return true;
+    }
+
+    void prepare(Frame frame,Vec3 eye,RenderSize size,double seconds,Config.Water cfg,boolean changed,
+                 boolean hasWater,boolean submerged,WaterContacts.Snapshot contacts) {
+        var scene=frame.sceneUpload.mapped;
+        var meta=scene.duplicate().order(ByteOrder.nativeOrder()).position(Frame.WATER_OFFSET);
+        boolean waves=hasWater && cfg.enabled() && cfg.strength()>0;
+        boolean local=map.layers>0;
+        float sx=scene.getFloat(Frame.SUN_OFFSET),sy=scene.getFloat(Frame.SUN_OFFSET+4),sz=scene.getFloat(Frame.SUN_OFFSET+8);
+        float sky=scene.getFloat(Frame.SUN_OFFSET+12);
+        float width=scene.getFloat(Frame.SHADOW_OFFSET);
+        boolean hasSky=scene.getFloat(Frame.SKY_OFFSET+12)>.5f;
+        boolean day=local && hasSky && sy>.012f && sky>.015f;
+        int before=flags;
+        flags=(waves?WIND:0)|(local?LOCAL:0)|(day?SUN:0);
+        if(flags==0) {
+            lastTime=Double.NaN;
+            collect(contacts,false);
+            meta.putLong(0).putLong(0).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY);
+            return;
+        }
+        frame.water=this;
+        boolean fresh=reserve(PATH_OFFSET+(day?pathBytes(size):0));
+        boolean restart=!Double.isFinite(lastTime) || seconds<lastTime || seconds-lastTime>.75;
+        double dt=restart?0:seconds-lastTime;
+        lastTime=seconds;
+        // A time jump discards short-lived wakes, but must not stall the ocean.
+        // Preserve the current phase when the user explicitly freezes the water.
+        if(previous==null || restart && cfg.speed()>0)waveTime=seconds*cfg.speed()*.01;
+        else if(cfg.speed()>0)waveTime+=dt*cfg.speed()*.01;
+        long now=(long)Math.floor(waveTime*60+.00001);
+        boolean moving=waves && cfg.speed()>0;
+        collect(contacts,moving && local);
+        rebuild=changed || fresh || (before&LOCAL)==0 && local;
+        reset=restart || (before&RIPPLES)==0;
+        if(count>0)quietAt=now+360;
+        boolean active=waves && local && (count>0 || !reset && now<quietAt);
+        if(active)flags|=RIPPLES;
+        // Bound catch-up on a hitch. Zero speed freezes both the spectrum and the solver.
+        steps=active && moving && !restart ? (int)Math.clamp(now-clock,0L,8L):0;
+        clock=now;
+        // A larger scattering target requires fresh cache data, but does not by
+        // itself move the simulation grid or change the sheet labels.
+        passes=active?Math.max(steps,count>0||changed?1:0):0;
+        remap=changed;
+
+        cache=local && (rebuild || restart || ((flags^before)&SUN)!=0 ||
+              day && (seconds-lastLightTime>=.2 || lastWidth!=width ||
+                     Math.abs(sx-lightX)+Math.abs(sy-lightY)+Math.abs(sz-lightZ)>.004f));
+        if(cache){lastLightTime=seconds;lastWidth=width;lightX=sx;lightY=sy;lightZ=sz;}
+        float rain=hasSky?1-sky:0;
+        wind=waves && (fresh || restart || (before&WIND)==0 || !cfg.equals(previous) || rain!=lastRain || moving && dt>0);
+        surface=local && (wind || cache || passes>0 || ((flags^before)&RIPPLES)!=0);
+        previous=cfg;lastRain=rain;
+
+        originChanged=waves && (wind || eye.x!=lastX || eye.z!=lastZ);
+        if(originChanged)WindSpectrum.write(input.clear(),eye.x,eye.z,waveTime,rain,cfg,wind);
+        lastX=eye.x;lastZ=eye.z;
+        if(rebuild && local)map.write(input.position(COLUMNS));
+        meta.putInt(flags).putInt(map.layers).putInt((read+passes)&1).putInt(WindSpectrum.count(cfg.detail()));
+        meta.putFloat((float)(eye.x-map.x)).putFloat((float)(eye.z-map.z)).putFloat((float)eye.y)
+            .putFloat(submerged?map.surfaceAbove(eye.x,eye.y,eye.z):WaterContacts.DRY);
+        meta.putFloat(lightX).putFloat(lightY).putFloat(lightZ).putFloat(sky);
+        meta.putInt(map.moveX).putInt(map.moveZ).putFloat((float)Math.min(.1,dt*cfg.speed()*.01))
+            .putFloat(waves?cfg.strength()*.01f:0);
+    }
+
+    private void upload(VkCommandBuffer cmd,int offset,int bytes){
+        vkCmdUpdateBuffer(cmd,field.handle,offset,input.slice(offset,bytes));
+    }
+    void record(VkCommandBuffer cmd,Programs programs,long layout) {
+        boolean waves=(flags&WIND)!=0;
+        if(prior!=null) {
+            // Keep the live half of the simulation on the GPU across sunrise and
+            // changes in DLSS input size. Rebuild derivatives and light maps below.
+            if(!reset && (flags&RIPPLES)!=0) {
+                int bytes=LAYERS*GRID*GRID*4;
+                int start=STATE_OFFSET+read*bytes;
+                Gpu.copy(cmd,prior,start,field,start,bytes);
+            }
+            gpu.later(prior::close);
+            prior=null;
+        }
+        if(originChanged)upload(cmd,0,wind?WindSpectrum.BYTES:WindSpectrum.ORIGIN_BYTES);
+        if(rebuild && map.layers>0)upload(cmd,COLUMNS,MASKS-COLUMNS);
+        if(count>0)upload(cmd,MASKS,IMPULSES-MASKS+count*32);
+        if(originChanged || rebuild || count>0)
+            Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+        if(wind)programs.run(cmd,programs.wind,WindSpectrum.RES,WindSpectrum.BANDS);
+        if(map.layers==0)return;
+        if(cache)programs.run(cmd,programs.light,LIGHT,map.layers);
+        if(passes>0)try(var stack=MemoryStack.stackPush()){
+            var push=stack.callocInt(4);
+            for(int i=0;i<passes;i++){
+                int mode=(i<steps?8:0)|(i==0?((reset?1:0)|(remap?2:0)|(count>0?4:0)):0);
+                push.put(0,read).put(1,mode);
+                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,push);
+                programs.run(cmd,programs.step,GRID,map.layers);
+                read^=1;
+            }
+        }
+        if(surface && waves) {
+            programs.run(cmd,programs.normals,GRID,map.layers);
+            if(sun())programs.run(cmd,programs.focus,LIGHT,map.layers);
+        }
+    }
+    @Override public void close(){
+        if(prior!=null)prior.close();
+        if(field!=null)field.close();
+    }
+
+    /** The device owns the programs, the world owns its data. */
+    static final class Programs implements AutoCloseable {
+        private final Gpu gpu;
+        final long wind,light,step,normals,focus,volume;
+        Programs(Gpu gpu,long layout) {
+            this.gpu=gpu;
+            wind=gpu.pipeline(layout,"wind");
+            light=gpu.pipeline(layout,"water_light");
+            step=gpu.pipeline(layout,"water_step");
+            normals=gpu.pipeline(layout,"water_normals");
+            focus=gpu.pipeline(layout,"water_focus");
+            volume=gpu.pipeline(layout,"water_volume");
+        }
+        void run(VkCommandBuffer cmd,long pipeline,int extent,int layers) {
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+            vkCmdDispatch(cmd,(extent+7)/8,(extent+7)/8,layers);
+            Kernels.next(cmd);
+        }
+        @Override public void close(){
+            for(long shader:new long[]{wind,light,step,normals,focus,volume})vkDestroyPipeline(gpu.d,shader,null);
+        }
+    }
+}
