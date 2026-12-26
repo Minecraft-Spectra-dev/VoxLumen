@@ -428,28 +428,36 @@ void main() {
         } else direct+=response*surfaceSun(offset,n,underwater,top);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
         // exactly from packed normals in the dense light pass.
+        bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
         bool planar=segment==0 && (packed&(MOVING_BIT|SPEC_BIT|HAND_BIT))==0u
                 && axisAligned(packed);
         bool defer=planar && scene.denseLighting!=0u;
         if(defer) packed|=LOCAL_MASK;
-        vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,true);
+        vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,!dynamicHit);
         if(planar && !defer && scene.mode.y>1u && scene.lightCount>0 && (scene.mode.z&255u)!=0u)
             packed=withLight(packed,n,nearby);
         if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false);
         if(scene.mode.y>1u) {
-            for(uint i=0;i<spp;i++) {
-                uint ordinal=((scene.mode.x&65535u)*spp+i)&65535u;
+            uint quality=scene.mode.z&255u;
+            uint paths=spp;
+            if(dynamicHit && quality!=0u) {
+                uint target=(hit.flags&PARTICLE)!=0u ? 2u : (quality==2u ? 4u : 2u);
+                paths=max(spp,target);
+            }
+            for(uint i=0;i<paths;i++) {
+                uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
                 seed=(index*9781u)^0xa3c59ac3u;
                 vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
                 vec3 path=indirectPath(offset,d,ordinal,1u,medium);
                 // Soft outlier compression is applied only to stochastic secondary light.
                 float y=luma(path);
-                if (y>2.5 && (scene.mode.z&255u)!=0u) path*=(2.5+log(1+y-2.5))/y;
+                if (y>2.5 && quality!=0u) path*=(2.5+log(1+y-2.5))/y;
                 indirect+=path;
             }
-            indirect/=float(spp);
+            indirect/=float(paths);
         }
-        indirect+=nearby;
+        if(dynamicHit) direct+=response*nearby;
+        else indirect+=nearby;
         finished=true;
         break;
     }

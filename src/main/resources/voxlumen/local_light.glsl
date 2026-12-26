@@ -21,7 +21,7 @@ float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
     vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
     return .5*abs(dot(n,integral));
 }
-float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
+float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal) {
     int axis=face>>1;
     vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
     facing[axis]=(face&1)==0 ? -1:1;
@@ -36,13 +36,14 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
     if(power<.00002) return 0;
     // Stratify the face rather than choosing a new point emitter each frame. Only the
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
-    bool filtering=(scene.mode.z&255u)!=0u;
+    bool filtering=temporal && (scene.mode.z&255u)!=0u;
     uint blur=shadowBudget();
     if(blur==0u) {
         float dist=sqrt(d2);
         return occluded(p,center/dist,dist-BIAS)?0:power;
     }
-    int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1)) : 9;
+    int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
+            : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
     float spread=scene.shadow.y;
     vec2 phase=vec2(0);
     if(filtering) {
@@ -55,7 +56,7 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
     float total=0,visible=0;
     for(int k=0;k<taps;k++) {
         vec2 xy;
-        if (!filtering) xy=(vec2(k%3,k/3)+.5)/3;
+        if (!filtering) xy=taps==9 ? (vec2(k%3,k/3)+.5)/3 : taps==4 ? (vec2(k&1,k>>1)+.5)*.5 : vec2(.5);
         else if (taps==6) xy=(vec2(k%3,k/3)+fract(phase+float(k)*vec2(.31,.61)))/vec2(3,2);
         else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
         else xy=fract(phase+float(k)*vec2(.5,.5));
@@ -93,6 +94,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
             if(occludedExcept(p,ray/len,len-BIAS,tag>>6)) return vec3(0);
             return color*energy*max(dot(n,dir),0)/(d2+.65);
         }
+        if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) taps=min(taps,3);
         float visible=0;
         for(int k=0;k<taps;k++) {
             vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
@@ -106,7 +108,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
     while(faces!=0) {
         int face=findLSB(faces);
         faces&=faces-1;
-        sum+=faceLight(p,n,delta,face,pixel);
+        sum+=faceLight(p,n,delta,face,pixel,temporal);
     }
     return color.rgb*(energy*.76*sum);
 }

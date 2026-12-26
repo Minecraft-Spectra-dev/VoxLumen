@@ -10,9 +10,14 @@ import javax.imageio.ImageIO;
 final class DenoiseProbe {
     static final int W=640,H=360,STILL=64,SWITCH=96,DENSE=120,PERIOD=32;
     static final int OCCLUSION=DENSE+PERIOD*2,REVEAL=OCCLUSION+24,NOISY=REVEAL+24;
-    static final int DARK=NOISY+40,RELIGHT=DARK+24,SHADOW=RELIGHT+16,FRAMES=SHADOW+64;
+    static final int DARK=NOISY+40,RELIGHT=DARK+24,SHADOW=RELIGHT+16;
+    static final int ENTITY=SHADOW+64,ENTITY_MOVE=ENTITY+36,FRAMES=ENTITY_MOVE+36;
     private static double edgeNoise,edgePeak,edgeMean;
     private static int edgeCount;
+    private static double entSum,entEnergy,entSpatial,entTemporal,entPeak;
+    private static int entSamples;
+    private static double walkSum,walkEnergy,walkSpatial,walkTemporal,walkPeak;
+    private static int walkSamples;
     private static final int[] reference=new int[W*H];
     private static final double[] last=new double[W*H],means=new double[FRAMES];
     private static double sum,spatial,temporal,energy,peak;
@@ -25,11 +30,45 @@ final class DenoiseProbe {
         for(int v=0;v<4;v++) b.putFloat(v==0||v==3?x0:x1).putFloat(v<2?y0:y1).putFloat(z)
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
     }
+    private static void angledWall(ByteBuffer b,float cx,float halfW,float y0,float y1,float z,float angle,int color,int flags) {
+        float dx=(float)Math.cos(angle)*halfW, dz=(float)Math.sin(angle)*halfW;
+        for(int v=0;v<4;v++) {
+            float s=(v==0||v==3)?-1:1;
+            b.putFloat(cx+s*dx).putFloat(v<2?y0:y1).putFloat(z+s*dz)
+             .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+        }
+    }
     static int mesh(Frame frame,int f) {
         var b=frame.sceneUpload.mapped;
         b.putFloat(96,0).putFloat(108,f==0 || f==STILL?0:1).putFloat(140,0);
         b.putFloat(128,.205f).putFloat(132,.205f).putFloat(136,.205f);
         var dst=frame.dynamicUpload.mapped.clear();
+        if(f>=ENTITY) {
+            // Dark angled + layered entity with a soft local torch and rare indirect emitter,
+            // under steady camera pan (2 px/frame) and then simultaneous entity motion (+1 px/frame).
+            boolean walk=f>=ENTITY_MOVE;
+            int step=f-(walk?ENTITY_MOVE:ENTITY);
+            float camDx=.0225f;
+            float camX=(step-18)*camDx;
+            float entWorldX=walk ? (step-18)*.01125f : 0f;
+            b.putFloat(96,step==0?0:camDx).putFloat(108,step==0?0:1).putFloat(140,0);
+            b.putFloat(128,.09f).putFloat(132,.09f).putFloat(136,.105f);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100,100);
+            wall(dst,-6-camX,6-camX,-4,4,-4.5f,0xff3a3a3a,0);
+            // Rare bright bounce source behind the camera.
+            wall(dst,-.38f-camX,.38f-camX,-.38f,.38f,.4f,0xffb0d4ff,10<<8);
+            // Blocker casting a soft torch penumbra across the entity.
+            wall(dst,.55f-camX,.95f-camX,-1.0f,1.0f,-1.8f,0xff505050,0);
+            // Rotated entity body + offset outer skin/armor layer (0.035 blocks in front).
+            float ex=entWorldX-camX;
+            float yaw=.28f;
+            angledWall(dst,ex,.72f,-.72f,.72f,-3f,yaw,0xff969696,Geometry.DYNAMIC);
+            angledWall(dst,ex,.72f,.05f,.72f,-2.965f,yaw,0xff969696,Geometry.DYNAMIC);
+            var lights=new LightSet();
+            lights.add(new Geometry.Light(1.1f-camX,.15f,-1.0f,.30f,1,.72f,.46f,0),0,0,0);
+            lights.write(b);
+            return dst.position()/Geometry.QUAD;
+        }
         wall(dst,-6,6,-4,4,-3,0xffb0b0b0,0);
         if(f>=SHADOW) {
             b.putFloat(108,f==SHADOW?0:1);
@@ -122,7 +161,7 @@ final class DenoiseProbe {
                 samples++;
             }
         }
-        if(f>=SHADOW+32) {
+        if(f>=SHADOW+32 && f<ENTITY) {
             for(int j=130;j<230;j++) for(int i=310;i<330;i++) {
                 int id=j*W+i;
                 edgeNoise+=Math.abs(y[id]-last[id]);
@@ -130,12 +169,65 @@ final class DenoiseProbe {
                 edgeMean+=y[id];
                 edgeCount++;
             }
-            if(f==FRAMES-1) {
+            if(f==ENTITY-1) {
                 System.out.printf(Locale.ROOT,"FILTER penumbra mean=%.3f delta=%.3f peak=%.3f%n",edgeMean/edgeCount,edgeNoise/edgeCount,edgePeak);
                 if(Integer.getInteger("voxlumen.filter",2)==2)
                     check(edgeMean/edgeCount>34 && edgeMean/edgeCount<48 && edgeNoise/edgeCount<.5,
                             "Unstable or biased soft shadow");
                 save(b,f,sr);
+            }
+        }
+        if(f>=ENTITY) {
+            boolean walk=f>=ENTITY_MOVE;
+            int step=f-(walk?ENTITY_MOVE:ENTITY);
+            // Track the entity center on screen (at z=-3, 0.0225 blocks = 2 px; 0.01125 = 1 px).
+            int shift=walk ? 1 : 2;
+            int cx=W/2-(step-18)*shift;
+            if(step>=16 && step<32) {
+                for(int j=H/2-40;j<H/2+40;j++) for(int i=cx-36;i<cx+36;i++) {
+                    int k=j*W+i;
+                    double sp=Math.abs(y[k]-.25*(y[k+1]+y[k-1]+y[k+W]+y[k-W]));
+                    double dt=Math.abs(y[k]-last[k+shift]);
+                    if(!walk) {
+                        entSum+=y[k]; entEnergy+=y[k]*y[k];
+                        entSpatial+=sp; entTemporal+=dt;
+                        entPeak=Math.max(entPeak,y[k]); entSamples++;
+                    } else {
+                        walkSum+=y[k]; walkEnergy+=y[k]*y[k];
+                        walkSpatial+=sp; walkTemporal+=dt;
+                        walkPeak=Math.max(walkPeak,y[k]); walkSamples++;
+                    }
+                }
+            }
+            if(f==ENTITY_MOVE-1) {
+                double m=entSum/entSamples;
+                double sig=Math.sqrt(Math.max(0,entEnergy/entSamples-m*m));
+                System.out.printf(Locale.ROOT,"ENTITY pan mean=%.3f sigma=%.3f highFreq=%.4f delta=%.4f peak=%.1f%n",
+                        m,sig,entSpatial/entSamples,entTemporal/entSamples,entPeak);
+                save(b,f,sr);
+                int quality=Integer.getInteger("voxlumen.filter",2);
+                if(quality==1) {
+                    check(entSpatial/entSamples<.95,"High standard spatial noise on panning dark entity");
+                    check(entTemporal/entSamples<1.15,"High standard temporal noise on panning dark entity");
+                } else if(quality==2) {
+                    check(entSpatial/entSamples<.65,"High spatial noise on panning dark entity");
+                    check(entTemporal/entSamples<.70,"High temporal noise on panning dark entity");
+                }
+            }
+            if(f==FRAMES-1) {
+                double m=walkSum/walkSamples;
+                double sig=Math.sqrt(Math.max(0,walkEnergy/walkSamples-m*m));
+                System.out.printf(Locale.ROOT,"ENTITY walk mean=%.3f sigma=%.3f highFreq=%.4f delta=%.4f peak=%.1f%n",
+                        m,sig,walkSpatial/walkSamples,walkTemporal/walkSamples,walkPeak);
+                save(b,f,sr);
+                int quality=Integer.getInteger("voxlumen.filter",2);
+                if(quality==1) {
+                    check(walkSpatial/walkSamples<1.05,"High standard spatial noise on walking dark entity");
+                    check(walkTemporal/walkSamples<1.45,"High standard temporal noise on walking dark entity");
+                } else if(quality==2) {
+                    check(walkSpatial/walkSamples<.65,"High spatial noise on walking dark entity");
+                    check(walkTemporal/walkSamples<.95,"High temporal noise on walking dark entity");
+                }
             }
         }
         System.arraycopy(y,0,last,0,y.length);

@@ -42,10 +42,15 @@ uvec4 historySample(Sample s,float frames,float noise) {
 }
 
 // Reproject the current world point through the previous camera, using unjittered basis vectors.
-// Moving and disoccluded geometry is rejected instead of dragging a stationary shadow across it.
+// First-person hands stay locked to camera space; world entities reproject via camera motion
+// and match only against previous dynamic history so static and dynamic surfaces never mix.
 bool reproject(ivec2 p,Sample center,ivec2 oldSize,float dy,out vec2 oldPixel,out vec3 point) {
-    if (scene.eyeDeltaValid.w==0 || (center.packed&MOVING_BIT)!=0u) return false;
+    if (scene.eyeDeltaValid.w==0 || (center.age==ICE_SAMPLE && (center.packed&MOVING_BIT)!=0u)) return false;
     point=rayDirection(p)*center.depth;
+    if ((center.packed&HAND_BIT)!=0u) {
+        oldPixel=clamp(vec2(p)+(scene.jitter.xy-scene.jitter.zw),vec2(0),vec2(oldSize)-1);
+        return true;
+    }
     point.y-=dy;
     // With a stationary camera only the reconstruction jitter changes. Keep
     // the border sample even if this frame's jitter spans a full pixel.
@@ -123,8 +128,10 @@ void main() {
     }
     bool strong=quality==2u;
     bool ice=center.age==ICE_SAMPLE;
+    bool hand=(center.packed&HAND_BIT)!=0u;
+    bool moving=((center.packed&MOVING_BIT)!=0u || hand) && !ice;
     bool specular=(center.packed&SPEC_BIT)!=0u && !ice;
-    int denoiseRadius=(strong && !specular)?2:1;
+    int denoiseRadius=((strong || moving) && !specular)?2:1;
     int shadowRadius=shadowBudget()<=1u?1:2;
     int radius=max(denoise?denoiseRadius:0,pcf?shadowRadius:0);
     float visibility=0,shadowWeights=0;
@@ -134,18 +141,21 @@ void main() {
     vec2 slope=vec2(dot(normal,scene.rightX.xyz)*scene.rightX.w,dot(normal,scene.upY.xyz)*scene.upY.w);
     vec2 stepXY=slope*2/vec2(scene.dims.xy);
     float nz=dot(normal,scene.forwardFar.xyz)+dot((vec2(p)+.5+scene.jitter.xy)*2/vec2(scene.dims.xy)-1,slope);
-    float plane=uintBitsToFloat(tile[slot].z)*nz;
+    float centerZ=uintBitsToFloat(tile[slot].z);
+    float plane=centerZ*nz;
     float invLimit=1/(.009+.0016*center.depth);
+    float dynInvLimit=1/(.055+.015*center.depth);
     [[unroll]] for(int j=-2;j<=2;j++) [[unroll]] for(int i=-2;i<=2;i++){
         if(max(abs(i),abs(j))>radius) continue;
         Sample tap=decodeSample(tile[slot+i+j*12]);
         if (((tap.packed^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|(1u<<31)))!=0u) continue;
         if(ice!=(tap.age==ICE_SAMPLE)) continue;
-        if(dot(normal,normalOf(tap.packed))<.94) continue;
+        float ndot=dot(normal,normalOf(tap.packed));
+        if(ndot<(moving?.55:.94)) continue;
         float error=abs(plane-tap.depth*(nz+dot(vec2(i,j),stepXY)));
         float alignment=max(0,1-error*invLimit);
         int extent=max(abs(i),abs(j));
-        if(pcf && extent<=shadowRadius && tap.age>=0) {
+        if(pcf && extent<=shadowRadius && tap.age>=0 && ndot>=.94) {
             float sw=alignment*exp2(-float(i*i+j*j)*(shadowRadius==1?.74:.40));
             visibility+=sw*tap.age;
             shadowWeights+=sw;
@@ -153,7 +163,13 @@ void main() {
         if(!denoise || extent>denoiseRadius) continue;
         // Transmitted light is more visible through a thin ice sheet. Use
         // the same taps but distribute their weight more evenly behind it.
-        float w=alignment*exp2(-float(i*i+j*j)*(strong?(ice?.075:.235):.58));
+        float geom=alignment;
+        if(moving) {
+            float dErr=min(error,abs(tap.depth-centerZ));
+            geom=max(0,1-dErr*dynInvLimit)*smoothstep(.55,.96,ndot);
+        }
+        if(geom<=0) continue;
+        float w=geom*exp2(-float(i*i+j*j)*(moving?(strong?.16:.30):(strong?(ice?.075:.235):.58)));
         w*=1/(1+.16*max(0,luma(tap.rgb)-.65));
         sum+=tap.rgb*w;
         wsum+=w;
@@ -177,8 +193,8 @@ void main() {
     float mean=luma(average);
     float sigma=sqrt(max(0,second/max(wsum,.0001)-mean*mean));
     // Never average primary albedo or the sharp visibility term.
-    vec3 curr=mix(center.rgb,average,strong?.99:.81);
-    float peak=max(.08,mean+2.1*sigma);
+    vec3 curr=mix(center.rgb,average,moving?1.0:(strong?.99:.81));
+    float peak=max(moving?.025:.08,mean+2.1*sigma);
     curr*=min(1,peak/max(.00001,luma(curr)));
     vec2 oldPixel;
     vec3 oldPoint;
@@ -187,7 +203,7 @@ void main() {
     float confidence=0,age=0,oldSigma=0,unstable=0;
     // A random visibility sample can jump from black to full intensity in a
     // penumbra. Retain the unmodified history when adjacent samples disagree.
-    if(scene.lightCount>0 && scene.mode.y>1u) {
+    if(!moving && scene.lightCount>0 && scene.mode.y>1u) {
         float ref=intensity[slot];
         float spread=0;
         for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++)
@@ -195,7 +211,8 @@ void main() {
         if(spread>.002+.09*ref) currentCode=center.packed|LOCAL_MASK;
     }
     ivec2 oldSize=ivec2(scene.dims.xy);
-    if (reproject(p,center,oldSize,waveSpeed*scene.waterDt,oldPixel,oldPoint)) {
+    bool projectedOk=reproject(p,center,oldSize,waveSpeed*scene.waterDt,oldPixel,oldPoint);
+    if (projectedOk) {
         vec2 frac=fract(oldPixel);
         // Native pixels have no reconstruction jitter. Use four symmetric
         // neighbors only on stable diffuse surfaces with high sample noise.
@@ -207,7 +224,13 @@ void main() {
             float ratio=max(sigma,recent)/(mean+.01);
             blend=strong ? (ice?.74:.55)*smoothstep(.23,.95,ratio) : .36*smoothstep(.55,1.2,ratio);
         }
+        vec3 expectedNormal=normal;
+        if(hand) {
+            vec3 camN=vec3(dot(normal,scene.rightX.xyz),dot(normal,scene.upY.xyz),dot(normal,scene.forwardFar.xyz));
+            expectedNormal=scene.oldRightX.xyz*camN.x+scene.oldUpY.xyz*camN.y+scene.oldForward.xyz*camN.z;
+        }
         float previousPlane=dot(normal,oldPoint);
+        float oldRayDist=length(oldPoint);
         vec2 oldSlope=vec2(dot(normal,scene.oldRightX.xyz),dot(normal,scene.oldUpY.xyz));
         float oldCos=dot(normal,scene.oldForward.xyz);
         vec2 scale=vec2(scene.oldRightX.w,scene.oldUpY.w);
@@ -232,10 +255,17 @@ void main() {
             Sample old=decodeSample(raw);
             old.packed=geometryOf(old.packed);
             if (((center.packed^old.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|EDGE_BIT))!=0u) continue;
-            if (dot(normal,normalOf(old.packed))<.96) continue;
-            vec2 uv=uv0+vec2(xy)*2*scale/vec2(oldSize);
-            float projected=old.depth*inversesqrt(1+dot(uv,uv))*(oldCos+dot(uv,oldSlope));
-            if (abs(projected-previousPlane)>.006+.00035*center.depth) continue;
+            if (dot(expectedNormal,normalOf(old.packed))<(moving?.80:.96)) continue;
+            if (hand) {
+                if (abs(old.depth-center.depth)>.04+.05*center.depth) continue;
+            } else {
+                vec2 uv=uv0+vec2(xy)*2*scale/vec2(oldSize);
+                float projected=old.depth*inversesqrt(1+dot(uv,uv))*(oldCos+dot(uv,oldSlope));
+                if (moving) {
+                    float depthDiff=abs(old.depth-oldRayDist);
+                    if (depthDiff>.25+.06*center.depth || min(abs(projected-previousPlane),depthDiff)>.12+.03*center.depth) continue;
+                } else if (abs(projected-previousPlane)>.006+.00035*center.depth) continue;
+            }
             historyColor+=old.rgb*t;
             oldLamp+=lightOf(raw.w)*t;
             if((raw.w&LOCAL_MASK)==LOCAL_MASK) unstable+=t;
@@ -243,13 +273,109 @@ void main() {
             oldSigma+=unpackHalf2x16(raw.y&0x7f800000u).y*t;
             confidence+=t;
         }
+        // Walking entities can shift 1-2 pixels beyond camera motion. Recover their
+        // smooth bounce irradiance from adjacent dynamic history before resetting.
+        if(moving && !hand && confidence<=.2) {
+            const ivec2 ring[8]=ivec2[](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1),
+                                        ivec2(2,0),ivec2(-2,0),ivec2(0,2),ivec2(0,-2));
+            ivec2 basePx=ivec2(round(oldPixel));
+            vec3 fbColor=vec3(0);
+            float fbAge=0,fbSigma=0,fbConf=0;
+            for(int k=0;k<8;k++) {
+                ivec2 at=basePx+ring[k];
+                if(any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,oldSize))) continue;
+                uvec4 raw=history.data[addressOf(at)];
+                if(ice!=((raw.y>>31)!=0u)) continue;
+                Sample old=decodeSample(raw);
+                old.packed=geometryOf(old.packed);
+                if(((center.packed^old.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|EDGE_BIT))!=0u) continue;
+                float oldDot=dot(normal,normalOf(old.packed));
+                if(oldDot<.80) continue;
+                if(abs(old.depth-oldRayDist)>.16+.045*center.depth) continue;
+                float t=(k<4?1.0:.5)*smoothstep(.75,.98,oldDot);
+                fbColor+=old.rgb*t;
+                fbAge+=float((raw.y>>16)&127u)*t;
+                fbSigma+=unpackHalf2x16(raw.y&0x7f800000u).y*t;
+                fbConf+=t;
+            }
+            if(fbConf>.01) {
+                float scaleBack=min(.65,fbConf)/fbConf;
+                historyColor=fbColor*scaleBack;
+                age=fbAge*scaleBack*.7;
+                oldSigma=fbSigma*scaleBack;
+                confidence=min(.65,fbConf);
+            }
+        }
+        // On noisy dark entities under camera motion or DLSS, bilinear reprojection
+        // alone preserves 5x5 spatial mottling. Diffuse pure bounce GI across valid
+        // same-entity history neighbors without touching albedo or direct shadows.
+        if(moving && !specular && !stable && confidence>.2) {
+            float hSigma=oldSigma/confidence;
+            float ratio=max(sigma,hSigma)/(mean+.01);
+            float dBlend=strong ? .55*smoothstep(.22,.90,ratio) : .35*smoothstep(.45,1.10,ratio);
+            if(dBlend>.02) {
+                const ivec2 evenTaps[4]=ivec2[](ivec2(2,0),ivec2(-2,0),ivec2(0,2),ivec2(0,-2));
+                const ivec2 oddTaps[4]=ivec2[](ivec2(1,1),ivec2(-1,1),ivec2(1,-1),ivec2(-1,-1));
+                ivec2 basePx=ivec2(round(oldPixel));
+                vec3 dColor=vec3(0);
+                float dSigma=0,dConf=0;
+                bool oddFrame=(scene.mode.x&1u)!=0u;
+                for(int k=0;k<4;k++) {
+                    ivec2 at=basePx+(oddFrame?oddTaps[k]:evenTaps[k]);
+                    if(any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,oldSize))) continue;
+                    uvec4 raw=history.data[addressOf(at)];
+                    if(ice!=((raw.y>>31)!=0u)) continue;
+                    Sample old=decodeSample(raw);
+                    old.packed=geometryOf(old.packed);
+                    if(((center.packed^old.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|EDGE_BIT))!=0u) continue;
+                    if(dot(expectedNormal,normalOf(old.packed))<.85) continue;
+                    if(hand) {
+                        if(abs(old.depth-center.depth)>.03+.04*center.depth) continue;
+                    } else if(abs(old.depth-oldRayDist)>.12+.035*center.depth) continue;
+                    dColor+=old.rgb;
+                    dSigma+=unpackHalf2x16(raw.y&0x7f800000u).y;
+                    dConf+=1.0;
+                }
+                if(dConf>0.0) {
+                    float w=dBlend*min(1.0,dConf*.5);
+                    historyColor=mix(historyColor/confidence,dColor/dConf,w)*confidence;
+                    oldSigma=mix(hSigma,dSigma/dConf,w)*confidence;
+                }
+            }
+        }
+    }
+    if(moving && !specular && confidence<=.2) {
+        // Disoccluded or fast-moving entity pixel with no history: widen spatial support.
+        const ivec2 wide[8]=ivec2[](ivec2(3,0),ivec2(-3,0),ivec2(0,3),ivec2(0,-3),
+                                    ivec2(3,3),ivec2(-3,3),ivec2(3,-3),ivec2(-3,-3));
+        float wideInvLimit=1/(.06+.018*center.depth);
+        for(int k=0;k<8;k++) {
+            ivec2 at=p+wide[k];
+            if(any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,oldSize))) continue;
+            Sample tap=decodeSample(noisy.data[addressOf(at)]);
+            if(ice!=(tap.age==ICE_SAMPLE)) continue;
+            tap.packed=geometryOf(tap.packed);
+            if(((tap.packed^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT))!=0u) continue;
+            float ndot=dot(normal,normalOf(tap.packed));
+            if(ndot<.55) continue;
+            float geom=max(0,1-abs(tap.depth-center.depth)*wideInvLimit)*smoothstep(.55,.96,ndot);
+            if(geom<=0) continue;
+            float w=geom*(k<4?.35:.18)/(1+.16*max(0,luma(tap.rgb)-.65));
+            sum+=tap.rgb*w;
+            wsum+=w;
+            second+=luma(tap.rgb)*luma(tap.rgb)*w;
+        }
+        average=sum/max(.0001,wsum);
+        mean=luma(average);
+        sigma=sqrt(max(0,second/max(wsum,.0001)-mean*mean));
+        curr=average;
     }
     float retained=0;
     float noise=sigma;
     if(confidence>.2) {
         historyColor/=confidence;
         oldSigma/=confidence;
-        bool reliable=scene.mode.y>1u && (currentCode&LOCAL_MASK)!=LOCAL_MASK && unstable<.02*confidence;
+        bool reliable=!moving && scene.mode.y>1u && (currentCode&LOCAL_MASK)!=LOCAL_MASK && unstable<.02*confidence;
         vec3 correction=reliable ? lightOf(currentCode)-oldLamp/confidence : vec3(0);
         float threshold=.002+.04*mean;
         float shift=max(abs(correction.r),max(abs(correction.g),abs(correction.b)));
@@ -257,7 +383,19 @@ void main() {
         float motion=length(oldPixel+scene.jitter.zw-vec2(p)-scene.jitter.xy);
         float relativeNoise=max(sigma,oldSigma)/(mean+.01);
         float stationary=mix(strong?36.0:18.0,strong?80.0:32.0,smoothstep(.25,1.1,relativeNoise));
-        float maxAge=mix(stationary,strong?14.0:5.0,smoothstep(.35,12,motion));
+        float maxAge;
+        if(hand) {
+            float camMove=length(scene.eyeDeltaValid.xyz)+length(scene.forwardFar.xyz-scene.oldForward.xyz)*4.0;
+            float hStill=mix(strong?16.0:8.0,strong?32.0:16.0,smoothstep(.20,1.0,relativeNoise));
+            float hMove=mix(strong?8.0:4.0,strong?14.0:8.0,smoothstep(.25,1.0,relativeNoise));
+            maxAge=mix(hStill,hMove,smoothstep(.02,.35,camMove));
+        } else if(moving) {
+            float mStill=mix(strong?22.0:12.0,strong?48.0:22.0,smoothstep(.20,1.0,relativeNoise));
+            float mMove=mix(strong?14.0:6.0,strong?28.0:14.0,smoothstep(.25,1.0,relativeNoise));
+            maxAge=mix(mStill,mMove,smoothstep(.5,16.0,motion));
+        } else {
+            maxAge=mix(stationary,strong?14.0:5.0,smoothstep(.35,12,motion));
+        }
         if(specular) maxAge=min(maxAge,mix(5.,1.5,smoothstep(.09,.35,abs(waveSpeed))));
         // Through-ice lighting is stable at rest. Parallax behind the front
         // face invalidates its motion vectors much sooner than for snow.
