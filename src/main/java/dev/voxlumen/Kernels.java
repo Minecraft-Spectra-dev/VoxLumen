@@ -7,7 +7,12 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One descriptor set per in-flight submission. No image read from the vanilla world renderer. */
 final class Kernels implements AutoCloseable {
     final Gpu gpu;
-    final long descriptors, layout, sampler, trace, local, resolve, upscale;
+    final long descriptors, layout, sampler, trace, local, resolve, upscale, clouds, noiseSampler;
+    private final StorageImage noise;
+    private final Gpu.Buffer weatherMap;
+    private final CloudHistory cloudHistory=new CloudHistory();
+    private boolean noiseReady;
+    static final int MAX_SKY=704;
     Kernels(Gpu gpu) {
         this.gpu=gpu;
         try (var s=MemoryStack.stackPush()) {
@@ -27,11 +32,34 @@ final class Kernels implements AutoCloseable {
                     .addressModeW(VK_SAMPLER_ADDRESS_MODE_REPEAT);
             Gpu.check(vkCreateSampler(gpu.d,si,null,out),"scene sampler");
             sampler=out.get(0);
+            si.magFilter(VK_FILTER_LINEAR).maxLod(0);
+            Gpu.check(vkCreateSampler(gpu.d,si,null,out),"cloud noise sampler");
+            noiseSampler=out.get(0);
         }
+        noise=new StorageImage(gpu,64,64,64,VK_FORMAT_R8_UNORM,
+                VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        weatherMap=gpu.buffer(MAX_SKY*MAX_SKY*2*8,Gpu.STORAGE);
+        clouds=gpu.pipeline(layout,"clouds");
         trace=gpu.pipeline(layout,"trace");
         local=gpu.pipeline(layout,"local");
         resolve=gpu.pipeline(layout,"resolve");
         upscale=gpu.pipeline(layout,"upscale");
+    }
+    private void initializeNoise(VkCommandBuffer cmd) {
+        if (noiseReady) return;
+        var staging=gpu.upload(64*64*64,Gpu.UPLOAD);
+        var random=new java.util.SplittableRandom(0x56b10c);
+        while(staging.mapped.hasRemaining()) staging.mapped.putInt(random.nextInt());
+        try (var s=MemoryStack.stackPush()) {
+            noise.transition(cmd,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            var region=VkBufferImageCopy.calloc(1,s);
+            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+            region.imageExtent().set(64,64,64);
+            vkCmdCopyBufferToImage(cmd,staging.handle,noise.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,region);
+            noise.transition(cmd,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        gpu.later(staging::close);
+        noiseReady=true;
     }
     final class Images implements AutoCloseable {
         final Gpu.Buffer samples, historyA,historyB, output, guides;
@@ -90,6 +118,10 @@ final class Kernels implements AutoCloseable {
             writeBuffer(s,writes.get(6),odd ? images.historyA : images.historyB);
             writeBuffer(s,writes.get(7),images.output);
             writeBuffer(s,writes.get(8),images.guides);
+            writeBuffer(s,writes.get(9),weatherMap);
+            writes.get(10).pImageInfo(VkDescriptorImageInfo.calloc(1,s).imageView(noise.view)
+                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)).descriptorCount(1);
+            writes.get(11).pImageInfo(VkDescriptorImageInfo.calloc(1,s).sampler(noiseSampler)).descriptorCount(1);
             vkUpdateDescriptorSets(gpu.d,writes,null);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,s.longs(frame.set),null);
         }
@@ -104,10 +136,21 @@ final class Kernels implements AutoCloseable {
     }
     void record(VkCommandBuffer cmd,Frame frame,Accel.Structure tlas,long[] views,Images images,
                 RenderSize size,boolean odd,long target,float jx,float jy,boolean reset) {
+        var view=frame.sceneUpload.mapped;
+        int side=(int)view.getFloat(Frame.VIEW_BYTES-24);
+        if(side<0 || side>MAX_SKY || side%16!=0) throw new IllegalStateException("Invalid cloud map side");
+        initializeNoise(cmd);
         bind(cmd,frame,tlas,views,images,odd);
+        int stride=cloudHistory.stride(view,reset);
+        if(stride>0) {
+            float y=view.getFloat(Frame.VIEW_BYTES-56), bottom=view.getFloat(Frame.VIEW_BYTES-48);
+            boolean inside=y>bottom && y<bottom+view.getFloat(Frame.VIEW_BYTES-44);
+            dispatch(cmd,clouds,side/stride,(inside ? side*2 : side)/stride);
+            next(cmd);
+        }
         dispatch(cmd,trace,size.width(),size.height());
         next(cmd);
-        if(frame.sceneUpload.mapped.getInt(Frame.VIEW_BYTES-8)!=0) {
+        if(view.getInt(Frame.VIEW_BYTES-8)!=0) {
             dispatch(cmd,local,(size.width()+1)/2,(size.height()+1)/2);
             next(cmd);
         }
@@ -129,6 +172,10 @@ final class Kernels implements AutoCloseable {
         Gpu.sync(cmd);
     }
     public void close() {
+        vkDestroyPipeline(gpu.d,clouds,null);
+        weatherMap.close();
+        noise.close();
+        vkDestroySampler(gpu.d,noiseSampler,null);
         vkDestroyPipeline(gpu.d,upscale,null);
         vkDestroyPipeline(gpu.d,resolve,null);
         vkDestroyPipeline(gpu.d,local,null);

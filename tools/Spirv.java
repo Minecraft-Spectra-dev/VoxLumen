@@ -14,11 +14,14 @@ public final class Spirv {
             shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
             shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
             shaderc_compile_options_set_warnings_as_errors(options);
-            for (String shader : new String[]{"trace","local","resolve","upscale","sr_prepare","sr_finish"}) {
+            for (String shader : new String[]{"clouds","trace","local","resolve","upscale","sr_prepare","sr_finish"}) {
                 String source = Files.readString(src.resolve(shader + ".comp"))
                     .replace("#include \"common.glsl\"", Files.readString(src.resolve("common.glsl")))
+                    .replace("#include \"atmosphere.glsl\"", Files.readString(src.resolve("atmosphere.glsl")))
                     .replace("#include \"hit.glsl\"", Files.readString(src.resolve("hit.glsl")))
                     .replace("#include \"local_light.glsl\"", Files.readString(src.resolve("local_light.glsl")))
+                    .replace("#include \"water.glsl\"", Files.readString(src.resolve("water.glsl")))
+                    .replace("#include \"cloud_density.glsl\"", Files.readString(src.resolve("cloud_density.glsl")))
                     .replace("#include \"display.glsl\"", Files.readString(src.resolve("display.glsl")));
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_compute_shader, shader, "main", options);
                 if (result == 0) throw new IllegalStateException("shaderc returned null");

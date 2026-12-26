@@ -12,7 +12,7 @@ import java.util.*;
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
                      int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
                      boolean stainedGlassTexture,boolean handLighting,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
-                     Grading grading) {
+                     Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -27,6 +27,9 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
         }
     }
+    public record Water(boolean enabled, int strength, int scale, int speed, int detail) {}
+    public record Clouds(boolean enabled, int quality, int coverage, int density, int noiseDensity,
+                         int height, int thickness, int speed, int detail, int shadows) {}
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
     private static volatile Config active;
     static Path path() { return FabricLoader.getInstance().getConfigDir().resolve("voxlumen.properties"); }
@@ -68,6 +71,15 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             Boolean.parseBoolean(p.getProperty("handLighting","true")),
             number(p,"shadowWidth",(oldWidth*100+1)/3,0,100),
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
+            new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
+                    number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
+                    number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2)),
+            new Clouds(Boolean.parseBoolean(p.getProperty("volumetricClouds","true")),
+                    number(p,"cloudQuality",1,0,2),number(p,"cloudCoverage",55,0,100),
+                    number(p,"cloudDensity",100,0,300),number(p,"cloudNoiseDensity",100,25,400),
+                    number(p,"cloudHeight",700,96,3000),number(p,"cloudThickness",440,40,2000),
+                    number(p,"cloudSpeed",100,0,400),number(p,"cloudDetail",4,1,6),
+                    number(p,"cloudShadows",25,0,100)),
             new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),number(p,"exposureTenths",0,-40,40),
                     number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
                     number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
@@ -79,11 +91,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
         try {return Math.clamp(Integer.parseInt(p.getProperty(key,"").strip()),lo,hi);}
         catch(NumberFormatException ex) {return def;}
     }
-    void write(Path file) throws IOException {
-        Files.createDirectories(file.getParent());
-        var temp=Files.createTempFile(file.getParent(),"voxlumen-",".tmp");
-        try {
-            Files.writeString(temp,"""
+    private String serialized() {
+        return """
                     # VoxLumen. Editable under Video Settings. Minecraft draws the HUD.
                     # NATIVE, DLAA, QUALITY, BALANCED, PERFORMANCE, ULTRA_PERFORMANCE
                     reconstruction=%s
@@ -102,6 +111,21 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     shadowWidth=%d
                     sunShadowSmoothing=%d
                     celestialTilt=%d
+                    waterWaves=%s
+                    waveStrength=%d
+                    waveScale=%d
+                    waveSpeed=%d
+                    waveDetail=%d
+                    volumetricClouds=%s
+                    cloudQuality=%d
+                    cloudCoverage=%d
+                    cloudDensity=%d
+                    cloudNoiseDensity=%d
+                    cloudHeight=%d
+                    cloudThickness=%d
+                    cloudSpeed=%d
+                    cloudDetail=%d
+                    cloudShadows=%d
                     # ACES, AGX, REINHARD, LINEAR. Exposure is in tenths of a stop.
                     toneMap=%s
                     exposureTenths=%d
@@ -117,12 +141,26 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     redGain=%d
                     greenGain=%d
                     blueGain=%d
-                    """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,diagnostics,
-                            stainedGlassTexture,handLighting,shadowWidth,sunShadowSmoothing,celestialTilt,
+                    """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
+                            diagnostics,stainedGlassTexture,handLighting,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            water.enabled,water.strength,water.scale,water.speed,water.detail,
+                            clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
+                            clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
                             grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
-                            grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain),
-                StandardCharsets.UTF_8);
+                            grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);
+    }
+    Properties properties() {
+        var p=new Properties();
+        try { p.load(new StringReader(serialized())); }
+        catch (IOException impossible) { throw new AssertionError(impossible); }
+        return p;
+    }
+    void write(Path file) throws IOException {
+        Files.createDirectories(file.getParent());
+        var temp=Files.createTempFile(file.getParent(),"voxlumen-",".tmp");
+        try {
+            Files.writeString(temp,serialized(),StandardCharsets.UTF_8);
             try { Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING); }
             catch(AtomicMoveNotSupportedException e) { Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temp); }

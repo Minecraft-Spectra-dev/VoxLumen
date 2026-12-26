@@ -4,21 +4,24 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 import static org.lwjgl.vulkan.VK12.*;
 
-/** A device-local 2D image, single color subresource. No raster attachment. */
+/** A device-local image with one color subresource. */
 final class StorageImage implements AutoCloseable {
     private final Gpu gpu;
     long image,memory,view;
     final int width,height,format;
     private int layout=VK_IMAGE_LAYOUT_UNDEFINED;
     StorageImage(Gpu gpu,int width,int height,int format,int usage) {
+        this(gpu,width,height,1,format,usage);
+    }
+    StorageImage(Gpu gpu,int width,int height,int depth,int format,int usage) {
         this.gpu=gpu; this.width=width; this.height=height; this.format=format;
         try(var s=MemoryStack.stackPush()) {
             var out=s.callocLong(1);
-            var ci=VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D)
+            var ci=VkImageCreateInfo.calloc(s).sType$Default().imageType(depth>1?VK_IMAGE_TYPE_3D:VK_IMAGE_TYPE_2D)
                     .format(format).mipLevels(1).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT)
                     .tiling(VK_IMAGE_TILING_OPTIMAL).usage(usage).sharingMode(VK_SHARING_MODE_EXCLUSIVE)
                     .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
-            ci.extent().set(width,height,1);
+            ci.extent().set(width,height,depth);
             Gpu.check(vkCreateImage(gpu.d,ci,null,out),"create image");
             image=out.get(0);
             var req=VkMemoryRequirements.calloc(s);
@@ -28,7 +31,8 @@ final class StorageImage implements AutoCloseable {
             Gpu.check(vkAllocateMemory(gpu.d,ai,null,out),"image allocation");
             memory=out.get(0);
             Gpu.check(vkBindImageMemory(gpu.d,image,memory,0),"bind image memory");
-            var vi=VkImageViewCreateInfo.calloc(s).sType$Default().image(image).viewType(VK_IMAGE_VIEW_TYPE_2D).format(format);
+            var vi=VkImageViewCreateInfo.calloc(s).sType$Default().image(image)
+                    .viewType(depth>1?VK_IMAGE_VIEW_TYPE_3D:VK_IMAGE_VIEW_TYPE_2D).format(format);
             vi.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
             Gpu.check(vkCreateImageView(gpu.d,vi,null,out),"image view");
             view=out.get(0);

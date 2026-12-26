@@ -93,7 +93,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                               original.memoryMiB(),original.dynamicQuads(),original.diagnostics(),
                               original.stainedGlassTexture(),original.handLighting(),
                               original.shadowWidth(),original.sunShadowSmoothing(),original.celestialTilt(),
-                              original.grading());
+                              original.water(),original.clouds(),original.grading());
         try {
             Config.apply(cfg);
             onClose();

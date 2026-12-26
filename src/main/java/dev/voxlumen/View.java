@@ -31,6 +31,9 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         double t=Math.toRadians(tilt);
         return new Vector3f(-(float)Math.sin(angle),y*(float)Math.cos(t),y*(float)Math.sin(t));
     }
+    private static float wrap(double value,double cycle) {
+        return (float)(value-cycle*Math.floor(value/cycle));
+    }
     static void writeGrading(ByteBuffer out, Config.Grading g) {
         out.putFloat(g.toneMap().ordinal()).putFloat((float)Math.pow(2,g.exposureTenths()/10.0)-1)
            .putFloat((g.contrast()-100)*.01f).putFloat((g.saturation()-100)*.01f);
@@ -57,6 +60,30 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
            .putFloat(footprint(width,.035f,.08f,.15f))
            .putFloat(smoothing*.01f);
     }
+    // Reduce in double precision so sub-block detail survives at the world border.
+    static void writeAtmosphere(ByteBuffer out, Vec3 eye, double seconds, Config cfg, boolean sky) {
+        writeGrading(out,cfg.grading());
+        writeShadows(out,cfg.shadowWidth(),cfg.sunShadowSmoothing());
+        var water=cfg.water();
+        double scale=100.0/water.scale();
+        out.putFloat(wrap(eye.x*scale,256)).putFloat(wrap(eye.z*scale,256))
+           .putFloat((float)scale).putFloat(water.enabled()?water.strength()*.01f:0);
+        double phase=seconds*water.speed()*.01;
+        for(int i=0;i<16;i++) {
+            out.putFloat(wrap(phase*(1.18+.13*(i%3))+i*2.17,2*Math.PI));
+            phase*=1.112;
+        }
+        var cloud=cfg.clouds();
+        double wind=seconds*cloud.speed()*.01;
+        double frequency=cloud.noiseDensity()/42000.0;
+        out.putFloat(wrap((eye.x-11*wind)*frequency,64)).putFloat(wrap((eye.z-5*wind)*frequency,64))
+           .putFloat((float)eye.y).putFloat(cloud.shadows()*.01f);
+        out.putFloat(cloud.height()).putFloat(cloud.thickness()).putFloat(cloud.coverage()*.01f)
+           .putFloat(cloud.density()*.01f);
+        boolean active=sky && cloud.enabled() && cloud.density()>0 && cloud.coverage()>0;
+        out.putFloat((float)frequency).putFloat(cloud.detail())
+           .putFloat(active ? 320+192*cloud.quality() : 0).putFloat(10+6*cloud.quality());
+    }
     boolean write(ByteBuffer out,View previous,LevelRenderState state,int w,int h,int frame,
                Config cfg,boolean showOutline,boolean dlss) {
         boolean accept=previous!=null && size.equals(previous.size) && underWater==previous.underWater &&
@@ -76,16 +103,16 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
                 state.cameraRenderState.fogData.color.z),0);
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
-        out.putInt(frame).putInt(cfg.bounces())
-           .putInt(cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)).putInt(underWater ? 1:0);
+        int flags=cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)
+                | (cfg.water().detail()<<19);
+        out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(underWater ? 1:0);
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState!=null) {
             var pos=state.blockOutlineRenderState.pos();
             out.putFloat((float)(pos.getX()-eye.x)).putFloat((float)(pos.getY()-eye.y))
                .putFloat((float)(pos.getZ()-eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
-        writeGrading(out,cfg.grading());
-        writeShadows(out,cfg.shadowWidth(),cfg.sunShadowSmoothing());
+        writeAtmosphere(out,eye,(state.gameTime+ (double)state.worldPartialTicks)/20,cfg,sun);
         out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         return !accept;

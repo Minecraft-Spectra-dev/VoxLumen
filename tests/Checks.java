@@ -38,9 +38,36 @@ public final class Checks {
         testLightSet();
         testStateLights();
         testHandRange();
+        testCloudHistory();
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
+    }
+    private static void testCloudHistory() {
+        var history=new CloudHistory();
+        var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
+        int origin=Frame.VIEW_BYTES-64;
+        scene.putFloat(origin+8,68).putFloat(origin+16,700).putFloat(origin+20,440)
+                .putFloat(origin+36,4).putFloat(origin+40,512).putFloat(origin+44,16);
+        check(history.stride(scene,false)==1,"Uninitialized sky map");
+        check(history.stride(scene,false)==0,"Static sky map dispatched");
+        for(int i=1;i<=8;i++) {
+            scene.putInt(160,i).putFloat(origin,.00038f*i);
+            check(history.stride(scene,false)==2,"Slow wind invalidated the whole sky map");
+        }
+        for(int i=9;i<=11;i++) {
+            scene.putInt(160,i);
+            check(history.stride(scene,false)==2,"Stopped wind left a stale quadrant");
+        }
+        check(history.stride(scene.putInt(160,12),false)==0,"Incomplete static convergence");
+        check(history.stride(scene.putFloat(origin,.04f),false)==1,"Rapid motion");
+        check(history.stride(scene.putFloat(origin+8,800),false)==1,"Entered cloud layer");
+        check(history.stride(scene.putFloat(124,.7f),false)==1,"Weather change");
+        check(history.stride(scene.putFloat(116,-.2f),false)==1,"Sun change");
+        check(history.stride(scene.putFloat(origin+40,704),false)==1,"Quality change");
+        check(history.stride(scene.putFloat(origin+40,0),false)==0,"Disabled clouds");
+        check(history.stride(scene.putFloat(origin+40,704),false)==1,"Re-enabled clouds");
+        check(history.stride(scene,true)==1,"Camera reset");
     }
     private static void testVersions() throws Exception {
         try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
@@ -75,7 +102,7 @@ public final class Checks {
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXPERSTAGEDESCRIPTORACCELERATIONSTRUCTURES,
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXDESCRIPTORSETACCELERATIONSTRUCTURES
             };
-            int[] min={64,64,6,6,1,1,72,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
+            int[] min={65,65,7,7,2,2,75,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
             String[] names={"maxPerStageDescriptorSampledImages","maxDescriptorSetSampledImages",
                 "maxPerStageDescriptorStorageBuffers","maxDescriptorSetStorageBuffers","maxPerStageDescriptorSamplers",
                 "maxDescriptorSetSamplers","maxPerStageResources","maxStorageBufferRange",
@@ -254,6 +281,8 @@ public final class Checks {
             var migrated=Config.parse(legacy);
             check(migrated.shadowWidth()==new int[]{0,33,67,100}[i] &&
                     migrated.sunShadowSmoothing()==(enabled && i>0?100:0),"Legacy shadows "+i+" "+enabled);
+            check(!migrated.properties().containsKey("shadowBlur") && !migrated.properties().containsKey("pcfShadows"),
+                    "Obsolete shadow settings");
         }
         legacy.setProperty("shadowWidth","-4");
         legacy.setProperty("sunShadowSmoothing","150");
@@ -267,12 +296,6 @@ public final class Checks {
                 check(value>previous[j] && value<=1 && (i>0 || value==0),"Shadow slider "+i+" channel "+j);
                 previous[j]=value;
             }
-        }
-        for(int tilt=-80;tilt<=80;tilt+=5) {
-            var noon=View.sunDirection(0,tilt);
-            check(Math.abs(noon.length()-1)<1e-6 && noon.y>0 && Math.signum(noon.z)==Math.signum(tilt),"Tilted orbit");
-            check(Math.abs(View.sunDirection((float)(Math.PI/2),tilt).y)<1e-6,"Horizon");
-            check(noon.dot(View.sunDirection((float)Math.PI,tilt))<-.99999,"Opposite moon");
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
@@ -297,6 +320,12 @@ public final class Checks {
         p.setProperty("blueGain","");
         check(Config.parse(p).grading().equals(new Config.Grading(Config.ToneMap.AGX,40,150,0,
                 100,-100,100,-100,-180,0,200,0,100)),"Color adjustment limits and fallback");
+        for(int tilt=-80;tilt<=80;tilt+=5) {
+            var noon=View.sunDirection(0,tilt);
+            check(Math.abs(noon.length()-1)<1e-6 && noon.y>0 && Math.signum(noon.z)==Math.signum(tilt),"Tilted orbit");
+            check(Math.abs(View.sunDirection((float)(Math.PI/2),tilt).y)<1e-6,"Horizon");
+            check(noon.dot(View.sunDirection((float)Math.PI,tilt))<-.99999,"Opposite moon");
+        }
         check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"4K Ultra Performance");
         check(Reconstruction.QUALITY.estimate(3840,2160).equals(new RenderSize(2560,1440)),"4K quality");
         check(Reconstruction.PERFORMANCE.estimate(1920,1080).equals(new RenderSize(960,540)),"1080p performance");
@@ -311,6 +340,7 @@ public final class Checks {
         try {
             for(var type:Reconstruction.values()) {
                 var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,59,26,-28,
+                        new Config.Water(false,170,300,0,2),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
@@ -490,7 +520,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("trace","local","resolve","upscale","sr_prepare","sr_finish")) {
+        for (String name:List.of("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
                 bytes=Objects.requireNonNull(stream,name).readAllBytes();
@@ -514,7 +544,8 @@ public final class Checks {
             check(compute && local,name+" dispatch shape");
             check(ray==(name.equals("trace") || name.equals("local")) && traceOp==ray,"Missing or misplaced hardware ray query");
             var expected=switch (name) {
-                case "trace" -> Set.of(0,1,2,3,4,8);
+                case "clouds" -> Set.of(1,9,10,11);
+                case "trace" -> Set.of(0,1,2,3,4,8,9,10,11);
                 case "local" -> Set.of(0,1,2,3,4);
                 case "resolve" -> Set.of(1,4,5,6,8);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);

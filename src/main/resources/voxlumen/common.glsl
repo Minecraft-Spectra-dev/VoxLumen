@@ -7,13 +7,18 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass, camera submerged
+    uvec4 mode;    // frame, path length, filter / samples / glass / waves, camera submerged
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
     vec4 balance;  // linear RGB gain minus one, vibrance
     vec4 color;    // cosine minus one, sine of hue angle, shadows, highlights
     vec4 shadow;   // celestial radius, block face spread, point radius, PCF strength
+    vec4 waves;    // periodic eye xz, inverse wavelength scale, slope multiplier
+    vec4 phases[4];
+    vec4 cloudOrigin; // periodic wind-relative eye xz, eye altitude, shadow strength
+    vec4 cloudLayer;  // bottom, thickness, coverage, extinction
+    vec4 cloudShape;  // frequency, octaves, map side, march steps
     uvec2 handRange; // x and y each pack a pair of 16-bit internal pixel bounds
     uint denseLighting;
     float lightCount;

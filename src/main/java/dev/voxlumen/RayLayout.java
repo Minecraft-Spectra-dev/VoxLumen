@@ -12,7 +12,7 @@ final class RayLayout {
     private static final int SSBO=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     private static final int IMAGES=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     private static final int SAMPLER=VK_DESCRIPTOR_TYPE_SAMPLER;
-    private static final int[] TYPES={AS,SSBO,IMAGES,SAMPLER,SSBO,SSBO,SSBO,SSBO,SSBO};
+    private static final int[] TYPES={AS,SSBO,IMAGES,SAMPLER,SSBO,SSBO,SSBO,SSBO,SSBO,SSBO,IMAGES,SAMPLER};
     private static final int[] POOL_TYPES={AS,SSBO,IMAGES,SAMPLER};
 
     static int bindings() { return TYPES.length; }

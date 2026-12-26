@@ -1,0 +1,86 @@
+package dev.voxlumen;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.Properties;
+import net.minecraft.world.phys.Vec3;
+import static dev.voxlumen.Geometry.*;
+
+/** Real Vulkan output. The lower half sees water reflecting a row of emissive pillars. */
+final class WeatherProbe {
+    static final int FRAMES=28;
+    private static final int W=384,H=216;
+    private static final int[][] output=new int[FRAMES][W*H];
+
+    static int mesh(Frame frame,int f) {
+        var properties=new Properties();
+        properties.setProperty("waterWaves",Boolean.toString(f>=1 && f<=5));
+        properties.setProperty("volumetricClouds",Boolean.toString(f>=6));
+        properties.setProperty("waveSpeed",f==3 || f==4?"0":"100");
+        if(f==5) properties.setProperty("waveStrength","0");
+        if(f==7) properties.setProperty("cloudNoiseDensity","220");
+        if(f==8) properties.setProperty("cloudDensity","0");
+        if(f==9) properties.setProperty("cloudCoverage","0");
+        if(f==10 || f==11) properties.setProperty("cloudSpeed","0");
+        if(f==13) properties.setProperty("cloudQuality","0");
+        if(f==14) properties.setProperty("cloudQuality","2");
+        if(f==15 || f==16) properties.setProperty("cloudCoverage","95");
+        var cfg=Config.parse(properties);
+        var scene=frame.sceneUpload.mapped;
+        scene.putFloat(108,0).putInt(164,1).putInt(168,1<<8|cfg.water().detail()<<19);
+        scene.position(13*16);
+        double time=f>=18 ? 3+Math.min(f-18,4)/60.0 : f==2 || f==4 || f==11 || f==12 ? 26:3;
+        View.writeAtmosphere(scene,new Vec3(.5,f==15?850:f==16?1400:64,.5),time,cfg,f!=17 && f!=26);
+        scene.position(Frame.HEADER);
+        var dst=frame.dynamicUpload.mapped.clear();
+        for(int i=0;i<4;i++) dst.putFloat(i==0||i==3?-80:80).putFloat(-1.2f).putFloat(i<2?0:-70)
+                .putFloat(0).putFloat(0).putInt(-1).putInt(WATER|GLASS);
+        for(int x=-12;x<=12;x+=4) for(int i=0;i<4;i++)
+            dst.putFloat(x+(i==0||i==3?0:1)).putFloat(i<2?-1.2f:2).putFloat(-17)
+               .putFloat(0).putFloat(0).putInt(0xff1030ff).putInt(12<<EMISSION);
+        return dst.position()/QUAD;
+    }
+    private static int changed(int a,int b,int y0,int y1) {
+        int total=0;
+        for(int i=y0*W;i<y1*W;i++) {
+            int x=output[a][i],y=output[b][i];
+            for(int bits=0;bits<=16;bits+=8)
+                if(Math.abs(((x>>bits)&255)-((y>>bits)&255))>3) {total++;break;}
+        }
+        return total;
+    }
+    private static void check(boolean ok,String msg) {if(!ok)throw new AssertionError(msg);}
+    static void pixels(ByteBuffer src,int f) {
+        src.asIntBuffer().get(output[f]);
+        for(int pixel:output[f]) check((pixel>>>24)==255,"Alpha");
+        System.out.printf("Weather %d | changed vs flat: water %d, sky %d%n",f,changed(0,f,0,108),changed(0,f,108,H));
+        switch(f) {
+            case 1 -> check(changed(0,1,0,108)>400 && changed(0,1,108,H)==0,"Wave placement");
+            case 2 -> check(changed(1,2,0,108)>400,"Wave animation");
+            case 4 -> check(Arrays.equals(output[3],output[4]),"Zero-speed waves changed");
+            case 5,8,9,17 -> check(Arrays.equals(output[0],output[f]),"Disabled effect leaked into output "+f);
+            case 6 -> check(changed(0,6,108,H)>1000 && changed(0,6,0,108)>250,"Clouds and reflections");
+            case 7 -> check(changed(6,7,108,H)>1000,"Noise frequency");
+            case 11 -> check(Arrays.equals(output[10],output[11]),"Zero wind changed clouds");
+            case 12 -> check(changed(6,12,108,H)>1000,"Wind did not advect clouds");
+            case 13,14 -> check(changed(0,f,108,H)>1000,"Cloud quality "+f);
+            case 15 -> check(changed(0,f,108,H)>1000,"Inside cloud layer");
+            case 16 -> check(changed(0,f,108,H)==0,"Clouds above upper boundary");
+            case 18 -> check(Arrays.equals(output[6],output[f]),"Cloud restart");
+            case 27 -> {
+                int peak=0;
+                long sum=0;
+                for(int i=0;i<W*H;i++) for(int shift=0;shift<=16;shift+=8) {
+                    int delta=Math.abs(((output[22][i]>>>shift)&255)-((output[f][i]>>>shift)&255));
+                    peak=Math.max(peak,delta);
+                    sum+=delta;
+                }
+                double mean=sum/(double)(3*W*H);
+                System.out.printf("Cloud update vs full | mean %.4f peak %d%n",mean,peak);
+                check(!Arrays.equals(output[18],output[22]),"Wind update missing");
+                check(mean<.15 && peak<12,"Excessive cloud lag");
+                check(Arrays.equals(output[25],output[f]),"Stale clouds after wind stopped");
+            }
+        }
+    }
+}

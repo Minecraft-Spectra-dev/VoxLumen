@@ -4,24 +4,69 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #include "common.glsl"
+#include "atmosphere.glsl"
 
 #include "hit.glsl"
+#include "water.glsl"
+#include "cloud_density.glsl"
 layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
+layout(set=0,binding=9,std430) readonly buffer CloudMap { uvec2 pixels[]; } clouds;
+vec4 cloudTexel(int id) {
+    uvec2 c=clouds.pixels[id];
+    return vec4(unpackHalf2x16(c.x),unpackHalf2x16(c.y));
+}
+vec4 cloudAt(vec3 d) {
+    int side=int(scene.cloudShape.z);
+    float y=scene.cloudOrigin.z;
+    float base=scene.cloudLayer.x, top=base+scene.cloudLayer.y;
+    if(side==0 || (d.y<=0 && y<=base) || (d.y>=0 && y>=top)) return vec4(0);
+    vec2 q=d.xz/max(1e-6,dot(abs(d),vec3(1)));
+    vec2 texel=(vec2(q.x+q.y,q.x-q.y)*.5+.5)*side-.5;
+    texel=clamp(texel,vec2(0),vec2(float(side-1)-.001));
+    ivec2 cell=ivec2(texel);
+    int id=cell.y*side+cell.x;
+    if(d.y<0 && y<top) id+=side*side;
+    vec2 f=fract(texel);
+    return mix(mix(cloudTexel(id),cloudTexel(id+1),f.x),
+               mix(cloudTexel(id+side),cloudTexel(id+side+1),f.x),f.y);
+}
+// A sphere through a jittered 3-D grid avoids poles and cube-face seams. Hash
+// only the cell, never screen coordinates or the path tracer's random state.
+vec3 stars(vec3 d) {
+    vec3 q=d*69.0+vec3(80.3,84.7,91.1);
+    uvec3 cell=uvec3(floor(q));
+    uint key=cell.x*1597334677u ^ cell.y*3812015801u ^ cell.z*2798796415u;
+    key=((key^(key>>16))*2246822519u);
+    key=((key^(key>>13))*3266489917u);
+    key^=key>>16;
+    vec3 delta=fract(q)-(.22+.56*vec3(uvec3(key,key>>8,key>>16)&255u)/255.0);
+    float dist2=dot(delta,delta);
+    if(dist2>=.0484) return vec3(0);
+    float magnitude=float(key>>24)/255.0;
+    float bright=magnitude*magnitude*magnitude;
+    float px=min(.14,69.0*scene.upY.w/float(scene.dims.y));
+    float size=.035+.048*bright;
+    float variance=px*px+size*size;
+    float falloff=exp2(-1.44*dist2/variance)*(1-smoothstep(.028,.0484,dist2));
+    vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
+    return tint*(.31+2.16*bright)*falloff*(size*size/variance);
+}
 vec3 skyLight(vec3 d,bool primary) {
-    vec3 zenith=scene.sky.rgb*scene.sky.rgb;
-    if (scene.sky.w<.5) return max(vec3(.005),zenith*.54);
-    float day=smoothstep(-.13,.2,scene.sun.y);
-    vec3 horizon=mix(vec3(.018,.025,.055),vec3(.85,.93,1),day);
-    vec3 color=mix(horizon,max(zenith,vec3(.005,.009,.022)),pow(clamp(d.y,0,1),.45));
-    color*=mix(.3,1.0,scene.sun.w);
-    if (primary) {
-        float disc=dot(scene.sun.xyz,d);
-        color+=vec3(8,6.3,4)*scene.sun.w*day*smoothstep(.99955,.99972,disc);
-        color+=vec3(.9,1,1.3)*scene.sun.w*(1-day)*smoothstep(.99958,.9997,-disc);
-        color+=vec3(.6,.29,.08)*pow(max(0,disc),32)*day;
-    }
-    return color;
+    if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
+    vec3 color=skyRadiance(d);
+    if(!primary) return color;
+    float mu=dot(scene.sun.xyz,d);
+    float horizon=smoothstep(-.007,.007,d.y);
+    float clear=scene.sun.w*scene.sun.w*horizon;
+    vec3 disc=mix(vec3(10.0,2.35,.34),vec3(11,9.1,6.9),smoothstep(0,.31,scene.sun.y));
+    color+=disc*(clear*smoothstep(.99947,.99960,mu));
+    float moon=smoothstep(.99953,.99965,-mu);
+    color+=vec3(1.04,1.26,1.74)*(clear*moon);
+    float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
+    if(visibility>0) color+=stars(d)*visibility*(1-moon);
+    vec4 c=cloudAt(d);
+    return color*(1-c.a)+c.rgb;
 }
 #include "local_light.glsl"
 // Use the same area samples throughout the smoothing range. Resolve filters
@@ -56,6 +101,11 @@ float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,out float intensity) {
         visibility/=float(taps);
     }
     intensity=nl*scene.sun.w*scene.sun.w;
+    if(scene.cloudShape.z>0 && scene.cloudOrigin.w>0 && (pcf || visibility>0)) {
+        float height=scene.cloudLayer.x+scene.cloudLayer.y*.4-scene.cloudOrigin.z;
+        if(height>p.y)
+            intensity*=1-scene.cloudOrigin.w*cloudAt(l*(height-p.y)+p*l.y).a;
+    }
     return visibility;
 }
 vec3 directSun(vec3 p,vec3 n,bool indirect) {
@@ -99,7 +149,10 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool under
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
         if(!traceSurface(origin,direction,1u,min(scene.forwardFar.w,72),hit)) {
-            light+=weight*skyLight(direction,false);
+            vec3 ambient=skyLight(direction,false);
+            // Diffuse bounce integrates a broader, less saturated patch of daylight.
+            float clearDay=daylight()*scene.sky.w*scene.sun.w;
+            light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
             break;
         }
         if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
@@ -146,13 +199,37 @@ float fogVisibility(float distance) {
 float segmentVisibility(float travel,float lengthToHit) {
     return clamp(fogVisibility(travel+lengthToHit)/max(1e-6,fogVisibility(travel)),0,1);
 }
+// Only integrate the cloud volume between the ray origin and the nearest surface.
+float cloudVisibility(vec3 origin,vec3 d,float distance) {
+    float y=scene.cloudOrigin.z+origin.y;
+    float bottom=scene.cloudLayer.x, thickness=scene.cloudLayer.y;
+    float endY=y+d.y*distance;
+    if(scene.cloudShape.z==0 || max(y,endY)<=bottom || min(y,endY)>=bottom+thickness) return 1;
+    float start=0,end=distance;
+    if(abs(d.y)>.00001) {
+        float a=(bottom-y)/d.y,b=(bottom+thickness-y)/d.y;
+        start=max(0,min(a,b));
+        end=min(end,max(a,b));
+    }
+    float rain=1-scene.sun.w;
+    int steps=clamp(int(ceil((end-start)*8/thickness)),1,8);
+    float dt=(end-start)/float(steps);
+    float density=0;
+    for(int i=0;i<steps;i++) {
+        vec3 point=origin+d*(start+dt*(i+.5));
+        vec2 coord=scene.cloudOrigin.xy+point.xz*scene.cloudShape.x;
+        density+=densityAt(vec3(coord.x,(scene.cloudOrigin.z+point.y-bottom)/thickness,coord.y),
+                          int(scene.cloudShape.y),min(1,scene.cloudLayer.z+rain*.28));
+    }
+    return exp(-scene.cloudLayer.w*(7.2+rain*2)*density*dt/thickness);
+}
 vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel) {
     Surface s;
     if (!traceSurface(p,d,1u,max(.01,scene.forwardFar.w-travel),s)) return skyLight(d,true);
     vec3 hit=p+d*s.distance+s.normal*BIAS;
     vec3 lit=directSun(hit,s.normal,false)+localLight(hit,s.normal,pixel,false);
     lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
-    float visible=segmentVisibility(travel,s.distance);
+    float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
     vec3 color=emitted(s)+s.base*lit;
     return visible>=1 ? color : mix(skyLight(d,false),color,visible);
 }
@@ -193,7 +270,7 @@ void main() {
         if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
         vec3 p=origin+hit.distance*direction,n=hit.normal;
         if(!foreground) {
-            float visibility=segmentVisibility(travel,hit.distance);
+            float visibility=segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*skyLight(direction,false);
             weight*=visibility;
             travel+=hit.distance;
@@ -212,17 +289,19 @@ void main() {
             bool water=(hit.flags&WATER)!=0u;
             float before=glass?1.49:(underwater?1.333:1);
             float after=water?(underwater?1:1.333):(glass?(underwater?1.333:1):1.49);
-            vec3 r=refract(direction,n,before/after);
+            vec3 optical=water?waveNormal(p,n,direction,travel):n;
+            vec3 r=refract(direction,optical,before/after);
+            if(dot(r,n)>0) r=refract(direction,n,before/after);
             if (dot(r,r)<.01) {
-                direction=reflect(direction,n);
+                direction=reflect(direction,optical);
                 origin=p+n*BIAS;
                 continue;
             }
             if (segment==0) {
                 float f0=(before-after)/(before+after);
                 f0*=f0;
-                float f=f0+(1-f0)*pow(1-clamp(dot(-direction,n),0,1),5);
-                direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,n),travel,index);
+                float f=f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
+                direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),travel,index);
                 weight*=1-f;
             }
             origin=p-n*BIAS;

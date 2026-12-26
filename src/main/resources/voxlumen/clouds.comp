@@ -1,0 +1,87 @@
+#version 460
+#include "common.glsl"
+#include "atmosphere.glsl"
+
+layout(set=0,binding=9,std430) writeonly buffer CloudMap { uvec2 pixels[]; } clouds;
+#include "cloud_density.glsl"
+vec4 integrate(vec3 d) {
+    float y=scene.cloudOrigin.z;
+    float h=scene.cloudLayer.x, depth=scene.cloudLayer.y;
+    float a=(h-y)/d.y,b=(h+depth-y)/d.y;
+    float start=max(0,min(a,b)), end=min(max(a,b),start+depth*8);
+    float fade=1-smoothstep(h*5+depth*3,h*13+depth*6,start);
+    if(end<=start || fade<=0) return vec4(0);
+    float rain=1-scene.sun.w;
+    float cover=min(1,scene.cloudLayer.z+rain*.28);
+    int steps=int(scene.cloudShape.w);
+    int lightSteps=steps<16?2:steps<22?3:5;
+    float day=daylight(), dusk=twilight();
+    float moon=1-smoothstep(-.29,-.155,scene.sun.y);
+    vec3 sun=scene.sun.y>-.155?scene.sun.xyz:-scene.sun.xyz;
+    float angle=max(0,dot(d,sun));
+    vec3 ambient=mix(vec3(.014,.024,.056),vec3(.55,.69,.92),day);
+    ambient+=vec3(.185,.062,.109)*dusk*scene.sun.w;
+    vec3 beam=mix(vec3(1.77,.32,.081),vec3(1.62,1.56,1.43),smoothstep(-.025,.36,scene.sun.y));
+    beam=beam*smoothstep(-.155,.08,scene.sun.y)+vec3(.05,.078,.145)*moon;
+    beam*=scene.sun.w;
+    beam*=.82+.54*pow(angle,6)+2.3*pow(angle,45);
+    vec3 factor=vec3(scene.cloudShape.x,1/depth,scene.cloudShape.x);
+    vec3 entry=vec3(scene.cloudOrigin.x,(y-h)/depth,scene.cloudOrigin.y);
+    vec3 dv=d*factor;
+    // Bound the separation in noise space even for long grazing paths. Fade the
+    // last noise octave continuously as the sampling footprint grows.
+    float span=end-start;
+    float cells=span*length(dv*vec3(1,1.38,1));
+    float detail=smoothstep(10,22,float(steps));
+    float budget=float(steps)*clamp(mix(.40,.62,detail)*cells,1.0,mix(2.7,3.5,detail));
+    float dt=span/budget;
+    float footprint=cells/budget;
+    float octaves=clamp(mix(1.25,2.5,detail)-log2(max(.0001,footprint)),1.0,scene.cloudShape.y);
+    vec3 lightStep=sun*factor*depth;
+    float optical=scene.cloudLayer.w*(7.2+rain*2);
+    float trans=1;
+    vec3 radiance=vec3(0);
+    // Anchor the intervals at the eye. Starting every ray at the base would
+    // line up density samples in horizontal sheets. Clip both end intervals.
+    float first=start-mod(start,dt);
+    int count=int(ceil((end-first)/dt));
+    for(int i=0;i<count;i++) {
+        float lo=max(start,first+dt*float(i));
+        float hi=min(end,first+dt*float(i+1));
+        float width=max(0,hi-lo);
+        vec3 pos=entry+dv*((lo+hi)*.5);
+        float density=densityAt(pos,octaves,cover);
+        if(density<.001) continue;
+        float shadow=0;
+        float last=0;
+        for(int j=1;j<=lightSteps;j++) {
+            float f=float(j)/float(lightSteps);
+            float next=.92*f*f;
+            vec3 midpoint=pos+lightStep*(.5*(next+last));
+            shadow+=(next-last)*densityAt(midpoint,min(2,int(scene.cloudShape.y)),cover);
+            last=next;
+        }
+        float sunlight=.035+.965*exp(-optical*shadow);
+        float intercept=1-exp(-optical*density*width/depth);
+        vec3 scattering=beam*sunlight+ambient*(.25+.79*pos.y+.13*(1-density));
+        radiance+=scattering*intercept*trans;
+        trans*=1-intercept;
+        if(trans<.009) break;
+    }
+    float air=exp(-.33*start/(h+depth));
+    return vec4(radiance*(1-.42*rain),1-trans)*(fade*air);
+}
+void main() {
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    int side=int(scene.cloudShape.z);
+    // A half-sized dispatch refreshes one texel of each 2x2 group, including
+    // both hemispheres when inside the cloud layer. Keep full-resolution rays.
+    if(int(gl_NumWorkGroups.x*gl_WorkGroupSize.x)<side)
+        id=id*2+ivec2(scene.mode.x&1u,(scene.mode.x>>1u)&1u);
+    bool down=scene.cloudOrigin.z>=scene.cloudLayer.x+scene.cloudLayer.y || id.y>=side;
+    vec2 uv=(vec2(id.x,id.y%side)+.5)*2.0/float(side)-1;
+    vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
+    float y=1-abs(xz.x)-abs(xz.y);
+    vec4 c=integrate(normalize(vec3(xz.x,down?-y:y,xz.y)));
+    clouds.pixels[id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
+}

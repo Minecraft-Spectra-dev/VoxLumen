@@ -23,8 +23,9 @@ public final class MockFrame {
                     frame.start(null,stats);
                     accel.begin();
                     accel.ensureIndices(null,i==2 ? 8193 : 72);
-                    frame.sceneUpload.mapped.position(16*16);
-                    View.writeShadows(frame.sceneUpload.mapped,67,100);
+                    frame.sceneUpload.mapped.position(13*16);
+                    View.writeAtmosphere(frame.sceneUpload.mapped,new net.minecraft.world.phys.Vec3(0,i==2?850:64,0),
+                            1234.5,Config.defaults(),i>0);
                     frame.sceneUpload.mapped.putInt(10*16+8,2);
                     LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);
                     frame.sceneUpload.mapped.position(Frame.HEADER);

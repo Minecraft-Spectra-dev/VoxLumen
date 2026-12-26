@@ -15,7 +15,7 @@ public final class MockVk {
     private static final Set<Long> handles=new HashSet<>();
     private static final Map<Long,ByteBuffer> mapped=new HashMap<>();
     private static final Map<Long,Long> sizes=new HashMap<>();
-    private static int dispatches, builds, copies, sets, calls;
+    private static int dispatches, builds, copies, sets, calls, noiseUploads;
     private static final List<Long> programs=new ArrayList<>();
     private static int phase;
     private static long bound;
@@ -27,7 +27,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==10 && builds==7 && copies==3 && sets==3,"Bad frame command count");
+        require(dispatches==12 && builds==7 && copies==3 && sets==3 && noiseUploads==1,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -44,7 +44,17 @@ public final class MockVk {
                 }
                 case "vkAllocateMemory" -> {
                     var m=(VkMemoryAllocateInfo)a[1];
-                    require(m.allocationSize()>0 && m.pNext()!=0 && (VkMemoryAllocateFlagsInfo.create(m.pNext()).flags()&2)!=0,"Addressable allocation");
+                    require(m.allocationSize()>0 && (m.pNext()==0 ? m.allocationSize()==64*64*64 :
+                            (VkMemoryAllocateFlagsInfo.create(m.pNext()).flags()&2)!=0),"Allocation type");
+                }
+                case "vkCreateImage" -> {
+                    var info=(VkImageCreateInfo)a[1];
+                    require(info.imageType()==VK_IMAGE_TYPE_3D && info.extent().depth()==64 && info.format()==VK_FORMAT_R8_UNORM,"Noise volume");
+                    sizes.put(id,64L*64*64);
+                }
+                case "vkCreateImageView" -> {
+                    var info=(VkImageViewCreateInfo)a[1];
+                    require(handles.contains(info.image()) && info.viewType()==VK_IMAGE_VIEW_TYPE_3D,"Noise view");
                 }
                 case "vkCreateAccelerationStructureKHR" -> {
                     var t=(VkAccelerationStructureCreateInfoKHR)a[1];
@@ -62,7 +72,7 @@ public final class MockVk {
                 }
                 case "vkCreateDescriptorSetLayout" -> {
                     var di=(VkDescriptorSetLayoutCreateInfo)a[1];
-                    require(di.bindingCount()==9 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
+                    require(di.bindingCount()==12 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
                 }
                 case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==4,"Descriptor pool");
                 case "vkCreatePipelineLayout" -> require(((VkPipelineLayoutCreateInfo)a[1]).setLayoutCount()==1,"Pipeline layout");
@@ -78,7 +88,7 @@ public final class MockVk {
         }
         switch(name) {
             case "queueForDestroy" -> retired.add((Destroyable)a[1]);
-            case "vkGetBufferMemoryRequirements" -> {
+            case "vkGetBufferMemoryRequirements","vkGetImageMemoryRequirements" -> {
                 var req=(VkMemoryRequirements)a[2];
                 var bytes=MemoryUtil.memByteBuffer(req.address(),req.sizeof());
                 bytes.putLong(VkMemoryRequirements.SIZE,sizes.get((Long)a[1]));
@@ -116,13 +126,14 @@ public final class MockVk {
             }
             case "vkUpdateDescriptorSets" -> {
                 var writes=(VkWriteDescriptorSet.Buffer)a[1];
-                require(writes.remaining()==9,"Set write count");
-                for (int i=0;i<9;i++) {
+                require(writes.remaining()==12,"Set write count");
+                for (int i=0;i<12;i++) {
                     var w=writes.get(i);
                     require(w.dstBinding()==i && w.dstSet()==700 && w.descriptorCount()==(i==2?64:1),"Descriptor count "+i);
                     if (i==0) require(handles.contains(VkWriteDescriptorSetAccelerationStructureKHR.create(w.pNext()).pAccelerationStructures().get(0)),"TLAS");
                     else if (i==2) require(w.pImageInfo().get(63).imageView()==701,"Texture array");
-                    else if (i==3) require(handles.contains(w.pImageInfo().get(0).sampler()),"Sampler");
+                    else if (i==3 || i==11) require(handles.contains(w.pImageInfo().get(0).sampler()),"Sampler");
+                    else if (i==10) require(handles.contains(w.pImageInfo().get(0).imageView()),"Noise texture");
                     else {
                         var bi=w.pBufferInfo().get(0);
                         require(bi.range()==sizes.get(bi.buffer()),"SSBO range");
@@ -136,12 +147,13 @@ public final class MockVk {
             }
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
-                int program=phase;
-                if(copies<2 && program>=1) program++;
+                int program=phase+(copies==0?1:0);
+                if(copies<2 && program>=2) program++;
                 require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
-                if (program==3) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
-                if (program==1) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
+                if (program==4) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==2) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
+                if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
                 phase++;
                 computeBarrier=copyBarrier=false;
                 dispatches++;
@@ -151,6 +163,11 @@ public final class MockVk {
                 bound=(long)a[2];
             }
             case "vkCmdPipelineBarrier" -> {
+                if(a[4]==null) {
+                    var barrier=((VkImageMemoryBarrier.Buffer)a[6]).get(0);
+                    require(handles.contains(barrier.image()),"Noise transition");
+                    break;
+                }
                 var barrier=((VkMemoryBarrier.Buffer)a[4]).get(0);
                 if ((barrier.srcAccessMask()&VK_ACCESS_SHADER_WRITE_BIT)!=0) {
                     computeBarrier|=(barrier.dstAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0;
@@ -158,7 +175,13 @@ public final class MockVk {
                 }
             }
             case "vkCmdCopyBufferToImage" -> {
-                require(phase==(copies==2?4:3) && copyBarrier,"Copy before last dispatch or visibility barrier");
+                if((int)a[3]==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+                    var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
+                    require(r.imageExtent().depth()==64 && sizes.get((Long)a[1])==262144,"Noise transfer");
+                    noiseUploads++;
+                    break;
+                }
+                require(phase==3+copies && copyBarrier,"Copy before last dispatch or visibility barrier");
                 phase=0;
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
                 require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");
@@ -169,7 +192,7 @@ public final class MockVk {
                 require(((int)a[6]&VK_QUERY_RESULT_WAIT_BIT)==0,"Unexpected GPU wait");
                 ((LongBuffer)a[4]).put(0,1000).put(1,2000);
             }
-            case "vkBindBufferMemory","vkCmdBindDescriptorSets",
+            case "vkBindBufferMemory","vkBindImageMemory","vkCmdBindDescriptorSets",
                  "vkCmdResetQueryPool","vkCmdWriteTimestamp","memoryBarrier" -> {}
             default -> throw new AssertionError("Unmocked command "+name);
         }

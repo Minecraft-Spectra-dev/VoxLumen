@@ -13,7 +13,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean quality,denoise;
-    private static boolean grass,lamp,lighting;
+    private static boolean grass,lamp,lighting,weather,atmosphere;
     private static Reconstruction mode;
     private static boolean allPresets;
     private static final List<Runnable> retired=new ArrayList<>();
@@ -91,6 +91,12 @@ public final class GpuSmoke {
                 if(denoise) {
                     quads=DenoiseProbe.mesh(frame,f);
                     x=0;
+                } else if(atmosphere) {
+                    quads=AtmosphereProbe.mesh(frame,f);
+                    x=0;
+                } else if(weather) {
+                    quads=WeatherProbe.mesh(frame,f);
+                    x=0;
                 } else if(lighting) {
                     quads=LightingProbe.mesh(frame,f);
                     hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads;
@@ -164,6 +170,12 @@ public final class GpuSmoke {
                 if (grass) { TerrainProbe.grassPixels(readback.mapped);continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped,f);continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped,f);continue; }
+                if (weather) { WeatherProbe.pixels(readback.mapped,f);continue; }
+                if (atmosphere) {
+                    require(!sr || image.dlss.active(),"No DLSS in grading test");
+                    AtmosphereProbe.pixels(readback.mapped,f);
+                    continue;
+                }
                 if (quality) {
                     require(!sr || image.dlss.active(),"No DLSS in chart test");
                     QualityScene.read(readback.mapped,f);
@@ -178,7 +190,7 @@ public final class GpuSmoke {
             }
         }
     }
-    private static boolean fullImage() { return quality||grass||lamp||lighting||denoise; }
+    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise; }
     private static void device(VkInstance instance,VkPhysicalDevice physical,boolean sr,int w,int h,int frames) {
         try(var s=MemoryStack.stackPush()) {
             var count=s.ints(0);
@@ -231,15 +243,17 @@ public final class GpuSmoke {
         }
     }
     public static void main(String[] args) {
-        if (args.length!=1 || !Set.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp","lighting","denoise","dlss-denoise").contains(args[0]))
-            throw new IllegalArgumentException("small | dlss | 4k | quality | native-quality | ultra-quality | presets | grass | lamp | lighting | denoise | dlss-denoise");
+        if (args.length!=1 || !Set.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp","lighting","weather","atmosphere","dlss-atmosphere","denoise","dlss-denoise").contains(args[0]))
+            throw new IllegalArgumentException("small | dlss | 4k | quality | native-quality | ultra-quality | presets | grass | lamp | lighting | weather | atmosphere | dlss-atmosphere | denoise | dlss-denoise");
         denoise=args[0].endsWith("denoise");
+        atmosphere=args[0].endsWith("atmosphere");
+        weather=args[0].equals("weather");
         lighting=args[0].equals("lighting");
         grass=args[0].equals("grass"); lamp=args[0].equals("lamp");
         quality=args[0].endsWith("quality");
         allPresets=args[0].equals("presets");
-        boolean sr=!lighting && !grass && !lamp && !args[0].equals("small") && !args[0].equals("native-quality") && !args[0].equals("denoise"), full=args[0].equals("4k");
-        mode=!sr?Reconstruction.NATIVE:denoise || args[0].equals("quality")?Reconstruction.QUALITY:Reconstruction.ULTRA_PERFORMANCE;
+        boolean sr=!weather && !lighting && !grass && !lamp && !args[0].equals("small") && !args[0].equals("native-quality") && !args[0].equals("atmosphere") && !args[0].equals("denoise"), full=args[0].equals("4k");
+        mode=!sr?Reconstruction.NATIVE:denoise || atmosphere || args[0].equals("quality")?Reconstruction.QUALITY:Reconstruction.ULTRA_PERFORMANCE;
         try(var s=MemoryStack.stackPush()) {
             var app=VkApplicationInfo.calloc(s).sType$Default().apiVersion(VK_API_VERSION_1_2).pApplicationName(s.UTF8("VoxLumen GPU check"));
             var ci=VkInstanceCreateInfo.calloc(s).sType$Default().pApplicationInfo(app);
@@ -278,8 +292,9 @@ public final class GpuSmoke {
                 }
                 require(selected!=null,sr?"No NVIDIA discrete GPU":"No discrete Vulkan GPU");
                 if(denoise) device(instance,selected,sr,DenoiseProbe.W,DenoiseProbe.H,DenoiseProbe.FRAMES);
+                else if(atmosphere) device(instance,selected,sr,AtmosphereProbe.W,AtmosphereProbe.H,sr?AtmosphereProbe.GRADING_FRAMES:AtmosphereProbe.FRAMES);
                 else device(instance,selected,sr,quality?QualityScene.W:full?W:sr?1920:384,
-                    quality?QualityScene.H:full?H:sr?1080:216,lighting?LightingProbe.FRAMES:quality?QualityScene.FRAMES:sr||lamp?2:1);
+                    quality?QualityScene.H:full?H:sr?1080:216,weather?WeatherProbe.FRAMES:lighting?LightingProbe.FRAMES:quality?QualityScene.FRAMES:sr||lamp?2:1);
             } finally {
                 if(messenger!=0) vkDestroyDebugUtilsMessengerEXT(instance,messenger,null);
                 cb.free(); vkDestroyInstance(instance,null);
