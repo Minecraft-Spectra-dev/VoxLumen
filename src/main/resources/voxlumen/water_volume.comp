@@ -35,7 +35,8 @@ void main(){
     vec3 sum=vec3(0);
     for(int i=0;i<samples;i++){
         // Converging light also lights the suspended medium en route to the floor.
-        float visible=sunAccess(start,top,max(0.,depth));
+        // A volume sample has no receiver plane.
+        float visible=sunAccess(start,top,max(0.,depth),vec3(0));
         sum+=trans*(visible*apron(start));
         trans*=ratio;
         start+=increment;

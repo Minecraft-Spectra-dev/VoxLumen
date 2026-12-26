@@ -9,7 +9,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
-    static final int ICE_FIRST=32, FRAMES=ICE_FIRST+3;
+    static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, FRAMES=WALL_FIRST+3;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -32,6 +32,7 @@ final class WaterProbe implements AutoCloseable {
             .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
     }
     int prepare(Frame frame,RenderSize size,int index){
+        if(index>=WALL_FIRST)return submergedWall(frame,size,index-WALL_FIRST);
         if(index>=ICE_FIRST)return iceSheet(frame,index-ICE_FIRST);
         boolean wall=index<11;
         boolean underwater=index<20 || index>=26;
@@ -90,12 +91,50 @@ final class WaterProbe implements AutoCloseable {
         }
         return b.position()/Geometry.QUAD;
     }
+    // A uniform wall facing the refracted sun. A strip above the water casts
+    // a real shadow across the middle, which the self-shadow fix must retain.
+    private int submergedWall(Frame frame,RenderSize size,int variant) {
+        day=true;
+        eye=new Vec3(0,-3,0);
+        var b=frame.dynamicUpload.mapped.clear();
+        for(int i=0;i<4;i++)b.putFloat(i>=2?12:-12).putFloat(i==1||i==2?0:-8).putFloat(-3.6f)
+                .putFloat(0).putFloat(0).putInt(-1).putInt(0);
+        plane(b,-.64f,.64f,.2f,-8,8,0);
+        plane(b,-12,12,0,-12,12,Geometry.WATER|Geometry.GLASS);
+        var data=frame.sceneUpload.mapped;
+        float z=variant==0?.88f:.46f;
+        data.putFloat(108,0).putFloat(112,0).putFloat(116,(float)Math.sqrt(1-z*z)).putFloat(120,z)
+            .putInt(164,1).putInt(172,1).putFloat(Frame.SHADOW_OFFSET+12,variant==2?0:1);
+        if(variant==0)pass.map.invalidate();
+        boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
+        if(changed)WaterChecks.patch(pass.map,false,false);
+        var settings=Config.defaults().properties();
+        settings.setProperty("waterWaves","false");
+        pass.prepare(frame,eye,size,6+variant,Config.parse(settings).water(),changed,true,true,null);
+        return 3;
+    }
+    private void checkWall(ByteBuffer rgba,int variant) {
+        double prev=0,jump=0,light=0,shade=0;
+        int n=0;
+        for(int y=height/5;y<height*4/5;y++){
+            double row=0;
+            for(int x=0;x<24;x++){
+                row+=(rgba.get(4*(y*width+width/4+x)+1)&255)/24.;
+                shade+=(rgba.get(4*(y*width+width/2-12+x)+1)&255)/24.;
+            }
+            if(n++>0)jump=Math.max(jump,Math.abs(row-prev));
+            prev=row;light+=row;
+        }
+        System.out.printf("Submerged wall %d | peak adjacent row jump %.3f, lit %.2f shadow %.2f%n",variant,jump,light/n,shade/n);
+        WaterChecks.require(jump<4. && light>shade+12*n,"Underwater self-shadow bands or missing cast shadow");
+    }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
         if(day)Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");
+        if(index>=WALL_FIRST){checkWall(rgba,index-WALL_FIRST);return;}
         if(index>=ICE_FIRST){
             if(index==ICE_FIRST){
                 iceReference=new int[width*height];

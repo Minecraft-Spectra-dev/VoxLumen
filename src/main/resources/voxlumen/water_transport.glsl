@@ -13,7 +13,7 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     vec3 entry=p+beam*t;
     vec2 local=entry.xz+scene.tide.xy;
     float w=apron(local);
-    float intensity=w>0.?sunAccess(local,top,t):0.;
+    float intensity=w>0.?sunAccess(local,top,t,n/nl):0.;
     if(w<1.) {
         bool blocked=occluded(p,beam,t) || occluded(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.));
         intensity=mix(blocked?0.:1.,intensity,w);
