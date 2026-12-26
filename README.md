@@ -2,7 +2,7 @@
 
 给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS 和 DLAA。
 
-在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载以 `-DLSS.jar` 结尾的文件。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
+在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载对应游戏版本的 JAR。当前构建使用 `voxlumen-fabric-mc26.4-0.0.2.jar` 这样的文件名。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
 
 ## 怎么用
 

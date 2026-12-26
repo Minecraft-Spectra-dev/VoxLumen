@@ -2,9 +2,14 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 import java.nio.file.*;
+import java.util.HashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
 public final class Spirv {
+    private static final Pattern INCLUDE=Pattern.compile("(?m)^\\h*#include\\h+\"([\\w.-]+\\.glsl)\"\\h*$");
+
     public static void main(String[] args) throws Exception {
         Path src = Path.of(args[0]), out = Files.createDirectories(Path.of(args[1]));
         long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize();
@@ -14,15 +19,21 @@ public final class Spirv {
             shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
             shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
             shaderc_compile_options_set_warnings_as_errors(options);
-            for (String shader : new String[]{"clouds","trace","local","resolve","upscale","sr_prepare","sr_finish"}) {
-                String source = Files.readString(src.resolve(shader + ".comp"))
-                    .replace("#include \"common.glsl\"", Files.readString(src.resolve("common.glsl")))
-                    .replace("#include \"atmosphere.glsl\"", Files.readString(src.resolve("atmosphere.glsl")))
-                    .replace("#include \"hit.glsl\"", Files.readString(src.resolve("hit.glsl")))
-                    .replace("#include \"local_light.glsl\"", Files.readString(src.resolve("local_light.glsl")))
-                    .replace("#include \"water.glsl\"", Files.readString(src.resolve("water.glsl")))
-                    .replace("#include \"cloud_density.glsl\"", Files.readString(src.resolve("cloud_density.glsl")))
-                    .replace("#include \"display.glsl\"", Files.readString(src.resolve("display.glsl")));
+            var headers=new HashMap<String,String>();
+            try(var inputs=Files.newDirectoryStream(src,"*.glsl")) {
+                for(Path input:inputs)headers.put(input.getFileName().toString(),Files.readString(input));
+            }
+            var programs=new java.util.ArrayList<Path>();
+            try(var inputs=Files.newDirectoryStream(src,"*.comp")) {
+                inputs.forEach(programs::add);
+            }
+            for(Path input:programs.stream().sorted().toList()) {
+                String shader=input.getFileName().toString().replaceFirst("\\.comp$","");
+                String source=INCLUDE.matcher(Files.readString(input)).replaceAll(match -> {
+                    String header=headers.get(match.group(1));
+                    if(header==null)throw new IllegalArgumentException(input+" missing "+match.group(1));
+                    return Matcher.quoteReplacement(header);
+                });
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_compute_shader, shader, "main", options);
                 if (result == 0) throw new IllegalStateException("shaderc returned null");
                 try {

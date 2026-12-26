@@ -14,10 +14,10 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat clean build
 ```
 
-未配置环境变量且没有本地 DLSS SDK 时，干净构建会跳过 NVIDIA 原生组件。启用 SDK 后，缺少头文件、库文件或哈希不匹配会导致构建失败。用下列命令校验发布包，安装了 SPIRV-Tools 时也可加 `--validator <spirv-val 路径>` 验证全部七个着色器。
+未配置环境变量且没有本地 DLSS SDK 时，干净构建会跳过 NVIDIA 原生组件。启用 SDK 后，缺少头文件、库文件或哈希不匹配会导致构建失败。用下列命令校验发布包，安装了 SPIRV-Tools 时也可加 `--validator <spirv-val 路径>` 验证全部着色器。
 
 ```powershell
-python tools/verify_archive.py build/libs/VoxLumen-26.4-0.0.2.jar --require-dlss
+python tools/verify_archive.py build/libs/voxlumen-fabric-mc26.4-0.0.2.jar --require-dlss
 .\gradlew.bat gpuSmoke -PgpuCase=weather
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-atmosphere

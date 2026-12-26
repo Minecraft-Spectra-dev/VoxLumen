@@ -3,12 +3,13 @@ plugins {
 }
 
 def modMetadata = new groovy.json.JsonSlurper().parseText(file('src/main/resources/fabric.mod.json').getText('UTF-8'))
+def minecraftTarget = '26.4'
 version = modMetadata.version
 group = 'dev.voxlumen'
-base { archivesName = 'VoxLumen-26.4' }
+base { archivesName = "${modMetadata.id}-fabric-mc${minecraftTarget}" }
 
 dependencies {
-    minecraft 'com.mojang:minecraft:26.4'
+    minecraft "com.mojang:minecraft:${minecraftTarget}"
     implementation 'net.fabricmc:fabric-loader:0.20.1'
 }
 
@@ -57,7 +58,13 @@ tasks.register('compileNgx', Exec) {
 tasks.named('processResources') {
     dependsOn 'compileNgx'
     dependsOn 'compileSpirv'
-    from 'build/generated/shaders'
+    // Incremental builds can retain modules that belonged to an older renderer.
+    from('build/generated/shaders') {
+        include { entry ->
+            entry.directory || (entry.name.endsWith('.spv') &&
+                    file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
+        }
+    }
     if (withNgx) from 'build/generated/ngx'
 }
 tasks.register('offlineChecks', JavaExec) {

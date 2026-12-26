@@ -99,15 +99,17 @@ if __name__ == "__main__":
     compile_java(build/"checks", ["tools", "tests"])
     invoke("Spirv", resources/"voxlumen", shaders)
     invoke("Checks")
-    version = json.loads((resources/"fabric.mod.json").read_text("utf8"))["version"]
-    path = P("build/offline") / f"VoxLumen-26.4-{version}.jar"
+    metadata = json.loads((resources/"fabric.mod.json").read_text("utf8"))
+    path = build / f"{metadata['id']}-fabric-mc{info['id']}-{metadata['version']}.jar"
     path.parent.mkdir(exist_ok=True, parents=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr(zipfile.ZipInfo("META-INF/MANIFEST.MF", (2026,1,1,0,0,0)),
                    "Manifest-Version: 1.0\r\nFabric-Mapping-Namespace: official\r\n\r\n")
         for base in (resources, build/"classes", shaders.parent, P("build/generated/ngx")):
             for f in sorted(base.rglob("*")):
-                if f.is_file() and (base != shaders.parent or f.suffix == ".spv"):
+                if base == shaders.parent and (f.suffix != ".spv" or not (resources/f.relative_to(base).with_suffix(".comp")).is_file()):
+                    continue
+                if f.is_file():
                     entry = zipfile.ZipInfo(f.relative_to(base).as_posix(), (2026,1,1,0,0,0))
                     z.writestr(entry, f.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     print(path, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())

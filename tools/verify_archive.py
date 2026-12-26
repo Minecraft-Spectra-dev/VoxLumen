@@ -26,6 +26,8 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
                     or "/Mock" in n or "/TransformService" in n or "/Checks.class" in n for n in names),"Game or tests packaged")
     mod = json.loads(z.read("fabric.mod.json"))
     require(mod["id"]=="voxlumen" and mod["version"]=="0.0.2","Wrong mod or version")
+    expected = f"{mod['id']}-fabric-mc26.4-{mod['version']}.jar"
+    require(args.jar.name==expected,f"Expected archive name {expected}")
     require(mod.get("authors")==["Spectra"],"Wrong mod author")
     print(f"Checked {mod['name']} {mod['version']} by {mod['authors'][0]}")
     require(mod.get("icon")=="assets/voxlumen/icon.png","Missing mod icon metadata")
@@ -71,7 +73,9 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
         require(hashlib.sha256(bridge).hexdigest()==z.read("voxlumen/win64/bridge.sha256").decode().strip(),"NGX bridge")
         require("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt" in names,"NVIDIA notice")
         print("NVIDIA DLSS SDK runtime and JNI bridge hashes OK")
-    for shader in ("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish"):
+    shaders=("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish")
+    require({n for n in names if n.endswith(".spv")}=={f"voxlumen/{s}.spv" for s in shaders},"Unexpected shader manifest")
+    for shader in shaders:
         raw = z.read(f"voxlumen/{shader}.spv")
         require(raw[:4]==bytes.fromhex("03022307") and len(raw)%4==0,"Invalid SPIR-V")
         if args.validator:
