@@ -9,11 +9,11 @@ void main() {
     vec3 linear=imageLoad(reconstructed,ivec2(p)).rgb;
     uint index=p.y*scene.dims.z+p.x;
     vec3 rgb=displayColor(p,linear);
-    // At high magnification, sub-code changes can repeatedly cross an 8-bit
+    // After reconstruction, sub-code changes can repeatedly cross an 8-bit
     // rounding boundary. Add 0.1 LSB of hysteresis to the existing output bin.
-    if((scene.mode.z&255u)==2u && scene.dims.z>2u*scene.dims.x && stationaryCamera()) {
+    if((scene.mode.z&255u)==2u && (scene.mode.y>1u || scene.dims.z>2u*scene.dims.x) && stationaryCamera()) {
         vec3 old=unpackUnorm4x8(outputColor.rgba[index]).rgb;
-        if(all(lessThan(abs(rgb-old),vec3(.6/255.))))rgb=old;
+        rgb=mix(rgb,old,lessThan(abs(rgb-old),vec3(.6/255.)));
     }
     outputColor.rgba[index]=packUnorm4x8(vec4(rgb,1));
 }

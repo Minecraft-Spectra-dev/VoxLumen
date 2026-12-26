@@ -1,16 +1,16 @@
 #version 460
 #include "common.glsl"
-layout(set=0,binding=6,std430) readonly buffer Filtered { uvec4 data[]; } filtered;
-layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+#include "reconstruct.glsl"
 layout(set=1,binding=0,rgba16f) uniform writeonly image2D hdr;
 layout(set=1,binding=1,r32f) uniform writeonly image2D depth;
 layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
-    uint idx=addressOf(p);
-    Sample s=decodeSample(filtered.data[idx]);
-    uvec4 guide=guides.data[idx];
+    uint index=addressOf(p);
+    uvec4 raw=filtered.data[index];
+    Sample s=decodeSample(raw);
+    uvec4 guide=guides.data[index];
     bool sky=(s.packed&SKY_BIT)!=0u;
     vec3 dir=rayDirection(p);
     vec3 point=dir*s.depth;
@@ -27,7 +27,7 @@ void main() {
         motionPx=(ndc*.5+.5)*vec2(scene.dims.xy)-(vec2(p)+.5+scene.jitter.xy);
         motionPx=clamp(motionPx,-vec2(scene.dims.xy),vec2(scene.dims.xy));
     }
-    imageStore(hdr,p,vec4(composeLight(s.rgb,guide),1));
+    imageStore(hdr,p,vec4(composeLight(p,raw,guide),1));
     imageStore(depth,p,vec4(reversed,0,0,0));
     imageStore(motion,p,vec4(motionPx,0,0));
 }

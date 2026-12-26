@@ -127,7 +127,3 @@ bool sameSurface(Sample a, Sample b, float expected) {
 uvec4 guideData(vec3 direct,vec3 response) {
     return uvec4(packHalf2x16(direct.rg),packHalf2x16(vec2(direct.b,response.r)),packHalf2x16(response.gb),0u);
 }
-vec3 composeLight(vec3 indirect,uvec4 g) {
-    vec2 p=unpackHalf2x16(g.y);
-    return vec3(unpackHalf2x16(g.x),p.x)+indirect*vec3(p.y,unpackHalf2x16(g.z));
-}

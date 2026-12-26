@@ -95,6 +95,7 @@ final class IceProbe {
                             check(early[side]<1 && late[side]<.2,"Persistent noise behind ice");
                         } else {
                             check(mean[side]>45 && mean[side]<60,"Snow brightness");
+                            check(early[side]<3.3 && late[side]<.30,"Slow snow convergence");
                         }
                     }
                 }
