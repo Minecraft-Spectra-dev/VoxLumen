@@ -242,12 +242,13 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     }
     return exp(-scene.cloudLayer.w*(7.2+rain*2)*density*dt/thickness);
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask) {
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater) {
     vec3 accum=vec3(0),atten=vec3(1);
-    for(int hop=0;hop<3;hop++) {
+    nearWater=nearWater || medium==IN_WATER || top!=DRY;
+    for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
-        if (!traceSurface(p,d,mask,max(.01,scene.forwardFar.w-travel),s)) {
+        if (!traceSurface(p,d,mask,minT,max(.01,scene.forwardFar.w-travel),false,s)) {
             vec3 bg=wet?waterAmbient():skyLight(d,true,waterReflection && hop==0);
             return accum+atten*bg;
         }
@@ -259,22 +260,27 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         } else if (medium==IN_ICE) {
             atten*=exp(-iceExtinction*s.distance);
         }
-        if ((s.flags&GLASS)!=0u && hop<2) {
+        if ((s.flags&GLASS)!=0u) {
+            // Never shade a transparent dielectric as an opaque diffuse block on the final hop.
+            if (hop==4) break;
             uint next=destination(s,medium);
             bool water=(s.flags&WATER)!=0u, iceFace=(s.flags&ICE)!=0u;
+            if (water || s.waterline>=0. || next==IN_WATER) nearWater=true;
             vec3 r=refract(d,s.normal,ior(medium)/ior(next));
+            float eps=max(1.5e-4,(travel+s.distance)*2e-5);
             if (dot(r,r)<.01) {
                 d=reflect(d,s.normal);
-                p=hitPos+s.normal*BIAS;
+                p=hitPos+s.normal*eps;
             } else {
                 d=normalize(r);
-                p=hitPos-s.normal*BIAS;
+                p=hitPos-s.normal*eps;
                 medium=next;
                 if(medium==IN_WATER)top=water?scene.tide.z+hitPos.y:waterTopAtExit(p,s.waterline,top);
                 if(medium==IN_AIR)top=DRY;
                 float tint=iceFace?.26*s.alpha:water?.05:clamp(s.alpha*.68,.03,.65);
                 atten*=mix(vec3(1),sqrt(s.base),tint);
             }
+            minT=eps*.25;
             travel+=s.distance;
             continue;
         }
@@ -288,7 +294,11 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         }
         return accum+atten*color;
     }
-    return accum+atten*(medium==IN_WATER?waterAmbient():skyLight(d,false));
+    vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient() : skyLight(d,false);
+    return accum+atten*fallback;
+}
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask) {
+    return reflectedLight(p,d,travel,pixel,medium,top,waterReflection,mask,BIAS,false);
 }
 
 void main() {
@@ -311,26 +321,27 @@ void main() {
     bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
     bool reflected=false;
-    float travel=0;
+    float travel=0,minT=BIAS;
     float comparison=-1,irradiance=0;
-    bool finished=false;
+    bool finished=false,nearWater=medium==IN_WATER;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
     // a low-probability sky reflection from flashing on and off across an entire water plane.
-    for (int segment=0;segment<8;segment++) {
+    for (int segment=0;segment<10;segment++) {
         Surface hit;
         // Resolve both hands first. Restart the world ray at the eye after transparent
         // items so a wall between the camera and the item remains visible through it.
         bool found=false;
         if(foreground) {
-            found=traceSurface(origin,direction,HAND_MASK,scene.forwardFar.w,true,hit);
+            found=traceSurface(origin,direction,HAND_MASK,minT,scene.forwardFar.w,true,hit);
             if(!found) {
                 foreground=false;
                 origin=vec3(0);
                 medium=scene.mode.w;
+                minT=BIAS;
             }
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
-        if(!found && !traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,scene.forwardFar.w,true,hit)) {
+        if(!found && !traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit)) {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
                 throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
@@ -375,6 +386,7 @@ void main() {
         direct+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
             uint next=destination(hit,medium);
+            if(water || hit.waterline>=0. || next==IN_WATER) nearWater=true;
             float before=ior(medium),after=ior(next);
             if(segment==0 && water && !underwater && n.y>.72 && (scene.water.x&RIPPLES)!=0u)
                 aeration(p,optical,index,direct,weight);
@@ -387,11 +399,13 @@ void main() {
                 direct+=weight*scatter*frost*iceFill;
                 weight*=1.-scatter;
             }
+            float eps=foreground?BIAS:max(1.5e-4,travel*2e-5);
             vec3 r=refract(direction,optical,before/after);
             if(dot(r,n)>0) {optical=n;r=refract(direction,n,before/after);}
             if (dot(r,r)<.01) {
                 direction=reflect(direction,optical);
-                origin=p+n*BIAS;
+                origin=p+n*eps;
+                minT=foreground?BIAS:eps*.25;
                 if(!foreground) reflected=true;
                 continue;
             }
@@ -399,19 +413,22 @@ void main() {
                 float f0=(before-after)/(before+after);
                 f0*=f0;
                 float f=water || iceFace?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
-                direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),
-                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK);
+                direct+=weight*f*reflectedLight(foreground?vec3(0):p+eps*n,reflect(direction,optical),
+                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK,
+                                               foreground?BIAS:eps*.25,nearWater);
                 weight*=1-f;
             } else if (!foreground && before>after) {
                 // Blend internal Fresnel smoothly into total internal reflection instead of jumping 0 -> 1 at Snell's window.
                 float f=fresnel(direction,r,optical,before/after);
                 if (f>.04) {
                     float refl=f*smoothstep(.04,.12,f);
-                    direct+=weight*refl*reflectedLight(p+BIAS*n,reflect(direction,optical),travel,index,medium,top,water,SCENE_MASK);
+                    direct+=weight*refl*reflectedLight(p+eps*n,reflect(direction,optical),travel,index,medium,top,water,
+                                                       SCENE_MASK,eps*.25,nearWater);
                     weight*=1.-refl;
                 }
             }
-            origin=p-n*BIAS;
+            origin=p-n*eps;
+            minT=foreground?BIAS:eps*.25;
             direction=normalize(r);
             // Total internal reflection above keeps the incident medium.
             medium=next;
@@ -468,7 +485,10 @@ void main() {
         break;
     }
     if (!finished) {
-        direct+=weight*(medium==IN_ICE?frost*iceFill:medium==IN_WATER?waterAmbient():skyLight(direction,false));
+        vec3 fallback=medium==IN_ICE?frost*iceFill:
+                medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient():
+                skyLight(direction,false);
+        direct+=weight*fallback;
     }
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if((packed&EDGE_BIT)!=0u) { direct*=.22; response*=.22; }

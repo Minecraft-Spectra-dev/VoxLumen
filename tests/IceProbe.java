@@ -6,7 +6,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Compare actual linear-light path tracing after reconstruction and display mapping. */
 final class IceProbe {
-    static final int W=640,H=360,STILL=96,FRAMES=STILL+16;
+    static final int W=640,H=360,STILL=96,FRAMES=STILL+17;
     private static final int DRY=GLASS|ICE,WET=DRY|(56<<12),FROST=0xbeffb992;
     private static final int RED=0xff0000ff, GREEN=0xff00ff00, LIT=10<<EMISSION;
     private static final double[] last=new double[W*H];
@@ -60,7 +60,7 @@ final class IceProbe {
                 if(i<6) horizontal(b,1.5f,0,DRY);
                 wall(b,-20,0,20,-8,RED,LIT);
                 wall(b,0,20,20,-8,GREEN,LIT);
-            } else {
+            } else if(i<16) {
                 // A red wall behind a window. Change the two media independently.
                 int glass=GLASS|FULL_GLASS,wetGlass=glass|(63<<12);
                 if(i==11)s.putInt(172,CameraMedium.AIR.ordinal());
@@ -76,6 +76,28 @@ final class IceProbe {
                     wall(b,-5,5,.5f,-.649f,-1,skin);
                     wall(b,-5,5,.5f,-1.651f,-1,skin);
                 }
+                wall(b,-30,30,30,-13,RED,LIT);
+            } else {
+                // Glass-water 90-degree corner seam: rays hitting just above the bottom glass face
+                // must cross into underwater instead of skipping the bottom face inside BIAS.
+                s.putInt(172,CameraMedium.AIR.ordinal());
+                int glass=GLASS|FULL_GLASS,wetGlass=glass|(63<<12);
+                // Vertical dry glass face z=-1, y in [-0.25, +1.0]
+                for(int k=0;k<4;k++) b.putFloat(k==0||k==3?-5:5).putFloat(k<2?-.25f:1f).putFloat(-1f)
+                        .putFloat(0).putFloat(0).putInt(-1).putInt(glass);
+                // Wet bottom glass face y=-0.25, z in [-2.0, -1.0]
+                for(int k=0;k<4;k++) b.putFloat(k==0||k==3?-5:5).putFloat(-.25f).putFloat(k<2?-1f:-2f)
+                        .putFloat(0).putFloat(0).putInt(-1).putInt(wetGlass);
+                // Wet back glass face z=-2, y in [-0.25, +1.0]
+                for(int k=0;k<4;k++) b.putFloat(k==0||k==3?-5:5).putFloat(k<2?-.25f:1f).putFloat(-2f)
+                        .putFloat(0).putFloat(0).putInt(-1).putInt(wetGlass);
+                // Sealing vertical water lip z=-1, y in [-0.36, -0.25]
+                for(int k=0;k<4;k++) b.putFloat(k==0||k==3?-5:5).putFloat(k<2?-.36f:-.25f).putFloat(-1f)
+                        .putFloat(0).putFloat(0).putInt(-1).putInt(WATER|GLASS);
+                // Water surface inside well y=-0.36, z in [-1.0, 0.0]
+                for(int k=0;k<4;k++) b.putFloat(k==0||k==3?-5:5).putFloat(-.36f).putFloat(k<2?0f:-1f)
+                        .putFloat(0).putFloat(0).putInt(-1).putInt(WATER|GLASS);
+                // Underwater red backdrop behind the glass and water
                 wall(b,-30,30,30,-13,RED,LIT);
             }
         }
@@ -127,6 +149,13 @@ final class IceProbe {
         if(i==1) check(dry>130 && (center&255)<dry-55,"Lost the medium at the wet exit");
         if(i==2) shore=luma(center);
         if(i==3) check(shore>35 && Math.abs(luma(center)-shore)<3,"Dark tunnel or repeated shore through thick ice");
+        if(i==16) {
+            int maxRed=0;
+            for(int y=H/4;y<H*3/4;y++) maxRed=Math.max(maxRed,b.getInt(4*(W*y+W/2))&255);
+            System.out.printf("ICE seam corner | max centerline red %d%n",maxRed);
+            check(maxRed<145,"Glass-water corner seam leaked unabsorbed light (maxRed="+maxRed+")");
+            return;
+        }
         if(i>=8){
             for(int k=0;k<3;k++) {
                 int red=b.getInt(4*(W*H/2+W/2+(k-1)*183))&255;

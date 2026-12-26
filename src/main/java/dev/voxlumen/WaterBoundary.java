@@ -139,7 +139,7 @@ public final class WaterBoundary {
                             int tint=layer.tint(i/3);
                             for(int[] e:EDGES) {
                                 float ha=cornerH[e[6]],hb=cornerH[e[7]];
-                                if(ha>=.999f && hb>=.999f)continue;
+                                if(ha>=.9999f && hb>=.9999f)continue;
                                 int nx=x+e[0],nz=z+e[1];
                                 int adj=cells.get(nx,y,nz);
                                 boolean closed=adj==ICE || adj==GLASS_BLOCK || adj==OPAQUE || waterHeight(adj)>=9;
@@ -170,6 +170,7 @@ public final class WaterBoundary {
                 int w=waterHeight(neighbor);
                 int code;
                 if(block)code=neighbor==solid?INTERNAL:SHARED;
+                else if(neighbor==OPAQUE)code=INTERNAL;
                 else if(side==Direction.DOWN)code=w>=8?9:0;
                 else if(side==Direction.UP)code=w>0?9:0;
                 else code=w;

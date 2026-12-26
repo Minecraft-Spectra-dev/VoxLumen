@@ -190,6 +190,8 @@ final class TerrainProbe {
                     require((instanceMaterial(base,i.faces()[0])&SEALED)!=0,"Glass internal face");
                     WaterBoundary.bind(i,(x,y,z)->x==0&&y==0&&z==0?WaterBoundary.GLASS_BLOCK:0);
                     require(instanceMaterial(base,i.faces()[0])==(GLASS|FULL_GLASS|(dye<<GLASS_COLOR)),"Dry glass exit");
+                    WaterBoundary.bind(i,(x,y,z)->x==nx&&y==ny&&z==nz?WaterBoundary.OPAQUE:WaterBoundary.GLASS_BLOCK);
+                    require((instanceMaterial(base,i.faces()[0])&SEALED)!=0,"Glass against opaque solid");
                 }
             }
         }
@@ -227,7 +229,13 @@ final class TerrainProbe {
                 require(k<2 ? Math.abs(ly-2.8879f)<.001f : Math.abs(ly-3f)<.001f,"Lip vertical span");
                 require(buf.getInt(baseOff+k*STRIDE+24)==(GLASS|WATER),"Lip material");
             }
-            // Full-height top quad (all corners 1.0, e.g. surrounded by diagonal water) emits zero lips.
+            // Vanilla 0.999f inset full-height fluid top still seals its 0.001 gap against open air/water.
+            var inset=(PackedQuads)layer(new int[]{3},new int[]{cell},new int[]{-1},"block/water_still",IDENTITY,GLASS);
+            for(int k=0;k<4;k++) inset.corners()[6*k+1]=Float.floatToIntBits(.999f);
+            Layer iw=vanilla?vanilla(inset):inset;
+            BlockLights.bind(null,iw);
+            require(WaterBoundary.bind(iw,well).count()==2,"Inset 0.999 top quad must emit sealing lip");
+            // Exact 1.0f top quad emits zero lips.
             var full=(PackedQuads)layer(new int[]{3},new int[]{cell},new int[]{-1},"block/water_still",IDENTITY,GLASS);
             Layer fw=vanilla?vanilla(full):full;
             BlockLights.bind(null,fw);

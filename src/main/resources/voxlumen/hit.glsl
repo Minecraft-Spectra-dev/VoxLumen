@@ -128,9 +128,9 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
             ? limit : rayQueryGetIntersectionTEXT(q,true);
 }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,maxT);
+    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
             acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
@@ -182,6 +182,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hi
     hit.alpha=albedo.a;
     return true;
 }
+bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hit) {
+    return traceSurface(p,d,mask,BIAS,maxT,primary,hit);
+}
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
-    return traceSurface(p,d,mask,maxT,false,hit);
+    return traceSurface(p,d,mask,BIAS,maxT,false,hit);
 }
