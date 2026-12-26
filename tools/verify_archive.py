@@ -25,13 +25,30 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
     require(not any(n.startswith(("com/mojang/","net/minecraft/","org/lwjgl/","META-INF/services/"))
                     or "/Mock" in n or "/TransformService" in n or "/Checks.class" in n for n in names),"Game or tests packaged")
     mod = json.loads(z.read("fabric.mod.json"))
-    require(mod["id"]=="voxlumen" and mod["version"]=="0.0.1","Wrong mod or version")
+    require(mod["id"]=="voxlumen" and mod["version"]=="0.0.2","Wrong mod or version")
     require(mod.get("authors")==["Spectra"],"Wrong mod author")
     print(f"Checked {mod['name']} {mod['version']} by {mod['authors'][0]}")
+    require(mod.get("icon")=="assets/voxlumen/icon.png","Missing mod icon metadata")
+    icon=z.read(mod["icon"])
+    require(icon.startswith(bytes.fromhex("89504e470d0a1a0a0000000d49484452")) and
+            icon[16:20]==icon[20:24] and int.from_bytes(icon[16:20],"big")>=64,"Invalid mod icon")
+    print("Fabric icon",int.from_bytes(icon[16:20],"big"),"px, SHA-256",hashlib.sha256(icon).hexdigest())
     require(not any(n in names for n in ("dev/voxlumen/Hud.class","voxlumen/hud.comp","voxlumen/hud.spv")),"Legacy HUD included")
     require("dev/voxlumen/SettingsScreen.class" in names,"Missing settings screen")
+    keys = set()
     for language in ("zh_cn","en_us"):
         messages=json.loads(z.read(f"assets/voxlumen/lang/{language}.json"))
+        require(not keys or keys == set(messages), "Different language keys")
+        keys = set(messages)
+        for page in ("quality","lighting","water","clouds","grading"):
+            require(messages.get("voxlumen.page."+page),"Missing category "+page)
+        for tone in ("aces","agx","reinhard","linear"):
+            require(messages.get("voxlumen.toneMap."+tone) and messages.get("voxlumen.hint.toneMap."+tone),"Missing mapper "+tone)
+        for line in z.read("voxlumen/default.properties").decode().splitlines():
+            key = line.partition("=")[0]
+            if not line or line.startswith("#") or key in ("terrainMiB","dynamicQuads","reconstruction","toneMap"):
+                continue
+            require(messages.get("voxlumen."+key) and messages.get("voxlumen.hint."+key),"Missing setting "+key)
         require(all(f"voxlumen.mode.{m}" in messages for m in ("native","dlaa","quality","balanced","performance","ultra_performance")),"Missing modes")
     require(mod["environment"]=="client" and mod["depends"]["minecraft"]=="26.4.x","Wrong game target")
     cfg = json.loads(z.read(mod["mixins"][0]))
@@ -54,7 +71,7 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
         require(hashlib.sha256(bridge).hexdigest()==z.read("voxlumen/win64/bridge.sha256").decode().strip(),"NGX bridge")
         require("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt" in names,"NVIDIA notice")
         print("NVIDIA DLSS SDK runtime and JNI bridge hashes OK")
-    for shader in ("trace","resolve","upscale","sr_prepare","sr_finish"):
+    for shader in ("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish"):
         raw = z.read(f"voxlumen/{shader}.spv")
         require(raw[:4]==bytes.fromhex("03022307") and len(raw)%4==0,"Invalid SPIR-V")
         if args.validator:

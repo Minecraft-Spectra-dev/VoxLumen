@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "voxlumen",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "name": "VoxLumen",
   "authors": ["Spectra"],
+  "icon": "assets/voxlumen/icon.png",
   "description": "Vulkan ray-query world renderer for Minecraft Java 26.4.x. NVIDIA DLSS Super Resolution via NVIDIA NGX on compatible Windows x64 systems.",
   "contributors": ["NVIDIA Corporation (DLSS and NGX SDKs)"],
   "environment": "client",
