@@ -119,7 +119,7 @@ tasks.register('compileNgx') {
 		def cppFile = file('src/native/cpp/ngx.cpp')
 
 		def clArgs = [
-			'cl.exe', '/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/utf-8', '/guard:cf',
+			'/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/utf-8', '/guard:cf',
 			"/DVOXLUMEN_VERSION=\"${sourceVersion}\"",
 			"/I${new File(sdkDir, 'include').absolutePath}",
 			"/I${vkDir.absolutePath}",
@@ -133,12 +133,15 @@ tasks.register('compileNgx') {
 			'advapi32.lib', 'user32.lib', 'shell32.lib', 'ole32.lib', 'version.lib', 'crypt32.lib', 'wintrust.lib'
 		]
 
+		// Both launch paths must pass literal quotes in the version macro to cl.
+		// A Unicode response file also keeps SDK and workspace paths out of cmd.
+		def arguments = clArgs.collect { '"' + it.toString().replace('"', '\\"') + '"' }
+		// /link consumes the rest of its line.
+		new File(objDir, 'ngx.rsp').setText('\uFEFF' + arguments.join(' '), 'UTF-16LE')
 		def pathDirs = (System.getenv('PATH') ?: '').split(java.util.regex.Pattern.quote(File.pathSeparator))
 		boolean hasCl = pathDirs.any { it && new File(it, 'cl.exe').isFile() }
-		if (hasCl) {
-			def proc = new ProcessBuilder(clArgs).directory(objDir).inheritIO().start()
-			if (proc.waitFor() != 0) throw new GradleException('NGX bridge build failed')
-		} else {
+		def compiler = new ProcessBuilder('cl.exe', '@ngx.rsp')
+		if (!hasCl) {
 			def vswhere = new File('C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe')
 			if (!vswhere.isFile()) throw new GradleException('MSVC cl.exe not found on PATH and vswhere.exe is unavailable')
 			def findProc = new ProcessBuilder(
@@ -149,15 +152,13 @@ tasks.register('compileNgx') {
 			if (findProc.waitFor() != 0 || !vsPath) throw new GradleException('Visual Studio C++ x64 build tools not found')
 			def vcvars = new File(vsPath, 'VC/Auxiliary/Build/vcvars64.bat')
 			if (!vcvars.isFile()) throw new GradleException("Missing ${vcvars}")
-			def quote = { String s ->
-				s.contains(' ') && !(s.startsWith('"') && s.endsWith('"')) ? "\"${s}\"" : s
-			}
-			def cmdLine = "call \"${vcvars.absolutePath}\" >nul && " + clArgs.collect { arg ->
-				arg.startsWith('/DVOXLUMEN_VERSION=') ? "\"${arg}\"" : quote(arg)
-			}.join(' ')
-			def proc = new ProcessBuilder('cmd.exe', '/c', cmdLine).directory(objDir).inheritIO().start()
-			if (proc.waitFor() != 0) throw new GradleException('NGX bridge build failed')
+			def cmdLine = "call \"${vcvars.absolutePath}\" >nul && cl.exe @ngx.rsp"
+			compiler = new ProcessBuilder('cmd.exe', '/c', cmdLine)
 		}
+		def proc = compiler.directory(objDir).redirectErrorStream(true).start()
+		def output = proc.inputStream.getText(System.getProperty('native.encoding'))
+		if (proc.waitFor() != 0) throw new GradleException("NGX bridge build failed\n${output}")
+		logger.info(output)
 
 		new File(outDir, 'bridge.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
 		java.nio.file.Files.copy(runtimeDll.toPath(), new File(outDir, 'nvngx_dlss.dll').toPath(),
