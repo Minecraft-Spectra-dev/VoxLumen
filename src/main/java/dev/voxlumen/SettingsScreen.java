@@ -106,6 +106,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("waterWaves");
                 choice("waveDetail","quality",0,1,2);
                 slider("waveStrength",0,200,1,"%");
+                slider("interactionStrength",0,300,1,"%");
                 slider("waveScale",25,400,1,"%");
                 slider("waveSpeed",0,300,1,"%");
             }

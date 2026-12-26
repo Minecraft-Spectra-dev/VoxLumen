@@ -10,9 +10,12 @@ import static dev.voxlumen.WaterMap.*;
 final class WaterChecks {
     static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     private static List<Kick> pass(Kind kind,Vec3 a,Vec3 b,Surface surface){
+        return pass(kind,Pose.walking((float)-Math.PI/2,0,1.57f,false),a,b,surface);
+    }
+    private static List<Kick> pass(Kind kind,Pose pose,Vec3 a,Vec3 b,Surface surface){
         var queue=new WaterContacts();
         queue.begin(null);
-        queue.trail(kind,1.57f,a,b,.6f,1.8f,surface);
+        queue.trail(kind,pose,a,b,kind==Kind.BOAT?1.375f:.6f,kind==Kind.BOAT?.5625f:1.8f,surface);
         queue.publish();
         var list=queue.snapshot().recent();
         return list.isEmpty()?List.of():list.getFirst().kicks();
@@ -32,15 +35,32 @@ final class WaterChecks {
         var projectile=pass(Kind.PROJECTILE,new Vec3(0,3,1),new Vec3(4,-1,1),water);
         require(projectile.size()==1 && Math.abs(projectile.getFirst().x()-2)<.0001,"Swept crossing");
         var wake=pass(Kind.BOAT,still,moving,water);
-        require(wake.size()==3 && wake.get(0).x()>wake.get(1).x() && wake.get(1).alongZ()*wake.get(2).alongZ()<0,"Bow and stern");
+        WaterBody boat=wake.getFirst().body();
+        require(wake.size()==1 && boat.length()>boat.beam() && boat.axisX()>.99 && boat.moveX()==.25f,"Hull direction");
+        var turn=pass(Kind.BOAT,new Pose(0,.22f,0,false,2.29f,Float.NaN),still,still,water);
+        require(turn.size()==2 && turn.getFirst().body().turn()==.22f && turn.get(1).x()<still.x,"Turn and single left oar");
+        var stroke=pass(Kind.BOAT,new Pose(0,0,0,false,2.29f,2.29f),still,still,water);
+        require(stroke.size()==2 && stroke.get(0).alongX()*stroke.get(1).alongX()<0,"Separate paddle contacts");
+        var lift=pass(Kind.BOAT,new Pose(0,0,0,false,5.45f,5.45f),still,still,water);
+        require(lift.isEmpty(),"Dry recovery stroke");
+        var player=pass(Kind.PLAYER,still,moving,water);
+        var swimmer=pass(Kind.PLAYER,Pose.walking(0,0,-1.57f,true),still,moving,water);
+        require(player.size()==3 && player.get(1).force()<player.get(2).force() &&
+                swimmer.get(1).force()>swimmer.get(2).force(),"Alternating strokes");
+        require(swimmer.getFirst().body().length()>player.getFirst().body().length(),"Horizontal swimmer footprint");
+        require(WaterBody.immersion(1,.92,.6f,.6f,false)<WaterBody.immersion(1,.65,.6f,.6f,false) &&
+                WaterBody.immersion(1,-.6,.6f,.6f,false)<.02f,"Draft and submerged wake attenuation");
+        var exit=pass(Kind.PROJECTILE,new Vec3(0,.5,0),new Vec3(.3,1.7,.1),water);
+        require(exit.size()==1 && exit.getFirst().force()<0,"Signed water exit");
         var contacts=new WaterContacts();
         contacts.begin(null);
-        for(int i=0;i<120;i++)contacts.trail(Kind.ITEM,0,new Vec3(i,2,0),new Vec3(i,.98,0),.2f,.2f,water);
+        for(int i=0;i<120;i++)contacts.trail(Kind.ITEM,Pose.walking(0,0,0,false),new Vec3(i,2,0),new Vec3(i,.98,0),.2f,.2f,water);
         contacts.publish();
         var frozen=contacts.snapshot();
         require(frozen.recent().getFirst().kicks().size()==LIMIT,"Bounded contact queue");
         for(int i=0;i<3;i++){contacts.begin(null);contacts.publish();}
         require(contacts.snapshot().recent().size()==2,"Secondary pressure pulse");
+        require(contacts.snapshot().recent().getLast().kicks().getFirst().force()<0,"Refill pulse sign");
         for(int i=0;i<5;i++){contacts.begin(null);contacts.publish();}
         require(contacts.snapshot().recent().isEmpty() && frozen.recent().size()==1,"Batch retirement");
     }

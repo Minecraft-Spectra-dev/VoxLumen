@@ -339,12 +339,18 @@ public final class Checks {
         check(Config.parse(p).reconstruction()==Reconstruction.QUALITY,"Do not force legacy preset");
         p.setProperty("dlssUltraPerformance","false");
         check(Config.parse(p).reconstruction()==Reconstruction.NATIVE,"Retain native setting");
+        p.setProperty("waveStrength","0");
+        check(Config.parse(p).water().interactionStrength()==100,"Old config missing interaction setting");
+        p.setProperty("interactionStrength","321");
+        check(Config.parse(p).water().interactionStrength()==300 && Config.parse(p).water().strength()==0,"Wind independence");
+        p.setProperty("interactionStrength","-10");
+        check(Config.parse(p).water().interactionStrength()==0,"Interaction off");
         Path directory=Files.createTempDirectory("vlcheck");
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
                 var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,59,26,-28,
-                        new Config.Water(false,170,300,0,2),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
+                        new Config.Water(false,170,300,0,2,235),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
@@ -529,7 +535,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name:List.of("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",
-                "wind","water_step","water_normals","water_light","water_focus","water_volume")) {
+                "wind","water_contact","water_step","water_normals","water_light","water_focus","water_volume")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
                 bytes=Objects.requireNonNull(stream,name).readAllBytes();
@@ -551,13 +557,13 @@ public final class Checks {
                 i+=words;
             }
             check(compute && local,name+" dispatch shape");
-            check(ray==Set.of("trace","local","water_light").contains(name) && traceOp==ray,"Missing or misplaced hardware ray query");
+            check(ray==Set.of("trace","local","water_light","water_contact").contains(name) && traceOp==ray,"Missing or misplaced hardware ray query");
             var expected=switch (name) {
                 case "clouds" -> Set.of(1,9,10,11);
                 case "trace" -> Set.of(0,1,2,3,4,8,9,10,11,12);
                 case "local" -> Set.of(0,1,2,3,4);
                 case "resolve" -> Set.of(1,4,5,6,8,12);
-                case "water_light" -> Set.of(0,1,2,3,12);
+                case "water_light","water_contact" -> Set.of(0,1,2,3,12);
                 case "water_volume" -> Set.of(1,9,12);
                 case "wind","water_step","water_normals","water_focus" -> Set.of(1,12);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
@@ -566,7 +572,7 @@ public final class Checks {
             };
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
             if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
-                    WaterPass.IMPULSES,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.BEAM_OFFSET,
+                    WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
                     WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER),"Vertex or scene ABI "+offsets);
         }

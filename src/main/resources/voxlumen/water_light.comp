@@ -17,7 +17,7 @@ float clearance(vec3 p,vec3 d,float limit){
            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
                      rayQueryGetIntersectionGeometryIndexEXT(q,false),
                      rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                     rayQueryGetIntersectionBarycentricsEXT(q,false),true,false))
+                     rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
             rayQueryConfirmIntersectionEXT(q);
     }
     return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT?

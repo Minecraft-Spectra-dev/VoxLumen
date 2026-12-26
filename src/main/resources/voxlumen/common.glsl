@@ -16,7 +16,8 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 shadow;   // celestial radius, block face spread, point radius, PCF strength
     uvec4 water;   // flags, local sheets, wave state index, harmonics per band
     vec4 tide;     // camera XZ in the local grid, world Y, surface over the camera
-    vec4 waterSun; // light-cache direction, weather transmission
+    vec3 waterSun; // light-cache direction
+    float interactionStrength;
     ivec2 scroll;  // movement of the grid in blocks
     float waterDt, waveStrength;
     vec4 cloudOrigin; // periodic wind-relative eye xz, eye altitude, shadow strength

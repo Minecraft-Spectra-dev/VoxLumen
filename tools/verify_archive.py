@@ -40,6 +40,8 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
     print("Fabric icon",int.from_bytes(icon[16:20],"big"),"px, SHA-256",hashlib.sha256(icon).hexdigest())
     require(not any(n in names for n in ("dev/voxlumen/Hud.class","voxlumen/hud.comp","voxlumen/hud.spv")),"Legacy HUD included")
     require("dev/voxlumen/SettingsScreen.class" in names,"Missing settings screen")
+    defaults = z.read("voxlumen/default.properties").decode().splitlines()
+    require({"waveStrength=100","interactionStrength=100"} <= set(defaults),"Missing independent wave controls")
     keys = set()
     for language in ("zh_cn","en_us"):
         messages=json.loads(z.read(f"assets/voxlumen/lang/{language}.json"))
@@ -49,7 +51,7 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
             require(messages.get("voxlumen.page."+page),"Missing category "+page)
         for tone in ("aces","agx","reinhard","linear"):
             require(messages.get("voxlumen.toneMap."+tone) and messages.get("voxlumen.hint.toneMap."+tone),"Missing mapper "+tone)
-        for line in z.read("voxlumen/default.properties").decode().splitlines():
+        for line in defaults:
             key = line.partition("=")[0]
             if not line or line.startswith("#") or key in ("terrainMiB","dynamicQuads","reconstruction","toneMap"):
                 continue
@@ -79,7 +81,7 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
         require("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt" in names,"NVIDIA notice")
         print("NVIDIA DLSS SDK runtime and JNI bridge hashes OK")
     shaders=("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",
-             "wind","water_step","water_normals","water_light","water_focus","water_volume")
+             "wind","water_contact","water_step","water_normals","water_light","water_focus","water_volume")
     require({n for n in names if n.endswith(".spv")}=={f"voxlumen/{s}.spv" for s in shaders},"Unexpected shader manifest")
     for shader in shaders:
         raw = z.read(f"voxlumen/{shader}.spv")

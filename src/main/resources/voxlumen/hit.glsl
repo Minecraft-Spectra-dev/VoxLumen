@@ -4,7 +4,7 @@ layout(set=0,binding=3) uniform sampler pixelSampler;
 
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
 const uint GRASS_PAIR=0xc0u;
-const uint PARTICLE=1u<<12;
+const uint PARTICLE=1u<<12, WATER_BODY=1u<<13;
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
 const vec3 glassDye[17]=vec3[](
     vec3(.96,.98,1),vec3(1,.51,.11),vec3(.83,.30,.79),vec3(.31,.74,.98),
@@ -66,11 +66,14 @@ vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     vec4 tint=unpackUnorm4x8(x.color)*(1-bary.x-bary.y)+unpackUnorm4x8(y.color)*bary.x+unpackUnorm4x8(z.color)*bary.y;
     return texel(0u,interpUv(x,y,z,bary),lod)*tint;
 }
-bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary) {
+bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     if(!primary && (a.material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
     if((a.material&(GLASS|SEALED))==(GLASS|SEALED))return false;
+#ifdef CLIP_BOAT_INTERIORS
+    if(!shadow && (a.material&WATER)!=0u && dryHull(point))return false;
+#endif
     if ((a.material&GLASS)!=0u) return !shadow;
     if ((a.material&CUTOUT)==0u) return true;
     bool grass=pairedGrass(a.material);
@@ -95,7 +98,7 @@ bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) {
             triangle(id,group,prim,a,b,c);
             if(ownerOf(id,a.material)==owner) continue;
         }
-        if(acceptHit(id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false))
+        if(acceptHit(id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
             rayQueryConfirmIntersectionEXT(q);
     }
     return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
@@ -110,7 +113,8 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hi
             acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
                       rayQueryGetIntersectionGeometryIndexEXT(q,false),
                       rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                      rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary))
+                      rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,
+                      p+d*rayQueryGetIntersectionTEXT(q,false)))
             rayQueryConfirmIntersectionEXT(q);
     }
     if (rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) return false;

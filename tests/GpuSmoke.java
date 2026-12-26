@@ -127,7 +127,8 @@ public final class GpuSmoke {
                 var build=accel.new Build(s,false,quads,opaque,false);
                 var blas=frame.actors.fit(build);
                 build.record(cmd,blas,frame.dynamic.address);
-                frame.add(blas,frame.dynamic.address,opaque,1,x,y,z);
+                int mask=water && f>=WaterProbe.BODY_FIRST ? 1|WaterPass.ACTOR_MASK : 1;
+                frame.add(blas,frame.dynamic.address,opaque,mask,x,y,z);
                 if(hands>0) {
                     var camera=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(1,0,0),
                             new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(0,0,-1),1.2f,.675f,0,0,size,CameraMedium.AIR,0);

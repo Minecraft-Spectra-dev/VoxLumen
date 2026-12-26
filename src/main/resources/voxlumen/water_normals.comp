@@ -2,11 +2,11 @@
 #include "common.glsl"
 #include "water.glsl"
 vec2 state(ivec2 p,int j){
-    return unpackHalf2x16(sea.pair[int(scene.water.z)*2*CELLS+gridIndex(p,j)]);
+    return unpackHalf2x16(sea.pair[int(scene.water.z)*2*CELLS+gridIndex(p,j)].x);
 }
 float elevation(ivec2 p,float y,float fallback){
     if (!inside(p,GRID))return fallback;
-    int layer=layerAt(p/SUB,y);
+    int layer=openLayer(p/SUB,y);
     return layer<0?fallback:state(p,layer).x;
 }
 void main() {
@@ -20,13 +20,16 @@ void main() {
     if(top==DRY || frozen(p/SUB,j)){sea.surface[k]=uvec2(0);return;}
     vec2 local=(vec2(p)+.5)/SUB;
     float blend=apron(local);
-    float exposure=mix(.92,windExposure(local,top),blend);
-    vec4 result=swellAt(local-scene.tide.xy,exposure,vec2(0));
+    vec4 result=vec4(0);
+    if((scene.water.x&WIND_ENABLED)!=0u){
+        float exposure=mix(.92,windExposure(local,top),blend);
+        result=swellAt(local-scene.tide.xy,exposure,vec2(0))*scene.waveStrength;
+    }
     if((scene.water.x&RIPPLES)!=0u){
         vec2 q=state(p,j);
         float dx=elevation(p+ivec2(1,0),top,q.x)-elevation(p-ivec2(1,0),top,q.x);
         float dz=elevation(p+ivec2(0,1),top,q.x)-elevation(p-ivec2(0,1),top,q.x);
-        result+=vec4(vec2(dx,dz)*(.5*SUB),q)*blend;
+        result+=vec4(vec2(dx,dz)*(.5*SUB),q)*(1.32*scene.interactionStrength);
     }
     sea.surface[k]=uvec2(packHalf2x16(result.xy),packHalf2x16(result.zw));
 }

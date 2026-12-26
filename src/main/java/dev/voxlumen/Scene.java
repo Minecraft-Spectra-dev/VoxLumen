@@ -168,9 +168,11 @@ final class Scene implements AutoCloseable {
         lights.write(frame.sceneUpload.mapped);
         if(rebuild)water.map.finish();
         water.prepare(frame,eye,view.size(),seconds,config.water(),rebuild,water.map.present(),view.underWater(),events);
+        water.clipBoats(frame,geometry.boats);
         if (actors>0) {
             var blas=accel.rebuild(cmd,frame.actors,false,actors,frame.dynamic.address);
-            frame.add(blas,frame.dynamic.address,0,1,0,0,0);
+            // Visible to world rays and the short actor-only waterline probes.
+            frame.add(blas,frame.dynamic.address,0,1|WaterPass.ACTOR_MASK,0,0,0);
         }
         if (hands>0) {
             long address=frame.dynamic.address+(long)actors*Geometry.QUAD;

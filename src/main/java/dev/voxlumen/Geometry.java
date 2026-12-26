@@ -15,7 +15,8 @@ public final class Geometry {
     public static final int GRASS_BASE=64, GRASS_OVERLAY=128;
     static final int IDENTITY=0xe4; // Two bits per corner, in order 0, 1, 2, 3.
     public static final int EMISSION = 8, TEXTURE = 16;
-    public static final int PARTICLE=1<<12, GLASS_COLOR=24;
+    // Bits 12 and 13 have these meanings only on dynamic geometry.
+    public static final int PARTICLE=1<<12, WATER_BODY=1<<13, GLASS_COLOR=24;
     // On a non-emissive solid interface bits 12..17 hold the waterline.
     static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
     static final int ICE=1<<29, SEALED=1<<30;

@@ -3,7 +3,7 @@
 #include "water.glsl"
 void deposit(ivec2 p,float top,float w){
     if(!inside(p,LIGHT))return;
-    int j=layerAt(p/LIGHT_SUB,top);
+    int j=openLayer(p/LIGHT_SUB,top);
     if(j>=0)atomicAdd(sea.flux[sunIndex(p,j)],uint(1024.*w+.5));
 }
 void main(){
@@ -12,7 +12,7 @@ void main(){
     if(sea.beam[sunIndex(p,j)]==0u || frozen(p/LIGHT_SUB,j))return;
     float top=sea.columns[columnIndex(p/LIGHT_SUB)][j];
     vec2 local=(vec2(p)+.5)/LIGHT_SUB;
-    vec4 wave=wake(local,j)*scene.waveStrength;
+    vec4 wave=wake(local,j);
     vec3 n=normalize(vec3(-wave.x,1,-wave.y));
     vec3 r=refract(-scene.waterSun.xyz,n,ETA);
     vec3 mean=sunlightDirection();

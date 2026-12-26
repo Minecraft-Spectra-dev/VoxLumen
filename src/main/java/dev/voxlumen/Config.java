@@ -27,7 +27,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
         }
     }
-    public record Water(boolean enabled, int strength, int scale, int speed, int detail) {}
+    public record Water(boolean enabled, int strength, int scale, int speed, int detail, int interactionStrength) {}
     public record Clouds(boolean enabled, int quality, int coverage, int density, int noiseDensity,
                          int height, int thickness, int speed, int detail, int shadows) {}
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
@@ -73,7 +73,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
             new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
                     number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
-                    number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2)),
+                    number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2),
+                    number(p,"interactionStrength",100,0,300)),
             new Clouds(Boolean.parseBoolean(p.getProperty("volumetricClouds","true")),
                     number(p,"cloudQuality",1,0,2),number(p,"cloudCoverage",55,0,100),
                     number(p,"cloudDensity",100,0,300),number(p,"cloudNoiseDensity",100,25,400),
@@ -113,6 +114,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     celestialTilt=%d
                     waterWaves=%s
                     waveStrength=%d
+                    interactionStrength=%d
                     waveScale=%d
                     waveSpeed=%d
                     waveDetail=%d
@@ -143,7 +145,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     blueGain=%d
                     """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,stainedGlassTexture,handLighting,shadowWidth,sunShadowSmoothing,celestialTilt,
-                            water.enabled,water.strength,water.scale,water.speed,water.detail,
+                            water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
                             grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,

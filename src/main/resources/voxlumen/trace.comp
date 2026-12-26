@@ -6,8 +6,9 @@
 #include "common.glsl"
 #include "atmosphere.glsl"
 
-#include "hit.glsl"
 #include "water.glsl"
+#define CLIP_BOAT_INTERIORS
+#include "hit.glsl"
 #include "cloud_density.glsl"
 layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
@@ -333,6 +334,8 @@ void main() {
         if ((hit.flags&GLASS)!=0u) {
             uint next=destination(hit,medium);
             float before=ior(medium),after=ior(next);
+            if(segment==0 && water && !underwater && n.y>.72 && (scene.water.x&RIPPLES)!=0u)
+                aeration(p,optical,direct,weight);
             bool iceFace=(hit.flags&ICE)!=0u;
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.

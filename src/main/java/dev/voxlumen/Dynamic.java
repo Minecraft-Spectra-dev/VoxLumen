@@ -6,6 +6,8 @@ import dev.voxlumen.mixin.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.feature.*;
+import net.minecraft.client.renderer.entity.state.BoatRenderState;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -35,6 +37,7 @@ public final class Dynamic implements VertexConsumer {
     private int mode, vertex = -1;
     private boolean warned, hands;
     private int handStart;
+    final BoatMasks boats=new BoatMasks();
     private final HeldLights held=new HeldLights();
     private HeldLights.Hand heldItem;
     void addLights(LightSet lights) { held.addTo(lights); }
@@ -44,6 +47,7 @@ public final class Dynamic implements VertexConsumer {
     public int handQuads() { return data.position()/QUAD - handStart; }
     public void collect(Minecraft client, ByteBuffer target) {
         data = target.clear();
+        boats.clear();
         vertex = -1;
         slots.clear();
         typeSlots.clear();
@@ -129,12 +133,20 @@ public final class Dynamic implements VertexConsumer {
         mode = flags | DYNAMIC | (hands ? HAND : 0) | (texture << TEXTURE);
     }
     private <S> void model(ModelFeatureRenderer.Submit<S> s) {
-        if (s.renderType().isOutline() || s.sheetedDecalPose()!=null || s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask()) return;
-        begin(texture(s.renderType()), CUTOUT);
+        if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;
+        boolean patch=s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask();
+        int start=data.position();
+        boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
+        begin(patch?WHITE:texture(s.renderType()), CUTOUT | (body?WATER_BODY:0));
         pose.last().set(s.pose());
         s.model().setupAnim(s.state());
         var consumer = s.uvMapping() == null ? this : s.uvMapping().wrap(this);
         s.model().renderToBuffer(pose,consumer,s.lightCoords(),s.overlayCoords(),s.tintedColor());
+        if(patch){
+            if(!hands)boats.add(data,start,s.pose().pose());
+            data.position(start);
+            vertex=-1;
+        }
     }
     private void item(ItemFeatureRenderer.Submit s) {
         int start=data.position();

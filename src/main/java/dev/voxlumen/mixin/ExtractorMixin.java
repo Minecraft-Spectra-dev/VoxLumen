@@ -34,7 +34,7 @@ abstract class ExtractorMixin {
     private void vl$sky(DeltaTracker delta, Camera camera, float partial, CallbackInfo ci) {
         if (level == null) return;
         var water=Config.current().water();
-        ((WaterContacts.Source)level).vl$contacts().camera(water.enabled() && water.strength()>0 && water.speed()>0 ? camera.position():null);
+        ((WaterContacts.Source)level).vl$contacts().camera(water.enabled() && water.interactionStrength()>0 && water.speed()>0 ? camera.position():null);
         var eye=levelRenderState.cameraRenderState;
         var block=level.getBlockState(eye.blockPos).getBlock();
         var medium=block instanceof IceBlock ? CameraMedium.ICE

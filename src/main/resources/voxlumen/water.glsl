@@ -2,16 +2,26 @@
 const int SIDE=32, AREA=1024, GRID=320, CELLS=102400, SUB=10;
 const int WIND=192, LIGHT=192, LIGHT_CELLS=36864, LIGHT_SUB=6;
 const float DRY=-65536., STEP_HEIGHT=.43, ETA=1./1.333;
-const uint WATER_ENABLED=1u, RIPPLES=2u, WATER_SUN=4u, LOCAL_WATER=8u;
+const uint WIND_ENABLED=1u, RIPPLES=2u, WATER_SUN=4u, LOCAL_WATER=8u;
+const uint WATER_ENABLED=WIND_ENABLED|RIPPLES;
+const uint BOATS=16u;
+struct Contact {
+    vec4 site;      // grid XZ, waterline Y, kernel radius (body search radius for a hull)
+    vec4 impulse;   // signed strength, direction XZ, immersion (0 for a spot)
+    vec4 shape;     // heading XZ, half length and half beam
+    vec4 motion;    // travel XZ, rise, turn in radians
+};
 layout(set=0,binding=12,std430) buffer WaterField {
     vec4 bands[3];
     vec4 waves[84];         // wave vector, phase and amplitude, 28 slots per band
     vec4 columns[1024];     // surface heights xy, previous slot + wind exposure zw
     uvec2 eventMasks[1024];
-    vec4 impulses[128];
+    Contact impulses[64];
+    uint hullTiles[1024];
+    vec4 hulls[64];         // center XZ and axis, half-extents and vertical range
     uvec2 wind[221184];     // three bands, full and long wavelengths within each
-    uint pair[409600];      // two time levels x two sheets of (height, vertical velocity)
-    uvec2 surface[204800];  // slopes, elevation and velocity
+    uvec2 pair[409600];     // ping-pong height, velocity, wet thickness and aeration
+    uvec2 surface[204800];  // slopes, elevation and velocity. Contact pass borrows this before normals.
     uint beam[73728];       // clear distance under the surface, sun visibility above it
     uint flux[73728];       // fixed point caustic irradiance
     vec2 shore[2048];       // depth and packed (wind exposure, sky visibility)
@@ -20,12 +30,31 @@ layout(set=0,binding=12,std430) buffer WaterField {
 
 bool inside(ivec2 p,int n){return all(greaterThanEqual(p,ivec2(0))) && all(lessThan(p,ivec2(n)));}
 int columnIndex(ivec2 p){return p.y*SIDE+p.x;}
+bool dryHull(vec3 p){
+    if((scene.water.x&BOATS)==0u)return false;
+    ivec2 c=ivec2(floor(p.xz+scene.tide.xy));
+    if(!inside(c,SIDE))return false;
+    uint mask=sea.hullTiles[columnIndex(c)];
+    while(mask!=0u){
+        int i=findLSB(mask)*2;
+        mask&=mask-1u;
+        vec4 axis=sea.hulls[i],extent=sea.hulls[i+1];
+        vec2 v=p.xz-axis.xy;
+        if(p.y>=extent.z && p.y<=extent.w && abs(dot(v,axis.zw))<=extent.x &&
+                abs(dot(v,vec2(-axis.w,axis.z)))<=extent.y)return true;
+    }
+    return false;
+}
 bool frozen(ivec2 cell,int layer){return sea.columns[columnIndex(cell)][layer+2]<0.;}
 int layerAt(ivec2 c,float y){
     if(scene.water.y==0u || !inside(c,SIDE))return -1;
     vec2 delta=abs(sea.columns[columnIndex(c)].xy-y);
     if(delta.x<STEP_HEIGHT)return 0;
     return delta.y<STEP_HEIGHT ? 1:-1;
+}
+int openLayer(ivec2 c,float y) {
+    int j=layerAt(c,y);
+    return j<0 || frozen(c,j)?-1:j;
 }
 int gridIndex(ivec2 p,int layer){return layer*CELLS+p.y*GRID+p.x;}
 int sunIndex(ivec2 p,int layer){return layer*LIGHT_CELLS+p.y*LIGHT+p.x;}
@@ -113,12 +142,15 @@ vec4 swellAt(vec2 relative,float exposure,vec2 footprint) {
 // the sub-cell detail has to be evaluated per hit.
 vec4 wavesAt(vec2 relative,float y,vec2 footprint) {
     vec2 local=relative+scene.tide.xy;
-    int layer=layerAt(ivec2(floor(local)),y);
+    ivec2 cell=ivec2(floor(local));
+    int layer=layerAt(cell,y);
+    if(layer>=0 && frozen(cell,layer))return vec4(0);
     float localWeight=layer>=0?apron(local):0.;
     vec4 field=localWeight>0.?wake(local,layer)*localWeight:vec4(0);
-    if(localWeight<1.)field+=swellAt(relative,.92,footprint)*(1.-localWeight);
-    vec4 fine=windBand(relative+field.xy*.36,2,footprint);
-    field+=fine*clamp(.63+5.4*field.z,.21,1.24);
-    field*=scene.waveStrength;
+    if((scene.water.x&WIND_ENABLED)!=0u){
+        if(localWeight<1.)field+=swellAt(relative,.92,footprint)*((1.-localWeight)*scene.waveStrength);
+        vec4 fine=windBand(relative+field.xy*.36,2,footprint);
+        field+=fine*(clamp(.63+5.4*field.z,.21,1.24)*scene.waveStrength);
+    }
     return vec4(clamp(field.xy,vec2(-.81),vec2(.81)),clamp(field.z,-.21,.21),field.w);
 }

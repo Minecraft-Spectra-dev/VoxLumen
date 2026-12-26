@@ -9,7 +9,8 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
-    static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, FRAMES=WALL_FIRST+3;
+    static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, BODY_FIRST=WALL_FIRST+3;
+    static final int BOAT_FIRST=BODY_FIRST+8, FRAMES=BOAT_FIRST+3;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -21,6 +22,8 @@ final class WaterProbe implements AutoCloseable {
     private int[] frozen;
     private int[] stationary;
     private int[] iceReference;
+    private float proxyHeight,wakeSlope;
+    private int wetCenter,wetSide;
     WaterProbe(Gpu gpu,int w,int h){
         pass=new WaterPass(gpu);
         width=w;height=h;
@@ -32,6 +35,8 @@ final class WaterProbe implements AutoCloseable {
             .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
     }
     int prepare(Frame frame,RenderSize size,int index){
+        if(index>=BOAT_FIRST)return boat(frame,size,index-BOAT_FIRST);
+        if(index>=BODY_FIRST)return body(frame,size,index-BODY_FIRST);
         if(index>=WALL_FIRST)return submergedWall(frame,size,index-WALL_FIRST);
         if(index>=ICE_FIRST)return iceSheet(frame,index-ICE_FIRST);
         boolean wall=index<11;
@@ -55,7 +60,7 @@ final class WaterProbe implements AutoCloseable {
             batch=new WaterContacts.Snapshot(index,List.of(new WaterContacts.Batch(index,List.of(event))));
         }
         double seconds=index<11?index*.067:2+(index-11)*.067;
-        var cfg=new Config.Water(index!=24,100,100,index==22||index==23?0:100,1);
+        var cfg=new Config.Water(index!=24,100,100,index==22||index==23?0:100,1,100);
         if(cfg.speed()==0)data.putInt(164,1); // Compare only deterministic transport while frozen.
         if(index>=26) {
             data.position(13*16);
@@ -128,12 +133,107 @@ final class WaterProbe implements AutoCloseable {
         System.out.printf("Submerged wall %d | peak adjacent row jump %.3f, lit %.2f shadow %.2f%n",variant,jump,light/n,shade/n);
         WaterChecks.require(jump<4. && light>shade+12*n,"Underwater self-shadow bands or missing cast shadow");
     }
+    private int body(Frame frame,RenderSize size,int variant) {
+        day=true;
+        eye=new Vec3(0,1.1,3);
+        var data=frame.sceneUpload.mapped;
+        data.putFloat(108,0).putInt(164,1).putInt(172,0);
+        var b=frame.dynamicUpload.mapped.clear();
+        plane(b,-12,12,-5,-12,12,0);
+        plane(b,-12,12,0,-12,12,Geometry.WATER|Geometry.GLASS);
+        // Identical visible geometry with and without the body flag.
+        int flags=Geometry.DYNAMIC|Geometry.CUTOUT|(variant==0?0:Geometry.WATER_BODY);
+        float x=variant>=2?.35f:0;
+        plane(b,x-.56f,x+.56f,-.27f,-.28f,.28f,flags);
+        plane(b,x-.56f,x+.56f,.15f,-.28f,.28f,flags);
+        plane(b,-.76f,.76f,-.63f,-.52f,.52f,flags|Geometry.PARTICLE);
+        if(variant==0)pass.map.invalidate();
+        boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
+        if(changed)WaterChecks.patch(pass.map,false,false);
+        if(variant<=2 || variant==4 || variant==5 || variant==7) {
+            int tick=100+variant;
+            var hull=WaterBody.of((float)(-Math.PI/2),.08f,.84f,.49f,.20,0,0,.9f);
+            var kick=new WaterContacts.Kick(WaterContacts.Kind.BOAT,x,0,0,hull.reach(),.98f,1,0,hull);
+            batch=new WaterContacts.Snapshot(tick,List.of(new WaterContacts.Batch(tick,List.of(kick))));
+        }
+        int gain=switch(variant){case 3->225;case 4,5->0;default->100;};
+        var cfg=new Config.Water(true,variant==5?100:0,100,variant==3?0:100,1,gain);
+        pass.prepare(frame,eye,size,variant==0?10.:11.+.05*variant,cfg,changed,true,false,batch);
+        side=data.getInt(Frame.WATER_OFFSET+8);
+        int actual=data.getInt(Frame.WATER_OFFSET)&(WIND|RIPPLES);
+        int expected=switch(variant){case 4,6->0;case 5->WIND;default->RIPPLES;};
+        WaterChecks.require(actual==expected,"Interaction toggles or stale replay "+variant);
+        return b.position()/Geometry.QUAD;
+    }
+    private void checkBody(int variant) {
+        if(variant==4 || variant==6)return;
+        var f=fields.mapped;
+        float thickness=0,h=0,foam=0,slope=0;
+        for(int i=0;i<CELL_COUNT;i++){
+            int start=STATE_OFFSET+side*LEVEL_BYTES+i*STATE_BYTES;
+            int surface=SURFACE_OFFSET+8*i;
+            float dx=Float.float16ToFloat(f.getShort(surface));
+            float dz=Float.float16ToFloat(f.getShort(surface+2));
+            slope=Math.max(slope,(float)Math.hypot(dx,dz));
+            h=Math.max(h,Math.abs(Float.float16ToFloat(f.getShort(start))));
+            thickness=Math.max(thickness,Float.float16ToFloat(f.getShort(start+4)));
+            foam=Math.max(foam,Float.float16ToFloat(f.getShort(start+6)));
+        }
+        System.out.printf("Body GPU %d | height %.4f draft %.4f aeration %.3f slope %.4f%n",variant,h,thickness,foam,slope);
+        if(variant==0) {
+            proxyHeight=h;
+            WaterChecks.require(thickness==0,"Untagged mesh contributed to the wake");
+        }
+        if(variant==1)WaterChecks.require(Math.abs(thickness-.27)<.001 && h>proxyHeight+.01,
+                "Actor volume missing, particle included or mesh had no effect");
+        if(variant==2){
+            wakeSlope=slope;
+            WaterChecks.require(Math.abs(thickness-.27)<.001,"Draft changed between simulation substeps");
+            WaterChecks.require(h>.01 && h<.171 && foam>.1 && foam<=1 && slope>.04,"Invisible or unstable moving wake");
+        }
+        if(variant==3)WaterChecks.require(Math.abs(slope/wakeSlope-2.25)<.01,"Frozen independent interaction gain");
+        if(variant==5)WaterChecks.require(slope>.001,"Turning off contacts stopped wind");
+        if(variant==7)WaterChecks.require(Math.abs(thickness-.27)<.001 && slope>0,"Interaction restart");
+    }
+    private int boat(Frame frame,RenderSize size,int variant) {
+        day=false;
+        eye=new Vec3(0,1.5,0);
+        var b=frame.dynamicUpload.mapped.clear();
+        plane(b,-20,20,-9,-20,20,12<<Geometry.EMISSION);
+        plane(b,-20,20,0,-20,20,Geometry.WATER|Geometry.GLASS);
+        var data=frame.sceneUpload.mapped;
+        data.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
+        data.putFloat(108,0).putFloat(116,-1).putInt(164,1);
+        boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
+        if(changed)WaterChecks.patch(pass.map,false,false);
+        var cfg=new Config.Water(false,100,100,100,1,100);
+        pass.prepare(frame,eye,size,15+variant,cfg,changed,true,false,null);
+        var masks=new BoatMasks();
+        if(variant!=0){
+            int start=b.position();
+            // The patch is already posed in camera-relative coordinates.
+            plane(b,-.82f,.82f,variant==1?-1.16f:.4f,-.34f,.34f,0);
+            masks.add(b,start,new org.joml.Matrix4f());
+            b.position(start);
+        }
+        pass.clipBoats(frame,masks);
+        return 2;
+    }
+    private void checkBoat(ByteBuffer rgba,int variant) {
+        int index=4*(width*(height/2)+width/2);
+        int center=rgba.get(index)&255,edge=rgba.get(index+4*118)&255;
+        if(variant==0){wetCenter=center;wetSide=edge;}
+        WaterChecks.require(Math.abs(wetSide-edge)<3,"Hull clipped water outside its beam");
+        WaterChecks.require(variant==1?center>wetCenter+45:Math.abs(center-wetCenter)<3,"Water inside boat or between sheets");
+    }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
         if(day)Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");
+        if(index>=BOAT_FIRST){checkBoat(rgba,index-BOAT_FIRST);return;}
+        if(index>=BODY_FIRST){checkBody(index-BODY_FIRST);return;}
         if(index>=WALL_FIRST){checkWall(rgba,index-WALL_FIRST);return;}
         if(index>=ICE_FIRST){
             if(index==ICE_FIRST){
@@ -147,14 +247,14 @@ final class WaterProbe implements AutoCloseable {
         if(index==22) {
             frozen=new int[width*height];
             rgba.asIntBuffer().get(frozen);
-            stationary=new int[CELL_COUNT*2];
-            fields.mapped.asIntBuffer().get(STATE_OFFSET/4+side*CELL_COUNT*2,stationary);
+            stationary=new int[LEVEL_BYTES/4];
+            fields.mapped.asIntBuffer().get((STATE_OFFSET+side*LEVEL_BYTES)/4,stationary);
         }
         if(index==23) {
             for(int i=0;i<frozen.length;i++)
                 WaterChecks.require(frozen[i]==rgba.getInt(4*i),"Frozen wave pixels changed");
             for(int i=0;i<stationary.length;i++)
-                WaterChecks.require(stationary[i]==fields.mapped.getInt(STATE_OFFSET+4*(side*CELL_COUNT*2+i)),"Paused state drift");
+                WaterChecks.require(stationary[i]==fields.mapped.getInt(STATE_OFFSET+side*LEVEL_BYTES+4*i),"Paused state drift");
         }
         if(!day) {
             int first=BEAM_OFFSET;
@@ -166,7 +266,7 @@ final class WaterProbe implements AutoCloseable {
             int stateStart=STATE_OFFSET;
             float left=0,right=0,below=0;
             for(int j=0;j<2;j++)for(int i=0;i<CELL_COUNT;i++) {
-                int offset=stateStart+4*((side*2+j)*CELL_COUNT+i);
+                int offset=stateStart+STATE_BYTES*((side*2+j)*CELL_COUNT+i);
                 float h=Math.abs(Float.float16ToFloat(f.getShort(offset)));
                 float v=Math.abs(Float.float16ToFloat(f.getShort(offset+2)));
                 WaterChecks.require(Float.isFinite(h+v) && h<.175f && v<=5,"Wave solver instability");
@@ -177,7 +277,7 @@ final class WaterProbe implements AutoCloseable {
             }
             WaterChecks.require(left>.0001f && below==0,"Wave loss or cross-floor leak");
             WaterChecks.require(index==10?right==0:right>.0001f,"Closed vs open bank");
-            int sunStart=stateStart+32*CELL_COUNT;
+            int sunStart=BEAM_OFFSET;
             int focusStart=sunStart+8*LIGHT*LIGHT;
             int blocked=0,lit=0,concentrated=0;
             for(int i=0;i<LIGHT*LIGHT;i++) {

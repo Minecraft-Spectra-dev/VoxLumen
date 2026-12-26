@@ -48,6 +48,50 @@ float fresnel(vec3 d,vec3 r,vec3 n,float eta){
     vec2 f=(a-b)/max(a+b,vec2(.00001));
     return clamp(.5*dot(f,f),0.,1.);
 }
+float foamTap(ivec2 p,float y) {
+    if(!inside(p,GRID))return 0.;
+    int j=openLayer(p/SUB,y);
+    if(j<0)return 0.;
+    return unpackHalf2x16(sea.pair[int(scene.water.z)*2*CELLS+gridIndex(p,j)].y).y;
+}
+// Patchy aeration only on active surface crests. Reuse the filtered 3D noise
+// and cached incident light. The grid scrolls in multiples of four blocks,
+// so the noise phase wraps exactly as the camera moves.
+void aeration(vec3 p,vec3 n,inout vec3 direct,inout vec3 weight) {
+    vec2 local=p.xz+scene.tide.xy;
+    float y=scene.tide.z+p.y;
+    float fade=apron(local);
+    if(fade<=0.)return;
+    ivec2 c=ivec2(floor(local));
+    int layer=openLayer(c,y);
+    if(layer<0)return;
+    vec2 q=local*SUB-.5,f=fract(q);
+    ivec2 a=ivec2(floor(q));
+    float foam=mix(mix(foamTap(a,y),foamTap(a+ivec2(1,0),y),f.x),
+                   mix(foamTap(a+ivec2(0,1),y),foamTap(a+1,y),f.x),f.y);
+    // Higher gain raises wave amplitudes linearly. Aeration saturates much
+    // sooner, particularly close to a first-person swimmer's eyes.
+    float energy=foam*fade*(2.*scene.interactionStrength/(1.+scene.interactionStrength));
+    if(energy<.08)return;
+    vec2 uv=local*16.+n.xz*.38;
+    float closeUp=1.-smoothstep(1.,11.,dot(p,p));
+    float bubbles=noiseAt(vec3(uv,y))*.56+noiseAt(vec3(uv*3.,y+.37))*.44;
+    if(closeUp>.01){
+        float detail=noiseAt(vec3(uv*7.,y+1.5))*.53+noiseAt(vec3(uv*15.,y+3.1))*.47;
+        bubbles=mix(bubbles,detail,closeUp*.72);
+    }
+    float amount=mix(.61,.14,closeUp)*smoothstep(.08,.93,energy)*smoothstep(.385,.72,bubbles);
+    if(amount<.002)return;
+    float sky=skyAt(c,y);
+    vec3 light=sky*(vec3(.006,.011,.021)+vec3(.19,.26,.32)*daylight()*scene.sky.w);
+    if((scene.water.x&WATER_SUN)!=0u){
+        int i=sunIndex(ivec2(local*LIGHT_SUB),layer);
+        float sun=unpackHalf2x16(sea.beam[i]).y;
+        light+=sunEnergy()*(sun*sunStrength()*max(0.,dot(n,scene.sun.xyz))*.68*cloudTransmission(p,scene.sun.xyz));
+    }
+    direct+=weight*amount*light;
+    weight*=1.-amount;
+}
 // Correct the hardware hit against a local tangent to the displaced wave. Intersect
 // a second tangent for long grazing rays. Launch secondary rays from the corresponding
 // point on the static carrier, with its geometric normal controlling the side.
@@ -79,7 +123,8 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
             field=mix(field,corrected,blend);
         }
         vec2 local=p.xz+scene.tide.xy;
-        if(apron(local)>0. && layerAt(ivec2(floor(local+delta*d.xz)),y)<0)delta=0.;
+        if(apron(local)>0. && (openLayer(ivec2(floor(local+delta*d.xz)),y)<0 ||
+                dryHull(p+vec3(delta*d.x,0,delta*d.z))))delta=0.;
         p.xz+=delta*d.xz;
         t+=delta;
     }
