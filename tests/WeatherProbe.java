@@ -8,7 +8,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Real Vulkan output. The lower half sees water reflecting a row of emissive pillars. */
 final class WeatherProbe {
-    static final int FRAMES=34;
+    static final int FRAMES=37;
     private static final int W=384,H=216;
     private static final int[][] output=new int[FRAMES][W*H];
 
@@ -20,7 +20,7 @@ final class WeatherProbe {
         if(f==30 || f==31)properties.setProperty("waveScale",f==30?"35":"275");
         if(f==32)properties.setProperty("waveStrength","175");
         properties.setProperty("waveSpeed",f==3 || f==4?"0":"100");
-        if(f==5) properties.setProperty("waveStrength","0");
+        if(f==5 || f==34) properties.setProperty("waveStrength","0");
         if(f==7) properties.setProperty("cloudNoiseDensity","220");
         if(f==8) properties.setProperty("cloudDensity","0");
         if(f==9) properties.setProperty("cloudCoverage","0");
@@ -32,16 +32,18 @@ final class WeatherProbe {
         var scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putInt(164,1).putInt(168,1<<8);
         scene.position(13*16);
-        double time=f>=28?3:f>=18 ? 3+Math.min(f-18,4)/60.0 : f==2 || f==4 || f==11 || f==12 ? 26:3;
+        double time=f==36?3.35:f>=28?3:f>=18 ? 3+Math.min(f-18,4)/60.0 : f==2 || f==4 || f==11 || f==12 ? 26:3;
         var eye=new Vec3(.5,f==15?850:f==16?1400:64,.5);
         View.writeAtmosphere(scene,eye,time,cfg,f!=17 && f!=26);
         water.prepare(frame,eye,size,time,cfg.water(),false,true,false,null);
         scene.position(Frame.HEADER);
         var dst=frame.dynamicUpload.mapped.clear();
-        for(int i=0;i<4;i++) dst.putFloat(i==0||i==3?-80:80).putFloat(-1.2f).putFloat(i<2?0:-70)
+        float waterY=f>=34?-7.4f:-1.2f;
+        for(int i=0;i<4;i++) dst.putFloat(i==0||i==3?-80:80).putFloat(waterY).putFloat(i<2?0:-70)
                 .putFloat(0).putFloat(0).putInt(-1).putInt(WATER|GLASS);
-        for(int x=-12;x<=12;x+=4) for(int i=0;i<4;i++)
-            dst.putFloat(x+(i==0||i==3?0:1)).putFloat(i<2?-1.2f:2).putFloat(-17)
+        int extent=f>=34?52:12;
+        for(int x=-extent;x<=extent;x+=4) for(int i=0;i<4;i++)
+            dst.putFloat(x+(i==0||i==3?0:1)).putFloat(i<2?waterY:2).putFloat(f>=34?-57:-17)
                .putFloat(0).putFloat(0).putInt(0xff1030ff).putInt(12<<EMISSION);
         return dst.position()/QUAD;
     }
@@ -75,6 +77,12 @@ final class WeatherProbe {
             case 29 -> check(changed(28,29,0,108)>400 && changed(28,29,108,H)==0,"Spectrum detail");
             case 31 -> check(changed(30,31,0,108)>400 && changed(30,31,108,H)==0,"Wavelength control");
             case 33 -> check(changed(32,33,0,108)>400 && changed(32,33,108,H)==0,"Wave strength");
+            case 36 -> {
+                // At this shallow angle the reflected pillars cover just a few pixels.
+                int detail=changed(34,35,60,88),motion=changed(35,36,60,88);
+                System.out.printf("Distant water | perturbed pixels %d, moving pixels %d%n",detail,motion);
+                check(detail>150 && motion>150 && changed(35,36,108,H)==0,"Lost distant water detail");
+            }
             case 27 -> {
                 int peak=0;
                 long sum=0;

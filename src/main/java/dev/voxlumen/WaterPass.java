@@ -15,7 +15,8 @@ final class WaterPass implements AutoCloseable {
     static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
     static final int INPUT_BYTES=IMPULSES+WaterContacts.LIMIT*32;
-    static final int STATE_OFFSET=INPUT_BYTES+WindSpectrum.BANDS*WindSpectrum.RES*WindSpectrum.RES*8;
+    // Full and long-wave components share a single dispatch. Both use four FP16 channels.
+    static final int STATE_OFFSET=INPUT_BYTES+WindSpectrum.BANDS*WindSpectrum.RES*WindSpectrum.RES*16;
     static final int BEAM_OFFSET=STATE_OFFSET+LAYERS*GRID*GRID*16;
     static final int PATH_OFFSET=BEAM_OFFSET+LAYERS*(LIGHT*LIGHT*8+AREA*8);
     final WaterMap map=new WaterMap();

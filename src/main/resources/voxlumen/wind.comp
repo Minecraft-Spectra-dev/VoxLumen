@@ -5,21 +5,23 @@ void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     int band=int(gl_GlobalInvocationID.z);
     vec2 uv=vec2(p)/WIND;
-    float h=0,velocity=0;vec2 slope=vec2(0);
+    vec4 total=vec4(0),longWaves=vec4(0);
     vec4 scale=sea.bands[band];
     for(int i=0;i<int(scene.water.w);i++){
         vec4 wave=sea.waves[28*band+i];
         float phase=dot(uv,wave.xy)+wave.z;
-        float a=wave.w*scale.w;
-        h+=a*sin(phase);
-        slope+=wave.xy*(a*scale.z*cos(phase));
-        float k=length(wave.xy)*scale.z;
-        velocity-=sqrt(k*(9.81+.000074*k*k))*a*cos(phase);
+        float a=wave.w*scale.w, derivative=a*cos(phase);
+        float frequency=length(wave.xy), k=frequency*scale.z;
+        vec4 component=vec4(wave.xy*(scale.z*derivative),a*sin(phase),
+                            -sqrt(k*(9.81+.000074*k*k))*derivative);
+        total+=component;
+        longWaves+=component*(1.-smoothstep(14.,23.,frequency/(2.*PI)));
     }
     // Stokes-like second-order sharpening without multiplying the mean water level.
     float q=band==0?.95:band==1?3.1:12.;
-    float compression=clamp(1.+q*h,.58,1.55);
-    slope*=compression;
-    h*=.5+.5*compression;
-    sea.wind[band*WIND*WIND+p.y*WIND+p.x]=uvec2(packHalf2x16(slope),packHalf2x16(vec2(h,velocity*compression)));
+    int i=band*WIND*WIND+p.y*WIND+p.x;
+    float compression=clamp(1.+q*total.z,.58,1.55);
+    total*=vec4(compression,compression,.5+.5*compression,compression);
+    sea.wind[i]=uvec2(packHalf2x16(total.xy),packHalf2x16(total.zw));
+    sea.wind[i+3*WIND*WIND]=uvec2(packHalf2x16(longWaves.xy),packHalf2x16(longWaves.zw));
 }

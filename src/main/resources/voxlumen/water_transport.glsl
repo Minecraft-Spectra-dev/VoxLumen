@@ -55,20 +55,27 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
     velocity=0.;
     if(abs(geometric.y)<.72 || (scene.water.x&WATER_ENABLED)==0u)return geometric;
     float y=p.y+scene.tide.z;
-    float footprint=t*scene.upY.w*2./float(scene.dims.y)/max(.18,abs(d.y));
+    // Account for the subpixel coverage supplied by jittered reconstruction.
+    // Never assume more than a doubling of the sample density.
+    float density=scene.oldForward.w>0.?min(2.,float(scene.dims.w)/float(scene.dims.y)):1.;
+    float pixel=t*scene.upY.w*2./float(scene.dims.y)*inversesqrt(density);
+    vec2 footprint=vec2(pixel,pixel/max(.035,abs(d.y)));
     vec4 field=wavesAt(p.xz,y,footprint);
     float delta=0.;
     if(abs(geometric.y)>.994 && abs(d.y)>.014 && t>.105) {
         float limit=min(.88,t*.17);
         float denom=d.y-dot(d.xz,field.xy);
-        delta=clamp(field.z/(abs(denom)>.055 && denom*d.y>0.?denom:d.y),-limit,limit);
+        float reliable=smoothstep(.025,.10,denom*sign(d.y));
+        delta=clamp(field.z/mix(d.y,denom,reliable),-limit,limit);
+        delta*=1.-smoothstep(.35,1.75,footprint.y);
         if(abs(delta)>.06){
             vec2 point=p.xz+delta*d.xz;
             vec4 corrected=wavesAt(point,y,footprint);
             float blend=smoothstep(.06,.19,abs(delta));
             denom=d.y-dot(d.xz,corrected.xy);
-            if(abs(denom)>.048 && denom*d.y>0.)
-                delta=clamp(delta+blend*clamp((corrected.z-delta*d.y)/denom,-.17,.17),-limit,limit);
+            float confidence=smoothstep(.025,.10,denom*sign(d.y));
+            if(confidence>0.)
+                delta=clamp(delta+blend*confidence*clamp((corrected.z-delta*d.y)/denom,-.17,.17),-limit,limit);
             field=mix(field,corrected,blend);
         }
         vec2 local=p.xz+scene.tide.xy;
@@ -77,11 +84,15 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
         t+=delta;
     }
     velocity=field.w;
-    vec3 n=normalize(geometric-sign(geometric.y)*vec3(field.x,0,field.y));
-    // Shading normals cannot send an external reflection through the interface.
-    if(dot(d,n)>=-.004 || dot(reflect(d,n),geometric)<=.001){
-        n=normalize(mix(n,geometric,.7));
-        if(dot(d,n)>=-.004 || dot(reflect(d,n),geometric)<=.001)n=geometric;
-    }
-    return n;
+    // Limit only the slope along the projected view. Abruptly switching to the
+    // flat normal at grazing angles turns whole patches into identical mirrors.
+    vec3 tilt=-sign(geometric.y)*vec3(field.x,0,field.y);
+    tilt-=geometric*dot(geometric,tilt);
+    tilt*=inversesqrt(1.+dot(tilt,tilt)/.36);
+    float facing=max(.00001,-dot(d,geometric));
+    vec3 tangent=d+geometric*facing;
+    float along=dot(tangent,tilt);
+    float extra=max(0.,along-.16*facing);
+    float remove=extra*extra/(.14*facing+extra);
+    return normalize(geometric+tilt-tangent*(remove/max(1e-6,dot(tangent,tangent))));
 }

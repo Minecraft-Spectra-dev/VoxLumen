@@ -9,7 +9,7 @@ layout(set=0,binding=12,std430) buffer WaterField {
     vec4 columns[1024];     // surface heights xy, previous slot + wind exposure zw
     uvec2 eventMasks[1024];
     vec4 impulses[128];
-    uvec2 wind[110592];     // three bands, slope xy + height and vertical velocity
+    uvec2 wind[221184];     // three bands, full and long wavelengths within each
     uint pair[409600];      // two time levels x two sheets of (height, vertical velocity)
     uvec2 surface[204800];  // slopes, elevation and velocity
     uint beam[73728];       // clear distance under the surface, sun visibility above it
@@ -38,12 +38,24 @@ vec4 windTexel(ivec2 p,int layer){
     p=ivec2(p.x>=WIND?p.x-WIND:p.x,p.y>=WIND?p.y-WIND:p.y);
     return readField(sea.wind[layer*WIND*WIND+p.y*WIND+p.x]);
 }
-vec4 windBand(vec2 relative,int layer) {
-    vec4 band=sea.bands[layer];
-    vec2 q=fract(relative*band.z+band.xy)*WIND;
+vec4 windSample(vec2 q,int layer) {
     ivec2 a=ivec2(floor(q));vec2 f=fract(q);
     return mix(mix(windTexel(a,layer),windTexel(a+ivec2(1,0),layer),f.x),
                mix(windTexel(a+ivec2(0,1),layer),windTexel(a+1,layer),f.x),f.y);
+}
+// A projected pixel is long along the view and narrow across it. Approximate
+// the angular average of a Gaussian filter instead of dropping an octave
+// whenever the length alone exceeds a threshold.
+vec4 windBand(vec2 relative,int layer,vec2 footprint) {
+    vec4 band=sea.bands[layer];
+    vec2 q=fract(relative*band.z+band.xy)*WIND;
+    vec2 cycles=band.z*vec2(layer==0?11.:14.,layer==0?28.:34.);
+    vec2 minor=footprint.x*cycles,major=footprint.y*cycles;
+    vec2 weight=exp2(-2.37*minor*minor)*inversesqrt(1.+3.3*max(major*major-minor*minor,vec2(0)));
+    if(weight.x<.005)return vec4(0);
+    vec4 result=windSample(q,layer)*weight.y;
+    if(weight.x-weight.y>.005)result+=windSample(q,layer+3)*(weight.x-weight.y);
+    return result;
 }
 vec4 wakeTexel(ivec2 p,int layer){
     return readField(sea.surface[gridIndex(clamp(p,ivec2(0),ivec2(GRID-1)),layer)]);
@@ -91,24 +103,22 @@ float apron(vec2 local){
     vec2 distanceToEye=abs(local-scene.tide.xy);
     return 1.-smoothstep(10.5,13.85,max(distanceToEye.x,distanceToEye.y));
 }
-vec4 swellAt(vec2 relative,float exposure,float footprint) {
-    vec4 swell=windBand(relative,0);
-    float width=1.-smoothstep(.12,.65,footprint);
-    vec4 wind=width>0.?windBand(relative+swell.xy*1.2,1):vec4(0);
+vec4 swellAt(vec2 relative,float exposure,vec2 footprint) {
+    vec4 swell=windBand(relative,0,footprint);
+    vec4 wind=windBand(relative+swell.xy*1.2,1,footprint);
     float gust=clamp(.87+4.55*swell.z,.39,1.38);
-    return swell*(.055+.945*exposure)+wind*mix(.24,1.,exposure)*gust*width;
+    return swell*(.055+.945*exposure)+wind*mix(.24,1.,exposure)*gust;
 }
 // Near-field slopes already contain the swell and the interaction wave. Only
 // the sub-cell detail has to be evaluated per hit.
-vec4 wavesAt(vec2 relative,float y,float footprint) {
+vec4 wavesAt(vec2 relative,float y,vec2 footprint) {
     vec2 local=relative+scene.tide.xy;
     int layer=layerAt(ivec2(floor(local)),y);
-    vec4 field=layer>=0?wake(local,layer):swellAt(relative,.92,footprint);
-    float shortWeight=1.-smoothstep(.014,.095,footprint);
-    if(shortWeight>0.) {
-        vec4 fine=windBand(relative+field.xy*.36,2);
-        field+=fine*clamp(.63+5.4*field.z,.21,1.24)*shortWeight;
-    }
+    float localWeight=layer>=0?apron(local):0.;
+    vec4 field=localWeight>0.?wake(local,layer)*localWeight:vec4(0);
+    if(localWeight<1.)field+=swellAt(relative,.92,footprint)*(1.-localWeight);
+    vec4 fine=windBand(relative+field.xy*.36,2,footprint);
+    field+=fine*clamp(.63+5.4*field.z,.21,1.24);
     field*=scene.waveStrength;
     return vec4(clamp(field.xy,vec2(-.81),vec2(.81)),clamp(field.z,-.21,.21),field.w);
 }

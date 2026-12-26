@@ -21,7 +21,7 @@ void main() {
     vec2 local=(vec2(p)+.5)/SUB;
     float blend=apron(local);
     float exposure=mix(.92,windExposure(local,top),blend);
-    vec4 result=swellAt(local-scene.tide.xy,exposure,0.);
+    vec4 result=swellAt(local-scene.tide.xy,exposure,vec2(0));
     if((scene.water.x&RIPPLES)!=0u){
         vec2 q=state(p,j);
         float dx=elevation(p+ivec2(1,0),top,q.x)-elevation(p-ivec2(1,0),top,q.x);
