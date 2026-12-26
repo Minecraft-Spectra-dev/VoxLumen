@@ -1,11 +1,23 @@
+#
+# https://help.github.com/articles/dealing-with-line-endings/
+#
 * text=auto
-*.java text eol=lf
-*.glsl text eol=lf
-*.comp text eol=lf
-*.gradle text eol=lf
-*.py text eol=lf
-*.ps1 text eol=lf
-*.json text eol=lf
-*.jar binary
-gradlew text eol=lf
-gradlew.bat text eol=crlf
+
+# Linux start script should use lf
+/gradlew        text eol=lf
+
+# These are Windows script files and should use crlf
+*.bat           text eol=crlf
+
+# Source and shader files
+*.java          text eol=lf
+*.glsl          text eol=lf
+*.comp          text eol=lf
+*.cpp           text eol=lf
+*.gradle        text eol=lf
+*.json          text eol=lf
+*.properties    text eol=lf
+*.yml           text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+*.jar           binary

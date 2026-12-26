@@ -88,4 +88,53 @@
 
 体积云的视觉参考为 [Violet Shader](https://github.com/G2F1SH/Violet-Shader/tree/fa4b3cc8dda9320ec2729b241699a29c5d87a4d5)。VoxLumen 使用独立的 Vulkan 实现，无需另装光影包。
 
-[从源码构建](BUILDING.md)
+## 从源码构建与验证
+
+使用 **JDK 25**，所有构建、着色器编译、离线测试与归档校验均由 Gradle 驱动，产物输出至 `build/libs/`：
+
+| 任务 | 命令 | 说明 |
+| --- | --- | --- |
+| 普通构建与完整校验 | `.\gradlew.bat build` | 编译着色器与 Java 25、打包 JAR，并自动运行 `offlineChecks`、`verifyArchive` 与 `checkJar`（已有缓存时可加 `--offline`） |
+| 开发快照构建 | `.\gradlew.bat build -Pdev` | 不修改 `gradle.properties`，生成追加 `-dev` 的快照包（如 `voxlumen-fabric-mc26.4-0.0.2-dev.jar`） |
+| 单独运行离线测试 | `.\gradlew.bat test` | 运行 Mixin 字节码转换、菜单模型、版本命名、CPU 模拟记录器与着色器断言 |
+| 校验指定归档 | `.\gradlew.bat verifyArchive -PjarPath=<jar>` | 可附加 `-PrequireDlss=true` 强制核对 Windows DLSS 组件，或 `-PspirvVal=<路径>` 调用 `spirv-val` |
+
+### Windows 版 DLSS 原生桥构建
+
+构建含 Windows x64 DLSS 运行库与 JNI 桥的发布包需要 MSVC x64 工具链、Vulkan 头文件以及 [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689)。Gradle 会自动查找本地 `.gradle/sdk/DLSS` 与 `.gradle/sdk/Vulkan-Headers-1.4.341/include`（不提交到 Git），也可通过环境变量覆盖：
+
+```powershell
+$env:VOXLUMEN_DLSS_SDK = 'D:\SDK\DLSS'
+$env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
+.\gradlew.bat clean build
+.\gradlew.bat verifyArchive -PrequireDlss=true
+```
+
+未配置环境变量且不存在本地 SDK 目录时，`compileNgx` 会自动跳过；启用 SDK 后，缺失头文件、库文件或哈希不匹配将直接中止构建。变更 `gradle.properties` 中的版本后请执行 `clean build` 以同步重建原生桥。
+
+### GPU 回归与实机检查
+
+以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡，带 `dlss-` 前缀或 `presets` / `quality` / `ultra-quality` 需要兼容的 NVIDIA RTX 显卡；可加 `-Pvalidation=true` 启用本机 Vulkan 验证层：
+
+```powershell
+.\gradlew.bat gpuSmoke -PgpuCase=water
+.\gradlew.bat gpuSmoke -PgpuCase=weather
+.\gradlew.bat gpuSmoke -PgpuCase=ice
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
+.\gradlew.bat gpuSmoke -PgpuCase=atmosphere
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-atmosphere
+.\gradlew.bat gpuSmoke -PgpuCase=lighting
+.\gradlew.bat gpuSmoke -PgpuCase=lamp
+.\gradlew.bat gpuSmoke -PgpuCase=grass
+.\gradlew.bat gpuSmoke -PgpuCase=presets
+.\gradlew.bat gpuSmoke -PgpuCase=native-quality
+.\gradlew.bat gpuSmoke -PgpuCase=quality
+.\gradlew.bat gpuSmoke -PgpuCase=ultra-quality
+.\gradlew.bat gpuSmoke -PgpuCase=denoise
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-denoise
+.\gradlew.bat runClient
+```
+
+进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
+
+NVIDIA 组件适用 SDK 中的许可条款，打包时 Gradle 会将相关许可文本写入 JAR。This software contains source code provided by NVIDIA Corporation.

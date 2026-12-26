@@ -1,0 +1,303 @@
+package dev.voxlumen;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/** Verify a VoxLumen release jar without launching Fabric or touching a GPU. */
+public final class ArchiveVerifier {
+    private static final String DLSS_DLL_SHA256 =
+            "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
+    private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
+    private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
+    private static final List<String> SHADERS = List.of(
+            "clouds", "trace", "local", "resolve", "upscale", "sr_prepare", "sr_finish",
+            "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_volume");
+
+    private ArchiveVerifier() {}
+
+    private static void require(boolean test, String message) {
+        if (!test) throw new IllegalArgumentException(message);
+    }
+
+    private static String sha256(byte[] data) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static boolean containsBytes(byte[] haystack, byte[] needle) {
+        if (needle.length == 0 || needle.length > haystack.length) return false;
+        outer:
+        for (int i = 0; i <= haystack.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) continue outer;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static String findOnPath(String command) {
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null || pathEnv.isBlank()) return null;
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        List<String> names = windows && !command.endsWith(".exe") ? List.of(command + ".exe", command) : List.of(command);
+        for (String dir : pathEnv.split(PatternQuote(File.pathSeparator))) {
+            if (dir.isBlank()) continue;
+            for (String name : names) {
+                Path candidate = Path.of(dir, name);
+                if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
+                    return candidate.toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String PatternQuote(String s) {
+        return java.util.regex.Pattern.quote(s);
+    }
+
+    private static boolean isAllowedEntry(String n) {
+        return n.startsWith("dev/voxlumen/") || n.startsWith("dev/") || n.startsWith("META-INF/")
+                || n.startsWith("voxlumen/") || n.startsWith("assets/voxlumen/") || n.startsWith("assets/")
+                || n.equals("fabric.mod.json") || n.equals("voxlumen.mixins.json");
+    }
+
+    private static boolean isForbiddenEntry(String n) {
+        return n.startsWith("com/mojang/") || n.startsWith("net/minecraft/") || n.startsWith("org/lwjgl/")
+                || n.startsWith("META-INF/services/")
+                || n.contains("/Mock") || n.contains("/TransformService")
+                || n.endsWith("/Checks.class") || n.endsWith("/ArtifactChecks.class")
+                || n.endsWith("/Spirv.class") || n.endsWith("/ModArtifact.class")
+                || n.endsWith("/ArchiveVerifier.class");
+    }
+
+    private static boolean nonEmptyString(JsonObject obj, String key) {
+        return obj.has(key) && obj.get(key).isJsonPrimitive() && !obj.get(key).getAsString().isEmpty();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path jar = null;
+        String sourceVersion = null;
+        String minecraft = "26.4";
+        String validator = null;
+        boolean requireDlss = false;
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--source-version" -> sourceVersion = args[++i];
+                case "--minecraft" -> minecraft = args[++i];
+                case "--validator" -> validator = args[++i];
+                case "--require-dlss" -> requireDlss = true;
+                default -> {
+                    if (args[i].startsWith("--") || jar != null) {
+                        throw new IllegalArgumentException("Unexpected argument: " + args[i]);
+                    }
+                    jar = Path.of(args[i]);
+                }
+            }
+        }
+        require(jar != null && Files.isRegularFile(jar), "Missing jar file: " + jar);
+        require(sourceVersion != null && !sourceVersion.isBlank(), "Missing --source-version");
+        if (validator == null || validator.isBlank()) {
+            validator = findOnPath("spirv-val");
+        }
+
+        Path tmp = Files.createTempDirectory("voxlumen-verify-");
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            Map<String, byte[]> entries = new LinkedHashMap<>();
+            List<String> allNames = new ArrayList<>();
+            Enumeration<? extends ZipEntry> it = zip.entries();
+            while (it.hasMoreElements()) {
+                ZipEntry entry = it.nextElement();
+                String name = entry.getName();
+                allNames.add(name);
+                if (!entry.isDirectory()) {
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        entries.put(name, in.readAllBytes());
+                    }
+                }
+            }
+            Set<String> names = new HashSet<>(allNames);
+            require(allNames.size() == names.size(), "Duplicate archive entry");
+            for (String name : allNames) {
+                require(isAllowedEntry(name), "Extraneous package: " + name);
+                require(!isForbiddenEntry(name), "Game or tests packaged: " + name);
+            }
+
+            byte[] modRaw = entries.get("fabric.mod.json");
+            require(modRaw != null, "Missing fabric.mod.json");
+            JsonObject mod = JsonParser.parseString(new String(modRaw, StandardCharsets.UTF_8)).getAsJsonObject();
+            String modId = mod.get("id").getAsString();
+            String modVersion = mod.get("version").getAsString();
+            String mcDepends = mod.getAsJsonObject("depends").get("minecraft").getAsString();
+            ModArtifact.checkIdentity(jar.getFileName().toString(), modId, modVersion, mcDepends, sourceVersion, minecraft);
+
+            JsonArray authors = mod.getAsJsonArray("authors");
+            require(authors != null && authors.size() == 1 && "Spectra".equals(authors.get(0).getAsString()),
+                    "Wrong mod author");
+            System.out.println("Checked " + mod.get("name").getAsString() + " " + modVersion + " by " + authors.get(0).getAsString());
+
+            require(mod.has("icon") && "assets/voxlumen/icon.png".equals(mod.get("icon").getAsString()),
+                    "Missing mod icon metadata");
+            byte[] icon = entries.get("assets/voxlumen/icon.png");
+            require(icon != null && icon.length >= 24
+                    && Arrays.equals(icon, 0, PNG_IHDR.length, PNG_IHDR, 0, PNG_IHDR.length), "Invalid mod icon");
+            int iconW = ByteBuffer.wrap(icon, 16, 4).order(ByteOrder.BIG_ENDIAN).getInt();
+            int iconH = ByteBuffer.wrap(icon, 20, 4).order(ByteOrder.BIG_ENDIAN).getInt();
+            require(iconW == iconH && iconW >= 64, "Invalid mod icon dimensions");
+            System.out.println("Fabric icon " + iconW + " px, SHA-256 " + sha256(icon));
+
+            for (String legacy : List.of("dev/voxlumen/Hud.class", "voxlumen/hud.comp", "voxlumen/hud.spv")) {
+                require(!names.contains(legacy), "Legacy HUD included");
+            }
+            require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
+
+            byte[] defaultsRaw = entries.get("voxlumen/default.properties");
+            require(defaultsRaw != null, "Missing default.properties");
+            List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
+            Set<String> defaultSet = new HashSet<>(defaults);
+            require(defaultSet.contains("waveStrength=100") && defaultSet.contains("interactionStrength=100"),
+                    "Missing independent wave controls");
+
+            Set<String> keys = null;
+            for (String language : List.of("zh_cn", "en_us")) {
+                byte[] langRaw = entries.get("assets/voxlumen/lang/" + language + ".json");
+                require(langRaw != null, "Missing language " + language);
+                JsonObject messages = JsonParser.parseString(new String(langRaw, StandardCharsets.UTF_8)).getAsJsonObject();
+                Set<String> currentKeys = messages.keySet();
+                require(keys == null || keys.equals(currentKeys), "Different language keys");
+                keys = currentKeys;
+                for (String page : List.of("quality", "lighting", "water", "clouds", "grading")) {
+                    require(nonEmptyString(messages, "voxlumen.page." + page), "Missing category " + page);
+                }
+                for (String tone : List.of("aces", "agx", "reinhard", "linear")) {
+                    require(nonEmptyString(messages, "voxlumen.toneMap." + tone)
+                            && nonEmptyString(messages, "voxlumen.hint.toneMap." + tone), "Missing mapper " + tone);
+                }
+                for (String line : defaults) {
+                    if (line.isEmpty() || line.startsWith("#")) continue;
+                    int eq = line.indexOf('=');
+                    String key = eq >= 0 ? line.substring(0, eq) : line;
+                    if (Set.of("terrainMiB", "dynamicQuads", "reconstruction", "toneMap").contains(key)) continue;
+                    require(nonEmptyString(messages, "voxlumen." + key)
+                            && nonEmptyString(messages, "voxlumen.hint." + key), "Missing setting " + key);
+                }
+                for (String mode : List.of("native", "dlaa", "quality", "balanced", "performance", "ultra_performance")) {
+                    require(messages.has("voxlumen.mode." + mode), "Missing mode " + mode);
+                }
+            }
+
+            require("client".equals(mod.get("environment").getAsString()) && (minecraft + ".x").equals(mcDepends),
+                    "Wrong game target");
+            String mixinConfig = mod.getAsJsonArray("mixins").get(0).getAsString();
+            JsonObject cfg = JsonParser.parseString(new String(entries.get(mixinConfig), StandardCharsets.UTF_8)).getAsJsonObject();
+            String pkg = cfg.get("package").getAsString().replace('.', '/');
+            JsonArray clientMixins = cfg.getAsJsonArray("client");
+            for (JsonElement el : clientMixins) {
+                String name = el.getAsString();
+                require(names.contains(pkg + "/" + name + ".class"), "Missing mixin " + name);
+            }
+
+            int classCount = 0;
+            ByteArrayOutputStream combined = new ByteArrayOutputStream();
+            for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+                if (!entry.getKey().endsWith(".class")) continue;
+                byte[] c = entry.getValue();
+                require(c.length >= 8
+                        && (c[0] & 0xff) == 0xca && (c[1] & 0xff) == 0xfe
+                        && (c[2] & 0xff) == 0xba && (c[3] & 0xff) == 0xbe
+                        && (((c[6] & 0xff) << 8) | (c[7] & 0xff)) == 69,
+                        "Class version mismatch: " + entry.getKey());
+                combined.writeBytes(c);
+                classCount++;
+            }
+            byte[] content = combined.toByteArray();
+            for (String required : List.of("vkCmdBuildAccelerationStructuresKHR", "vkCmdDispatch", "vkCmdCopyBufferToImage")) {
+                require(containsBytes(content, required.getBytes(StandardCharsets.US_ASCII)), "Missing RT path: " + required);
+            }
+            for (String forbidden : List.of("vkCmdDraw", "vkCreateGraphicsPipelines", "vkQueueWaitIdle", "vkDeviceWaitIdle")) {
+                require(!containsBytes(content, forbidden.getBytes(StandardCharsets.US_ASCII)),
+                        "Unexpected rendering or wait command " + forbidden);
+            }
+            System.out.println("Checked " + classCount + " Java 25 classes / " + clientMixins.size() + " client mixins");
+
+            boolean hasBridge = entries.containsKey("voxlumen/win64/voxlumen_ngx.dll");
+            if (requireDlss) {
+                require(hasBridge, "Missing native DLSS bridge");
+            }
+            if (hasBridge) {
+                byte[] signed = entries.get("voxlumen/win64/nvngx_dlss.dll");
+                byte[] bridge = entries.get("voxlumen/win64/voxlumen_ngx.dll");
+                byte[] hashFile = entries.get("voxlumen/win64/bridge.sha256");
+                require(signed != null && sha256(signed).equals(DLSS_DLL_SHA256), "DLSS release DLL");
+                require(hashFile != null && sha256(bridge).equals(new String(hashFile, StandardCharsets.US_ASCII).trim()),
+                        "NGX bridge");
+                String baseVersion = modVersion.endsWith("-dev")
+                        ? modVersion.substring(0, modVersion.length() - 4)
+                        : modVersion;
+                byte[] engine = ("VoxLumen-" + baseVersion + "\0").getBytes(StandardCharsets.US_ASCII);
+                require(containsBytes(bridge, engine), "NGX bridge version mismatch, rebuild native components");
+                require(entries.containsKey("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt"), "NVIDIA notice");
+                System.out.println("NVIDIA DLSS SDK runtime and JNI bridge hashes OK");
+            }
+
+            Set<String> expectedShaders = new HashSet<>();
+            for (String s : SHADERS) expectedShaders.add("voxlumen/" + s + ".spv");
+            Set<String> actualShaders = new HashSet<>();
+            for (String n : entries.keySet()) {
+                if (n.endsWith(".spv")) actualShaders.add(n);
+            }
+            require(actualShaders.equals(expectedShaders), "Unexpected shader manifest: " + actualShaders);
+
+            for (String shader : SHADERS) {
+                byte[] raw = entries.get("voxlumen/" + shader + ".spv");
+                require(raw != null && raw.length >= 4 && raw.length % 4 == 0
+                        && Arrays.equals(raw, 0, 4, SPIRV_MAGIC, 0, 4), "Invalid SPIR-V: " + shader);
+                if (validator != null) {
+                    Path spv = tmp.resolve(shader + ".spv");
+                    Files.write(spv, raw);
+                    Process p = new ProcessBuilder(validator, "--target-env", "vulkan1.2", spv.toString())
+                            .inheritIO().start();
+                    require(p.waitFor() == 0, "spirv-val failed for " + shader);
+                }
+                System.out.println(shader + " bytes " + raw.length
+                        + (validator != null ? " spirv-val OK" : " header only, spirv-val unavailable"));
+            }
+            System.out.println("SHA-256 " + sha256(Files.readAllBytes(jar)));
+        } finally {
+            try (var walk = Files.walk(tmp)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                    try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+                });
+            }
+        }
+    }
+}

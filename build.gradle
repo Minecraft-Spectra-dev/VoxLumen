@@ -1,104 +1,253 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.19.7'
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-def modMetadata = new groovy.json.JsonSlurper().parseText(file('src/main/resources/fabric.mod.json').getText('UTF-8'))
-def minecraftTarget = '26.4'
-if (modMetadata.id != 'voxlumen' || modMetadata.depends.minecraft != "${minecraftTarget}.x") {
-    throw new GradleException('Unexpected mod ID or Minecraft target in fabric.mod.json')
+def sourceVersion = project.property('version').toString()
+if (!(sourceVersion ==~ /[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?/)) {
+	throw new GradleException("Invalid source version '${sourceVersion}' in gradle.properties. Use -Pdev for snapshots.")
 }
 def devFlag = providers.gradleProperty('dev').orNull
 if (!(devFlag in [null, '', 'true', 'false'])) {
-    throw new GradleException('Use -Pdev or -Pdev=true for a snapshot, -Pdev=false for a normal build')
-}
-if (!(modMetadata.version ==~ /[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?/)) {
-    throw new GradleException("Invalid source version '${modMetadata.version}'. Use -Pdev for snapshots.")
+	throw new GradleException('Use -Pdev or -Pdev=true for a snapshot, -Pdev=false for a normal build')
 }
 def snapshot = devFlag in ['', 'true']
-def packagedVersion = modMetadata.version + (snapshot ? '-dev' : '')
-version = packagedVersion
-group = 'dev.voxlumen'
-base { archivesName = "${modMetadata.id}-fabric-mc${minecraftTarget}" }
+def packagedVersion = sourceVersion + (snapshot ? '-dev' : '')
 
-dependencies {
-    minecraft "com.mojang:minecraft:${minecraftTarget}"
-    implementation 'net.fabricmc:fabric-loader:0.20.1'
+version = packagedVersion
+base {
+	archivesName = "${rootProject.name}-fabric-mc${project.minecraft_version}"
 }
 
-java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+repositories {
+	// Add repositories to retrieve artifacts from in here.
+	// You should only use this when depending on other mods because
+	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
+	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
+	// for more information about repositories.
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of(25)
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
 tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-    options.release = 25
-    options.compilerArgs.add('-proc:none')
+	it.options.encoding = 'UTF-8'
+	it.options.release = 25
+	it.options.compilerArgs.add('-proc:none')
 }
 
 sourceSets {
-    checks {
-        java.srcDirs = ['tools', 'tests']
-        compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
-        runtimeClasspath += sourceSets.main.output.classesDirs + configurations.runtimeClasspath + configurations.compileClasspath
-    }
+	tools {
+		java.srcDir 'src/tools/java'
+		compileClasspath += sourceSets.main.compileClasspath
+		runtimeClasspath += configurations.runtimeClasspath + configurations.compileClasspath
+	}
+	test {
+		compileClasspath += sourceSets.tools.output
+		runtimeClasspath += sourceSets.tools.output
+	}
+}
+
+def sha256Hex = { File file ->
+	def digest = java.security.MessageDigest.getInstance('SHA-256')
+	file.withInputStream { input ->
+		byte[] buf = new byte[65536]
+		int n
+		while ((n = input.read(buf)) != -1) digest.update(buf, 0, n)
+	}
+	java.util.HexFormat.of().formatHex(digest.digest())
 }
 
 tasks.register('compileSpirv', JavaExec) {
-    dependsOn compileChecksJava
-    classpath = sourceSets.checks.runtimeClasspath
-    mainClass = 'dev.voxlumen.Spirv'
-    args 'src/main/resources/voxlumen', 'build/generated/shaders/voxlumen'
-    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx192m'
-    inputs.dir 'src/main/resources/voxlumen'
-    outputs.dir 'build/generated/shaders'
+	dependsOn 'compileToolsJava'
+	classpath = sourceSets.tools.runtimeClasspath
+	mainClass = 'dev.voxlumen.Spirv'
+	args 'src/main/resources/voxlumen', 'build/generated/shaders/voxlumen'
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx192m'
+	inputs.dir 'src/main/resources/voxlumen'
+	outputs.dir 'build/generated/shaders'
 }
+
 def localSdk = file('.gradle/sdk')
 def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK').orElse(new File(localSdk, 'DLSS').absolutePath)
 def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').orElse(new File(localSdk, 'Vulkan-Headers-1.4.341/include').absolutePath)
 def withNgx = providers.environmentVariable('VOXLUMEN_DLSS_SDK').isPresent() ||
-        providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').isPresent() || file(ngxSdk.get()).isDirectory()
-tasks.register('compileNgx', Exec) {
-    onlyIf { withNgx }
-    inputs.files('native/ngx.cpp', 'native/build.ps1', 'src/main/resources/fabric.mod.json')
-    if (withNgx) {
-        inputs.dir("${ngxSdk.get()}/include")
-        inputs.dir(vkInclude)
-        inputs.files("${ngxSdk.get()}/LICENSE.txt", "${ngxSdk.get()}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
-                "${ngxSdk.get()}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
-    }
-    outputs.dir('build/generated/ngx')
-    commandLine 'pwsh', '-NoProfile', '-File', file('native/build.ps1'),
-            '-Sdk', ngxSdk.get(), '-VulkanInclude', vkInclude.get()
+		providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').isPresent() || file(ngxSdk.get()).isDirectory()
+
+tasks.register('compileNgx') {
+	onlyIf { withNgx }
+	inputs.file 'src/native/cpp/ngx.cpp'
+	inputs.property 'sourceVersion', sourceVersion
+	if (withNgx) {
+		inputs.dir "${ngxSdk.get()}/include"
+		inputs.dir vkInclude
+		inputs.files "${ngxSdk.get()}/LICENSE.txt",
+				"${ngxSdk.get()}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
+				"${ngxSdk.get()}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
+	}
+	outputs.dir 'build/generated/ngx'
+	doLast {
+		if (!System.getProperty('os.name', '').toLowerCase().contains('win')) {
+			throw new GradleException('compileNgx requires Windows x64 with MSVC')
+		}
+		def sdkDir = file(ngxSdk.get()).canonicalFile
+		def vkDir = file(vkInclude.get()).canonicalFile
+		def runtimeDll = new File(sdkDir, 'lib/Windows_x86_64/rel/nvngx_dlss.dll')
+		def staticLib = new File(sdkDir, 'lib/Windows_x86_64/x64/nvsdk_ngx_s.lib')
+		def licenseFile = new File(sdkDir, 'LICENSE.txt')
+		if (!runtimeDll.isFile() || !staticLib.isFile() || !licenseFile.isFile()) {
+			throw new GradleException("Incomplete NVIDIA DLSS SDK at ${sdkDir}")
+		}
+		if (sha256Hex(runtimeDll) != 'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e' ||
+				sha256Hex(staticLib) != '7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765') {
+			throw new GradleException('Expected NVIDIA DLSS SDK commit 9981c6350dc58c0ce21f024fd65e31e851c31689 for Windows x64.')
+		}
+		def jdkHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
+		def outDir = file('build/generated/ngx/voxlumen/win64')
+		def objDir = file('build/generated/obj')
+		outDir.mkdirs()
+		objDir.mkdirs()
+		def bridgeDll = new File(outDir, 'voxlumen_ngx.dll')
+		def cppFile = file('src/native/cpp/ngx.cpp')
+
+		def clArgs = [
+			'cl.exe', '/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/utf-8', '/guard:cf',
+			"/DVOXLUMEN_VERSION=\"${sourceVersion}\"",
+			"/I${new File(sdkDir, 'include').absolutePath}",
+			"/I${vkDir.absolutePath}",
+			"/I${new File(jdkHome, 'include').absolutePath}",
+			"/I${new File(jdkHome, 'include/win32').absolutePath}",
+			cppFile.absolutePath,
+			staticLib.absolutePath,
+			'/link', '/DYNAMICBASE', '/NXCOMPAT', '/guard:cf', '/Brepro',
+			"/OUT:${bridgeDll.absolutePath}",
+			'/IMPLIB:voxlumen_ngx.lib',
+			'advapi32.lib', 'user32.lib', 'shell32.lib', 'ole32.lib', 'version.lib', 'crypt32.lib', 'wintrust.lib'
+		]
+
+		def pathDirs = (System.getenv('PATH') ?: '').split(java.util.regex.Pattern.quote(File.pathSeparator))
+		boolean hasCl = pathDirs.any { it && new File(it, 'cl.exe').isFile() }
+		if (hasCl) {
+			def proc = new ProcessBuilder(clArgs).directory(objDir).inheritIO().start()
+			if (proc.waitFor() != 0) throw new GradleException('NGX bridge build failed')
+		} else {
+			def vswhere = new File('C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe')
+			if (!vswhere.isFile()) throw new GradleException('MSVC cl.exe not found on PATH and vswhere.exe is unavailable')
+			def findProc = new ProcessBuilder(
+					vswhere.absolutePath, '-latest', '-products', '*',
+					'-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+					'-property', 'installationPath').start()
+			def vsPath = findProc.inputStream.getText('UTF-8').trim()
+			if (findProc.waitFor() != 0 || !vsPath) throw new GradleException('Visual Studio C++ x64 build tools not found')
+			def vcvars = new File(vsPath, 'VC/Auxiliary/Build/vcvars64.bat')
+			if (!vcvars.isFile()) throw new GradleException("Missing ${vcvars}")
+			def quote = { String s ->
+				s.contains(' ') && !(s.startsWith('"') && s.endsWith('"')) ? "\"${s}\"" : s
+			}
+			def cmdLine = "call \"${vcvars.absolutePath}\" >nul && " + clArgs.collect { arg ->
+				arg.startsWith('/DVOXLUMEN_VERSION=') ? "\"${arg}\"" : quote(arg)
+			}.join(' ')
+			def proc = new ProcessBuilder('cmd.exe', '/c', cmdLine).directory(objDir).inheritIO().start()
+			if (proc.waitFor() != 0) throw new GradleException('NGX bridge build failed')
+		}
+
+		new File(outDir, 'bridge.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
+		java.nio.file.Files.copy(runtimeDll.toPath(), new File(outDir, 'nvngx_dlss.dll').toPath(),
+				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		java.nio.file.Files.copy(licenseFile.toPath(), new File(outDir, 'NVIDIA-RTX-SDK-LICENSE.txt').toPath(),
+				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+	}
 }
-tasks.named('processResources') {
-    inputs.property('packagedVersion', packagedVersion)
-    if (snapshot) {
-        // Only the generated resource changes. Keep the source version and its stage intact.
-        def json = groovy.json.JsonOutput.toJson(modMetadata + [version: packagedVersion])
-        doLast {
-            new File(destinationDir, 'fabric.mod.json').setText(json, 'UTF-8')
-        }
-    }
-    dependsOn 'compileNgx'
-    dependsOn 'compileSpirv'
-    // Incremental builds can retain modules that belonged to an older renderer.
-    from('build/generated/shaders') {
-        include { entry ->
-            entry.directory || (entry.name.endsWith('.spv') &&
-                    file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
-        }
-    }
-    if (withNgx) from 'build/generated/ngx'
+
+processResources {
+	inputs.property 'version', packagedVersion
+
+	filesMatching('fabric.mod.json') {
+		expand 'version': packagedVersion
+	}
+
+	dependsOn 'compileNgx'
+	dependsOn 'compileSpirv'
+	// Incremental builds can retain modules that belonged to an older renderer.
+	from('build/generated/shaders') {
+		include { entry ->
+			entry.directory || (entry.name.endsWith('.spv') &&
+					file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
+		}
+	}
+	if (withNgx) from 'build/generated/ngx'
 }
+
 tasks.register('offlineChecks', JavaExec) {
-    dependsOn 'compileSpirv'
-    classpath = files('tests/resources','src/main/resources','build/generated/shaders') + sourceSets.checks.runtimeClasspath
-    mainClass = 'dev.voxlumen.Checks'
-    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+	dependsOn 'processResources', 'compileTestJava', 'processTestResources'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'dev.voxlumen.Checks'
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+	def indigoDir = providers.gradleProperty('indigoDir').orNull
+	if (indigoDir) {
+		def dir = file(indigoDir)
+		def jars = ['fabric-renderer-indigo-*.jar', 'fabric-renderer-api-v1-*.jar',
+					'mixinextras-*.jar', 'fabric-api-base-*.jar'].collect { pattern ->
+			def matches = fileTree(dir: dir, include: pattern).files
+			if (matches.size() != 1) throw new GradleException("Expected one ${pattern} in ${dir}")
+			matches.first()
+		}
+		classpath = classpath + files(jars)
+		systemProperty 'voxlumen.indigoTest', 'true'
+	}
 }
+
+def customJar = providers.gradleProperty('jarPath').orNull
+
+tasks.register('verifyArchive', JavaExec) {
+	dependsOn 'compileToolsJava'
+	if (!customJar) dependsOn 'jar'
+	classpath = sourceSets.tools.runtimeClasspath
+	mainClass = 'dev.voxlumen.ArchiveVerifier'
+	doFirst {
+		def target = customJar ? file(customJar) : tasks.named('jar').get().archiveFile.get().asFile
+		def cli = [target.absolutePath, '--source-version', sourceVersion, '--minecraft', project.minecraft_version.toString()]
+		def reqDlss = providers.gradleProperty('requireDlss').orNull
+		if (reqDlss in ['', 'true']) cli << '--require-dlss'
+		def spirvVal = providers.gradleProperty('spirvVal').orNull
+		if (spirvVal) cli.addAll(['--validator', spirvVal])
+		args = cli
+	}
+}
+
+tasks.register('checkJar', JavaExec) {
+	dependsOn 'compileTestJava', 'processTestResources'
+	if (!customJar) dependsOn 'jar'
+	mainClass = 'dev.voxlumen.Checks'
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+	doFirst {
+		def target = customJar ? file(customJar) : tasks.named('jar').get().archiveFile.get().asFile
+		classpath = files(target, sourceSets.test.output, sourceSets.tools.output) + configurations.testRuntimeClasspath
+	}
+}
+
 tasks.register('gpuSmoke', JavaExec) {
-    dependsOn 'jar', 'compileChecksJava'
-    classpath = files(tasks.named('jar'), sourceSets.checks.output.classesDirs) + configurations.runtimeClasspath + configurations.compileClasspath
-    mainClass = 'dev.voxlumen.GpuSmoke'
-    args providers.gradleProperty('gpuCase').getOrElse('small')
-    systemProperty 'voxlumen.validate', providers.gradleProperty('validation').getOrElse('false')
-    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+	dependsOn 'jar', 'compileTestJava', 'processTestResources'
+	classpath = files(tasks.named('jar'), sourceSets.test.output, sourceSets.tools.output) + configurations.testRuntimeClasspath
+	mainClass = 'dev.voxlumen.GpuSmoke'
+	args providers.gradleProperty('gpuCase').getOrElse('small')
+	systemProperty 'voxlumen.validate', providers.gradleProperty('validation').getOrElse('false')
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
 }
-check.dependsOn offlineChecks
+
+tasks.named('test') {
+	enabled = false
+	dependsOn 'offlineChecks'
+}
+
+tasks.named('check') {
+	dependsOn 'offlineChecks', 'verifyArchive', 'checkJar'
+}

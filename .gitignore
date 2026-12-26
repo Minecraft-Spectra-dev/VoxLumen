@@ -1,19 +1,55 @@
-build/
+# gradle
+
 .gradle/
+build/
+out/
+classes/
+
+# eclipse
+
+*.launch
+
+# idea
+
 .idea/
 *.iml
+*.ipr
+*.iws
+
+# vscode
+
+.settings/
+.vscode/
+bin/
+.classpath
+.project
+
+# macos
+
+*.DS_Store
+
+# fabric
+
 run/
+.fabric/
 logs/
-__pycache__/
+crash-reports/
+
+# java
+
+hs_err_*.log
+replay_*.log
+*.hprof
+*.jfr
 *.log
+
+# native / local
+
 *.obj
 *.dll
 *.pdb
 *.lib
 *.exp
-crash-reports/
-.fabric/
 .vs/
-.vscode/
 .env
 local.properties

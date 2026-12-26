@@ -24,6 +24,7 @@ public final class Checks {
         int transformed=TransformChecks.run();
         check(transformed>=18,"Missing client hooks");
         testVersions();
+        ArtifactChecks.run();
         testAtlas();
         testPacking();
         testAllocator();
@@ -74,6 +75,10 @@ public final class Checks {
         try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
             var metadata=com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
                     java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            var modVersion=metadata.get("version").getAsString();
+            String baseVersion=modVersion.endsWith("-dev") ? modVersion.substring(0,modVersion.length()-4) : modVersion;
+            check(!modVersion.contains("${") && ModArtifact.SOURCE_VERSION.matcher(baseVersion).matches(),
+                    "Invalid expanded mod version: "+modVersion);
             var declared=metadata.getAsJsonObject("depends").get("minecraft").getAsString();
             check("26.4.x".equals(declared),"Exact requested Minecraft dependency");
             var predicate=net.fabricmc.loader.api.metadata.version.VersionPredicate.parse(declared);
