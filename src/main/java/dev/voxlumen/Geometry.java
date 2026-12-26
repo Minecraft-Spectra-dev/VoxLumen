@@ -16,8 +16,8 @@ public final class Geometry {
     static final int IDENTITY=0xe4; // Two bits per corner, in order 0, 1, 2, 3.
     public static final int EMISSION = 8, TEXTURE = 16;
     public static final int PARTICLE=1<<12, GLASS_COLOR=24;
-    // These bits are outside the range of the 17 glass dyes. On a wet ice
-    // face, bits 12..17 encode the waterline along the side of this block.
+    // On a non-emissive solid interface bits 12..17 hold the waterline.
+    static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
     static final int ICE=1<<29, SEALED=1<<30;
     private static final List<String> DYES=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black");
@@ -46,10 +46,7 @@ public final class Geometry {
     static float channel(int packed) { return SectionBufferBuilder.unpackPositionChannel(packed); }
     static int instanceMaterial(int model,int pos) {
         if(pos>=0) return model;
-        if((pos&IceBoundary.JOIN)!=0){
-            if((model&WATER)!=0)return model|SEALED;
-            return GLASS|ICE|(((pos>>>24)&63)<<12);
-        }
+        if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }

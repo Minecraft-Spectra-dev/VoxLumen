@@ -1,7 +1,7 @@
 layout(set=0,binding=6,std430) readonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
 
-// Snow makes even small errors in indirect lighting visible. Gather a sparse
+// Snow and thin ice reveal small errors in indirect lighting. Gather a sparse
 // second ring after temporal resolve, without feeding the blur back into history.
 vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     vec2 pair=unpackHalf2x16(g.y);
@@ -9,9 +9,10 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     Sample center=decodeSample(raw);
     center.packed=geometryOf(center.packed);
     uint quality=scene.mode.z&255u;
-    float gain=smoothstep(.5,.8,luma(response));
+    bool ice=(raw.y>>31)!=0u;
+    float gain=ice?1.-smoothstep(12.,36.,float((raw.y>>16)&127u)):smoothstep(.5,.8,luma(response));
     if(quality!=0u && scene.mode.y>1u && gain>0 &&
-            (center.packed&(SKY_BIT|HAND_BIT|SPEC_BIT|MOVING_BIT))==0u) {
+            (center.packed&(SKY_BIT|HAND_BIT|MOVING_BIT))==0u && (ice || (center.packed&SPEC_BIT)==0u)) {
         float sigma=unpackHalf2x16(raw.y&0x7f800000u).y;
         float mean=luma(center.rgb);
         gain*=smoothstep(.14,.65,sigma/(mean+.01));
@@ -27,7 +28,9 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
                 if(x==0 && y==0) continue;
                 ivec2 at=p+radius*ivec2(x,y);
                 if(any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,ivec2(scene.dims.xy)))) continue;
-                Sample tap=decodeSample(filtered.data[addressOf(at)]);
+                uvec4 neighbor=filtered.data[addressOf(at)];
+                if(((neighbor.y^raw.y)>>31)!=0u)continue;
+                Sample tap=decodeSample(neighbor);
                 if(geometryOf(tap.packed)!=center.packed) continue;
                 // Compare planes even at grazing angles.
                 // An adjacent thin snow layer can have the same normal.

@@ -50,7 +50,7 @@ final class WaterMap {
                 if (maxX-minX<.5f || maxZ-minZ<.5f || y<.012f) continue;
                 if(count==out.length) out=Arrays.copyOf(out,out.length*2);
                 int p=faces[i];
-                if((p&IceBoundary.JOIN)!=0){
+                if((p&WaterBoundary.JOIN)!=0){
                     if(covers==null)covers=new BitSet();
                     covers.set(count/3);
                     y=1;

@@ -151,7 +151,9 @@ void main() {
             shadowWeights+=sw;
         }
         if(!denoise || extent>denoiseRadius) continue;
-        float w=alignment*exp2(-float(i*i+j*j)*(strong?.235:.58));
+        // Transmitted light is more visible through a thin ice sheet. Use
+        // the same taps but distribute their weight more evenly behind it.
+        float w=alignment*exp2(-float(i*i+j*j)*(strong?(ice?.075:.235):.58));
         w*=1/(1+.16*max(0,luma(tap.rgb)-.65));
         sum+=tap.rgb*w;
         wsum+=w;
@@ -203,7 +205,7 @@ void main() {
             uint centerHistory=history.data[idx].y;
             float recent=unpackHalf2x16(centerHistory&0x7f800000u).y;
             float ratio=max(sigma,recent)/(mean+.01);
-            blend=strong ? .55*smoothstep(.23,.95,ratio) : .36*smoothstep(.55,1.2,ratio);
+            blend=strong ? (ice?.74:.55)*smoothstep(.23,.95,ratio) : .36*smoothstep(.55,1.2,ratio);
         }
         float previousPlane=dot(normal,oldPoint);
         vec2 oldSlope=vec2(dot(normal,scene.oldRightX.xyz),dot(normal,scene.oldUpY.xyz));

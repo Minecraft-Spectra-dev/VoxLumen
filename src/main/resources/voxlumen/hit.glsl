@@ -5,7 +5,7 @@ layout(set=0,binding=3) uniform sampler pixelSampler;
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<12;
-const uint ICE=1u<<29, SEALED=1u<<30;
+const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
 const vec3 glassDye[17]=vec3[](
     vec3(.96,.98,1),vec3(1,.51,.11),vec3(.83,.30,.79),vec3(.31,.74,.98),
     vec3(1,.86,.20),vec3(.53,.84,.19),vec3(.99,.58,.72),vec3(.36,.40,.43),
@@ -70,7 +70,7 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary) 
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     if(!primary && (a.material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
-    if((a.material&(WATER|SEALED))==(WATER|SEALED))return false;
+    if((a.material&(GLASS|SEALED))==(GLASS|SEALED))return false;
     if ((a.material&GLASS)!=0u) return !shadow;
     if ((a.material&CUTOUT)==0u) return true;
     bool grass=pairedGrass(a.material);
@@ -127,7 +127,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hi
     hit.flags=grass ? a.material&0x3fu : a.material;
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;
-    if((hit.flags&ICE)!=0u) {
+    if((hit.flags&ICE)!=0u || (hit.flags&(GLASS|DYNAMIC|FULL_GLASS))==(GLASS|FULL_GLASS)) {
         uint fill=(hit.flags>>12)&63u;
         if(fill>0u) {
             float localY=dot(vec3(a.y,b.y,c.y),weights)-min(a.y,min(b.y,c.y));

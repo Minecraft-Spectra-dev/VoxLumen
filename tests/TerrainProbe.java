@@ -140,27 +140,28 @@ final class TerrainProbe {
                 water.corners()[6*k+face/2]=Float.floatToIntBits(v);
             }
             water.faces()[5]=0; // share the model across a covered and a free surface
-            require(IceBoundary.planeOf(water,0)==face,"Water face direction "+face);
+            require(WaterBoundary.planeOf(water,0)==face,"Water face direction "+face);
             var ice=layer(new int[]{face,face},new int[]{p,position(4,4,4)},
                     new int[]{-1,-1},"block/custom_sprite",IDENTITY,GLASS);
             ice.faces()[5]=0;
-            IceBoundary.Cells contact=(x,y,z)->x==nx && y==ny && z==nz?ICE:8;
-            IceBoundary.Cells neighbor=(x,y,z)->x==nx && y==ny && z==nz?8:ICE;
+            WaterBoundary.Cells contact=(x,y,z)->x==nx && y==ny && z==nz?ICE:8;
+            WaterBoundary.Cells neighbor=(x,y,z)->x==nx && y==ny && z==nz?8:
+                    x==0&&y==0&&z==0 || x==4&&y==4&&z==4 ? ICE:0;
             for(boolean vanilla:new boolean[]{true,false}) {
                 Layer w=vanilla?vanilla(water):water;
                 Layer i=vanilla?vanilla(ice):ice;
                 BlockLights.bind(null,w);
                 BlockLights.bind(null,i);
                 if(face==3) {
-                    IceBoundary.bind(w,(x,y,z)->y==1?ICE:4);
-                    require((w.faces()[0]&IceBoundary.JOIN)==0,"Gap over stream");
+                    WaterBoundary.bind(w,(x,y,z)->y==1?ICE:4);
+                    require((w.faces()[0]&WaterBoundary.JOIN)==0,"Gap over stream");
                 }
                 if(face==2) {
-                    IceBoundary.bind(i,(x,y,z)->y==-1?4:ICE);
+                    WaterBoundary.bind(i,(x,y,z)->y==-1?4:ICE);
                     require(instanceMaterial(GLASS,i.faces()[0])==(GLASS|ICE),"Wet bottom above stream");
                 }
-                IceBoundary.bind(w,contact);
-                IceBoundary.bind(i,neighbor);
+                WaterBoundary.bind(w,contact);
+                WaterBoundary.bind(i,neighbor);
                 var b=ByteBuffer.allocate(4*QUAD).order(ByteOrder.nativeOrder());
                 i.write(b); w.write(b);
                 for(int k=0;k<4;k++) {
@@ -174,9 +175,25 @@ final class TerrainProbe {
                 // A section rebuild after thaw must not inherit the old interface tag.
                 BlockLights.bind(null,i);
                 require(instanceMaterial(i.materials()[0],i.faces()[0])==GLASS,"Stale ice tag");
+                for(int dye:new int[]{0,7,17}){
+                    int base=dye==0?CUTOUT|GLASS:GLASS|(dye<<GLASS_COLOR);
+                    BlockLights.bind(null,w);
+                    WaterBoundary.bind(w,(x,y,z)->x==nx&&y==ny&&z==nz?WaterBoundary.GLASS_BLOCK:8);
+                    require((instanceMaterial(w.materials()[0],w.faces()[0])&SEALED)!=0,"Liquid next to glass "+face);
+                    WaterBoundary.bind(i,(x,y,z)->x==nx&&y==ny&&z==nz?8:
+                            x==0&&y==0&&z==0?WaterBoundary.GLASS_BLOCK:0);
+                    int wet=instanceMaterial(base,i.faces()[0]);
+                    require(wet==(GLASS|FULL_GLASS|(dye<<GLASS_COLOR)|((face/2==1?63:56)<<12)),"Glass contact lost dye or wet exit");
+                    WaterBoundary.bind(i,(x,y,z)->x==nx&&y==ny&&z==nz?ICE:WaterBoundary.GLASS_BLOCK);
+                    require(instanceMaterial(base,i.faces()[0])==(GLASS|ICE|ICE_GLASS),"Glass/ice junction");
+                    WaterBoundary.bind(i,(x,y,z)->WaterBoundary.GLASS_BLOCK);
+                    require((instanceMaterial(base,i.faces()[0])&SEALED)!=0,"Glass internal face");
+                    WaterBoundary.bind(i,(x,y,z)->x==0&&y==0&&z==0?WaterBoundary.GLASS_BLOCK:0);
+                    require(instanceMaterial(base,i.faces()[0])==(GLASS|FULL_GLASS|(dye<<GLASS_COLOR)),"Dry glass exit");
+                }
             }
         }
-        System.out.println("  Ice PASS: vanilla + Indigo, six sides, source, shallow flow, shared faces and thaw");
+        System.out.println("  Ice and glass PASS: vanilla + Indigo, six sides, source, shallow flow, tinted interfaces and thaw");
     }
     private static Layer join(Layer a,Layer b) {
         var p=(PackedQuads)a;
@@ -197,14 +214,14 @@ final class TerrainProbe {
         require(material(0,"block/brittle_ice_2",0)==ice,"Brittle ice");
         for (String name:List.of("blue_ice","packed_ice","white_stained_glass","tinted_glass"))
             require((material(0,"block/"+name,0)&ICE)==0,"Non-ice material "+name);
-        int tagged=IceBoundary.mark(position(5,2,6),8f/9);
+        int tagged=WaterBoundary.mark(position(5,2,6),8f/9);
         require(BlockLights.cell(tagged)==0x625 && (instanceMaterial(ice,tagged)>>12&63)==56,"Side waterline");
         require((instanceMaterial(still,tagged)&SEALED)!=0,"Suppress paired liquid face");
         var faces=layer(new int[]{3,2,5},new int[]{position(5,2,6),position(5,2,6),position(5,2,6)},
                 new int[]{-1,-1,-1},"block/water_still",IDENTITY,GLASS);
         for(var sample:List.of(faces,vanilla(faces))){
-            require(IceBoundary.planeOf(sample,0)==3 && IceBoundary.planeOf(sample,1)==2 &&
-                    IceBoundary.planeOf(sample,2)==5,"Liquid face directions");
+            require(WaterBoundary.planeOf(sample,0)==3 && WaterBoundary.planeOf(sample,1)==2 &&
+                    WaterBoundary.planeOf(sample,2)==5,"Liquid face directions");
             sample.faces()[0]=tagged;
             WaterMap map=new WaterMap();
             map.begin(8,2.5,8);

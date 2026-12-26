@@ -3,6 +3,7 @@ package dev.voxlumen.mixin;
 import dev.voxlumen.CameraMedium;
 import dev.voxlumen.Config;
 import dev.voxlumen.WaterContacts;
+import dev.voxlumen.WaterBoundary;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.DeltaTracker;
@@ -35,7 +36,9 @@ abstract class ExtractorMixin {
         var water=Config.current().water();
         ((WaterContacts.Source)level).vl$contacts().camera(water.enabled() && water.strength()>0 && water.speed()>0 ? camera.position():null);
         var eye=levelRenderState.cameraRenderState;
-        var medium=level.getBlockState(eye.blockPos).getBlock() instanceof IceBlock ? CameraMedium.ICE
+        var block=level.getBlockState(eye.blockPos).getBlock();
+        var medium=block instanceof IceBlock ? CameraMedium.ICE
+                : WaterBoundary.glassBlock(block) ? CameraMedium.GLASS
                 : eye.fogType==FogType.WATER ? CameraMedium.WATER : CameraMedium.AIR;
         ((CameraMedium.Link)eye).vl$setMedium(medium);
         var sky = levelRenderState.skyRenderState;

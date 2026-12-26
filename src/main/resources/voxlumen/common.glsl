@@ -35,7 +35,7 @@ const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, 
 const uint LOCAL_MASK=7u<<29;
 // Negative values in the noisy visibility lane never participate in PCF.
 const float ICE_SAMPLE=-2.;
-const uint IN_WATER=1u, IN_ICE=2u; // CameraMedium ordinals
+const uint IN_AIR=0u, IN_WATER=1u, IN_ICE=2u, IN_GLASS=3u; // CameraMedium ordinals
 const float PI=3.14159265359;
 struct Sample {
     vec3 rgb;

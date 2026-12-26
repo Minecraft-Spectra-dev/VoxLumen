@@ -2,7 +2,7 @@ package dev.voxlumen.mixin;
 
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.voxlumen.BlockLights;
-import dev.voxlumen.IceBoundary;
+import dev.voxlumen.WaterBoundary;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -19,6 +19,6 @@ abstract class SectionLightsMixin {
                            SectionBufferBuilderPack pack, CallbackInfoReturnable<SectionCompiler.Results> cir) {
         var results=cir.getReturnValue();
         ((BlockLights.Link)(Object)results).vl$setLights(BlockLights.capture(pos,region,results));
-        IceBoundary.bind(pos,region,results);
+        WaterBoundary.bind(pos,region,results);
     }
 }
