@@ -38,7 +38,7 @@ public final class Checks {
         testBuildInfo();
         testLightSet();
         testStateLights();
-        testHandRange();
+        testView();
         testCloudHistory();
         testShaders();
         MockRecorder.run();
@@ -437,13 +437,17 @@ public final class Checks {
                         "Dense light threshold");
             }
     }
-    static void testHandRange() {
+    static void testView() {
         var out=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
         var data=ByteBuffer.allocate(3*Geometry.QUAD).order(ByteOrder.nativeOrder());
         int start=Geometry.QUAD,addr=Frame.VIEW_BYTES-16;
         var view=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(0,0,1),
                 new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(1,0,0),1,.8f,.49f,-.49f,
-                new RenderSize(641,399),false);
+                new RenderSize(641,399),CameraMedium.AIR,0);
+        for(var medium:CameraMedium.values()) for(float angle:new float[]{.001f,(float)Math.PI,(float)(2*Math.PI)}) {
+            var other=new View(view.eye(),view.right(),view.up(),view.forward(),1,.8f,0,0,view.size(),medium,angle);
+            check(view.accepts(other)==(medium==CameraMedium.AIR && angle!=(float)Math.PI),"Medium or time change");
+        }
         data.position(start);
         for(int i=0;i<8;i++) {
             float d=1+(i&1);

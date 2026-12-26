@@ -35,6 +35,8 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 python tools/verify_archive.py build/libs/voxlumen-fabric-mc26.4-0.0.2.jar --require-dlss
 .\gradlew.bat gpuSmoke -PgpuCase=water
 .\gradlew.bat gpuSmoke -PgpuCase=weather
+.\gradlew.bat gpuSmoke -PgpuCase=ice
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-atmosphere
 .\gradlew.bat gpuSmoke -PgpuCase=lighting
@@ -50,6 +52,8 @@ python tools/verify_archive.py build/libs/voxlumen-fabric-mc26.4-0.0.2.jar --req
 ```
 
 GPU 用例需要支持光追的显卡，DLSS 用例需要兼容的 NVIDIA RTX 显卡。`lighting` 会比较粒子遮挡、三色混光、手部遮挡、玻璃、阴影宽度和水面倒影的实际像素。`weather` 比较水波、反射、云层噪声与风速，覆盖云下、云内和云上视角。它还会比较分批更新与整图重算的逐像素误差，并在风停后验证图像完全一致。`presets` 会逐档调用 NGX。进入世界后，在日志里搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
+
+`ice` 和 `dlss-ice` 在原生分辨率和 DLSS 性能档下分别测量冰后和雪白墙面的亮度与相邻帧变化，检查镜头从冰中看向空气和水时的透射，以及从冰洞看向长冰层时的远岸重影。原生测试还会改变波浪相位，要求冰底画面逐像素不变，同时确认开放水面仍有波动。
 
 `atmosphere` 检查灰阶、四种色调映射、曝光补偿、对比度、阴影与高光、白平衡、色相、饱和度、自然饱和度、RGB 通道独立性、晴空、落日余晖和星光遮挡，并将两组体积云与 192 步参考图对比。`dlss-atmosphere` 对 DLSS 质量模式重复调色检查。`lighting` 还会在半影宽度为零时逐步提高日月阴影平滑度，检查过滤强度。原生测试允许使用非 NVIDIA 独立显卡。
 

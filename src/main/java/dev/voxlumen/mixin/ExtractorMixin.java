@@ -1,14 +1,17 @@
 package dev.voxlumen.mixin;
 
-import net.minecraft.client.renderer.LevelRenderer;
+import dev.voxlumen.CameraMedium;
 import dev.voxlumen.Config;
 import dev.voxlumen.WaterContacts;
 import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.level.block.IceBlock;
 import net.minecraft.world.level.dimension.DimensionType.Skybox;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.SectionPos;
@@ -31,6 +34,10 @@ abstract class ExtractorMixin {
         if (level == null) return;
         var water=Config.current().water();
         ((WaterContacts.Source)level).vl$contacts().camera(water.enabled() && water.strength()>0 && water.speed()>0 ? camera.position():null);
+        var eye=levelRenderState.cameraRenderState;
+        var medium=level.getBlockState(eye.blockPos).getBlock() instanceof IceBlock ? CameraMedium.ICE
+                : eye.fogType==FogType.WATER ? CameraMedium.WATER : CameraMedium.AIR;
+        ((CameraMedium.Link)eye).vl$setMedium(medium);
         var sky = levelRenderState.skyRenderState;
         sky.skybox = level.dimensionType().skybox();
         sky.skyColor = null;

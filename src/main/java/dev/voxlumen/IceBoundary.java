@@ -34,7 +34,7 @@ public final class IceBoundary {
 
     static int mark(int pos,float waterHeight){
         // The position word belongs to this instance, unlike the shared baked material.
-        return 0x80000000|JOIN|(pos&0xffffff)|(Math.clamp(Math.round(waterHeight*63),1,63)<<24);
+        return 0x80000000|JOIN|(pos&0xffffff)|(Math.clamp(Math.round(waterHeight*63),0,63)<<24);
     }
 
     public static void bind(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
@@ -44,22 +44,36 @@ public final class IceBoundary {
         if(layer==null)return;
         var at=new BlockPos.MutableBlockPos();
         var origin=section.origin();
+        bind(layer,(x,y,z)->{
+            var state=region.getBlockState(at.setWithOffset(origin,x,y,z));
+            if(state.getBlock() instanceof IceBlock)return ICE;
+            var water=state.getFluidState();
+            return water.is(FluidIds.WATER)?Math.round(9*water.getHeight(region,at)):0;
+        });
+    }
+
+    // Section-local coordinates include a one-block halo. Values are ICE,
+    // zero for dry cells, or the water height in ninths.
+    @FunctionalInterface interface Cells { int get(int x,int y,int z); }
+
+    static void bind(Layer layer,Cells cells) {
         int[] faces=layer.faces(),materials=layer.materials();
         for(int i=0;i<faces.length;i+=3) {
             int model=faces[i+2],flags=materials[model];
-            if((flags&(WATER|ICE))==0)continue;
             int position=faces[i],cell=BlockLights.cell(position);
+            int x=cell&15,y=(cell>>4)&15,z=cell>>8;
+            // Resource packs may give an ice block a different sprite.
+            boolean liquid=(flags&WATER)!=0;
+            if(!liquid && cells.get(x,y,z)!=ICE)continue;
             var side=SIDE[planeOf(layer,model)];
-            at.set(origin.getX()+(cell&15),origin.getY()+((cell>>4)&15),origin.getZ()+(cell>>8)).move(side);
-            var neighbor=region.getBlockState(at);
-            if((flags&WATER)!=0){
-                if(neighbor.getBlock() instanceof IceBlock)faces[i]=mark(position,1);
+            int neighbor=cells.get(x+side.getStepX(),y+side.getStepY(),z+side.getStepZ());
+            if(liquid){
+                // Keep the free surface in a real gap above a shallow stream.
+                if(neighbor==ICE && (side!=Direction.UP || cells.get(x,y,z)>=8))faces[i]=mark(position,1);
             } else {
-                var water=neighbor.getFluidState();
-                if(water.is(FluidIds.WATER)){
-                    float fill=side.getAxis().isVertical()?1:water.getHeight(region,at);
-                    faces[i]=mark(position,fill);
-                }
+                boolean wet=neighbor!=ICE && neighbor>0 && (side!=Direction.DOWN || neighbor>=8);
+                float fill=wet?(side.getAxis().isVertical()?1:neighbor/9f):0;
+                faces[i]=mark(position,fill);
             }
         }
     }

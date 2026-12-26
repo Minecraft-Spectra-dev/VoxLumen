@@ -48,7 +48,7 @@ public final class Geometry {
         if(pos>=0) return model;
         if((pos&IceBoundary.JOIN)!=0){
             if((model&WATER)!=0)return model|SEALED;
-            if((model&ICE)!=0)return model|(((pos>>>24)&63)<<12);
+            return GLASS|ICE|(((pos>>>24)&63)<<12);
         }
         int level=(pos>>>24)&15;
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
@@ -171,7 +171,7 @@ public final class Geometry {
         if (id.equals("block/grass_block_side")) flags|=GRASS_BASE;
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;
         if (id.contains("water_still") || id.contains("water_flow") || id.endsWith("/water_overlay")) flags |= WATER | GLASS;
-        if (id.equals("block/ice") || id.startsWith("block/frosted_ice_"))flags|=ICE|GLASS;
+        if (id.equals("block/ice") || id.startsWith("block/frosted_ice_") || id.startsWith("block/brittle_ice_")) flags |= ICE|GLASS;
         if (id.endsWith("block_of_iron") || id.endsWith("iron_block") || id.endsWith("gold_block")
                 || id.contains("polished_") || id.endsWith("diamond_block") || id.endsWith("copper_block")) flags |= METAL;
         if (id.contains("lava_") || id.contains("glowstone") || id.contains("sea_lantern")

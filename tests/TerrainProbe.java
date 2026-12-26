@@ -67,9 +67,10 @@ final class TerrainProbe {
             }
             models[i]=new BakedQuad(pos[0],pos[1],pos[2],pos[3],uv[0],uv[1],uv[2],uv[3],null,null);
         }
-        return new ModelQuads(packed.faces(),models,packed.materials());
+        return new ModelQuads(packed.faces().clone(),models,packed.materials());
     }
     static void checkCpu() {
+        checkIceBoundaries();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
@@ -123,6 +124,60 @@ final class TerrainProbe {
         require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
     }
+    private static void checkIceBoundaries() {
+        require(material(GLASS,"block/water_overlay",0)==(WATER|GLASS),"Ice edge water overlay");
+        for(String id:List.of("packed_ice","blue_ice","ice_crystal","snow"))
+            require((material(0,"block/"+id,0)&(GLASS|ICE))==0,"Opaque "+id);
+        int p=position(0,0,0);
+        for(int face=0;face<6;face++) {
+            int step=(face&1)*2-1;
+            int nx=face/2==0?step:0,ny=face/2==1?step:0,nz=face/2==2?step:0;
+            var water=(PackedQuads)layer(new int[]{face,face},new int[]{p,position(4,4,4)},
+                    new int[]{-1,-1},face==3?"block/water_still":"block/water_overlay",IDENTITY,GLASS);
+            // Indigo and vanilla use inset side quads and sloped top faces.
+            for(int k=0;k<4;k++) {
+                float v=face==3?(k==0?.999f:.8879f):step>0?.999f:.001f;
+                water.corners()[6*k+face/2]=Float.floatToIntBits(v);
+            }
+            water.faces()[5]=0; // share the model across a covered and a free surface
+            require(IceBoundary.planeOf(water,0)==face,"Water face direction "+face);
+            var ice=layer(new int[]{face,face},new int[]{p,position(4,4,4)},
+                    new int[]{-1,-1},"block/custom_sprite",IDENTITY,GLASS);
+            ice.faces()[5]=0;
+            IceBoundary.Cells contact=(x,y,z)->x==nx && y==ny && z==nz?ICE:8;
+            IceBoundary.Cells neighbor=(x,y,z)->x==nx && y==ny && z==nz?8:ICE;
+            for(boolean vanilla:new boolean[]{true,false}) {
+                Layer w=vanilla?vanilla(water):water;
+                Layer i=vanilla?vanilla(ice):ice;
+                BlockLights.bind(null,w);
+                BlockLights.bind(null,i);
+                if(face==3) {
+                    IceBoundary.bind(w,(x,y,z)->y==1?ICE:4);
+                    require((w.faces()[0]&IceBoundary.JOIN)==0,"Gap over stream");
+                }
+                if(face==2) {
+                    IceBoundary.bind(i,(x,y,z)->y==-1?4:ICE);
+                    require(instanceMaterial(GLASS,i.faces()[0])==(GLASS|ICE),"Wet bottom above stream");
+                }
+                IceBoundary.bind(w,contact);
+                IceBoundary.bind(i,neighbor);
+                var b=ByteBuffer.allocate(4*QUAD).order(ByteOrder.nativeOrder());
+                i.write(b); w.write(b);
+                for(int k=0;k<4;k++) {
+                    int offset=k*STRIDE+24;
+                    int height=face/2==1?63:56;
+                    require(b.getInt(offset)==(GLASS|ICE|height<<12),"Water level at ice face");
+                    require(b.getInt(offset+QUAD)==(GLASS|ICE),"Shared ice model leaked water");
+                    require(b.getInt(offset+2*QUAD)==(GLASS|WATER|SEALED),"Duplicate liquid face");
+                    require(b.getInt(offset+3*QUAD)==(GLASS|WATER),"Free surface no longer water");
+                }
+                // A section rebuild after thaw must not inherit the old interface tag.
+                BlockLights.bind(null,i);
+                require(instanceMaterial(i.materials()[0],i.faces()[0])==GLASS,"Stale ice tag");
+            }
+        }
+        System.out.println("  Ice PASS: vanilla + Indigo, six sides, source, shallow flow, shared faces and thaw");
+    }
     private static Layer join(Layer a,Layer b) {
         var p=(PackedQuads)a;
         var q=(PackedQuads)b;
@@ -139,6 +194,7 @@ final class TerrainProbe {
         int ice=material(0,"block/ice",0), still=material(GLASS,"block/water_still",0);
         require((ice&(GLASS|ICE))==(GLASS|ICE) && (ice&WATER)==0,"Ice is its own dielectric");
         require(material(0,"block/frosted_ice_3",0)==ice,"Frosted ice");
+        require(material(0,"block/brittle_ice_2",0)==ice,"Brittle ice");
         for (String name:List.of("blue_ice","packed_ice","white_stained_glass","tinted_glass"))
             require((material(0,"block/"+name,0)&ICE)==0,"Non-ice material "+name);
         int tagged=IceBoundary.mark(position(5,2,6),8f/9);

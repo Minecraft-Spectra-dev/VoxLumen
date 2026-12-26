@@ -7,7 +7,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass, camera submerged
+    uvec4 mode;    // frame, path length, filter / samples / glass, camera medium
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
@@ -33,6 +33,9 @@ const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, 
 // Top three bits: 0 = regular normal, 1..6 = direction + local light.
 // 7 marks pending local shading in trace, or an unstable light in history.
 const uint LOCAL_MASK=7u<<29;
+// Negative values in the noisy visibility lane never participate in PCF.
+const float ICE_SAMPLE=-2.;
+const uint IN_WATER=1u, IN_ICE=2u; // CameraMedium ordinals
 const float PI=3.14159265359;
 struct Sample {
     vec3 rgb;

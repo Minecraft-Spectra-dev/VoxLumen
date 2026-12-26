@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 
 /** World space is relative to the eye. The native blit flips Y, so row 0 is the bottom. */
 record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX, float tanY,
-            float jx,float jy,RenderSize size,boolean underWater) {
+            float jx,float jy,RenderSize size,CameraMedium medium,float sunAngle) {
     static float halton(int n,int base) {
         float digit=1, result=0;
         for (;n>0;n/=base) { digit/=base; result+=digit*(n%base); }
@@ -21,8 +21,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         return new View(c.pos,rot.transform(new Vector3f(1,0,0)),rot.transform(new Vector3f(0,1,0)),
                 rot.transform(new Vector3f(0,0,-1)),1/Math.max(.01f,Math.abs(c.projectionMatrix.m00())),
                 1/Math.max(.01f,Math.abs(c.projectionMatrix.m11())),
-                mode.jitter(frame,2),mode.jitter(frame,3),size,
-                c.fogType==net.minecraft.world.level.material.FogType.WATER);
+                mode.jitter(frame,2),mode.jitter(frame,3),size,((CameraMedium.Link)c).vl$medium(),
+                level.skyRenderState.sunAngle);
     }
     private static void vec(ByteBuffer out,Vector3fc v,float w) {
         out.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(w);
@@ -78,10 +78,17 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat((float)frequency).putFloat(cloud.detail())
            .putFloat(active ? 320+192*cloud.quality() : 0).putFloat(10+6*cloud.quality());
     }
+    boolean underWater() { return medium==CameraMedium.WATER; }
+    boolean accepts(View previous) {
+        // A time jump changes indirect skylight even when an icy wall stays in
+        // exactly the same place. Normal day/night drift and angle wrap are safe.
+        return previous!=null && size.equals(previous.size) && medium==previous.medium &&
+                eye.distanceToSqr(previous.eye)<64 && forward.dot(previous.forward)>.7f &&
+                Math.cos(sunAngle-previous.sunAngle)>.99;
+    }
     boolean write(ByteBuffer out,View previous,LevelRenderState state,int w,int h,int frame,
                Config cfg,boolean showOutline,boolean dlss) {
-        boolean accept=previous!=null && size.equals(previous.size) && underWater==previous.underWater &&
-                eye.distanceToSqr(previous.eye)<64 && forward.dot(previous.forward)>.7f;
+        boolean accept=accepts(previous);
         View old=accept ? previous : this;
         float far=Math.max(32,Math.min(cfg.radius()*16,state.cameraRenderState.fogData.renderDistanceEnd));
         vec(out,right,tanX); vec(out,up,tanY); vec(out,forward,far);
@@ -98,7 +105,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
                 state.cameraRenderState.fogData.color.z),0);
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
         int flags=cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0);
-        out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(underWater ? 1:0);
+        out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(medium.ordinal());
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState!=null) {
             var pos=state.blockOutlineRenderState.pos();

@@ -139,7 +139,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hi
     vec4 tint=unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
-    if((hit.flags&(GLASS|WATER))==GLASS) {
+    if((hit.flags&(GLASS|WATER|ICE))==GLASS) {
         uint dye=hit.flags>>24;
         if(dye>=1u && dye<=16u && (scene.mode.z&(1u<<16))==0u)
             albedo=vec4(glassDye[dye-1u],.67);

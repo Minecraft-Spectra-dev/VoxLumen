@@ -31,11 +31,12 @@ void resolveWater(uint idx,ivec2 p,uvec4 g){
 }
 
 // History keeps the age in seven bits and the local luminance deviation in
-// the exponent and three high mantissa bits of a positive half. Trace still
-// uses the same 16-bit lane for raw sun visibility before this pass.
+// the exponent and three high mantissa bits of a positive half. Its spare
+// sign bit separates stationary ice from free water when a lake freezes.
 uvec4 historySample(Sample s,float frames,float noise) {
     uvec4 result=encodeSample(s);
     uint deviation=(packHalf2x16(vec2(noise,0))+64u)&0x7f80u;
+    if(s.age==ICE_SAMPLE) deviation|=0x8000u;
     result.y=(result.y&65535u)|((deviation|uint(round(frames)))<<16);
     return result;
 }
@@ -73,7 +74,7 @@ void main() {
     float waveSpeed=0.;
     if(scene.water.x!=0u && all(lessThan(p,ivec2(scene.dims.xy)))){
         uint index=addressOf(p);
-        if(scene.mode.w!=0u || (noisy.data[index].w&SPEC_BIT)!=0u) {
+        if(scene.mode.w==IN_WATER || (noisy.data[index].w&SPEC_BIT)!=0u) {
             uvec4 g=guides.data[index];
             waveSpeed=verticalSpeed(g.w);
             if((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u)
@@ -121,7 +122,8 @@ void main() {
         return;
     }
     bool strong=quality==2u;
-    bool specular=(center.packed&SPEC_BIT)!=0u;
+    bool ice=center.age==ICE_SAMPLE;
+    bool specular=(center.packed&SPEC_BIT)!=0u && !ice;
     int denoiseRadius=(strong && !specular)?2:1;
     int shadowRadius=shadowBudget()<=1u?1:2;
     int radius=max(denoise?denoiseRadius:0,pcf?shadowRadius:0);
@@ -138,6 +140,7 @@ void main() {
         if(max(abs(i),abs(j))>radius) continue;
         Sample tap=decodeSample(tile[slot+i+j*12]);
         if (((tap.packed^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|(1u<<31)))!=0u) continue;
+        if(ice!=(tap.age==ICE_SAMPLE)) continue;
         if(dot(normal,normalOf(tap.packed))<.94) continue;
         float error=abs(plane-tap.depth*(nz+dot(vec2(i,j),stepXY)));
         float alignment=max(0,1-error*invLimit);
@@ -198,7 +201,7 @@ void main() {
         float blend=0;
         if(stable) {
             uint centerHistory=history.data[idx].y;
-            float recent=unpackHalf2x16(centerHistory&0xff800000u).y;
+            float recent=unpackHalf2x16(centerHistory&0x7f800000u).y;
             float ratio=max(sigma,recent)/(mean+.01);
             blend=strong ? .55*smoothstep(.23,.95,ratio) : .36*smoothstep(.55,1.2,ratio);
         }
@@ -223,6 +226,7 @@ void main() {
                 xy=at-ivec2(floor(oldPixel));
             }
             uvec4 raw=history.data[addressOf(at)];
+            if(ice!=((raw.y>>31)!=0u)) continue;
             Sample old=decodeSample(raw);
             old.packed=geometryOf(old.packed);
             if (((center.packed^old.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|EDGE_BIT))!=0u) continue;
@@ -234,7 +238,7 @@ void main() {
             oldLamp+=lightOf(raw.w)*t;
             if((raw.w&LOCAL_MASK)==LOCAL_MASK) unstable+=t;
             age+=float((raw.y>>16)&127u)*t;
-            oldSigma+=unpackHalf2x16(raw.y&0xff800000u).y*t;
+            oldSigma+=unpackHalf2x16(raw.y&0x7f800000u).y*t;
             confidence+=t;
         }
     }
@@ -253,6 +257,9 @@ void main() {
         float stationary=mix(strong?36.0:18.0,strong?80.0:32.0,smoothstep(.25,1.1,relativeNoise));
         float maxAge=mix(stationary,strong?14.0:5.0,smoothstep(.35,12,motion));
         if(specular) maxAge=min(maxAge,mix(5.,1.5,smoothstep(.09,.35,abs(waveSpeed))));
+        // Through-ice lighting is stable at rest. Parallax behind the front
+        // face invalidates its motion vectors much sooner than for snow.
+        if(ice) maxAge=mix(stationary,4.,smoothstep(.05,.85,motion));
         retained=min(age/confidence,maxAge)*min(1,confidence*1.5);
 
         // Current variance alone vanishes between rare secondary hits. Keep
