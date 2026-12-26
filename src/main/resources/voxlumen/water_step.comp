@@ -17,14 +17,22 @@ vec4 state(ivec2 p,int layer){
 float speed2(ivec2 c,int layer){
     return min(4.84,9.81*sea.shore[columnIndex(c)+layer*AREA].x);
 }
-float fluxTo(ivec2 n,ivec2 c,int layer,float y,float h,float speed){
+float fluxTo(ivec2 n,ivec2 c,int layer,float y,float h,float speed,inout float foamSum,inout float foamCount){
     if(!inside(n,GRID))return 0.;
     ivec2 other=n/SUB;
-    if(all(equal(other,c)))return speed*(state(n,layer).x-h);
-    int j=openLayer(other,y);
-    if(j<0)return 0.; // Dry wall, ice, ledge or an independent sheet.
-    float s=speed2(other,j);
-    return (2.*s*speed/max(.00001,s+speed))*(state(n,j).x-h);
+    vec4 q;
+    float s=speed;
+    if(all(equal(other,c))) q=state(n,layer);
+    else {
+        int j=openLayer(other,y);
+        if(j<0)return 0.; // Dry wall, ice, ledge or an independent sheet.
+        float otherSpeed=speed2(other,j);
+        q=state(n,j);
+        s=2.*otherSpeed*speed/max(.00001,otherSpeed+speed);
+    }
+    foamSum+=q.w;
+    foamCount+=1.;
+    return s*(q.x-h);
 }
 // Don't splat a wide wake directly across a one-block break in the water.
 bool connected(vec2 a,vec2 b,float y) {
@@ -106,12 +114,14 @@ void main(){
         if(any(notEqual(mask,uvec2(0))))kick=pressure(xz,top,mask);
         if((stepper.mode&16)!=0) {
             // Change in the volume excluded by the actual animated mesh.
-            // Low-pass the footprint before differencing to avoid cell flicker.
+            // 3x3 isotropic smoothing removes diagonal stair-stepping on rotated hulls.
             float sampleDepth=0.;
             if(any(notEqual(mask,uvec2(0)))){
-                sampleDepth=.5*uintBitsToFloat(sea.surface[cell].x)+.125*(
+                sampleDepth=.25*uintBitsToFloat(sea.surface[cell].x)+.125*(
                     thickness(p+ivec2(1,0),top)+thickness(p-ivec2(1,0),top)+
-                    thickness(p+ivec2(0,1),top)+thickness(p-ivec2(0,1),top));
+                    thickness(p+ivec2(0,1),top)+thickness(p-ivec2(0,1),top))+.0625*(
+                    thickness(p+ivec2(1,1),top)+thickness(p+ivec2(-1,1),top)+
+                    thickness(p+ivec2(1,-1),top)+thickness(p+ivec2(-1,-1),top));
             }
             // Draft is a measurement, not wave energy. Never decay it in
             // the extra 60 Hz substeps between two model samples.
@@ -123,19 +133,24 @@ void main(){
     }
     if((stepper.mode&8)!=0) {
         float s=speed2(c,j);
-        float flux=fluxTo(p+ivec2(1,0),c,j,top,h,s)+fluxTo(p-ivec2(1,0),c,j,top,h,s)
-                  +fluxTo(p+ivec2(0,1),c,j,top,h,s)+fluxTo(p-ivec2(0,1),c,j,top,h,s);
+        float foamSum=0.,foamCount=0.;
+        float flux=fluxTo(p+ivec2(1,0),c,j,top,h,s,foamSum,foamCount)
+                  +fluxTo(p-ivec2(1,0),c,j,top,h,s,foamSum,foamCount)
+                  +fluxTo(p+ivec2(0,1),c,j,top,h,s,foamSum,foamCount)
+                  +fluxTo(p-ivec2(0,1),c,j,top,h,s,foamSum,foamCount);
         float d=min(min(xz.x,xz.y),min(SIDE-xz.x,SIDE-xz.y));
         float damping=1.06+10.*(1.-smoothstep(0.,2.,d));
         // Symplectic Euler. Maximum Courant number 2.2 * 10 / 60 = 0.367.
         v=(v+dt*float(SUB*SUB)*flux)*exp(-dt*damping);
         h+=dt*v;
-        foam*=exp(-dt*1.85);
+        // Gently diffuse foam along open water so wakes stay smooth without bloating into a slab.
+        float neighborFoam=foamCount>0.?foamSum/foamCount:foam;
+        foam=mix(foam,neighborFoam,.07)*exp(-dt*2.35);
         // Aeration on breaking crests and at the moving waterline, never spray.
-        foam=max(foam,smoothstep(.055,.39,-flux)*smoothstep(.008,.063,h));
+        foam=max(foam,smoothstep(.08,.46,-flux)*smoothstep(.014,.075,h));
     }
     h+=.115*displaced;
-    foam=max(foam,smoothstep(.24,1.14,abs(kick)+3.5*abs(displaced)));
+    foam=max(foam,smoothstep(.38,1.65,abs(kick)+2.2*abs(displaced)));
     sea.pair[dst]=uvec2(packHalf2x16(clamp(vec2(h,v),vec2(-.17,-5.),vec2(.17,5.))),
                         packHalf2x16(vec2(wet,foam)));
 }

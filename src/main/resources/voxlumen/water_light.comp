@@ -4,14 +4,16 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #include "common.glsl"
+#define STATIC_ONLY
 #include "hit.glsl"
 #include "shadow.glsl"
 #include "water.glsl"
 
-// Do not stop at cutout holes or at the return face of a liquid quad.
+// Cache static terrain occlusion only. Moving boats and players cast live shadows
+// in trace.comp so the 5 Hz light cache never drags stale blocky shadows across wakes.
 float clearance(vec3 p,vec3 d,float limit){
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,1u,p,.006,d,limit);
+    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,8u,p,.006,d,limit);
     while(rayQueryProceedEXT(q)) {
         if(rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
@@ -40,19 +42,19 @@ void main(){
         float depth=capped?0.:clearance(center,vec3(0,-1,0),24.);
         float fetch=mod(sea.columns[block][layer+2],2.);
         float sky=1.;
-        if(occluded(center,vec3(0,1,0),min(80.,scene.forwardFar.w))) {
+        if(occludedMask(center,vec3(0,1,0),min(80.,scene.forwardFar.w),8u)) {
             sky=.035;
             for(int i=0;i<4;i++){
                 vec2 axis=(i&1)==0?vec2(.8,.0):vec2(.0,.8);
                 if(i>1)axis=-axis;
-                if(!occluded(center,vec3(axis.x,.6,axis.y),min(64.,scene.forwardFar.w)))sky+=.16;
+                if(!occludedMask(center,vec3(axis.x,.6,axis.y),min(64.,scene.forwardFar.w),8u))sky+=.16;
             }
         }
         float exposure=fetch*sky*smoothstep(.07,2.8,depth);
         sea.shore[block+AREA*layer]=vec2(depth,uintBitsToFloat(packHalf2x16(vec2(exposure,sky))));
     }
     if((scene.water.x&WATER_SUN)==0u)return;
-    float visible=sunDiskVisibility(o+vec3(0,.005,0),scene.waterSun.xyz,false);
+    float visible=sunDiskVisibilityMask(o+vec3(0,.005,0),scene.waterSun.xyz,false,8u);
     if(capped)visible*=.63;
     if(visible>0.)
         sea.beam[i]=packHalf2x16(vec2(clearance(o,-sunlightDirection(),36.),visible));

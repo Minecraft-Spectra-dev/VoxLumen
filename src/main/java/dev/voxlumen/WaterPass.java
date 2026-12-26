@@ -14,7 +14,7 @@ final class WaterPass implements AutoCloseable {
     static final int GRID=320, LIGHT=192, SCALE=4;
     static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
-    static final int ACTOR_MASK=4, KICK_BYTES=64;
+    static final int ACTOR_MASK=4, STATIC_MASK=8, KICK_BYTES=64;
     static final int HULLS=IMPULSES+WaterContacts.LIMIT*KICK_BYTES;
     static final int INPUT_BYTES=HULLS+BoatMasks.BYTES;
     // Full and long-wave components share a single dispatch. Both use four FP16 channels.

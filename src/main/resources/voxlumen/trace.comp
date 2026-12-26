@@ -335,7 +335,7 @@ void main() {
             uint next=destination(hit,medium);
             float before=ior(medium),after=ior(next);
             if(segment==0 && water && !underwater && n.y>.72 && (scene.water.x&RIPPLES)!=0u)
-                aeration(p,optical,direct,weight);
+                aeration(p,optical,index,direct,weight);
             bool iceFace=(hit.flags&ICE)!=0u;
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.

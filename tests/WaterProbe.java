@@ -185,8 +185,15 @@ final class WaterProbe implements AutoCloseable {
             proxyHeight=h;
             WaterChecks.require(thickness==0,"Untagged mesh contributed to the wake");
         }
-        if(variant==1)WaterChecks.require(Math.abs(thickness-.27)<.001 && h>proxyHeight+.01,
-                "Actor volume missing, particle included or mesh had no effect");
+        if(variant==1){
+            WaterChecks.require(Math.abs(thickness-.27)<.001 && h>proxyHeight+.01,
+                    "Actor volume missing, particle included or mesh had no effect");
+            // Dynamic hull must not bake a stale 5 Hz shadow into the static light cache.
+            int cx=Math.round((float)(-pass.map.x)*6),cz=Math.round((float)(-pass.map.z)*6);
+            int beamWord=f.getInt(BEAM_OFFSET+4*(cz*LIGHT+cx));
+            float cachedSun=Float.float16ToFloat((short)(beamWord>>>16));
+            WaterChecks.require(cachedSun>.9f,"Dynamic hull baked stale shadow into static water light cache: "+cachedSun);
+        }
         if(variant==2){
             wakeSlope=slope;
             WaterChecks.require(Math.abs(thickness-.27)<.001,"Draft changed between simulation substeps");

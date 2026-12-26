@@ -70,6 +70,9 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,v
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     if(!primary && (a.material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
+#ifdef STATIC_ONLY
+    if((a.material&DYNAMIC)!=0u) return false;
+#endif
     if((a.material&(GLASS|SEALED))==(GLASS|SEALED))return false;
 #ifdef CLIP_BOAT_INTERIORS
     if(!shadow && (a.material&WATER)!=0u && dryHull(point))return false;

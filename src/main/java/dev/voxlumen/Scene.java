@@ -159,7 +159,7 @@ final class Scene implements AutoCloseable {
             var pos=section.getRenderOrigin();
             if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
             float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
-            frame.add(entry.blas,entry.slice.address(),entry.opaque,1,x,y,z);
+            frame.add(entry.blas,entry.slice.address(),entry.opaque,1|WaterPass.STATIC_MASK,x,y,z);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
                 var t=((Geometry.SectionLink)entry.source).vl$terrain();
                 for(var light:t.lights()) lights.add(light,x,y,z,frame.count()-1);

@@ -18,6 +18,10 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
         bool blocked=occluded(p,beam,t) || occluded(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.));
         intensity=mix(blocked?0.:1.,intensity,w);
     }
+    // Live actor shadow against only the small dynamic BLAS avoids 0.2s cached shadow lag.
+    if(intensity>.001 && (occludedMask(p,beam,t,4u) ||
+            occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),4u)))
+        intensity=0.;
     float trans=cloudTransmission(entry,scene.sun.xyz);
     return sunEnergy()*extinctionOver(t)*(nl*intensity*sunStrength()*trans);
 }
@@ -54,10 +58,10 @@ float foamTap(ivec2 p,float y) {
     if(j<0)return 0.;
     return unpackHalf2x16(sea.pair[int(scene.water.z)*2*CELLS+gridIndex(p,j)].y).y;
 }
-// Patchy aeration only on active surface crests. Reuse the filtered 3D noise
-// and cached incident light. The grid scrolls in multiples of four blocks,
-// so the noise phase wraps exactly as the camera moves.
-void aeration(vec3 p,vec3 n,inout vec3 direct,inout vec3 weight) {
+// Domain-warped cellular seafoam with energy-dependent lacy breakup.
+// Uses smooth bilinear sky and live per-pixel lighting so wakes never show
+// cached 1/6-block shadow staircases or static polka-dot blotches.
+void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     vec2 local=p.xz+scene.tide.xy;
     float y=scene.tide.z+p.y;
     float fade=apron(local);
@@ -72,24 +76,45 @@ void aeration(vec3 p,vec3 n,inout vec3 direct,inout vec3 weight) {
     // Higher gain raises wave amplitudes linearly. Aeration saturates much
     // sooner, particularly close to a first-person swimmer's eyes.
     float energy=foam*fade*(2.*scene.interactionStrength/(1.+scene.interactionStrength));
-    if(energy<.08)return;
-    vec2 uv=local*16.+n.xz*.38;
-    float closeUp=1.-smoothstep(1.,11.,dot(p,p));
-    float bubbles=noiseAt(vec3(uv,y))*.56+noiseAt(vec3(uv*3.,y+.37))*.44;
-    if(closeUp>.01){
-        float detail=noiseAt(vec3(uv*7.,y+1.5))*.53+noiseAt(vec3(uv*15.,y+3.1))*.47;
-        bubbles=mix(bubbles,detail,closeUp*.72);
-    }
-    float amount=mix(.61,.14,closeUp)*smoothstep(.08,.93,energy)*smoothstep(.385,.72,bubbles);
+    if(energy<.05)return;
+    float dist=length(p);
+    float detailFade=1.-smoothstep(4.,22.,dist);
+    vec2 warped=local+n.xz*.11;
+    vec2 warp=vec2(
+        noiseAt(vec3(warped*4.2,y*.5))-.5,
+        noiseAt(vec3(warped*4.2+vec2(17.3,9.1),y*.5+4.7))-.5);
+    vec2 uv1=(warped+warp*.085)*13.5;
+    // Rotate the second cellular octave by ~37 deg so foam forms an isotropic open net.
+    vec2 uv2=mat2(.8,-.6,.6,.8)*(warped+warp*.06)*27.5;
+    float patchMask=noiseAt(vec3((warped+warp*.12)*3.8,y+1.2));
+    float r1=1.-abs(noiseAt(vec3(uv1,y+.25))*2.-1.);
+    r1=r1*r1*r1;
+    float r2=1.-abs(noiseAt(vec3(uv2,y+3.1))*2.-1.);
+    r2*=r2;
+    float micro=detailFade>.02?noiseAt(vec3((warped+warp*.04)*48.,y+7.4)):.5;
+    float e=smoothstep(.05,.94,energy);
+    float web=max(r1*.88,r2*.62)*(.48+.52*patchMask);
+    float fizz=smoothstep(.54,.90,micro)*(.32+.68*r2)*detailFade;
+    float cutoff=mix(.60,.18,e);
+    float soft=.20+.10*(1.-detailFade);
+    float strands=smoothstep(cutoff,cutoff+soft,web+fizz*.34);
+    // Break smooth close-up ridge ribbons into fine frothy micro-bubbles.
+    strands*=mix(1.,.64+.52*smoothstep(.20,.82,micro),detailFade*.80);
+    float core=smoothstep(.55,.98,e)*smoothstep(.34,.80,r1*.45+r2*.35+micro*.20)*.24;
+    float subsurface=smoothstep(.16,.92,e)*(.35+.65*patchMask)*.09;
+    float closeUp=1.-smoothstep(.8,7.5,dist*dist);
+    float whiteFoam=clamp(strands*mix(.50,.20,closeUp)+fizz*mix(.18,.13,closeUp)*e+core*mix(.85,.28,closeUp),0.,.56);
+    float amount=clamp((whiteFoam+subsurface*mix(1.,.35,closeUp))*smoothstep(.04,.32,e),0.,.62);
     if(amount<.002)return;
-    float sky=skyAt(c,y);
-    vec3 light=sky*(vec3(.006,.011,.021)+vec3(.19,.26,.32)*daylight()*scene.sky.w);
-    if((scene.water.x&WATER_SUN)!=0u){
-        int i=sunIndex(ivec2(local*LIGHT_SUB),layer);
-        float sun=unpackHalf2x16(sea.beam[i]).y;
-        light+=sunEnergy()*(sun*sunStrength()*max(0.,dot(n,scene.sun.xyz))*.68*cloudTransmission(p,scene.sun.xyz));
-    }
-    direct+=weight*amount*light;
+    vec3 foamN=normalize(mix(vec3(0,1,0),n,.48));
+    vec3 samplePos=p+vec3(0,.006,0);
+    float sky=surfaceSky(local,y);
+    vec3 light=sky*(vec3(.006,.011,.021)+vec3(.20,.27,.33)*daylight()*scene.sky.w);
+    light+=directSun(samplePos,foamN,false)*.76;
+    if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;
+    float surfaceRatio=whiteFoam/max(.001,whiteFoam+subsurface);
+    vec3 tint=mix(vec3(.58,.86,.92),vec3(.96,.99,1.),surfaceRatio);
+    direct+=weight*amount*tint*light;
     weight*=1.-amount;
 }
 // Correct the hardware hit against a local tangent to the displaced wave. Intersect
