@@ -7,7 +7,7 @@
 - 开始前检查 `git status --short`、`git diff` 和 `git diff --cached`。保留用户和其他 AI 的工作，包括未跟踪文件、已暂存内容和同一文件中的其他修改。
 - 只暂存本次任务负责的文件或差异片段。不要盲目执行 `git add .`、清空暂存区、覆盖文件或回退他人改动。无法可靠拆分时保留现场，说明具体冲突。
 - 每完成一个独立目的并通过相应验证，自动创建一笔**本地提交**。提交前检查实际将提交的差异和空白错误，提交后核对文件及工作区。验证失败时先调查，修复并重测。不能验证时说明缺口，不把未通过的修改当作完成提交。
-- 只有用户明确要求才推送。普通提交不触发升版、打标签或发布。不要擅自改写历史。
+- 只有用户明确要求才推送分支或标签。普通提交不触发升版、打标签或发布。不要擅自改写历史或变更已推送标签。
 
 ## 版本与产物
 
@@ -15,7 +15,7 @@
 
 - 仅在用户明确要求升版或发布时修改仓库版本。日常开发、构建、测试和普通提交均不递增版本或预发布序号。用户指定版本时按指定值执行。
 - 在 `0.x` 阶段按本次更新的整体规模递增一次。修复、局部优化、小功能递增末位，如 `0.1.8` → `0.1.9`。重大功能或大型更新递增中间位并将末位归零，如 `0.1.8` → `0.2.0`。进入 `1.0.0` 由用户决定。
-- 仓库版本以 `src/main/resources/fabric.mod.json` 的 `version` 为准。升版时同步检查 Gradle、离线构建、`native/ngx.cpp`、`tools/verify_archive.py`、构建示例及发布说明。发布标签沿用 `v<版本号>`，例如 `v0.2.0-rc.1`。
+- 仓库版本以 `gradle.properties` 的 `version` 为准，`src/main/resources/fabric.mod.json` 通过 `${version}` 在构建时展开。升版时同步检查 `build.gradle`、`src/native/cpp/ngx.cpp`、`src/tools/java/dev/voxlumen/ArchiveVerifier.java`、`README.md` 构建示例及发布说明。发布标签规则见下文“Git 标签”。
 
 ### 版本阶段与快照
 
@@ -28,21 +28,30 @@ Alpha、Beta、RC 使用小写阶段名，各阶段从 1 独立编号。正式�
 | RC | `0.2.0-rc.1` | `0.2.0-rc.1-dev` |
 | 正式版 | `0.2.0` | `0.2.0-dev` |
 
-`-dev` 只标识开发中的临时构建或临时发布。使用 `.\gradlew.bat build -Pdev` 或 `python build.py --dev` 生成快照。即使内容改变或多次构建，后缀也保持不变。禁止追加哈希、日期、构建号、Git 信息或其他标记。快照不依赖提交，不回写仓库版本，不占用预发布序号。临时对外发布仍需用户明确要求。
+`-dev` 只标识开发中的临时构建或临时发布。使用 `.\gradlew.bat build -Pdev` 生成快照。即使内容改变或多次构建，后缀也保持不变。禁止追加哈希、日期、构建号、Git 信息或其他标记。快照不依赖提交，不回写仓库版本，不占用预发布序号，且禁止为 `-dev` 快照创建任何 Git 标签。临时对外发布仍需用户明确要求。
 
 ### JAR 命名
 
-使用 `<modid>-<loader>-mc<Minecraft 构建目标版本>-<完整模组版本>.jar`。模组 ID 和加载器名小写，当前目标为 `mc26.4`，兼容范围 `26.4.x` 只用于依赖声明。文件名中的模组版本必须与包内 `fabric.mod.json` 完全一致。
+使用 `<modid>-<loader>-mc<Minecraft 构建目标版本>-<完整模组版本>.jar`。模组 ID 和加载器名小写，当前目标为 `mc26.4`，兼容范围 `26.4.x` 只用于依赖声明。文件名中的模组版本必须与包内展开后的 `fabric.mod.json` 完全一致。
 
 - 正确示例为 `voxlumen-fabric-mc26.4-0.2.0.jar` 和 `voxlumen-fabric-mc26.4-0.2.0-alpha.3-dev.jar`。
 - 禁用旧式 `VoxLumen-26.4-0.2.0.jar`、功能后缀 `-DLSS.jar`、`-FSR.jar` 及 `-dev.1`、`-dev-dev` 等自定义标识。
+
+### Git 标签
+
+- 发布标签严格使用 `v<版本号>`，仅用于正式版及 `alpha`、`beta`、`rc` 预发布版，例如 `v0.2.0`、`v0.2.0-rc.1`。**完全禁止为 `-dev` 快照创建任何 Git 标签**。
+- 发布标签优先使用 GPG 签名附注标签（`git tag -s`）；无签名环境时允许使用普通附注标签（`git tag -a`）。禁止使用轻量标签作为发布标签。
+- 标签说明首行写明版本名称（如 `VoxLumen 0.2.0` 或 `VoxLumen 0.2.0-rc.1`），需要时可在正文附简要发布说明。
+- 创建发布标签前必须满足：标签落在对应的 `release` 提交上；去掉前缀 `v` 后的版本号与该提交内 `gradle.properties` 的 `version` 完全一致；工作区干净；最终发布 JAR 已通过对应完整校验（Windows x64 发布必须通过 `.\gradlew.bat verifyArchive -PrequireDlss=true`）。
+- 日常开发、构建与普通提交均不创建标签；仅在用户明确要求打标签或发布时创建本地标签。推送标签须取得用户明确授权，且只能显式推送指定标签（`git push origin <tag>`），禁止使用 `git push --tags`。
+- 已推送到远端的标签默认不可移动、覆写或删除。仅在用户明确要求时才能变更或删除远端标签，并须同步提醒用户检查与处理对应的 GitHub Release。
 
 ## 设置菜单
 
 - VoxLumen 菜单严格两级。一级只列分类，二级直接列设置项。优先复用画质与性能、光照与材质、水面波浪、体积云、调色。仅当新功能无法合理归类时，AI 可自行新增一级分类。
 - 设置控件只允许布尔开关、数值滑杆和多选项按钮。多选项在预设值中循环切换，一次选中一项。禁止第三级菜单、文本输入、下拉框、弹窗式设置及其他自定义交互。例如新增波浪强度参数应在“水面波浪”中添加滑杆。
 - 保留现有页脚操作。二级返回或 Esc 暂存到共享草稿，一级恢复默认只修改草稿，取消或 Esc 放弃修改，应用并返回才保存生效。
-- 修改 `SettingsScreen.java` 时同步检查配置默认值、范围与步长、`zh_cn.json` 和 `en_us.json` 的名称及提示。更新 `tests/MenuChecks.java` 和 `tools/verify_archive.py` 中受影响的检查，保留层级和控件类型断言。
+- 修改 `SettingsScreen.java` 时同步检查配置默认值、范围与步长、`zh_cn.json` 和 `en_us.json` 的名称及提示。更新 `src/test/java/dev/voxlumen/MenuChecks.java` 和 `src/tools/java/dev/voxlumen/ArchiveVerifier.java` 中受影响的检查，保留层级和控件类型断言。
 
 ## 依赖与发布完整性
 
@@ -55,14 +64,14 @@ Alpha、Beta、RC 使用小写阶段名，各阶段从 1 独立编号。正式�
 
 ## 验证与交付
 
-按实际改动选择验证。使用 JDK 25，详见 `BUILDING.md`。以下命令在仓库根目录运行，`<jar>` 替换为本次构建的实际路径。
+按实际改动选择验证。使用 JDK 25，详见 `README.md`。以下命令在仓库根目录运行，`<jar>` 替换为本次构建的实际路径。
 
 | 变更 | 验证 |
 | --- | --- |
 | 仅文档 | 核对示例、路径和命令，检查差异与 `git diff --check` |
-| Java、菜单、资源、着色器 | `.\gradlew.bat build` 包含离线检查。使用已有缓存离线构建可运行 `python build.py` |
-| 打包及版本 | 核对两条构建路径的文件名、包内版本、实际资源和依赖。运行 `python build.py --check-jar <jar>` 与 `python tools/verify_archive.py <jar>` |
-| Windows x64 发布 | 对最终 JAR 运行 `python tools/verify_archive.py <jar> --require-dlss`。本地缺少原生组件的测试包不得用于发布 |
+| Java、菜单、资源、着色器 | `.\gradlew.bat build` 自动执行着色器编译、`offlineChecks`、`verifyArchive` 与 `checkJar`。使用已有缓存离线构建可加 `--offline` |
+| 打包及版本 | 分别运行普通构建 `.\gradlew.bat build` 与快照构建 `.\gradlew.bat build -Pdev`，核对文件名、包内版本、实际资源和依赖；也可附加 `-PjarPath=<jar>` 单独运行 `verifyArchive` 与 `checkJar` |
+| Windows x64 发布 | 配置 SDK 后运行 `.\gradlew.bat clean build` 与 `.\gradlew.bat verifyArchive -PrequireDlss=true`。本地缺少原生组件的测试包不得用于发布 |
 | 渲染与交互 | 按影响运行 `.\gradlew.bat gpuSmoke -PgpuCase=quality` 等对应 GPU 用例，必要时用 `.\gradlew.bat runClient` 实机检查 |
 
 报告实际执行的验证、结果、未验证项及原因。构建成功不等于 GPU 用例或游戏实测通过。
