@@ -84,6 +84,48 @@ void flake(vec2 center,float depth,float size,float angle,float tilt,float varia
         splat(ivec2(x,y),depth,opacity*shape,color);
     }
 }
+vec3 dropLight(vec3 p,uint column) {
+    float block=float((column>>8)&15u)/15.,sky=float((column>>12)&15u)/15.;
+    float day=daylight()*(1.-.52*scene.weather.y);
+    vec3 light=mix(vec3(.048,.075,.126),vec3(.70,.81,.96),day)*(.34+.66*sky);
+    light+=vec3(.91,.53,.22)*block*block*block;
+    for(uint i=0u;i<scene.strikeCount;i++) {
+        vec4 bolt=scene.strikes[i].foot;
+        light+=vec3(.65,.9,1.54)*max(0.,bolt.w)*exp2(-length(p-bolt.xyz)*.006);
+    }
+    return light;
+}
+// Reuse the rain group for a few ballistic beads at the real impact point.
+// The age comes from weather ticks, so a time sync cannot resurrect old hits.
+void splash(ivec2 offset,uint lane) {
+    uint c=weatherCell(offset);
+    if((c&3u)!=1u)return;
+    uint hit=scene.splashes[(offset.y+10)*21+offset.x+10];
+    if(hit==0u)return;
+    float t=(float(hit>>28)-1.+scene.splashPartial)*.05;
+    vec2 xz=vec2(offset)+(vec2(hit&255u,(hit>>8)&255u)+.5)/256.-scene.weatherOffset;
+    float y=float(bitfieldExtract(int(hit),16,12))/128.-fract(scene.cloudOrigin.z);
+    if(abs(y-weatherHeights(c).x)>1.01)return;
+    vec4 r=unpackUnorm4x8(weatherHash((hit&65535u)^(lane*0x92872a5bu)));
+    float angle=2.*PI*(float(lane)+r.x*.84)/5.;
+    vec2 velocity=vec2(cos(angle),sin(angle))*(.22+.67*r.y);
+    float up=.64+.58*r.z;
+    float lift=t*(up-6.4*t);
+    if(lift<0.)return;
+    xz+=velocity*t;
+    vec3 p=vec3(xz.x,y+.009+lift,xz.y);
+    float z=dot(p,scene.forwardFar.xyz);
+    float depth=length(p);
+    float fade=(1.-smoothstep(.58,1.,t*6.4/up))*weatherFade(p)*smoothstep(.23,.85,depth);
+    if(z<.1 || fade<=0.)return;
+    vec3 tail=p-vec3(velocity.x,up-12.8*t,velocity.y)*min(t,.009);
+    float endZ=dot(tail,scene.forwardFar.xyz);
+    vec2 a=project(p,z),b=project(tail,endZ);
+    if(any(lessThan(max(a,b),vec2(-6))) || any(greaterThan(min(a,b),vec2(scene.dims.zw)+6.)))return;
+    float width=(.0018+.002*r.w)*float(scene.dims.w)/(.2+2.*scene.upY.w*z);
+    uint color=packUnorm4x8(vec4(sqrt(.32*dropLight(p,c)),0));
+    streak(a,b,depth,length(tail),width,.41*fade*scene.weather.x*min(1.,width+.25),color);
+}
 void main() {
     if(scene.mode.w==IN_WATER || scene.mode.w==IN_ICE)return;
     float time=scene.weather.z;
@@ -96,6 +138,7 @@ void main() {
     ivec2 offset=ivec2(gl_WorkGroupID.x/2u,gl_WorkGroupID.y)-ivec2(int(scene.weather.w)+1);
     uvec2 cell=uvec2(scene.weatherOrigin+ivec2(floor(eye))+offset)&255u;
     bool snow=(gl_WorkGroupID.x&1u)!=0u;
+    if(!snow && gl_LocalInvocationIndex<5u)splash(offset,gl_LocalInvocationIndex);
     uint key=weatherHash(cell.x|(cell.y<<8)|(gl_LocalInvocationIndex<<16)|(snow?1u<<22:0u));
     vec4 random=unpackUnorm4x8(weatherHash(key^0xac38d201u));
     vec2 xz=vec2(offset)+random.xy-fract(eye);
@@ -117,14 +160,7 @@ void main() {
     if(z<.09 || fade<=0.)return;
     vec2 center=project(p,z);
     float scale=.5*float(scene.dims.w)/(scene.upY.w*z);
-    float block=float((column>>8)&15u)/15.,sky=float((column>>12)&15u)/15.;
-    float day=daylight()*(1.-.52*scene.weather.y);
-    vec3 light=mix(vec3(.048,.075,.126),vec3(.70,.81,.96),day)*(.34+.66*sky);
-    light+=vec3(.91,.53,.22)*block*block*block;
-    for(uint i=0u;i<scene.strikeCount;i++) {
-        vec4 bolt=scene.strikes[i].foot;
-        light+=vec3(.65,.9,1.54)*max(0.,bolt.w)*exp2(-length(p-bolt.xyz)*.006);
-    }
+    vec3 light=dropLight(p,column);
     light*=snow ? 1.3+.32*abs(sin(tilt)) : .72+.7*random.w;
     uint color=packUnorm4x8(vec4(sqrt(.25*light),0));
     float strength=fade*scene.weather.x;

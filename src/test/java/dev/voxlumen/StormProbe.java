@@ -18,7 +18,8 @@ import static dev.voxlumen.Geometry.*;
 final class StormProbe {
     private enum Shot {
         DRY, RAIN, RAIN_LATER, SNOW, SNOW_LATER, BORDER, WALL, BLOCKED, PANE, WINDOW, WINDOW_LATER,
-        ROOF, CLEAR_AGAIN, PAUSED, OVERCAST, THUNDER, LAKE, WET_LAKE, RIPPLE, SNOW_LAKE, SNOW_CONTROL
+        ROOF, CLEAR_AGAIN, PAUSED, OVERCAST, THUNDER, GROUND, SPLASH, FALLING, FROST, FROST_CONTROL,
+        LAKE, WET_LAKE, RIPPLE, SNOW_LAKE, SNOW_CONTROL
     }
     static final int W=1280,H=720,FRAMES=Shot.values().length;
     private static final EnumMap<Shot,int[]> captures=new EnumMap<>(Shot.class);
@@ -32,12 +33,14 @@ final class StormProbe {
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
         Shot shot=Shot.values()[f];
         boolean lake=shot.ordinal()>=Shot.LAKE.ordinal();
+        boolean ground=shot.ordinal()>=Shot.GROUND.ordinal() && !lake;
         boolean sky=shot==Shot.OVERCAST || shot==Shot.THUNDER;
         boolean rain=switch(shot) {
             case DRY, WALL, PANE, CLEAR_AGAIN, LAKE -> false;
             default -> true;
         };
-        boolean snow=shot==Shot.SNOW || shot==Shot.SNOW_LATER || shot==Shot.SNOW_LAKE || shot==Shot.SNOW_CONTROL;
+        boolean snow=shot==Shot.SNOW || shot==Shot.SNOW_LATER || shot==Shot.SNOW_LAKE || shot==Shot.SNOW_CONTROL
+                || shot==Shot.FROST || shot==Shot.FROST_CONTROL;
         boolean window=shot==Shot.WINDOW || shot==Shot.WINDOW_LATER;
         boolean later=shot==Shot.RAIN_LATER || shot==Shot.SNOW_LATER || shot==Shot.WINDOW_LATER;
         var weather=new WeatherRenderState();
@@ -46,7 +49,7 @@ final class StormProbe {
         for(int x=-10;rain && x<=10;x++)for(int z=-10;z<=10;z++) {
             if(shot==Shot.BORDER && Math.abs(x)<=1)continue;
             if((shot==Shot.BLOCKED || window) && z>=-2)continue;
-            int lo=lake ? 64 : shot==Shot.ROOF ? 73 : 55;
+            int lo=lake || ground ? 64 : shot==Shot.ROOF ? 73 : 55;
             var c=new ColumnInstance(x,z,lo,75,0,0,0xf00000);
             (snow || shot==Shot.BORDER && x>0 ? weather.snowColumns : weather.rainColumns).add(c);
         }
@@ -62,6 +65,15 @@ final class StormProbe {
         view.position(13*16);
         View.writeAtmosphere(view,eye,tick/20.,cfg,true);
         Weather.writeColumns(view,weather,eye,tick,0,shot==Shot.THUNDER ? 1:0,true);
+        if(shot==Shot.SPLASH || shot==Shot.FALLING || shot==Shot.FROST_CONTROL) {
+            var drops=new RainImpacts();
+            for(int x=-7;x<=7;x++)for(int z=-8;z<0;z++)
+                drops.drop(x+.38,64,z+.24);
+            if(shot==Shot.FALLING)drops.advance();
+            int[] hits=new int[441];
+            drops.capture(hits,eye);
+            Weather.writeImpacts(view,hits,.84f);
+        }
         water.prepare(frame,eye,size,tick/20.,cfg.water(),false,lake,false,null);
         // Change only the droplet-ring clock. Camera, wind spectrum, sky and airborne drops stay fixed.
         if(shot==Shot.RIPPLE || shot==Shot.SNOW_CONTROL)view.putFloat(Weather.WATER_CLOCK,12.8f);
@@ -76,6 +88,7 @@ final class StormProbe {
         } else if(sky)wall(b,5,-1,0);
         else {
             wall(b,-24,0xff857771,2<<8);
+            if(ground)quad(b,0xff948479,2<<8,-20,-1.625f,0,20,-1.625f,0,20,-1.625f,-20,-20,-1.625f,-20);
             if(shot==Shot.BLOCKED || shot==Shot.WALL)wall(b,-1.5f,0xff416384,2<<8);
             if(window || shot==Shot.PANE) {
                 wall(b,-1.3f,0x10ffffff,GLASS|FULL_GLASS);
@@ -146,6 +159,11 @@ final class StormProbe {
         check(change(Shot.BORDER,Shot.SNOW,0,W/4,0,H,16)>1000 &&
               change(Shot.BORDER,Shot.RAIN,3*W/4,W,0,H,16)>1000,"Mixed biome populations");
         check(delta(Shot.THUNDER,Shot.OVERCAST)>W*H/2,"Thunder did not change sky");
+        int spray=change(Shot.GROUND,Shot.SPLASH,0,W,0,H/2,15);
+        System.out.printf("Ground spray | %d pixels%n",spray);
+        check(spray>200 && delta(Shot.SPLASH,Shot.FALLING)>200,"Missing or stationary splashes");
+        check(change(Shot.GROUND,Shot.SPLASH,0,W,H/2,H,15)==0 &&
+                change(Shot.FROST,Shot.FROST_CONTROL,0,W,0,H,15)==0,"Splashes in sky or snow");
         if(mode==Reconstruction.NATIVE) {
             check(change(Shot.WET_LAKE,Shot.RIPPLE,0,W,0,H/2,2)>100 &&
                     change(Shot.WET_LAKE,Shot.RIPPLE,0,W,H/2,H,4)==0,"Missing or misplaced rain rings");

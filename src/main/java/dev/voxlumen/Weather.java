@@ -19,15 +19,24 @@ public final class Weather {
     private float thunder;
     private boolean enabled;
     final Lightning lightning=new Lightning();
+    private final int[] impacts=new int[SIDE*SIDE];
 
     public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash) {
         enabled=level.canHaveWeather();
         thunder=enabled ? level.getThunderLevel(partial) : 0;
+        if(enabled && level.getRainLevel(partial)>0)
+            ((RainImpacts.Source)level).vl$rainImpacts().capture(impacts,eye);
         ((Lightning.Source)level).vl$lightning().extract(lightning,eye,partial,Config.current().clouds(),hideFlash);
     }
 
     void write(ByteBuffer out,WeatherRenderState weather,Vec3 eye,long ticks,float partial,boolean sky) {
         writeColumns(out,weather,eye,ticks,partial,thunder,sky && enabled);
+        if(out.getFloat(Frame.WEATHER_OFFSET+12)>0)writeImpacts(out,impacts,partial);
+    }
+
+    static void writeImpacts(ByteBuffer out,int[] impacts,float partial) {
+        for(int i=0;i<impacts.length;i++)out.putInt(Frame.SPLASHES+4*i,impacts[i]);
+        out.putFloat(Frame.SPLASHES+4*impacts.length,partial);
     }
 
     static void writeColumns(ByteBuffer out,WeatherRenderState weather,Vec3 eye,long ticks,float partial,

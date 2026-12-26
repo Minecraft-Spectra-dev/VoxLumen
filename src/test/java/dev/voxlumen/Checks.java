@@ -114,6 +114,25 @@ public final class Checks {
         source.reset();
         Weather.writeColumns(data,source,eye,1,0,0,true);
         check(data.getFloat(base+12)==0,"Empty weather still dispatches");
+        var drops=new RainImpacts();
+        int[] hits=new int[441];
+        drops.drop(x+.25,95.875,z+.75);
+        drops.drop(x+11,96,z+.25);
+        drops.drop(x+1,79,z);
+        drops.capture(hits,eye);
+        check(hits[220]==0x1ff0c040 && Arrays.stream(hits).filter(v->v!=0).count()==1,
+                "World border impact or clipped splash");
+        drops.advance();
+        drops.capture(hits,eye.add(1,0,0));
+        check(hits[219]==0x2ff0c040 && hits[220]==0,"Impact moved with camera");
+        for(int i=0;i<777;i++)drops.drop(x+.125,96,z+.25);
+        drops.capture(hits,eye);
+        Weather.writeImpacts(data,hits,.75f);
+        check(data.getInt(Frame.SPLASHES+220*4)==0x10004020 &&
+                data.getFloat(Frame.SPLASHES+441*4)==.75f && data.getLong(Frame.HEADER)==-1,"Splash packing");
+        for(int i=0;i<4;i++)drops.advance();
+        drops.capture(hits,eye);
+        check(Arrays.stream(hits).allMatch(v->v==0),"Expired rain impacts");
     }
     private static void testVersions() throws Exception {
         try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
@@ -623,7 +642,7 @@ public final class Checks {
             };
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
-                    offsets.contains(Weather.COLUMNS),"Precipitation offsets "+offsets);
+                    offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
             if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
                     WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
                     WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
