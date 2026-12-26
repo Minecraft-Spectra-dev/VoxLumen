@@ -118,7 +118,7 @@ public final class WaterContacts {
                 (!(e instanceof LivingEntity) || Math.abs(turn)<.025f))return;
         float heading=(float)Math.toRadians(yaw);
         var pose=e instanceof AbstractBoat boat
-                ?new Pose(heading,turn,0,false,paddle(boat,0),paddle(boat,1))
+                ?new Pose(heading,turn,0,false,paddle(boat,AbstractBoat.PADDLE_LEFT),paddle(boat,AbstractBoat.PADDLE_RIGHT))
                 :Pose.walking(heading,turn,gait,e.isVisuallySwimming());
         trail(kind,pose,from,to,e.getBbWidth(),e.getBbHeight(),lookup);
     }
@@ -215,10 +215,13 @@ public final class WaterContacts {
         float fore=(float)Math.cos(angle)*.60f-.13f;
         float out=(body.beam()+.31f+.17f*load)*side;
         float ax=body.axisX(),az=body.axisZ();
-        double px=x+ax*fore-az*out,pz=z+az*fore+ax*out;
+        // Match the boat's paddle sound and model. Facing +Z, the port
+        // paddle is on +X, so the left vector in the XZ plane is (az,-ax).
+        float leftX=az,leftZ=-ax;
+        double px=x+ax*fore+leftX*out,pz=z+az*fore+leftZ*out;
         if(water.at(px,pz,y-.23,y+.23)==DRY)return;
         kick(new Kick(Kind.BOAT,px,pz,y,.178f,body.immersion()*load*1.22f,
-                -ax*.92f-az*side*.48f,-az*.92f+ax*side*.48f));
+                -ax*.92f+leftX*side*.48f,-az*.92f+leftZ*side*.48f));
     }
 
     private void kick(Kick next) {

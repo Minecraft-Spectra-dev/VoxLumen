@@ -38,7 +38,19 @@ final class WaterChecks {
         WaterBody boat=wake.getFirst().body();
         require(wake.size()==1 && boat.length()>boat.beam() && boat.axisX()>.99 && boat.moveX()==.25f,"Hull direction");
         var turn=pass(Kind.BOAT,new Pose(0,.22f,0,false,2.29f,Float.NaN),still,still,water);
-        require(turn.size()==2 && turn.getFirst().body().turn()==.22f && turn.get(1).x()<still.x,"Turn and single left oar");
+        require(turn.size()==2 && turn.getFirst().body().turn()==.22f && turn.get(1).x()>still.x,"Turn and single left oar");
+        for(int axis=0;axis<4;axis++){
+            int leftX=new int[]{1,0,-1,0}[axis],leftZ=new int[]{0,1,0,-1}[axis];
+            for(int side:new int[]{-1,1}){
+                float phase=2.29f;
+                var pose=new Pose((float)(axis*Math.PI/2),0,0,false,side>0?phase:Float.NaN,side<0?phase:Float.NaN);
+                var paddles=pass(Kind.BOAT,pose,still,still,water);
+                require(paddles.size()==1,"Only the loaded paddle should push water");
+                var paddle=paddles.getFirst();
+                require(side*((paddle.x()-still.x)*leftX+(paddle.z()-still.z)*leftZ)>.9 &&
+                        side*(paddle.alongX()*leftX+paddle.alongZ()*leftZ)>.4,"Paddle side "+side+" at yaw "+axis*90);
+            }
+        }
         var stroke=pass(Kind.BOAT,new Pose(0,0,0,false,2.29f,2.29f),still,still,water);
         require(stroke.size()==2 && stroke.get(0).alongX()*stroke.get(1).alongX()<0,"Separate paddle contacts");
         var lift=pass(Kind.BOAT,new Pose(0,0,0,false,5.45f,5.45f),still,still,water);
