@@ -2,7 +2,8 @@ plugins {
     id 'net.fabricmc.fabric-loom' version '1.19.7'
 }
 
-version = '0.1.4'
+def modMetadata = new groovy.json.JsonSlurper().parseText(file('src/main/resources/fabric.mod.json').getText('UTF-8'))
+version = modMetadata.version
 group = 'dev.voxlumen'
 base { archivesName = 'VoxLumen-26.4' }
 

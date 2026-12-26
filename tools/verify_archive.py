@@ -25,7 +25,9 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
     require(not any(n.startswith(("com/mojang/","net/minecraft/","org/lwjgl/","META-INF/services/"))
                     or "/Mock" in n or "/TransformService" in n or "/Checks.class" in n for n in names),"Game or tests packaged")
     mod = json.loads(z.read("fabric.mod.json"))
-    require(mod["id"]=="voxlumen" and mod["version"]=="0.1.4","Wrong mod or version")
+    require(mod["id"]=="voxlumen" and mod["version"]=="0.0.1","Wrong mod or version")
+    require(mod.get("authors")==["Spectra"],"Wrong mod author")
+    print(f"Checked {mod['name']} {mod['version']} by {mod['authors'][0]}")
     require(not any(n in names for n in ("dev/voxlumen/Hud.class","voxlumen/hud.comp","voxlumen/hud.spv")),"Legacy HUD included")
     require("dev/voxlumen/SettingsScreen.class" in names,"Missing settings screen")
     for language in ("zh_cn","en_us"):

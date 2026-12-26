@@ -99,7 +99,8 @@ if __name__ == "__main__":
     compile_java(build/"checks", ["tools", "tests"])
     invoke("Spirv", resources/"voxlumen", shaders)
     invoke("Checks")
-    path = P("build/offline/VoxLumen-26.4-0.1.4.jar")
+    version = json.loads((resources/"fabric.mod.json").read_text("utf8"))["version"]
+    path = P("build/offline") / f"VoxLumen-26.4-{version}.jar"
     path.parent.mkdir(exist_ok=True, parents=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr(zipfile.ZipInfo("META-INF/MANIFEST.MF", (2026,1,1,0,0,0)),
