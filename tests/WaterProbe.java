@@ -10,7 +10,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
     static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, BODY_FIRST=WALL_FIRST+3;
-    static final int BOAT_FIRST=BODY_FIRST+8, RAFT_FIRST=BOAT_FIRST+3, FRAMES=RAFT_FIRST+2;
+    static final int BOAT_FIRST=BODY_FIRST+10, RAFT_FIRST=BOAT_FIRST+3, FRAMES=RAFT_FIRST+2;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -22,7 +22,7 @@ final class WaterProbe implements AutoCloseable {
     private int[] frozen;
     private int[] stationary;
     private int[] iceReference;
-    private float proxyHeight,wakeSlope;
+    private float proxyHeight,wakeSlope,syncHeight,syncSlope;
     private int wetCenter,wetSide;
     WaterProbe(Gpu gpu,int w,int h){
         pass=new WaterPass(gpu);
@@ -159,7 +159,10 @@ final class WaterProbe implements AutoCloseable {
         }
         int gain=switch(variant){case 3->225;case 4,5->0;default->100;};
         var cfg=new Config.Water(true,variant==5?100:0,100,variant==3?0:100,1,gain);
-        pass.prepare(frame,eye,size,variant==0?10.:11.+.05*variant,cfg,changed,true,false,batch);
+        // Variants 8 and 9 simulate a 1-tick backward server time-sync step (-0.05s)
+        // between entity ticks (count == 0) followed by normal forward progression.
+        double seconds=switch(variant){case 0->10.;case 8->11.30;case 9->11.32;default->11.+.05*variant;};
+        pass.prepare(frame,eye,size,seconds,cfg,changed,true,false,batch);
         side=data.getInt(Frame.WATER_OFFSET+8);
         int actual=data.getInt(Frame.WATER_OFFSET)&(WIND|RIPPLES);
         int expected=switch(variant){case 4,6->0;case 5->WIND;default->RIPPLES;};
@@ -201,7 +204,14 @@ final class WaterProbe implements AutoCloseable {
         }
         if(variant==3)WaterChecks.require(Math.abs(slope/wakeSlope-2.25)<.01,"Frozen independent interaction gain");
         if(variant==5)WaterChecks.require(slope>.001,"Turning off contacts stopped wind");
-        if(variant==7)WaterChecks.require(Math.abs(thickness-.27)<.001 && slope>0,"Interaction restart");
+        if(variant==7){
+            syncHeight=h;syncSlope=slope;
+            WaterChecks.require(Math.abs(thickness-.27)<.001 && h>.005f && slope>.01f,"Interaction restart");
+        }
+        if(variant==8)WaterChecks.require(h>syncHeight*.8f && slope>syncSlope*.8f,
+                "Small backward server time sync wiped active wake");
+        if(variant==9)WaterChecks.require(h>.003f && slope>.005f,
+                "Wake failed to continue after backward time sync");
     }
     private int boat(Frame frame,RenderSize size,int variant) {
         day=false;

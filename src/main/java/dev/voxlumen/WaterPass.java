@@ -30,7 +30,7 @@ final class WaterPass implements AutoCloseable {
     private Gpu.Buffer field,prior;
     private Config.Water previous;
     private long consumed,clock,quietAt,lastBodyTick;
-    private double lastTime=Double.NaN,waveTime,lastLightTime;
+    private double lastTime=Double.NaN,simTime,waveTime,lastLightTime;
     private int count,read,steps,passes,flags,hullBytes;
     private double lastX,lastZ;
     private float lightX,lightY,lightZ,lastRain,lastWidth;
@@ -117,9 +117,14 @@ final class WaterPass implements AutoCloseable {
         }
         frame.water=this;
         boolean fresh=reserve(PATH_OFFSET+(day?pathBytes(size):0));
-        boolean restart=!Double.isFinite(lastTime) || seconds<lastTime || seconds-lastTime>.75;
-        double dt=restart?0:seconds-lastTime;
+        // Server time sync packets can step ClientLevel.gameTime back by a few ticks.
+        // Hold phase monotonic across small backward corrections instead of wiping wakes.
+        double step=Double.isFinite(lastTime)?seconds-lastTime:Double.NaN;
+        boolean restart=!Double.isFinite(step) || step<-.75 || step>.75;
+        double dt=restart || step<0?0:step;
         lastTime=seconds;
+        if(restart)simTime=seconds;
+        else simTime+=dt;
         // A time jump discards short-lived wakes, but must not stall the ocean.
         // Preserve the current phase when the user explicitly freezes the water.
         if(previous==null || restart && cfg.speed()>0)waveTime=seconds*cfg.speed()*.01;
@@ -141,9 +146,9 @@ final class WaterPass implements AutoCloseable {
         remap=changed;
 
         cache=local && (rebuild || restart || ((flags^before)&SUN)!=0 ||
-              day && (seconds-lastLightTime>=.2 || lastWidth!=width ||
+              day && (simTime-lastLightTime>=.2 || lastWidth!=width ||
                      Math.abs(sx-lightX)+Math.abs(sy-lightY)+Math.abs(sz-lightZ)>.004f));
-        if(cache){lastLightTime=seconds;lastWidth=width;lightX=sx;lightY=sy;lightZ=sz;}
+        if(cache){lastLightTime=simTime;lastWidth=width;lightX=sx;lightY=sy;lightZ=sz;}
         float rain=hasSky?1-sky:0;
         wind=waves && (fresh || restart || (before&WIND)==0 || !cfg.equals(previous) || rain!=lastRain || moving && dt>0);
         surface=local && (wind || cache || passes>0 || ((flags^before)&(WIND|RIPPLES))!=0 || !cfg.equals(previous));

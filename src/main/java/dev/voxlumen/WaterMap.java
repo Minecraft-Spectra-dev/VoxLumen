@@ -83,6 +83,7 @@ final class WaterMap {
         moveX=cx-x;moveZ=cz-z;
         x=cx;z=cz;eyeY=cameraY;band=vertical;
         Arrays.fill(heights,DRY);
+        Arrays.fill(frozen,false);
         return true;
     }
 
