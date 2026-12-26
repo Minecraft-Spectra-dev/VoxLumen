@@ -36,20 +36,29 @@ tasks.register('compileSpirv', JavaExec) {
     inputs.dir 'src/main/resources/voxlumen'
     outputs.dir 'build/generated/shaders'
 }
-def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK')
-def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE')
+def localSdk = file('.gradle/sdk')
+def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK').orElse(new File(localSdk, 'DLSS').absolutePath)
+def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').orElse(new File(localSdk, 'Vulkan-Headers-1.4.341/include').absolutePath)
+def withNgx = providers.environmentVariable('VOXLUMEN_DLSS_SDK').isPresent() ||
+        providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').isPresent() || file(ngxSdk.get()).isDirectory()
 tasks.register('compileNgx', Exec) {
-    onlyIf { ngxSdk.isPresent() && vkInclude.isPresent() }
+    onlyIf { withNgx }
     inputs.files('native/ngx.cpp', 'native/build.ps1')
+    if (withNgx) {
+        inputs.dir("${ngxSdk.get()}/include")
+        inputs.dir(vkInclude)
+        inputs.files("${ngxSdk.get()}/LICENSE.txt", "${ngxSdk.get()}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
+                "${ngxSdk.get()}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
+    }
     outputs.dir('build/generated/ngx')
     commandLine 'pwsh', '-NoProfile', '-File', file('native/build.ps1'),
-            '-Sdk', ngxSdk.getOrElse(''), '-VulkanInclude', vkInclude.getOrElse('')
+            '-Sdk', ngxSdk.get(), '-VulkanInclude', vkInclude.get()
 }
 tasks.named('processResources') {
     dependsOn 'compileNgx'
     dependsOn 'compileSpirv'
     from 'build/generated/shaders'
-    from 'build/generated/ngx'
+    if (withNgx) from 'build/generated/ngx'
 }
 tasks.register('offlineChecks', JavaExec) {
     dependsOn 'compileSpirv'
