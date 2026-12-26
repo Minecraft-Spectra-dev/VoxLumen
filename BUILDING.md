@@ -2,6 +2,21 @@
 
 使用 JDK 25。在项目根目录运行 `.\gradlew.bat build`，成品在 `build/libs/`。构建会编译着色器并执行离线检查，不会启动 Minecraft。
 
+## 普通构建和快照
+
+版本取自 `src/main/resources/fabric.mod.json`。源文件中写三段版本号，可选 `-alpha.1`、`-beta.1` 或 `-rc.1` 等阶段及正整数序号。构建快照时保留阶段和序号，在文件名和包内版本末尾追加一次 `-dev`，不修改源文件。
+
+| 构建方式 | 普通构建 | 快照构建 | 输出目录 |
+| --- | --- | --- | --- |
+| Gradle | `.\gradlew.bat build` | `.\gradlew.bat build -Pdev` | `build/libs/` |
+| 本地 Loom 缓存 | `python build.py` | `python build.py --dev` | `build/offline/` |
+
+例如，`0.0.2` 的快照为 `voxlumen-fabric-mc26.4-0.0.2-dev.jar`，`0.2.0-alpha.3` 的快照为 `voxlumen-fabric-mc26.4-0.2.0-alpha.3-dev.jar`。快照名称不含哈希或构建序号。重复构建同一版本的快照会使用同一路径。
+
+离线脚本复用已有的 `build/generated/ngx/`，不会编译原生组件。原生桥的引擎版本取自源文件，切换快照开关无需重编。变更源版本后应先重建原生组件。发布前对实际准备分发的文件运行下文的完整性校验，含快照在内的 Windows 发布包都必须带齐 DLSS 组件。
+
+可运行 `python -m unittest discover -s tests -p test_artifact.py` 检查各版本阶段的命名规则。对打包后的类和资源运行离线测试可用 `python build.py --check-jar <jar>`，将 `<jar>` 替换为实际路径。
+
 ## Windows 版 DLSS 支持
 
 需要 PowerShell 7、MSVC x64、Vulkan 头文件和 [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689)。构建脚本会自动查找项目内的 `.gradle/sdk/DLSS` 和 `.gradle/sdk/Vulkan-Headers-1.4.341/include`。这两个本地目录不提交到 Git。SDK 根目录应包含 `include`、`LICENSE.txt` 以及 Windows x64 的静态库和发布版 DLL。Vulkan 头文件目录应包含 `vulkan/vulkan.h`。

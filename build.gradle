@@ -4,7 +4,19 @@ plugins {
 
 def modMetadata = new groovy.json.JsonSlurper().parseText(file('src/main/resources/fabric.mod.json').getText('UTF-8'))
 def minecraftTarget = '26.4'
-version = modMetadata.version
+if (modMetadata.id != 'voxlumen' || modMetadata.depends.minecraft != "${minecraftTarget}.x") {
+    throw new GradleException('Unexpected mod ID or Minecraft target in fabric.mod.json')
+}
+def devFlag = providers.gradleProperty('dev').orNull
+if (!(devFlag in [null, '', 'true', 'false'])) {
+    throw new GradleException('Use -Pdev or -Pdev=true for a snapshot, -Pdev=false for a normal build')
+}
+if (!(modMetadata.version ==~ /[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?/)) {
+    throw new GradleException("Invalid source version '${modMetadata.version}'. Use -Pdev for snapshots.")
+}
+def snapshot = devFlag in ['', 'true']
+def packagedVersion = modMetadata.version + (snapshot ? '-dev' : '')
+version = packagedVersion
 group = 'dev.voxlumen'
 base { archivesName = "${modMetadata.id}-fabric-mc${minecraftTarget}" }
 
@@ -44,7 +56,7 @@ def withNgx = providers.environmentVariable('VOXLUMEN_DLSS_SDK').isPresent() ||
         providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').isPresent() || file(ngxSdk.get()).isDirectory()
 tasks.register('compileNgx', Exec) {
     onlyIf { withNgx }
-    inputs.files('native/ngx.cpp', 'native/build.ps1')
+    inputs.files('native/ngx.cpp', 'native/build.ps1', 'src/main/resources/fabric.mod.json')
     if (withNgx) {
         inputs.dir("${ngxSdk.get()}/include")
         inputs.dir(vkInclude)
@@ -56,6 +68,14 @@ tasks.register('compileNgx', Exec) {
             '-Sdk', ngxSdk.get(), '-VulkanInclude', vkInclude.get()
 }
 tasks.named('processResources') {
+    inputs.property('packagedVersion', packagedVersion)
+    if (snapshot) {
+        // Only the generated resource changes. Keep the source version and its stage intact.
+        def json = groovy.json.JsonOutput.toJson(modMetadata + [version: packagedVersion])
+        doLast {
+            new File(destinationDir, 'fabric.mod.json').setText(json, 'UTF-8')
+        }
+    }
     dependsOn 'compileNgx'
     dependsOn 'compileSpirv'
     // Incremental builds can retain modules that belonged to an older renderer.

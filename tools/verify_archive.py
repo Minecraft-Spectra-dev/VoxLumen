@@ -8,6 +8,11 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
+if __package__:
+    from .artifact import check_identity
+else:
+    from artifact import check_identity
+
 parser = argparse.ArgumentParser()
 parser.add_argument("jar",type=Path)
 parser.add_argument("--validator", default=shutil.which("spirv-val"))
@@ -25,9 +30,7 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
     require(not any(n.startswith(("com/mojang/","net/minecraft/","org/lwjgl/","META-INF/services/"))
                     or "/Mock" in n or "/TransformService" in n or "/Checks.class" in n for n in names),"Game or tests packaged")
     mod = json.loads(z.read("fabric.mod.json"))
-    require(mod["id"]=="voxlumen" and mod["version"]=="0.0.2","Wrong mod or version")
-    expected = f"{mod['id']}-fabric-mc26.4-{mod['version']}.jar"
-    require(args.jar.name==expected,f"Expected archive name {expected}")
+    check_identity(args.jar.name, mod, "26.4")
     require(mod.get("authors")==["Spectra"],"Wrong mod author")
     print(f"Checked {mod['name']} {mod['version']} by {mod['authors'][0]}")
     require(mod.get("icon")=="assets/voxlumen/icon.png","Missing mod icon metadata")
@@ -71,6 +74,8 @@ with ZipFile(args.jar) as z, tempfile.TemporaryDirectory() as tmp:
         bridge = z.read("voxlumen/win64/voxlumen_ngx.dll")
         require(hashlib.sha256(signed).hexdigest()=="d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e","DLSS release DLL")
         require(hashlib.sha256(bridge).hexdigest()==z.read("voxlumen/win64/bridge.sha256").decode().strip(),"NGX bridge")
+        engine = "VoxLumen-" + mod["version"].removesuffix("-dev")
+        require(engine.encode("ascii")+b"\0" in bridge, "NGX bridge version mismatch, rebuild native components")
         require("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt" in names,"NVIDIA notice")
         print("NVIDIA DLSS SDK runtime and JNI bridge hashes OK")
     shaders=("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",

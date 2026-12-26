@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from tools.artifact import artifact_info
 
 P = pathlib.Path
 root = P(__file__).resolve().parent
@@ -95,12 +96,13 @@ if __name__ == "__main__":
         compile_java(build/"tools", ["tools"])
         invoke("Spirv", resources/"voxlumen", shaders)
         sys.exit()
+    snapshot = "--dev" in sys.argv
+    metadata, jar_name = artifact_info(info["id"], dev=snapshot)
     compile_java(build/"classes", ["src/main/java"])
     compile_java(build/"checks", ["tools", "tests"])
     invoke("Spirv", resources/"voxlumen", shaders)
     invoke("Checks")
-    metadata = json.loads((resources/"fabric.mod.json").read_text("utf8"))
-    path = build / f"{metadata['id']}-fabric-mc{info['id']}-{metadata['version']}.jar"
+    path = build / jar_name
     path.parent.mkdir(exist_ok=True, parents=True)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr(zipfile.ZipInfo("META-INF/MANIFEST.MF", (2026,1,1,0,0,0)),
@@ -111,5 +113,9 @@ if __name__ == "__main__":
                     continue
                 if f.is_file():
                     entry = zipfile.ZipInfo(f.relative_to(base).as_posix(), (2026,1,1,0,0,0))
-                    z.writestr(entry, f.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+                    if snapshot and entry.filename == "fabric.mod.json":
+                        data = json.dumps(metadata, ensure_ascii=False).encode("utf8")
+                    else:
+                        data = f.read_bytes()
+                    z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
     print(path, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())

@@ -59,7 +59,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ngx_open(
         env->ReleaseStringChars(path,chars);
         paths[0]=directory.c_str();
         common.PathListInfo={paths,1};
-        auto status=NVSDK_NGX_VULKAN_Init_with_ProjectID(projectId,NVSDK_NGX_ENGINE_TYPE_CUSTOM,"VoxLumen-0.0.2",
+        auto status=NVSDK_NGX_VULKAN_Init_with_ProjectID(projectId,NVSDK_NGX_ENGINE_TYPE_CUSTOM,"VoxLumen-" VOXLUMEN_VERSION,
             directory.c_str(),reinterpret_cast<VkInstance>(instance),reinterpret_cast<VkPhysicalDevice>(physical),d,
             reinterpret_cast<PFN_vkGetInstanceProcAddr>(getInstanceProc),
             reinterpret_cast<PFN_vkGetDeviceProcAddr>(getDeviceProc),&common,NVSDK_NGX_Version_API);
