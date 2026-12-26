@@ -6,7 +6,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** A submission owns this slot until RenderPearl retires it. */
 final class Frame implements AutoCloseable {
-    static final int MAX_INSTANCES = 16384, VIEW_BYTES = 14*16, LIGHTS = 16, HEADER = VIEW_BYTES + LIGHTS*32;
+    static final int MAX_INSTANCES = 16384, VIEW_BYTES = 17*16, LIGHTS = 16, HEADER = VIEW_BYTES + LIGHTS*32;
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, hands, tlas;

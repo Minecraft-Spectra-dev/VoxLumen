@@ -9,6 +9,9 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uvec4 mode;    // frame, path length, filter + path count, camera submerged
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
+    vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
+    vec4 balance;  // linear RGB gain minus one, vibrance
+    vec4 color;    // cosine minus one, sine of hue angle, shadows, highlights
     vec4 weather;  // render distance, fog end, seconds, local light count
     vec4 lights[32]; // center.xyz + power, RGB + six exposed cube faces (zero for small sources)
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved

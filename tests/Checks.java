@@ -237,6 +237,29 @@ public final class Checks {
         var bad=Config.parse(p);
         check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
         var cfg=Config.parse(new Properties());
+        check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
+        var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
+        View.writeGrading(display,cfg.grading());
+        check(display.position()==3*16,"Display parameters ABI");
+        for(int i=0;i<display.position();i+=4) check(display.getFloat(i)==0,"Neutral display parameter "+i);
+        p.setProperty("toneMap","unknown");
+        p.setProperty("exposureTenths","78");
+        p.setProperty("saturation","-32");
+        p.setProperty("contrast","155");
+        check(Config.parse(p).grading().equals(new Config.Grading(Config.ToneMap.ACES,40,150,0)),"Grading validation");
+        p.setProperty("toneMap"," AgX ");
+        check(Config.parse(p).grading().toneMap()==Config.ToneMap.AGX,"Case insensitive tone map");
+        p.setProperty("temperature","222");
+        p.setProperty("tint","-129");
+        p.setProperty("hue","-360");
+        p.setProperty("vibrance","malformed");
+        p.setProperty("shadows"," 114 ");
+        p.setProperty("highlights","-500");
+        p.setProperty("redGain","300");
+        p.setProperty("greenGain","-1");
+        p.setProperty("blueGain","");
+        check(Config.parse(p).grading().equals(new Config.Grading(Config.ToneMap.AGX,40,150,0,
+                100,-100,100,-100,-180,0,200,0,100)),"Color adjustment limits and fallback");
         check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"4K Ultra Performance");
         check(Reconstruction.QUALITY.estimate(3840,2160).equals(new RenderSize(2560,1440)),"4K quality");
         check(Reconstruction.PERFORMANCE.estimate(1920,1080).equals(new RenderSize(960,540)),"1080p performance");
@@ -250,7 +273,9 @@ public final class Checks {
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true);
+                var setting=new Config(type,1,4,3,5,9,512,4096,true,
+                        new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
+                                16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
                 p.clear();
                 try (var r=Files.newBufferedReader(path)) {p.load(r);}

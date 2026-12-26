@@ -26,6 +26,20 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     private static void vec(ByteBuffer out,Vector3fc v,float w) {
         out.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(w);
     }
+    static void writeGrading(ByteBuffer out, Config.Grading g) {
+        out.putFloat(g.toneMap().ordinal()).putFloat((float)Math.pow(2,g.exposureTenths()/10.0)-1)
+           .putFloat((g.contrast()-100)*.01f).putFloat((g.saturation()-100)*.01f);
+        // Normalize white balance to keep neutral luminance stable. Channel gains are independent.
+        double warm=g.temperature()*.0065, tint=g.tint()*.0035;
+        double r=Math.pow(2,warm+tint), green=Math.pow(2,-tint), b=Math.pow(2,-warm+tint);
+        double white=.2126*r+.7152*green+.0722*b;
+        out.putFloat((float)(r/white*(g.redGain()*.01)-1))
+           .putFloat((float)(green/white*(g.greenGain()*.01)-1))
+           .putFloat((float)(b/white*(g.blueGain()*.01)-1)).putFloat(g.vibrance()*.01f);
+        double hue=Math.toRadians(g.hue());
+        out.putFloat((float)(Math.cos(hue)-1)).putFloat((float)Math.sin(hue))
+           .putFloat(g.shadows()*.01f).putFloat(g.highlights()*.01f);
+    }
     boolean write(ByteBuffer out,View previous,LevelRenderState state,int w,int h,int frame,
                Config cfg,boolean showOutline,boolean dlss) {
         boolean accept=previous!=null && size.equals(previous.size) && underWater==previous.underWater &&
@@ -54,6 +68,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
             out.putFloat((float)(pos.getX()-eye.x)).putFloat((float)(pos.getY()-eye.y))
                .putFloat((float)(pos.getZ()-eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
+        writeGrading(out,cfg.grading());
         var fog=state.cameraRenderState.fogData;
         out.putFloat(Math.max(1,fog.renderDistanceEnd)).putFloat(fog.environmentalEnd)
            .putFloat((state.gameTime%24000+state.worldPartialTicks)*.05f).putFloat(0);

@@ -1,7 +1,64 @@
-// Tone-map only the world. Minecraft draws the unmodified GUI and crosshair afterward.
+// AgX base look in Rec.2020. Fold the linear sRGB conversion into the inset.
+// The outset operates before linearization, so the reverse transforms stay separate.
+vec3 agx(vec3 x) {
+    const mat3 inset=mat3(.54481475,.14041695,.08881042,
+                          .37378740,.75413755,.17887176,
+                          .08139786,.10544550,.73231782);
+    const mat3 outset=mat3(1.12710058,-.14132976,-.14132976,
+                           -.11060664,1.15782370,-.11060664,
+                           -.01649394,-.01649394,1.25193641);
+    const mat3 toRGB=mat3(1.660491,-.124550,-.018151,
+                          -.587641,1.132900,-.100579,
+                          -.072850,-.008350,1.118730);
+    vec3 v=clamp((log2(max(inset*x,vec3(1e-10)))+12.47393)/16.5,0,1);
+    // Polynomial approximation to the base sigmoid over the normalized log range.
+    vec3 curve=((((((15.5*v-40.14)*v+31.96)*v-6.868)*v+.4298)*v+.1191)*v-.00232);
+    return toRGB*pow(max(vec3(0),outset*curve),vec3(2.2));
+}
+vec3 toneMap(vec3 x) {
+    switch(int(scene.grading.x)) {
+        case 1: return agx(x);
+        case 2: return x/(1+x);
+        case 3: return x;
+        default: return x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
+    }
+}
+// Rotate the two Rec.709 color differences around the neutral axis.
+vec3 adjustChroma(vec3 t) {
+    float y=luma(t);
+    vec3 c=t-y;
+    if(scene.color.x!=0) {
+        vec2 uv=c.br/vec2(1.8556,1.5748);
+        uv=uv*(1+scene.color.x)+vec2(-uv.y,uv.x)*scene.color.y;
+        c.br=uv*vec2(1.8556,1.5748);
+        c.g=-dot(c.rb,vec2(.2126,.0722))/.7152;
+    }
+    float hi=max(t.r,max(t.g,t.b)),lo=min(t.r,min(t.g,t.b));
+    float gain=(1+scene.grading.w)*(1+scene.balance.w*lo/max(hi,1e-6));
+    // Keep the hue when a rotated channel would leave the display gamut.
+    float up=max(c.r,max(c.g,c.b)),down=-min(c.r,min(c.g,c.b));
+    gain=min(gain,min((1-y)/max(up,1e-6),y/max(down,1e-6)));
+    return clamp(y+c*gain,0,1);
+}
+// Both native and reconstructed HDR enter here. Minecraft draws the GUI afterwards.
 uint displayPixel(uvec2 p,vec3 linear) {
-    vec3 x=clamp(linear,vec3(0),vec3(64))*.96;
-    vec3 t=clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0,1);
+    vec3 x=clamp(linear,vec3(0),vec3(64))*(.96*(1+scene.grading.y));
+    x*=1+scene.balance.rgb;
+    if(scene.color.z!=0 || scene.color.w!=0) {
+        float y=luma(x);
+        float ev=scene.color.z*(1-smoothstep(0,.30,y))+scene.color.w*smoothstep(.28,1.6,y);
+        x*=exp2(ev);
+    }
+    vec3 t=clamp(toneMap(x),0,1);
+    if(scene.grading.z!=0) {
+        // Slope about middle gray with continuous black and white end points.
+        float pivot=.18;
+        vec3 low=pivot*pow(t/pivot,vec3(1+scene.grading.z));
+        vec3 high=1-(1-pivot)*pow((1-t)/(1-pivot),vec3(1+scene.grading.z));
+        t=mix(low,high,greaterThan(t,vec3(pivot)));
+    }
+    if(scene.color.x!=0 || scene.balance.w!=0) t=adjustChroma(t);
+    else if(scene.grading.w!=0) t=clamp(t+(t-vec3(luma(t)))*scene.grading.w,0,1);
     vec3 rgb=mix(12.92*t,1.055*pow(t,vec3(1.0/2.4))-.055,greaterThan(t,vec3(.0031308)));
     float dither=fract(52.982*(fract(dot(vec2(p),vec2(.06711056,.00583715)))))-.5;
     rgb+=dither/255;

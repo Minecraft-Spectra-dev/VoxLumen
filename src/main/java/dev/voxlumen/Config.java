@@ -10,7 +10,22 @@ import java.util.*;
 
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
-                     int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics) {
+                     int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
+                     Grading grading) {
+    public enum ToneMap {
+        ACES, AGX, REINHARD, LINEAR;
+        static ToneMap parse(String name) {
+            try { return valueOf(name.strip().toUpperCase(Locale.ROOT)); }
+            catch(IllegalArgumentException ex) { return ACES; }
+        }
+    }
+    public record Grading(ToneMap toneMap,int exposureTenths,int contrast,int saturation,
+                          int shadows,int highlights,int temperature,int tint,int hue,int vibrance,
+                          int redGain,int greenGain,int blueGain) {
+        public Grading(ToneMap toneMap,int exposureTenths,int contrast,int saturation) {
+            this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
+        }
+    }
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
     private static volatile Config active;
     static Path path() { return FabricLoader.getInstance().getConfigDir().resolve("voxlumen.properties"); }
@@ -44,7 +59,13 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
         return new Config(mode,number(p,"denoise",2,0,2),spp==3?2:spp,
             number(p,"bounces",2,1,5),number(p,"sectionsPerFrame",6,1,32),
             number(p,"radius",10,3,32),number(p,"terrainMiB",1024,128,4096),
-            number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")));
+            number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
+            new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),number(p,"exposureTenths",0,-40,40),
+                    number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
+                    number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
+                    number(p,"temperature",0,-100,100),number(p,"tint",0,-100,100),
+                    number(p,"hue",0,-180,180),number(p,"vibrance",0,-100,100),
+                    number(p,"redGain",100,0,200),number(p,"greenGain",100,0,200),number(p,"blueGain",100,0,200)));
     }
     private static int number(Properties p,String key,int def,int lo,int hi) {
         try {return Math.clamp(Integer.parseInt(p.getProperty(key,"").strip()),lo,hi);}
@@ -67,7 +88,25 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     terrainMiB=%d
                     dynamicQuads=%d
                     diagnostics=%s
-                    """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,diagnostics),
+                    # ACES, AGX, REINHARD, LINEAR. Exposure is in tenths of a stop.
+                    toneMap=%s
+                    exposureTenths=%d
+                    contrast=%d
+                    saturation=%d
+                    # Signed adjustments from -100 to 100. Hue in degrees. RGB gains in percent.
+                    shadows=%d
+                    highlights=%d
+                    temperature=%d
+                    tint=%d
+                    hue=%d
+                    vibrance=%d
+                    redGain=%d
+                    greenGain=%d
+                    blueGain=%d
+                    """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,diagnostics,
+                            grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,
+                            grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
+                            grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain),
                 StandardCharsets.UTF_8);
             try { Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING); }
             catch(AtomicMoveNotSupportedException e) { Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING); }
