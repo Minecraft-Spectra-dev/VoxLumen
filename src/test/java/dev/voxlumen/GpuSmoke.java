@@ -12,7 +12,7 @@ import static dev.voxlumen.Gpu.check;
 /** Explicit opt-in, off-screen Vulkan test. Never run by Gradle build or ordinary offline checks. */
 public final class GpuSmoke {
     private static int errors;
-    private static boolean quality,denoise,ice;
+    private static boolean quality,denoise,ice,lightning;
     private static boolean grass,lamp,lighting,weather,atmosphere,water,storm;
     private static Reconstruction mode;
     private static boolean allPresets;
@@ -103,6 +103,9 @@ public final class GpuSmoke {
                 } else if(atmosphere) {
                     quads=AtmosphereProbe.mesh(frame,f);
                     x=0;
+                } else if(lightning) {
+                    quads=LightningProbe.mesh(frame,f);
+                    x=0;
                 } else if(storm) {
                     quads=StormProbe.mesh(frame,f,liquid,size);
                     x=0;
@@ -149,12 +152,12 @@ public final class GpuSmoke {
                     var hand=accel.rebuild(cmd,frame.hands,false,hands,handAddress);
                     frame.add(hand,handAddress,0,2,0,0,0);
                 }
-                Gpu.copy(cmd,frame.sceneUpload,0,frame.scene,0,frame.sceneUpload.mapped.position());
+                frame.uploadScene(cmd);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);
                 var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset=f==0 || (denoise || ice || storm) && frame.sceneUpload.mapped.getFloat(108)==0;
+                boolean reset=f==0 || (denoise || ice || storm || lightning) && frame.sceneUpload.mapped.getFloat(108)==0;
                 kernels.record(cmd,frame,tlas,textures,image,size,(f&1)!=0,output.image,
                         frame.sceneUpload.mapped.getFloat(176),frame.sceneUpload.mapped.getFloat(180),reset);
                 frame.end(cmd);
@@ -198,6 +201,11 @@ public final class GpuSmoke {
                 if (lighting) { LightingProbe.pixels(readback.mapped,f);continue; }
                 if (water) { probe.verify(f,readback.mapped);continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped,f);continue; }
+                if (lightning) {
+                    require(!sr || image.dlss.active(),"No DLSS in lightning test");
+                    LightningProbe.pixels(readback.mapped,f,mode);
+                    continue;
+                }
                 if (storm) {
                     require(!sr || image.dlss.active(),"No DLSS in storm test");
                     StormProbe.pixels(readback.mapped,radiance.mapped,f,mode);
@@ -222,7 +230,7 @@ public final class GpuSmoke {
             }
         }
     }
-    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise||water||ice||storm; }
+    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise||water||ice||storm||lightning; }
     private static void device(VkInstance instance,VkPhysicalDevice physical,boolean sr,int w,int h,int frames) {
         try(var s=MemoryStack.stackPush()) {
             var count=s.ints(0);
@@ -277,7 +285,7 @@ public final class GpuSmoke {
     public static void main(String[] args) {
         var cases=List.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp",
                 "lighting","weather","water","atmosphere","dlss-atmosphere","denoise","dlss-denoise","ice","dlss-ice",
-                "storm","dlss-storm","ultra-storm");
+                "storm","dlss-storm","ultra-storm","lightning","dlss-lightning","ultra-lightning");
         if(args.length!=1 || !cases.contains(args[0])) throw new IllegalArgumentException(String.join(" | ",cases));
         ice=args[0].equals("ice") || args[0].equals("dlss-ice");
         water=args[0].equals("water");
@@ -285,14 +293,15 @@ public final class GpuSmoke {
         atmosphere=args[0].endsWith("atmosphere");
         weather=args[0].equals("weather");
         storm=args[0].endsWith("storm");
+        lightning=args[0].endsWith("lightning");
         lighting=args[0].equals("lighting");
         grass=args[0].equals("grass"); lamp=args[0].equals("lamp");
         quality=args[0].endsWith("quality");
         allPresets=args[0].equals("presets");
         mode=switch(args[0]) {
             case "dlss-ice" -> Reconstruction.PERFORMANCE;
-            case "dlss-atmosphere","dlss-denoise","dlss-storm","quality" -> Reconstruction.QUALITY;
-            case "dlss","4k","ultra-quality","ultra-storm","presets" -> Reconstruction.ULTRA_PERFORMANCE;
+            case "dlss-atmosphere","dlss-denoise","dlss-storm","dlss-lightning","quality" -> Reconstruction.QUALITY;
+            case "dlss","4k","ultra-quality","ultra-storm","ultra-lightning","presets" -> Reconstruction.ULTRA_PERFORMANCE;
             default -> Reconstruction.NATIVE;
         };
         boolean sr=mode!=Reconstruction.NATIVE, full=args[0].equals("4k");
@@ -335,6 +344,7 @@ public final class GpuSmoke {
                 require(selected!=null,sr?"No NVIDIA discrete GPU":"No discrete Vulkan GPU");
                 if(water)device(instance,selected,false,333,191,WaterProbe.FRAMES);
                 else if(storm)device(instance,selected,sr,StormProbe.W,StormProbe.H,StormProbe.FRAMES);
+                else if(lightning)device(instance,selected,sr,StormProbe.W,StormProbe.H,LightningProbe.FRAMES);
                 else if(ice) device(instance,selected,sr,IceProbe.W,IceProbe.H,IceProbe.FRAMES);
                 else if(denoise) device(instance,selected,sr,DenoiseProbe.W,DenoiseProbe.H,DenoiseProbe.FRAMES);
                 else if(atmosphere) device(instance,selected,sr,AtmosphereProbe.W,AtmosphereProbe.H,sr?AtmosphereProbe.GRADING_FRAMES:AtmosphereProbe.FRAMES);

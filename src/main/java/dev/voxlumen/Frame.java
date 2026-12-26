@@ -8,8 +8,11 @@ import static org.lwjgl.vulkan.VK12.*;
 final class Frame implements AutoCloseable {
     static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16, VIEW_BYTES = WATER_OFFSET+WATER_BYTES+4*16;
-    static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32, HEADER = Weather.END;
+    static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
+    static final int HEADER=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
+    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES;
     WaterPass water; // Borrowed from the current scene for command recording.
+    Lightning lightning;
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
@@ -19,7 +22,7 @@ final class Frame implements AutoCloseable {
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
         this.gpu=gpu;
         instances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
-        sceneUpload=gpu.upload(HEADER+MAX_INSTANCES*16,Gpu.UPLOAD);
+        sceneUpload=gpu.upload(SCENE_BYTES,Gpu.UPLOAD);
         scene=gpu.buffer(sceneUpload.bytes,Gpu.COPY|Gpu.STORAGE);
         dynamicUpload=gpu.upload(dynamicQuads*Geometry.QUAD,Gpu.UPLOAD);
         dynamic=gpu.buffer(dynamicUpload.bytes,Gpu.INPUT|Gpu.STORAGE|Gpu.COPY);
@@ -47,6 +50,7 @@ final class Frame implements AutoCloseable {
         instances.mapped.clear();
         sceneUpload.mapped.clear();
         water=null;
+        lightning=null;
         if (timestamps==0) return;
         if (measured) try (var s=MemoryStack.stackPush()) {
             var result=s.callocLong(2);
@@ -74,6 +78,12 @@ final class Frame implements AutoCloseable {
         return staging;
     }
     int count() { return instances.mapped.position()/64; }
+    void uploadScene(VkCommandBuffer cmd) {
+        var data=sceneUpload.mapped;
+        if(lightning==null)data.putLong(Lightning.COUNT,0);
+        else lightning.write(data);
+        Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
+    }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {
         int id=count();
         if (id>=MAX_INSTANCES || sceneUpload.mapped.position()!=HEADER+id*16)

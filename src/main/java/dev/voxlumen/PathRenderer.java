@@ -75,6 +75,7 @@ public final class PathRenderer implements AutoCloseable {
                 images.dlss!=null && images.dlss.available());
         view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.handStart());
         var state3d=state.levelRenderState;
+        frame.lightning=((Weather.Link)state3d.cameraRenderState).vl$weather().lightning;
         var contacts=minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot():null;
         var tlas=scene.build(cmd,frame,level,view,dynamic,(state3d.gameTime+(double)state3d.worldPartialTicks)/20,contacts);
         kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset);

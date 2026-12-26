@@ -45,7 +45,7 @@ public final class MockFrame {
                             var self=accel.rebuild(null,frame.self,false,1,selfAddress);
                             frame.add(self,selfAddress,0,16|WaterPass.ACTOR_MASK,0,0,0);
                         }
-                        Gpu.copy(null,frame.sceneUpload,0,frame.scene,0,frame.sceneUpload.mapped.position());
+                        frame.uploadScene(null);
                         Accel.uploadsReady(null);
                         Accel.bottomReady(null);
                         var tlas=accel.rebuild(null,frame.tlas,true,frame.count(),frame.instances.address);

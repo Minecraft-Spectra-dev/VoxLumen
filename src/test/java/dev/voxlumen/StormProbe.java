@@ -22,11 +22,11 @@ final class StormProbe {
     }
     static final int W=1280,H=720,FRAMES=Shot.values().length;
     private static final EnumMap<Shot,int[]> captures=new EnumMap<>(Shot.class);
-    private static void quad(ByteBuffer b,int color,int flags,float... xyz) {
+    static void quad(ByteBuffer b,int color,int flags,float... xyz) {
         for(int i=0;i<4;i++) b.putFloat(xyz[3*i]).putFloat(xyz[3*i+1]).putFloat(xyz[3*i+2])
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
     }
-    private static void wall(ByteBuffer b,float z,int color,int flags) {
+    static void wall(ByteBuffer b,float z,int color,int flags) {
         quad(b,color,flags,-40,-30,z,40,-30,z,40,30,z,-40,30,z);
     }
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
@@ -94,7 +94,7 @@ final class StormProbe {
         return total;
     }
     private static int delta(Shot a,Shot b) {return change(a,b,0,W,0,H,4);}
-    private static void save(Shot shot,int[] data,Reconstruction mode) {
+    static void save(Enum<?> shot,int[] data,Reconstruction mode) {
         var image=new BufferedImage(W,H,BufferedImage.TYPE_INT_RGB);
         for(int y=0;y<H;y++)for(int x=0;x<W;x++) {
             int c=data[y*W+x];

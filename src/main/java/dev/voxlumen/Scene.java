@@ -186,7 +186,7 @@ final class Scene implements AutoCloseable {
             var blas=accel.rebuild(cmd,frame.hands,false,hands,address);
             frame.add(blas,address,0,2,0,0,0);
         }
-        Gpu.copy(cmd,frame.sceneUpload,0,frame.scene,0,frame.sceneUpload.mapped.position());
+        frame.uploadScene(cmd);
         Accel.uploadsReady(cmd);
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);

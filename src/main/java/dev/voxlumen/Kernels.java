@@ -73,6 +73,7 @@ final class Kernels implements AutoCloseable {
         final RenderSize input;
         final Reconstruction request;
         Dlss dlss;
+        int strikeSignature;
         Images(int w,int h,Reconstruction requested) {
             width=w; height=h; request=requested;
             if (request!=Reconstruction.NATIVE) {
@@ -182,7 +183,9 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd,precipitation,span*16,span*8); // one 8x8 group per type and world cell
             next(cmd);
         }
-        boolean sr=images.dlss!=null && images.dlss.record(cmd,frame,jx,jy,reset);
+        int signature=view.getInt(Lightning.SIGNATURE);
+        boolean sr=images.dlss!=null && images.dlss.record(cmd,frame,jx,jy,reset || signature!=images.strikeSignature);
+        images.strikeSignature=signature;
         if (images.dlss!=null) try(var s=MemoryStack.stackPush()) {
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,s.longs(frame.set),null);
         }

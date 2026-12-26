@@ -18,10 +18,12 @@ public final class Weather {
     static final int RAIN=1, SNOW=2;
     private float thunder;
     private boolean enabled;
+    final Lightning lightning=new Lightning();
 
-    public void extract(ClientLevel level,float partial) {
+    public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash) {
         enabled=level.canHaveWeather();
         thunder=enabled ? level.getThunderLevel(partial) : 0;
+        ((Lightning.Source)level).vl$lightning().extract(lightning,eye,partial,Config.current().clouds(),hideFlash);
     }
 
     void write(ByteBuffer out,WeatherRenderState weather,Vec3 eye,long ticks,float partial,boolean sky) {

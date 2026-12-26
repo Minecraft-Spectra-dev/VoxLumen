@@ -1,5 +1,6 @@
 // Descriptor ABI shared with Frame, View and Kernels. All sizes are in physical pixels.
 struct Emitter { vec4 centerPower; vec3 color; uint tag; };
+struct Strike { vec4 foot; vec3 crown; uint first; vec3 lower; uint end; };
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 rightX, upY, forwardFar;
@@ -32,7 +33,8 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec2 weatherOffset;
     uint columns[441]; // 21x21 vanilla precipitation type, block/sky light and relative height bounds
     float rainWaveTime; // follows the water simulation, including pause and wave speed
-    vec2 weatherPadding;
+    uint strikeCount, strikeSignature;
+    Strike strikes[4];
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved
 } scene;
 

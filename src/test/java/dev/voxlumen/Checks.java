@@ -42,6 +42,7 @@ public final class Checks {
         testView();
         testCloudHistory();
         testWeather();
+        LightningChecks.run();
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
@@ -67,6 +68,12 @@ public final class Checks {
         check(history.stride(scene.putFloat(origin+8,800),false)==1,"Entered cloud layer");
         check(history.stride(scene.putFloat(124,.7f),false)==1,"Weather change");
         check(history.stride(scene.putFloat(Frame.WEATHER_OFFSET+4,.25f),false)==1,"Thunder change");
+        scene.putInt(Lightning.COUNT,1).putFloat(Weather.END+12,1);
+        check(history.stride(scene,false)==1 && history.stride(scene.putFloat(Weather.END+12,.3f),false)==1,
+                "Lighting a partial cloud map");
+        check(history.stride(scene.putFloat(Weather.END+12,-1),false)==1 && history.stride(scene,false)==0,
+                "Cloud flash did not retire in quiet mode");
+        scene.putInt(Lightning.COUNT,0);
         check(history.stride(scene.putFloat(116,-.2f),false)==1,"Sun change");
         check(history.stride(scene.putFloat(origin+40,704),false)==1,"Quality change");
         check(history.stride(scene.putFloat(origin+40,0),false)==0,"Disabled clouds");
@@ -145,7 +152,7 @@ public final class Checks {
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXPERSTAGEDESCRIPTORACCELERATIONSTRUCTURES,
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXDESCRIPTORSETACCELERATIONSTRUCTURES
             };
-            int[] min={65,65,8,8,2,2,76,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
+            int[] min={65,65,8,8,2,2,76,Frame.SCENE_BYTES,1,1};
             String[] names={"maxPerStageDescriptorSampledImages","maxDescriptorSetSampledImages",
                 "maxPerStageDescriptorStorageBuffers","maxDescriptorSetStorageBuffers","maxPerStageDescriptorSamplers",
                 "maxDescriptorSetSamplers","maxPerStageResources","maxStorageBufferRange",

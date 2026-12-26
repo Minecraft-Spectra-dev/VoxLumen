@@ -4,6 +4,25 @@
 
 layout(set=0,binding=9,std430) writeonly buffer CloudMap { uvec2 pixels[]; } clouds;
 #include "cloud_density.glsl"
+// A discharge illuminates the cloud from inside. March two intervals towards
+// the leader to distinguish a bright thin fold from a dense, shadowed bank.
+vec3 cloudFlash(vec3 point,vec3 pos,vec3 factor,float cover,float optical) {
+    float energy=0.;
+    for(uint i=0u;i<scene.strikeCount;i++) {
+        Strike bolt=scene.strikes[i];
+        if(bolt.foot.w<=0.)continue;
+        vec3 delta=(bolt.crown-point)*factor.y;
+        float r=length(delta);
+        if(r>6.)continue;
+        vec3 stepToLight=delta*factor*(min(1.,.82/max(.001,r))/factor.y);
+        float depth=.29*densityAt(pos+.14*stepToLight,3.,cover)
+                   +.71*densityAt(pos+.63*stepToLight,2.,cover);
+        float transmission=exp(-optical*min(r,.82)*depth);
+        float falloff=(1.-smoothstep(4.,6.,r))/(1.+r*r);
+        energy+=bolt.foot.w*falloff*(.18+2.45*transmission);
+    }
+    return vec3(.83,1.05,1.85)*energy;
+}
 vec4 integrate(vec3 d) {
     float y=scene.cloudOrigin.z;
     float h=scene.cloudLayer.x, depth=scene.cloudLayer.y;
@@ -68,6 +87,8 @@ vec4 integrate(vec3 d) {
         // Dense cloud bases get little light. Preserve the brighter, thinner
         // folds of the deck even when the direct solar beam is extinguished.
         scattering*=mix(vec3(1),vec3(.29,.35,.46)*(.58+1.6*sunlight+.7*(1.-density)),storm);
+        if(scene.strikeCount>0u)
+            scattering+=cloudFlash(d*((lo+hi)*.5),pos,factor,cover,optical);
         radiance+=scattering*intercept*trans;
         trans*=1-intercept;
         if(trans<.009) break;

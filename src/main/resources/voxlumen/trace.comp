@@ -15,6 +15,7 @@ layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
 #include "cloud_map.glsl"
 #include "optics.glsl"
+#include "lightning.glsl"
 // A sphere through a jittered 3-D grid avoids poles and cube-face seams. Hash
 // only the cell, never screen coordinates or the path tracer's random state.
 vec3 stars(vec3 d) {
@@ -54,9 +55,14 @@ vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
     float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
     if(visibility>0) color+=stars(d)*visibility*(1-moon);
     vec4 c=cloudAt(d);
-    return color*(1-c.a)+c.rgb;
+    return color*(1-c.a)+c.rgb+lightningSky(d);
 }
 vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
+vec3 distantFog(vec3 d) {
+    vec3 fog=skyLight(d,false);
+    if(scene.strikeCount>0u && scene.sky.w>.5)fog+=lightningSky(d);
+    return fog;
+}
 #include "shadow.glsl"
 #include "local_light.glsl"
 // Use the same area samples throughout the smoothing range. Resolve filters
@@ -249,7 +255,10 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
-        if (!traceSurface(p,d,mask,minT,max(.01,scene.forwardFar.w-travel),false,s)) {
+        bool found=traceSurface(p,d,mask,minT,max(.01,scene.forwardFar.w-travel),false,s);
+        if(scene.strikeCount!=0u && medium==IN_AIR)
+            accum+=atten*discharge(p,d,found?s.distance:1e5,travel);
+        if (!found) {
             vec3 bg=wet?waterAmbient():skyLight(d,true,waterReflection && hop==0);
             return accum+atten*bg;
         }
@@ -287,12 +296,13 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         }
         vec3 hit=hitPos+s.normal*BIAS;
         vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
+        if(!wet)lit+=lightningLight(hit,s.normal,mask);
         lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
         vec3 color=emitted(s)+s.base*lit;
         if(!wet) {
             float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
             if(medium==IN_AIR)visible*=weatherVisibility(p,d,s.distance);
-            if(visible<1) color=mix(skyLight(d,false),color,visible);
+            if(visible<1) color=mix(distantFog(d),color,visible);
         }
         return accum+atten*color;
     }
@@ -344,7 +354,10 @@ void main() {
             }
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
-        if(!found && !traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit)) {
+        if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
+        if(scene.strikeCount!=0u && medium==IN_AIR && !foreground)
+            direct+=weight*discharge(origin,direction,found?hit.distance:1e5,travel);
+        if(!found) {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
                 throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
@@ -376,7 +389,7 @@ void main() {
         if(!foreground) {
             float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
-            if(visibility<1) direct+=weight*(1-visibility)*skyLight(direction,false);
+            if(visibility<1) direct+=weight*(1-visibility)*distantFog(direction);
             weight*=visibility;
             travel+=hit.distance;
             if(throughPane>0. && medium==IN_AIR)throughPane=travel;
@@ -467,6 +480,7 @@ void main() {
             }
         }
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
+        if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
         if(!underwater && usePcf() && segment==0 && !foreground) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
         } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);

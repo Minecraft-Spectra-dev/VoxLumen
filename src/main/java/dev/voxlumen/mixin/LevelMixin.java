@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.renderer.entity.state.LightningBoltRenderState;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.*;
 import net.minecraft.util.Util;
@@ -57,6 +58,8 @@ abstract class LevelMixin implements LevelBridge {
                 }
             }
         }
+        // Lightning has a separate world-space representation, including off-screen strikes.
+        state.entityRenderStates.removeIf(entity->entity instanceof LightningBoltRenderState);
         submitEntities(poses,state,storage);
         if (self != null && !hasSelf && avatar != null) {
             var pos = camera.pos;

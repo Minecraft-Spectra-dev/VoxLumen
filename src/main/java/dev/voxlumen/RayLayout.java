@@ -55,6 +55,6 @@ final class RayLayout {
         require("maxDescriptorSetAccelerationStructures",accel.maxDescriptorSetAccelerationStructures(),structures);
         // Use a conservative bound including every descriptor in the compute-only layout.
         require("maxPerStageResources",limits.maxPerStageResources(),images+buffers+samplers+structures);
-        require("maxStorageBufferRange",limits.maxStorageBufferRange(),Frame.HEADER+Frame.MAX_INSTANCES*16);
+        require("maxStorageBufferRange",limits.maxStorageBufferRange(),Frame.SCENE_BYTES);
     }
 }

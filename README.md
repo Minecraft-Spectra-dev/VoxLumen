@@ -48,6 +48,10 @@
 
 雷暴会压暗云底、加重远景雨雾。露天的实心方块顶面淋雨后会变暗，部分位置可以看到倒影。开启动态水波和风浪后，雨点会在水面激起小圈。波浪速度设为 0% 会一起定格这些波纹。
 
+闪电沿原版落雷的位置生成。远处可以看到主干、被照亮的云层和水面的倒影，靠近后能看到逐渐变细的分枝与落点向上的电弧。连续回击会改变形状，地形会挡住电弧和照向方块的直射光。打开原版辅助功能里的隐藏闪电闪光选项后，只保留较暗的电弧，关闭云层、地面和雨雪的瞬时闪光。
+
+渲染器最多同时绘制客户端收到的四道近处闪电。服务器没有发给客户端的落雷不会凭空出现。雷声、雷击伤害、起火以及避雷针等机制由原版控制。
+
 ## 水面与云层
 
 水波和体积云默认开启，质量均为中档。近处的波纹会互相叠加，也会被岸边挡住。船身和两支桨各自推水，转弯时尾迹会随航线弯曲。玩家和生物涉水、游泳，物品或箭落水时也会留下不同的波纹。水波只改变画面，原版水位、浮力和碰撞保持不变。
@@ -122,7 +126,7 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 
 ### GPU 回归与实机检查
 
-以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡，带 `dlss-` 前缀或 `presets` / `quality` / `ultra-quality` 需要兼容的 NVIDIA RTX 显卡；可加 `-Pvalidation=true` 启用本机 Vulkan 验证层：
+以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡。带 `dlss-` 或 `ultra-` 前缀的用例以及 `presets` 和 `quality` 需要兼容的 NVIDIA RTX 显卡。可加 `-Pvalidation=true` 启用本机 Vulkan 验证层。`storm` 和 `lightning` 系列会把对照图写入 `build/gpu-test/storm/`。
 
 ```powershell
 .\gradlew.bat gpuSmoke -PgpuCase=water
@@ -130,6 +134,9 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=storm
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-storm
 .\gradlew.bat gpuSmoke -PgpuCase=ultra-storm
+.\gradlew.bat gpuSmoke -PgpuCase=lightning
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-lightning
+.\gradlew.bat gpuSmoke -PgpuCase=ultra-lightning
 .\gradlew.bat gpuSmoke -PgpuCase=ice
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
