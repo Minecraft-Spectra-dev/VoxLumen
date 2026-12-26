@@ -5,8 +5,8 @@ import java.nio.ByteBuffer;
 /** Four interleaved sets of directions share one world-space cloud map. */
 final class CloudHistory {
     private static final int SUN=Frame.SUN_OFFSET, MODE=10*16, ORIGIN=Frame.VIEW_BYTES-64;
-    private final float[][] last=new float[4][16];
-    private final float[] current=new float[16];
+    private final float[][] last=new float[4][17];
+    private final float[] current=new float[17];
     private boolean ready;
 
     // The shader uses the frame number modulo four to select the same texels.
@@ -16,6 +16,7 @@ final class CloudHistory {
         if(side==0) { ready=false; return 0; }
         for(int i=0;i<4;i++) current[i]=scene.getFloat(SUN+i*4);
         for(int i=0;i<12;i++) current[i+4]=scene.getFloat(ORIGIN+i*4);
+        current[16]=scene.getFloat(Frame.WEATHER_OFFSET+4);
         int phase=scene.getInt(MODE)&3;
         boolean full=reset || !ready;
         for(int i=0;i<4 && !full;i++) {

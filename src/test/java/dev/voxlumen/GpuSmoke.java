@@ -13,7 +13,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean quality,denoise,ice;
-    private static boolean grass,lamp,lighting,weather,atmosphere,water;
+    private static boolean grass,lamp,lighting,weather,atmosphere,water,storm;
     private static Reconstruction mode;
     private static boolean allPresets;
     private static final List<Runnable> retired=new ArrayList<>();
@@ -62,7 +62,8 @@ public final class GpuSmoke {
         try (var accel=new Accel(gpu); var kernels=new Kernels(gpu);
              var frame=new Frame(gpu,accel,kernels.descriptors,1024);
              var image=kernels.new Images(w,h,mode);
-             var liquid=weather||ice?new WaterPass(gpu):null;
+             var liquid=weather||ice||storm?new WaterPass(gpu):null;
+             var radiance=storm?gpu.upload(image.guides.bytes,Gpu.COPY):null;
              var probe=water?new WaterProbe(gpu,w,h):null;
              var atlas=new StorageImage(gpu,grass?32:1,grass?16:1,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
              var output=new StorageImage(gpu,w,h,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -101,6 +102,9 @@ public final class GpuSmoke {
                     x=0;
                 } else if(atmosphere) {
                     quads=AtmosphereProbe.mesh(frame,f);
+                    x=0;
+                } else if(storm) {
+                    quads=StormProbe.mesh(frame,f,liquid,size);
                     x=0;
                 } else if(weather) {
                     quads=WeatherProbe.mesh(frame,f,liquid,size);
@@ -150,11 +154,12 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset=f==0 || (denoise || ice) && frame.sceneUpload.mapped.getFloat(108)==0;
+                boolean reset=f==0 || (denoise || ice || storm) && frame.sceneUpload.mapped.getFloat(108)==0;
                 kernels.record(cmd,frame,tlas,textures,image,size,(f&1)!=0,output.image,
-                        mode.jitter(f,2),mode.jitter(f,3),reset);
+                        frame.sceneUpload.mapped.getFloat(176),frame.sceneUpload.mapped.getFloat(180),reset);
                 frame.end(cmd);
                 if(water)probe.copy(cmd);
+                if(storm)Gpu.copy(cmd,image.guides,0,radiance,0,radiance.bytes);
                 boolean fullImage=fullImage();
                 var copy=VkBufferImageCopy.calloc(fullImage?1:3,s);
                 if(fullImage) {
@@ -193,6 +198,11 @@ public final class GpuSmoke {
                 if (lighting) { LightingProbe.pixels(readback.mapped,f);continue; }
                 if (water) { probe.verify(f,readback.mapped);continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped,f);continue; }
+                if (storm) {
+                    require(!sr || image.dlss.active(),"No DLSS in storm test");
+                    StormProbe.pixels(readback.mapped,radiance.mapped,f,mode);
+                    continue;
+                }
                 if (atmosphere) {
                     require(!sr || image.dlss.active(),"No DLSS in grading test");
                     AtmosphereProbe.pixels(readback.mapped,f);
@@ -212,7 +222,7 @@ public final class GpuSmoke {
             }
         }
     }
-    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise||water||ice; }
+    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise||water||ice||storm; }
     private static void device(VkInstance instance,VkPhysicalDevice physical,boolean sr,int w,int h,int frames) {
         try(var s=MemoryStack.stackPush()) {
             var count=s.ints(0);
@@ -266,21 +276,23 @@ public final class GpuSmoke {
     }
     public static void main(String[] args) {
         var cases=List.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp",
-                "lighting","weather","water","atmosphere","dlss-atmosphere","denoise","dlss-denoise","ice","dlss-ice");
+                "lighting","weather","water","atmosphere","dlss-atmosphere","denoise","dlss-denoise","ice","dlss-ice",
+                "storm","dlss-storm","ultra-storm");
         if(args.length!=1 || !cases.contains(args[0])) throw new IllegalArgumentException(String.join(" | ",cases));
         ice=args[0].equals("ice") || args[0].equals("dlss-ice");
         water=args[0].equals("water");
         denoise=args[0].endsWith("denoise");
         atmosphere=args[0].endsWith("atmosphere");
         weather=args[0].equals("weather");
+        storm=args[0].endsWith("storm");
         lighting=args[0].equals("lighting");
         grass=args[0].equals("grass"); lamp=args[0].equals("lamp");
         quality=args[0].endsWith("quality");
         allPresets=args[0].equals("presets");
         mode=switch(args[0]) {
             case "dlss-ice" -> Reconstruction.PERFORMANCE;
-            case "dlss-atmosphere","dlss-denoise","quality" -> Reconstruction.QUALITY;
-            case "dlss","4k","ultra-quality","presets" -> Reconstruction.ULTRA_PERFORMANCE;
+            case "dlss-atmosphere","dlss-denoise","dlss-storm","quality" -> Reconstruction.QUALITY;
+            case "dlss","4k","ultra-quality","ultra-storm","presets" -> Reconstruction.ULTRA_PERFORMANCE;
             default -> Reconstruction.NATIVE;
         };
         boolean sr=mode!=Reconstruction.NATIVE, full=args[0].equals("4k");
@@ -322,6 +334,7 @@ public final class GpuSmoke {
                 }
                 require(selected!=null,sr?"No NVIDIA discrete GPU":"No discrete Vulkan GPU");
                 if(water)device(instance,selected,false,333,191,WaterProbe.FRAMES);
+                else if(storm)device(instance,selected,sr,StormProbe.W,StormProbe.H,StormProbe.FRAMES);
                 else if(ice) device(instance,selected,sr,IceProbe.W,IceProbe.H,IceProbe.FRAMES);
                 else if(denoise) device(instance,selected,sr,DenoiseProbe.W,DenoiseProbe.H,DenoiseProbe.FRAMES);
                 else if(atmosphere) device(instance,selected,sr,AtmosphereProbe.W,AtmosphereProbe.H,sr?AtmosphereProbe.GRADING_FRAMES:AtmosphereProbe.FRAMES);

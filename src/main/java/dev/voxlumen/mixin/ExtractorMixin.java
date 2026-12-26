@@ -4,6 +4,7 @@ import dev.voxlumen.CameraMedium;
 import dev.voxlumen.Config;
 import dev.voxlumen.WaterContacts;
 import dev.voxlumen.WaterBoundary;
+import dev.voxlumen.Weather;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.DeltaTracker;
@@ -41,6 +42,7 @@ abstract class ExtractorMixin {
                 : WaterBoundary.glassBlock(block) ? CameraMedium.GLASS
                 : eye.fogType==FogType.WATER ? CameraMedium.WATER : CameraMedium.AIR;
         ((CameraMedium.Link)eye).vl$setMedium(medium);
+        ((Weather.Link)eye).vl$weather().extract(level,partial);
         var sky = levelRenderState.skyRenderState;
         sky.skybox = level.dimensionType().skybox();
         sky.skyColor = null;

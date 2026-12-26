@@ -19,7 +19,7 @@ public final class MockVk {
     private static final List<Long> programs=new ArrayList<>();
     private static int phase;
     private static long bound;
-    private static boolean computeBarrier, copyBarrier;
+    private static boolean computeBarrier, copyBarrier, clearReady, cleared, dropletsReady;
     private static void require(boolean condition,String message) {
         if (!condition) throw new AssertionError("Mock Vulkan: "+message);
     }
@@ -27,7 +27,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==12 && builds==8 && copies==3 && sets==3 && noiseUploads==1,"Bad frame command count");
+        require(dispatches==13 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -145,15 +145,23 @@ public final class MockVk {
                 var r=((VkBufferCopy.Buffer)a[3]).get(0);
                 require(r.srcOffset()+r.size()<=sizes.get((Long)a[1]) && r.dstOffset()+r.size()<=sizes.get((Long)a[2]),"Copy exceeds allocation");
             }
+            case "vkCmdFillBuffer" -> {
+                require(copies==2 && phase==4 && clearReady && !cleared,"Early precipitation clear");
+                require((long)a[2]==0 && (long)a[3]==641L*399*4 && (long)a[3]<=sizes.get((Long)a[1]) &&
+                        (int)a[4]==0,"Weather buffer range");
+                cleared=true;
+            }
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
                 int program=phase+(copies==0?1:0);
                 if(copies<2 && program>=2) program++;
+                if(copies==2 && phase>=4)program=phase==4 ? 5 : 4;
                 require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
                 if (program==4) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
                 if (program==2) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
                 if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
+                if (program==5) require(dropletsReady && (int)a[1]==46 && (int)a[2]==23,"Precipitation order or extent");
                 phase++;
                 computeBarrier=copyBarrier=false;
                 dispatches++;
@@ -169,6 +177,12 @@ public final class MockVk {
                     break;
                 }
                 var barrier=((VkMemoryBarrier.Buffer)a[4]).get(0);
+                if(phase==4 && copies==2) {
+                    if((barrier.srcAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0 &&
+                            (barrier.dstAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0) clearReady=true;
+                    if(cleared && (barrier.srcAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0 &&
+                            (barrier.dstAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0) dropletsReady=true;
+                }
                 if ((barrier.srcAccessMask()&VK_ACCESS_SHADER_WRITE_BIT)!=0) {
                     computeBarrier|=(barrier.dstAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0;
                     copyBarrier|=(barrier.dstAccessMask()&VK_ACCESS_TRANSFER_READ_BIT)!=0;
@@ -181,7 +195,7 @@ public final class MockVk {
                     noiseUploads++;
                     break;
                 }
-                require(phase==3+copies && copyBarrier,"Copy before last dispatch or visibility barrier");
+                require(phase==3+copies+(copies==2?1:0) && copyBarrier,"Copy before last dispatch or visibility barrier");
                 phase=0;
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
                 require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");

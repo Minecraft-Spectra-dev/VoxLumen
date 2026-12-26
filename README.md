@@ -40,6 +40,14 @@
 | 自然饱和度 | −100% 到 +100%，默认 0% | 优先调整较淡的颜色。普通饱和度设为 0% 时，画面始终为黑白。 |
 | 红、绿、蓝通道增益 | 0% 到 200%，默认 100% | 单独调节进入色调映射之前的各通道亮度。 |
 
+## 雨雪与雷暴
+
+天气跟随原版世界和服务器。渲染器逐列读取游戏按群系、海拔和遮挡高度算出的雨雪范围。在雪线或群系交界处可以同时看见雨、雪和干燥地带。原版视频设置里的天气半径仍然有效。
+
+雨丝会随风倾斜，仰视时缩短成雨滴。雪花飘落得慢一些，近处可以看到旋转的冰晶。雨雪在画面重建后按输出分辨率绘制，墙壁和手部会挡住它们，透过玻璃还能看到窗外的雨雪。水下不绘制空中的雨雪。
+
+雷暴会压暗云底、加重远景雨雾。露天的实心方块顶面淋雨后会变暗，部分位置可以看到倒影。开启动态水波和风浪后，雨点会在水面激起小圈。波浪速度设为 0% 会一起定格这些波纹。
+
 ## 水面与云层
 
 水波和体积云默认开启，质量均为中档。近处的波纹会互相叠加，也会被岸边挡住。船身和两支桨各自推水，转弯时尾迹会随航线弯曲。玩家和生物涉水、游泳，物品或箭落水时也会留下不同的波纹。水波只改变画面，原版水位、浮力和碰撞保持不变。
@@ -119,6 +127,9 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 ```powershell
 .\gradlew.bat gpuSmoke -PgpuCase=water
 .\gradlew.bat gpuSmoke -PgpuCase=weather
+.\gradlew.bat gpuSmoke -PgpuCase=storm
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-storm
+.\gradlew.bat gpuSmoke -PgpuCase=ultra-storm
 .\gradlew.bat gpuSmoke -PgpuCase=ice
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere

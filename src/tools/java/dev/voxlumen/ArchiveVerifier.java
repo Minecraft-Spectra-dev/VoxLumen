@@ -35,7 +35,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "clouds", "trace", "local", "resolve", "upscale", "sr_prepare", "sr_finish",
+            "clouds", "trace", "local", "resolve", "precipitation", "upscale", "sr_prepare", "sr_finish",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_volume");
 
     private ArchiveVerifier() {}

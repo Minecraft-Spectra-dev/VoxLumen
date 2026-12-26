@@ -7,7 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One descriptor set per in-flight submission. No image read from the vanilla world renderer. */
 final class Kernels implements AutoCloseable {
     final Gpu gpu;
-    final long descriptors, layout, sampler, trace, local, resolve, upscale, clouds, noiseSampler;
+    final long descriptors, layout, sampler, trace, local, resolve, upscale, clouds, noiseSampler, precipitation;
     private final StorageImage noise;
     private final Gpu.Buffer weatherMap;
     private final Gpu.Buffer emptyWater;
@@ -47,6 +47,7 @@ final class Kernels implements AutoCloseable {
         local=gpu.pipeline(layout,"local");
         resolve=gpu.pipeline(layout,"resolve");
         upscale=gpu.pipeline(layout,"upscale");
+        precipitation=gpu.pipeline(layout,"precipitation");
         emptyWater=gpu.buffer(16,Gpu.STORAGE);
         water=new WaterPass.Programs(gpu,layout);
     }
@@ -84,8 +85,10 @@ final class Kernels implements AutoCloseable {
             long outBytes=4L*w*h, frameBytes=16L*input.width()*input.height();
             if (Math.max(outBytes,frameBytes)>gpu.maxStorage)
                 throw new IllegalArgumentException("VoxLumen: framebuffer exceeds maxStorageBufferRange");
-            samples=gpu.buffer((int)frameBytes,Gpu.STORAGE);
-            guides=gpu.buffer((int)frameBytes,Gpu.STORAGE);
+            // Resolve is the last consumer of noisy radiance. Reuse it for one RGBA per
+            // output pixel in wet weather, including 3x reconstruction on each axis.
+            samples=gpu.buffer((int)Math.max(frameBytes,outBytes),Gpu.STORAGE|Gpu.COPY);
+            guides=gpu.buffer((int)frameBytes,Gpu.STORAGE|Gpu.UPLOAD);
             historyA=gpu.buffer((int)frameBytes,Gpu.STORAGE);
             historyB=gpu.buffer((int)frameBytes,Gpu.STORAGE);
             output=gpu.buffer((int)outBytes,Gpu.STORAGE|Gpu.UPLOAD);
@@ -168,6 +171,17 @@ final class Kernels implements AutoCloseable {
         }
         dispatch(cmd,resolve,size.width(),size.height());
         next(cmd);
+        int radius=(int)view.getFloat(Frame.WEATHER_OFFSET+12);
+        if(radius>0) {
+            Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+            vkCmdFillBuffer(cmd,images.samples.handle,0,images.output.bytes,0);
+            Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+            int span=2*radius+3; // include one cell of lateral drift
+            dispatch(cmd,precipitation,span*16,span*8); // one 8x8 group per type and world cell
+            next(cmd);
+        }
         boolean sr=images.dlss!=null && images.dlss.record(cmd,frame,jx,jy,reset);
         if (images.dlss!=null) try(var s=MemoryStack.stackPush()) {
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,s.longs(frame.set),null);
@@ -195,6 +209,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d,local,null);
         vkDestroyPipeline(gpu.d,trace,null);
         vkDestroySampler(gpu.d,sampler,null);
+        vkDestroyPipeline(gpu.d,precipitation,null);
         vkDestroyPipelineLayout(gpu.d,layout,null);
         vkDestroyDescriptorSetLayout(gpu.d,descriptors,null);
     }

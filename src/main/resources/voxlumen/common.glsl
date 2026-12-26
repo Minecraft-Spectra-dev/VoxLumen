@@ -27,6 +27,12 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uint denseLighting;
     float lightCount;
     Emitter lights[64]; // tag packs instance, local cell and six exposed cube faces
+    vec4 weather; // rain level, thunder level, wrapped seconds, nonempty precipitation radius
+    ivec2 weatherOrigin;
+    vec2 weatherOffset;
+    uint columns[441]; // 21x21 vanilla precipitation type, block/sky light and relative height bounds
+    float rainWaveTime; // follows the water simulation, including pause and wave speed
+    vec2 weatherPadding;
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved
 } scene;
 

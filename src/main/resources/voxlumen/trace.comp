@@ -5,6 +5,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #include "common.glsl"
 #include "atmosphere.glsl"
+#include "weather.glsl"
 
 #include "water.glsl"
 #define CLIP_BOAT_INTERIORS
@@ -238,9 +239,9 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
         vec3 point=origin+d*(start+dt*(i+.5));
         vec2 coord=scene.cloudOrigin.xy+point.xz*scene.cloudShape.x;
         density+=densityAt(vec3(coord.x,(scene.cloudOrigin.z+point.y-bottom)/thickness,coord.y),
-                          int(scene.cloudShape.y),min(1,scene.cloudLayer.z+rain*.28));
+                          int(scene.cloudShape.y),min(1,scene.cloudLayer.z+rain*.28+scene.weather.y*.075));
     }
-    return exp(-scene.cloudLayer.w*(7.2+rain*2)*density*dt/thickness);
+    return exp(-scene.cloudLayer.w*(7.2+rain*2+scene.weather.y*3.)*density*dt/thickness);
 }
 vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater) {
     vec3 accum=vec3(0),atten=vec3(1);
@@ -290,6 +291,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         vec3 color=emitted(s)+s.base*lit;
         if(!wet) {
             float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
+            if(medium==IN_AIR)visible*=weatherVisibility(p,d,s.distance);
             if(visible<1) color=mix(skyLight(d,false),color,visible);
         }
         return accum+atten*color;
@@ -322,6 +324,7 @@ void main() {
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
     bool reflected=false;
     float travel=0,minT=BIAS;
+    float throughPane=0.;
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
@@ -345,7 +348,10 @@ void main() {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
                 throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
-            else direct+=weight*skyLight(direction,true);
+            else {
+                direct+=weight*skyLight(direction,true);
+                if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
+            }
             finished=true;
             break;
         }
@@ -369,9 +375,11 @@ void main() {
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
             float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
+            if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*skyLight(direction,false);
             weight*=visibility;
             travel+=hit.distance;
+            if(throughPane>0. && medium==IN_AIR)throughPane=travel;
             if(visibility<=0) { finished=true; break; }
         }
         if (segment==0) {
@@ -380,6 +388,8 @@ void main() {
             if ((hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
             if ((hit.flags&HAND)!=0u) packed|=HAND_BIT;
             if ((hit.flags&(GLASS|METAL))!=0u) packed|=SPEC_BIT;
+            if(scene.weather.w>0. && !foreground && (hit.flags&(GLASS|WATER|ICE))==GLASS)
+                throughPane=depth;
             if ((hit.flags&(ICE|DYNAMIC))==ICE) comparison=ICE_SAMPLE;
             if ((hit.flags&DYNAMIC)==0u && outline(p)) packed|=EDGE_BIT;
         } else if(comparison==ICE_SAMPLE && (hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
@@ -445,7 +455,18 @@ void main() {
         uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
         vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+BIAS*n;
         float metal=(hit.flags&METAL)!=0u ? .74:0;
-        response=weight*hit.base*(1-metal);
+        float wet=0.,film=0.;
+        if(scene.weather.w>0. && medium==IN_AIR && n.y>.99 &&
+                (hit.flags&(DYNAMIC|HAND|CUTOUT|METAL|(15u<<8)))==0u) {
+            wet=rainExposure(p);
+            if(wet>0.) {
+                vec2 ground=vec2(scene.weatherOrigin&255)+scene.weatherOffset+p.xz;
+                float pool=noiseAt(vec3(ground*.75,12.));
+                float grazing=pow(1.-clamp(-dot(direction,n),0.,1.),5.);
+                film=wet*smoothstep(.32,.71,pool)*(.055+.56*grazing);
+            }
+        }
+        response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
         if(!underwater && usePcf() && segment==0 && !foreground) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
         } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);
@@ -459,7 +480,10 @@ void main() {
         vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,!dynamicHit,rayMask);
         if(planar && !defer && scene.mode.y>1u && scene.lightCount>0 && (scene.mode.z&255u)!=0u)
             packed=withLight(packed,n,nearby);
-        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask);
+        if(metal>0. || film>.006) {
+            vec3 specular=metal*mix(vec3(1),hit.base,.68)+vec3(film);
+            direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask);
+        }
         if(scene.mode.y>1u) {
             uint quality=scene.mode.z&255u;
             uint paths=spp;
@@ -496,7 +520,9 @@ void main() {
     if (any(isnan(direct)) || any(isinf(direct))) direct=vec3(0);
     if (any(isnan(response)) || any(isinf(response))) response=vec3(0);
     uvec4 guide=guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
-    guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed):floatBitsToUint(irradiance);
+    // The positive guide lane is unused by glass (no diffuse PCF). Keep
+    // wet guides intact and limit rain behind a pane to the opaque hit.
+    guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed):floatBitsToUint(max(irradiance,throughPane));
     guides.data[index]=guide;
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));

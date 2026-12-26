@@ -115,6 +115,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         writeAtmosphere(out,eye,(state.gameTime+ (double)state.worldPartialTicks)/20,cfg,sun);
         out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
+        ((Weather.Link)state.cameraRenderState).vl$weather().write(out,state.weatherRenderState,eye,
+                state.gameTime,state.worldPartialTicks,sun);
         return !accept;
     }
     // Bounds apply only to the first ray. Glass can bend subsequent rays outside the box.

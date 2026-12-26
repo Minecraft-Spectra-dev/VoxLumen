@@ -41,13 +41,14 @@ public final class Checks {
         testStateLights();
         testView();
         testCloudHistory();
+        testWeather();
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
     }
     private static void testCloudHistory() {
         var history=new CloudHistory();
-        var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
+        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
         int origin=Frame.VIEW_BYTES-64;
         scene.putFloat(origin+8,68).putFloat(origin+16,700).putFloat(origin+20,440)
                 .putFloat(origin+36,4).putFloat(origin+40,512).putFloat(origin+44,16);
@@ -65,11 +66,47 @@ public final class Checks {
         check(history.stride(scene.putFloat(origin,.04f),false)==1,"Rapid motion");
         check(history.stride(scene.putFloat(origin+8,800),false)==1,"Entered cloud layer");
         check(history.stride(scene.putFloat(124,.7f),false)==1,"Weather change");
+        check(history.stride(scene.putFloat(Frame.WEATHER_OFFSET+4,.25f),false)==1,"Thunder change");
         check(history.stride(scene.putFloat(116,-.2f),false)==1,"Sun change");
         check(history.stride(scene.putFloat(origin+40,704),false)==1,"Quality change");
         check(history.stride(scene.putFloat(origin+40,0),false)==0,"Disabled clouds");
         check(history.stride(scene.putFloat(origin+40,704),false)==1,"Re-enabled clouds");
         check(history.stride(scene,true)==1,"Camera reset");
+    }
+    private static void testWeather() {
+        var data=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder());
+        var source=new net.minecraft.client.renderer.state.level.WeatherRenderState();
+        var eye=new net.minecraft.world.phys.Vec3(-29999990.125,96.375,29999998.875);
+        int x=(int)Math.floor(eye.x),z=(int)Math.floor(eye.z);
+        source.radius=10;
+        source.intensity=.62f;
+        source.rainColumns.add(new net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance(
+                x,z,93,106,0,0,0xf00030));
+        source.snowColumns.add(new net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance(
+                x+10,z+10,100,106,0,0,0xf00000));
+        source.rainColumns.add(new net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance(
+                x-10,z-10,106,106,0,0,0));
+        source.snowColumns.add(new net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance(
+                x+11,z,95,100,0,0,0));
+        int base=Frame.WEATHER_OFFSET;
+        data.putLong(base-8,-1).putLong(Frame.HEADER,-1).position(Frame.VIEW_BYTES);
+        Weather.writeColumns(data,source,eye,1000000L*20480+3,.25f,.8f,true);
+        check(data.getFloat(base)==.62f && data.getFloat(base+4)==.62f && data.getFloat(base+12)==10,"Weather levels");
+        check(data.getFloat(base+8)==3.25f/20 && data.getFloat(base+24)==.875f &&
+                data.getFloat(base+28)==.875f && data.getInt(base+16)==x && data.getInt(base+20)==z,"World border phase");
+        for(int i=0;i<441;i++)check(data.getInt(Weather.COLUMNS+i*4)==
+                (i==220?0x0afdf301:i==440?0x0a04f002:0),"Column "+i);
+        check(data.position()==Frame.VIEW_BYTES && data.getLong(base-8)==-1 &&
+                data.getLong(Frame.HEADER)==-1,"Weather overwrote emitters or instance table");
+        source.rainColumns.clear();
+        source.radius=3;
+        Weather.writeColumns(data,source,eye,-1,0,0,true);
+        check(data.getInt(Weather.COLUMNS+220*4)==0 && data.getInt(Weather.COLUMNS+440*4)==0,"Stale precipitation");
+        Weather.writeColumns(data,source,eye,1,0,1,false);
+        check(data.getFloat(base)==0 && data.getFloat(base+4)==0 && data.getFloat(base+12)==0,"Skyless weather");
+        source.reset();
+        Weather.writeColumns(data,source,eye,1,0,0,true);
+        check(data.getFloat(base+12)==0,"Empty weather still dispatches");
     }
     private static void testVersions() throws Exception {
         try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
@@ -540,7 +577,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("clouds","trace","local","resolve","upscale","sr_prepare","sr_finish",
+        for (String name:List.of("clouds","trace","local","resolve","precipitation","upscale","sr_prepare","sr_finish",
                 "wind","water_contact","water_step","water_normals","water_light","water_focus","water_volume")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
@@ -573,10 +610,13 @@ public final class Checks {
                 case "water_volume" -> Set.of(1,9,12);
                 case "wind","water_step","water_normals","water_focus" -> Set.of(1,12);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
-                case "sr_finish" -> Set.of(1,3,7);
-                default -> Set.of(1,6,7,8);
+                case "sr_finish" -> Set.of(1,3,4,7);
+                case "precipitation" -> Set.of(1,4,6,8);
+                default -> Set.of(1,4,6,7,8);
             };
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
+            if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
+                    offsets.contains(Weather.COLUMNS),"Precipitation offsets "+offsets);
             if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
                     WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
                     WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);

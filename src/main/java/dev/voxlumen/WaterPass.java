@@ -129,6 +129,7 @@ final class WaterPass implements AutoCloseable {
         // Preserve the current phase when the user explicitly freezes the water.
         if(previous==null || restart && cfg.speed()>0)waveTime=seconds*cfg.speed()*.01;
         else if(cfg.speed()>0)waveTime+=dt*cfg.speed()*.01;
+        scene.putFloat(Weather.WATER_CLOCK,(float)(waveTime-256*Math.floor(waveTime/256)));
         long now=(long)Math.floor(waveTime*60+.00001);
         boolean moving=cfg.speed()>0;
         collect(contacts,interactions && moving && local);

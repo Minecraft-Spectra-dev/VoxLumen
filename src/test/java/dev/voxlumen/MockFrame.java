@@ -28,6 +28,7 @@ public final class MockFrame {
                             1234.5,Config.defaults(),i>0);
                     frame.sceneUpload.mapped.putInt(10*16+8,2);
                     LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);
+                    if(i==2)frame.sceneUpload.mapped.putFloat(Frame.WEATHER_OFFSET+12,10);
                     frame.sceneUpload.mapped.position(Frame.HEADER);
                     var build=accel.new Build(stack,false,72,31,false);
                     var slice=arena.allocate(8192+build.bytes);

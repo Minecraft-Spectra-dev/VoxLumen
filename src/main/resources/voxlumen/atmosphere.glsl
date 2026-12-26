@@ -29,5 +29,6 @@ vec3 skyRadiance(vec3 d) {
     color+=mix(vec3(.28,.24,.205),vec3(.94,.194,.036),dusk)*halo*smoothstep(-.15,.12,scene.sun.y);
     color+=vec3(.032,.056,.119)*exp2(-57*(1+mu))*(1-smoothstep(-.28,-.04,scene.sun.y));
     vec3 overcast=mix(vec3(.009,.014,.027),vec3(.23,.272,.332),day)*(.66+.34*haze);
-    return mix(overcast,color,scene.sun.w);
+    vec3 storm=mix(vec3(.004,.007,.017),vec3(.075,.103,.15),day)*(.46+.54*haze);
+    return mix(mix(overcast,color,scene.sun.w),storm,scene.weather.y);
 }

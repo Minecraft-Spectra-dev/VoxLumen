@@ -12,7 +12,8 @@ vec4 integrate(vec3 d) {
     float fade=1-smoothstep(h*5+depth*3,h*13+depth*6,start);
     if(end<=start || fade<=0) return vec4(0);
     float rain=1-scene.sun.w;
-    float cover=min(1,scene.cloudLayer.z+rain*.28);
+    float storm=scene.weather.y;
+    float cover=min(1,scene.cloudLayer.z+rain*.28+storm*.075);
     int steps=int(scene.cloudShape.w);
     int lightSteps=steps<16?2:steps<22?3:5;
     float day=daylight(), dusk=twilight();
@@ -38,7 +39,7 @@ vec4 integrate(vec3 d) {
     float footprint=cells/budget;
     float octaves=clamp(mix(1.25,2.5,detail)-log2(max(.0001,footprint)),1.0,scene.cloudShape.y);
     vec3 lightStep=sun*factor*depth;
-    float optical=scene.cloudLayer.w*(7.2+rain*2);
+    float optical=scene.cloudLayer.w*(7.2+rain*2+storm*3.);
     float trans=1;
     vec3 radiance=vec3(0);
     // Anchor the intervals at the eye. Starting every ray at the base would
@@ -64,6 +65,9 @@ vec4 integrate(vec3 d) {
         float sunlight=.035+.965*exp(-optical*shadow);
         float intercept=1-exp(-optical*density*width/depth);
         vec3 scattering=beam*sunlight+ambient*(.25+.79*pos.y+.13*(1-density));
+        // Dense cloud bases get little light. Preserve the brighter, thinner
+        // folds of the deck even when the direct solar beam is extinguished.
+        scattering*=mix(vec3(1),vec3(.29,.35,.46)*(.58+1.6*sunlight+.7*(1.-density)),storm);
         radiance+=scattering*intercept*trans;
         trans*=1-intercept;
         if(trans<.009) break;

@@ -173,6 +173,8 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
         t+=delta;
     }
     velocity=field.w;
+    if(scene.weather.w>0. && geometric.y>.99 && (scene.water.x&WIND_ENABLED)!=0u)
+        field.xy+=rainSlope(p,footprint.y)*scene.waveStrength;
     // Limit only the slope along the projected view. Abruptly switching to the
     // flat normal at grazing angles turns whole patches into identical mirrors.
     vec3 tilt=-sign(geometric.y)*vec3(field.x,0,field.y);
