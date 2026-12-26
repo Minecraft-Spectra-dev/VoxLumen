@@ -36,16 +36,18 @@ public final class Dynamic implements VertexConsumer {
     private TextureManager textures;
     private int mode, vertex = -1;
     private boolean warned, hands;
-    private int handStart;
+    private int worldQuads, selfQuads, handStart;
     final BoatMasks boats=new BoatMasks();
     private final HeldLights held=new HeldLights();
     private HeldLights.Hand heldItem;
     void addLights(LightSet lights) { held.addTo(lights); }
     public Dynamic(int maxQuads) { limit = maxQuads; }
     public long[] views() { return views; }
-    public int worldQuads() { return handStart; }
+    public int worldQuads() { return worldQuads; }
+    public int selfQuads() { return selfQuads; }
+    public int handStart() { return handStart; }
     public int handQuads() { return data.position()/QUAD - handStart; }
-    public void collect(Minecraft client, ByteBuffer target) {
+    public void collect(Minecraft client, ByteBuffer target, boolean firstPersonPlayer) {
         data = target.clear();
         boats.clear();
         vertex = -1;
@@ -61,17 +63,31 @@ public final class Dynamic implements VertexConsumer {
         var level = state.levelRenderState;
         var player = level.playerRenderState;
         var camera = level.cameraRenderState;
-        held.update(level,client.gameMode!=null && client.gameMode.getPlayerMode()!=GameType.SPECTATOR);
+        boolean playing = client.gameMode != null && client.gameMode.getPlayerMode() != GameType.SPECTATOR;
+        held.update(level,playing);
         hands = false;
         var storage = new SubmitNodeStorage();
         storage.setUseImprovedTransparency(true);
-        ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage);
+        var avatar = player.avatarRenderState;
+        boolean includeSelf = firstPersonPlayer && playing && player.hasPlayer && avatar != null
+                && !avatar.isSpectator && camera.isFirstPerson && !camera.isPanoramicMode
+                && !camera.entityRenderState.isSleeping
+                && client.player != null && client.getCameraEntity() == client.player;
+        SubmitNodeStorage self = null;
+        if (includeSelf) {
+            self = new SubmitNodeStorage();
+            self.setUseImprovedTransparency(true);
+        }
+        ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage,self);
         consume(storage);
+        worldQuads = data.position()/QUAD;
+        if (self != null) consume(self);
         handStart = data.position()/QUAD;
+        selfQuads = handStart - worldQuads;
         hands = true;
         if (player.hasPlayer && camera.isFirstPerson && !camera.isPanoramicMode
                 && !camera.entityRenderState.isSleeping && !state.guiRenderState.isHudHidden
-                && client.gameMode != null && client.gameMode.getPlayerMode() != GameType.SPECTATOR) {
+                && playing) {
             var hand = new SubmitNodeStorage();
             var poses = new PoseStack();
             var inverse = camera.viewRotationMatrix.invert(new Matrix4f());

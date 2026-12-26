@@ -59,7 +59,7 @@ public final class PathRenderer implements AutoCloseable {
         }
         var frame=available.removeFirst();
         boolean visible=showOutline && !state.guiRenderState.isHudHidden && !state.levelRenderState.cameraRenderState.isPanoramicMode;
-        dynamic.collect(minecraft,frame.dynamicUpload.mapped);
+        dynamic.collect(minecraft,frame.dynamicUpload.mapped,config.firstPersonPlayer());
         var cmd=gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
         frame.start(cmd,stats);
@@ -73,7 +73,7 @@ public final class PathRenderer implements AutoCloseable {
         var view=View.of(state.levelRenderState,size,number,images.jitterMode());
         boolean reset=view.write(frame.sceneUpload.mapped,previous,state.levelRenderState,width,height,number,config,visible,
                 images.dlss!=null && images.dlss.available());
-        view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.worldQuads());
+        view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.handStart());
         var state3d=state.levelRenderState;
         var contacts=minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot():null;
         var tlas=scene.build(cmd,frame,level,view,dynamic,(state3d.gameTime+(double)state3d.worldPartialTicks)/20,contacts);
@@ -97,7 +97,7 @@ public final class PathRenderer implements AutoCloseable {
                 Math.round(snapshot.fps()*10)/10.0,Math.round(snapshot.p99Millis()*100)/100.0,
                 gpu.timeBits>0 ? Math.round(stats.gpuMs()*100)/100.0 : "N/A",
                 size.width(),size.height(),images.width,images.height,images.mode(),scene.size(),
-                dynamic.worldQuads()+dynamic.handQuads());
+                dynamic.worldQuads()+dynamic.selfQuads()+dynamic.handQuads());
     }
     @Override public void close() {
         if (closed) return;

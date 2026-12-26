@@ -12,7 +12,7 @@ final class Frame implements AutoCloseable {
     WaterPass water; // Borrowed from the current scene for command recording.
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
-    final Accel.Reusable actors, hands, tlas;
+    final Accel.Reusable actors, self, hands, tlas;
     final long set, pool, timestamps;
     private boolean measured;
     private Gpu.Buffer staging;
@@ -24,6 +24,7 @@ final class Frame implements AutoCloseable {
         dynamicUpload=gpu.upload(dynamicQuads*Geometry.QUAD,Gpu.UPLOAD);
         dynamic=gpu.buffer(dynamicUpload.bytes,Gpu.INPUT|Gpu.STORAGE|Gpu.COPY);
         actors=accel.new Reusable();
+        self=accel.new Reusable();
         hands=accel.new Reusable();
         tlas=accel.new Reusable();
         try (var s=MemoryStack.stackPush()) {
@@ -83,7 +84,7 @@ final class Frame implements AutoCloseable {
     public void close() {
         if (timestamps!=0) vkDestroyQueryPool(gpu.d,timestamps,null);
         vkDestroyDescriptorPool(gpu.d,pool,null);
-        tlas.close(); actors.close(); hands.close();
+        tlas.close(); actors.close(); self.close(); hands.close();
         if (staging!=null) staging.close();
         instances.close(); scene.close(); sceneUpload.close(); dynamicUpload.close(); dynamic.close();
     }

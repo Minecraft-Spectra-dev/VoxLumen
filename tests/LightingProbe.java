@@ -5,7 +5,9 @@ import static dev.voxlumen.Geometry.*;
 
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
-    static final int FRAMES=41;
+    static final int FRAMES=45;
+    private static int selfCount;
+    static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
     private static int[] prior;
     private static int edgeValue;
@@ -25,7 +27,21 @@ final class LightingProbe {
         for(int i=0;i<4;i++) b.putFloat(i==0||i==3?-8:8).putFloat(y).putFloat(i<2?0:-40)
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
     }
+    private static void selfBox(ByteBuffer b,float r,int color,int flags) {
+        float[][] faces={
+            {-r,-r,-r, r,-r,-r, r,r,-r, -r,r,-r},
+            {-r,-r, r, r,-r, r, r,r, r, -r,r, r},
+            {-r,-r,-r,-r,-r, r,-r,r, r, -r,r,-r},
+            { r,-r,-r, r,-r, r, r,r, r,  r,r,-r},
+            {-r,-r,-r, r,-r,-r, r,-r, r,-r,-r, r},
+            {-r, r,-r, r, r,-r, r, r, r,-r, r, r}
+        };
+        for(var f:faces) for(int i=0;i<4;i++)
+            b.putFloat(f[i*3]).putFloat(f[i*3+1]).putFloat(f[i*3+2])
+             .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+    }
     static int mesh(Frame frame,int index) {
+        selfCount=0;
         ByteBuffer scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
         var dst=frame.dynamicUpload.mapped.clear();
@@ -42,6 +58,46 @@ final class LightingProbe {
                 lights.add(new Light(1.5f,.5f,.5f,1,1,0,0,0),-.5f,-.5f,-1.5f,0);
                 quad(dst,.82f,1.2f,-1.15f,-1,(15<<EMISSION)|(1<<12));
             }
+        } else if(index==41) {
+            // Self-player head around eye: invisible to primary camera ray on the left,
+            // reflected in the metal mirror on the right.
+            quad(dst,-5,0,-3,0xff000000,0);
+            quad(dst,0,5,-2,-1,METAL);
+            selfBox(dst,.25f,0xff0000ff,DYNAMIC|(12<<EMISSION));
+            selfCount=6;
+            lights.write(scene);
+            return 2;
+        } else if(index==42) {
+            // Sun behind player casts a first-person self shadow onto the wall ahead.
+            scene.putFloat(112,0).putFloat(116,.05f).putFloat(120,.99875f).putFloat(124,1).putFloat(140,1);
+            shadows(scene,0,0);
+            quad(dst,-5,5,-3,-1,0);
+            selfBox(dst,.25f,-1,DYNAMIC);
+            selfCount=6;
+            lights.write(scene);
+            return 1;
+        } else if(index==43) {
+            // Foreground first-person hand sits inside the player's head box and must not be
+            // shadowed by the self-player BLAS.
+            scene.putFloat(112,0).putFloat(116,.05f).putFloat(120,.99875f).putFloat(124,1).putFloat(140,1);
+            shadows(scene,0,0);
+            quad(dst,-5,5,-4,0xff000000,0);
+            selfBox(dst,.25f,-1,DYNAMIC);
+            selfCount=6;
+            quad(dst,-1,1,-.5f,-1,DYNAMIC|HAND);
+            lights.write(scene);
+            return 1;
+        } else if(index==44) {
+            // Green held light inside the head box shines out, while a red world light behind
+            // the player casts a first-person shadow onto the center of the wall.
+            shadows(scene,0,0);
+            quad(dst,-5,5,-3,-1,0);
+            selfBox(dst,.25f,-1,DYNAMIC);
+            selfCount=6;
+            lights.add(new Light(0,0,-.18f,4,0,1,0,0),0,0,0);
+            lights.add(new Light(0,0,1.5f,8,1,0,0,0),0,0,0,0);
+            lights.write(scene);
+            return 1;
         } else if(index>=39) {
             scene.putFloat(176,.48f).putFloat(180,-.49f);
             quad(dst,-5,5,-.1f,0xffff0000,12<<EMISSION);
@@ -106,6 +162,33 @@ final class LightingProbe {
         int r=center&255,g=center>>8&255,blue=center>>16&255;
         System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);
         switch(f) {
+            case 41 -> {
+                int left=b.getInt(4*(108*384+96)), mirror=b.getInt(4*(108*384+196)), edge=b.getInt(4*(108*384+288));
+                int lr=left&255, lg=left>>8&255, lb=left>>16&255;
+                int mr=mirror&255, mb=mirror>>16&255, er=edge&255;
+                System.out.printf("  Self mirror | left=%d,%d,%d mirrorR=%d mirrorB=%d farMirrorR=%d%n",lr,lg,lb,mr,mb,er);
+                check(lr<5 && lg<5 && lb<5,"Self body blocked first-person primary ray");
+                check(mr>120 && mr>mb+80,"Self body missing from first-person mirror reflection");
+                check(er<80,"Mirror reflection leaked outside self body");
+            }
+            case 42 -> {
+                int lit=b.getInt(4*(108*384+32))&255;
+                System.out.printf("  Self sun shadow | center=%d side=%d%n",r,lit);
+                check(r<5,"Missing first-person player sun shadow");
+                check(lit>150,"Self shadow covered unoccluded wall");
+            }
+            case 43 -> {
+                System.out.printf("  Foreground hand inside self head | center=%d%n",r);
+                check(r>150,"Self body shadowed first-person hand");
+            }
+            case 44 -> {
+                int side=b.getInt(4*(108*384+32));
+                int sr=side&255, sg=side>>8&255;
+                System.out.printf("  Self local lights | centerR=%d centerG=%d sideR=%d sideG=%d%n",r,g,sr,sg);
+                check(g>60,"Self body trapped first-person held light");
+                check(r<5,"External block light was not shadowed by self body");
+                check(sr>30 && sg>30,"External or held light missing outside self shadow");
+            }
             case 39,40 -> {
                 int green=b.getInt(4*(50*384+92))>>>8&255,red=b.getInt(4*(50*384+292))&255;
                 check(green>200 && red>200 && blue>200,"Cropped hands behind a wall");

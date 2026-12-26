@@ -1,9 +1,9 @@
 // Inline optics for primary water interfaces. The first event evaluates both
 // dielectric branches. Subsequent segments reuse the scene's normal path budget.
-vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
+vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     float depth=top==DRY?5.:max(0.,top-scene.tide.z-p.y);
     if(!wet || (scene.water.x&WATER_SUN)==0u || top==DRY) {
-        vec3 incident=directSun(p,n,false);
+        vec3 incident=directSun(p,n,false,mask);
         return wet?incident*extinctionOver(depth):incident;
     }
     vec3 beam=sunlightDirection();
@@ -15,15 +15,19 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     float w=apron(local);
     float intensity=w>0.?sunAccess(local,top,t,n/nl):0.;
     if(w<1.) {
-        bool blocked=occluded(p,beam,t) || occluded(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.));
+        bool blocked=occludedMask(p,beam,t,mask) || occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.),mask);
         intensity=mix(blocked?0.:1.,intensity,w);
     }
     // Live actor shadow against only the small dynamic BLAS avoids 0.2s cached shadow lag.
-    if(intensity>.001 && (occludedMask(p,beam,t,4u) ||
-            occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),4u)))
+    uint liveMask=(mask&SELF_MASK)!=0u ? 4u : WORLD_MASK;
+    if(intensity>.001 && (occludedMask(p,beam,t,liveMask) ||
+            occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),liveMask)))
         intensity=0.;
     float trans=cloudTransmission(entry,scene.sun.xyz);
     return sunEnergy()*extinctionOver(t)*(nl*intensity*sunStrength()*trans);
+}
+vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
+    return surfaceSun(p,n,wet,top,SCENE_MASK);
 }
 
 // Integrate all wet segments. Keep the first visible one for the spatially

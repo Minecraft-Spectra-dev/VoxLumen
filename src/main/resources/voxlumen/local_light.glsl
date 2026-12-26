@@ -21,7 +21,7 @@ float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
     vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
     return .5*abs(dot(n,integral));
 }
-float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal) {
+float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask) {
     int axis=face>>1;
     vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
     facing[axis]=(face&1)==0 ? -1:1;
@@ -40,7 +40,7 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal) {
     uint blur=shadowBudget();
     if(blur==0u) {
         float dist=sqrt(d2);
-        return occluded(p,center/dist,dist-BIAS)?0:power;
+        return occluded(p,center/dist,dist-BIAS,rayMask)?0:power;
     }
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
             : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
@@ -66,12 +66,12 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal) {
         float len=sqrt(len2);
         float w=max(dot(n,toFace),0)/(len2*len2);
         total+=w;
-        if(w>0 && !occluded(p,toFace/len,len-BIAS)) visible+=w;
+        if(w>0 && !occluded(p,toFace/len,len-BIAS,rayMask)) visible+=w;
     }
     return power*visible/max(total,1e-9);
 }
 
-vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
     if(id<0) return vec3(0);
     vec4 emitter=scene.lights[id].centerPower;
     vec3 color=scene.lights[id].color;
@@ -86,12 +86,16 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
         uint blur=shadowBudget();
         float radius=min(.2*r,scene.shadow.z);
         int taps=blur==0u || d2>49 ? 1 : int[](1,3,4,7)[blur];
+        uint owner=tag>>6;
+        // Held lights in first person sit inside the player's collision sphere (<= 0.25 blocks
+        // from the eye). Exclude the self-player BLAS so the player's head does not trap them.
+        uint lightMask=(owner==NO_OWNER && dot(emitter.xyz,emitter.xyz)<.1) ? WORLD_MASK : rayMask;
         if(temporal && taps>1) {
             uint h=pixel*747796405u+2891336453u;
             int sampleId=int(((h>>16u)+scene.mode.x*11u)&31u);
             vec3 ray=delta+diskOffset(dir,sampleId,32,radius);
             float len=length(ray);
-            if(occludedExcept(p,ray/len,len-BIAS,tag>>6)) return vec3(0);
+            if(occludedExcept(p,ray/len,len-BIAS,owner,lightMask)) return vec3(0);
             return color*energy*max(dot(n,dir),0)/(d2+.65);
         }
         if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) taps=min(taps,3);
@@ -99,7 +103,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
         for(int k=0;k<taps;k++) {
             vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
             float dist=max(.0001,length(ray));
-            if(!occludedExcept(p,ray/dist,dist-BIAS,tag>>6)) visible+=1;
+            if(!occludedExcept(p,ray/dist,dist-BIAS,owner,lightMask)) visible+=1;
         }
         return color.rgb*energy*max(dot(n,dir),0)*visible/(float(taps)*(d2+.65));
     }
@@ -108,12 +112,12 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
     while(faces!=0) {
         int face=findLSB(faces);
         faces&=faces-1;
-        sum+=faceLight(p,n,delta,face,pixel,temporal);
+        sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask);
     }
     return color.rgb*(energy*.76*sum);
 }
 
-vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
+vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     int count=int(scene.lightCount);
     if(count==0 || dot(p,p)>1600) return vec3(0);
     vec3 sum=vec3(0);
@@ -125,7 +129,10 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
         if(d2>=225 || cosine<=0) continue;
         float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
         if(w<.0001) continue;
-        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && (scene.mode.z&255u)!=0u);
+        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && (scene.mode.z&255u)!=0u,rayMask);
     }
     return sum;
+}
+vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
+    return localLight(p,n,pixel,filtered,SCENE_MASK);
 }

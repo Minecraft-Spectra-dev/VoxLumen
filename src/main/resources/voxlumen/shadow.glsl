@@ -32,5 +32,5 @@ float sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     return visibility;
 }
 float sunDiskVisibility(vec3 p,vec3 l,bool indirect) {
-    return sunDiskVisibilityMask(p,l,indirect,1u);
+    return sunDiskVisibilityMask(p,l,indirect,SCENE_MASK);
 }

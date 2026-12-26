@@ -100,6 +100,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("sunShadowSmoothing",0,100,1,"%");
                 slider("celestialTilt",-80,80,1,"°");
                 toggle("handLighting");
+                toggle("firstPersonPlayer");
                 toggle("stainedGlassTexture");
             }
             case "water" -> {

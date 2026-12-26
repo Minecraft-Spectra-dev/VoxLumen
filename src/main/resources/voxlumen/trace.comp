@@ -60,22 +60,25 @@ vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
 #include "local_light.glsl"
 // Use the same area samples throughout the smoothing range. Resolve filters
 // visibility before applying irradiance and albedo, without varying the rays.
-float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,out float intensity) {
+float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,uint mask,out float intensity) {
     intensity=0;
     if (scene.sky.w<.5) return 0;
     vec3 sun=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
     vec3 l=normalize(sun);
     float nl=max(dot(l,n),0);
     if(nl<=0 || scene.sun.w<=0) return 0;
-    float visibility=sunDiskVisibility(p,l,indirect);
+    float visibility=sunDiskVisibilityMask(p,l,indirect,mask);
     intensity=nl*scene.sun.w*scene.sun.w;
     if(pcf || visibility>0)intensity*=cloudTransmission(p,l);
     return visibility;
 }
-vec3 directSun(vec3 p,vec3 n,bool indirect) {
+vec3 directSun(vec3 p,vec3 n,bool indirect,uint mask) {
     float intensity;
-    float visibility=sunVisibility(p,n,indirect,false,intensity);
+    float visibility=sunVisibility(p,n,indirect,false,mask,intensity);
     return sunEnergy()*(intensity*visibility);
+}
+vec3 directSun(vec3 p,vec3 n,bool indirect) {
+    return directSun(p,n,indirect,SCENE_MASK);
 }
 #include "water_transport.glsl"
 bool directlySampled(uint owner,vec3 from) {
@@ -150,18 +153,18 @@ float waterTopAtExit(vec3 exitPoint,float fill,float previous) {
     return max(level,previous);
 }
 const vec3 iceExtinction=vec3(.62,.46,.35);
-vec3 iceLight(vec3 p) {
+vec3 iceLight(vec3 p,uint mask) {
     vec3 ambient=mix(vec3(.003,.006,.013),vec3(.032,.05,.085),daylight()*scene.sky.w);
     vec3 l=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
-    if(scene.sky.w<.5 || scene.sun.w<=0 || occluded(p,l,min(130.,scene.forwardFar.w))) return ambient;
+    if(scene.sky.w<.5 || scene.sun.w<=0 || occludedMask(p,l,min(130.,scene.forwardFar.w),mask)) return ambient;
     return ambient+sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
 }
 
-vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium) {
+vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask) {
     vec3 light=vec3(0),weight=vec3(1);
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
-        if(!traceSurface(origin,direction,1u,min(scene.forwardFar.w,72),hit)) {
+        if(!traceSurface(origin,direction,bounce==1u ? firstMask : SCENE_MASK,min(scene.forwardFar.w,72),hit)) {
             if(medium==IN_ICE)break;
             if(medium==IN_WATER){light+=weight*waterAmbient();break;}
             vec3 ambient=skyLight(direction,false);
@@ -239,12 +242,12 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     }
     return exp(-scene.cloudLayer.w*(7.2+rain*2)*density*dt/thickness);
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection) {
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask) {
     vec3 accum=vec3(0),atten=vec3(1);
     for(int hop=0;hop<3;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
-        if (!traceSurface(p,d,1u,max(.01,scene.forwardFar.w-travel),s)) {
+        if (!traceSurface(p,d,mask,max(.01,scene.forwardFar.w-travel),s)) {
             vec3 bg=wet?waterAmbient():skyLight(d,true,waterReflection && hop==0);
             return accum+atten*bg;
         }
@@ -298,7 +301,7 @@ void main() {
     float depth=scene.forwardFar.w;
     uint packed=SKY_BIT;
     uint medium=scene.mode.w;
-    vec3 iceFill=medium==IN_ICE ? iceLight(origin) : vec3(0);
+    vec3 iceFill=medium==IN_ICE ? iceLight(origin,WORLD_MASK) : vec3(0);
     vec3 frost=vec3(.4,.62,1);
     float top=scene.tide.w,surfaceSpeed=0.;
     bool waterSurface=false;
@@ -307,6 +310,7 @@ void main() {
     bool recordPath=(scene.water.x&WATER_SUN)!=0u && representative(pixel);
     bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
+    bool reflected=false;
     float travel=0;
     float comparison=-1,irradiance=0;
     bool finished=false;
@@ -318,7 +322,7 @@ void main() {
         // items so a wall between the camera and the item remains visible through it.
         bool found=false;
         if(foreground) {
-            found=traceSurface(origin,direction,2u,scene.forwardFar.w,true,hit);
+            found=traceSurface(origin,direction,HAND_MASK,scene.forwardFar.w,true,hit);
             if(!found) {
                 foreground=false;
                 origin=vec3(0);
@@ -326,7 +330,7 @@ void main() {
             }
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
-        if(!found && !traceSurface(origin,direction,1u,scene.forwardFar.w,true,hit)) {
+        if(!found && !traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,scene.forwardFar.w,true,hit)) {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
                 throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
@@ -377,7 +381,7 @@ void main() {
             bool iceFace=(hit.flags&ICE)!=0u;
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.
-                if(!ice) iceFill=iceLight(p-n*BIAS);
+                if(!ice) iceFill=iceLight(p-n*BIAS,foreground ? WORLD_MASK : SCENE_MASK);
                 frost=hit.base;
                 float scatter=.22*hit.alpha;
                 direct+=weight*scatter*frost*iceFill;
@@ -388,6 +392,7 @@ void main() {
             if (dot(r,r)<.01) {
                 direction=reflect(direction,optical);
                 origin=p+n*BIAS;
+                if(!foreground) reflected=true;
                 continue;
             }
             if (segment==0) {
@@ -395,14 +400,14 @@ void main() {
                 f0*=f0;
                 float f=water || iceFace?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
                 direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),
-                                               travel,index,medium,top,water);
+                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK);
                 weight*=1-f;
             } else if (!foreground && before>after) {
                 // Blend internal Fresnel smoothly into total internal reflection instead of jumping 0 -> 1 at Snell's window.
                 float f=fresnel(direction,r,optical,before/after);
                 if (f>.04) {
                     float refl=f*smoothstep(.04,.12,f);
-                    direct+=weight*refl*reflectedLight(p+BIAS*n,reflect(direction,optical),travel,index,medium,top,water);
+                    direct+=weight*refl*reflectedLight(p+BIAS*n,reflect(direction,optical),travel,index,medium,top,water,SCENE_MASK);
                     weight*=1.-refl;
                 }
             }
@@ -420,12 +425,13 @@ void main() {
             }
             continue;
         }
+        uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
         vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+BIAS*n;
         float metal=(hit.flags&METAL)!=0u ? .74:0;
         response=weight*hit.base*(1-metal);
         if(!underwater && usePcf() && segment==0 && !foreground) {
-            comparison=sunVisibility(offset,n,false,true,irradiance);
-        } else direct+=response*surfaceSun(offset,n,underwater,top);
+            comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
+        } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
         // exactly from packed normals in the dense light pass.
         bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
@@ -433,10 +439,10 @@ void main() {
                 && axisAligned(packed);
         bool defer=planar && scene.denseLighting!=0u;
         if(defer) packed|=LOCAL_MASK;
-        vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,!dynamicHit);
+        vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,!dynamicHit,rayMask);
         if(planar && !defer && scene.mode.y>1u && scene.lightCount>0 && (scene.mode.z&255u)!=0u)
             packed=withLight(packed,n,nearby);
-        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false);
+        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask);
         if(scene.mode.y>1u) {
             uint quality=scene.mode.z&255u;
             uint paths=spp;
@@ -448,7 +454,7 @@ void main() {
                 uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
                 seed=(index*9781u)^0xa3c59ac3u;
                 vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
-                vec3 path=indirectPath(offset,d,ordinal,1u,medium);
+                vec3 path=indirectPath(offset,d,ordinal,1u,medium,rayMask);
                 // Soft outlier compression is applied only to stochastic secondary light.
                 float y=luma(path);
                 if (y>2.5 && quality!=0u) path*=(2.5+log(1+y-2.5))/y;

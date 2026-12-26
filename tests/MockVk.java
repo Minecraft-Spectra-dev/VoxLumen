@@ -27,7 +27,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==12 && builds==7 && copies==3 && sets==3 && noiseUploads==1,"Bad frame command count");
+        require(dispatches==12 && builds==8 && copies==3 && sets==3 && noiseUploads==1,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {

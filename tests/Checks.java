@@ -274,7 +274,8 @@ public final class Checks {
         var bad=Config.parse(p);
         check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
         var cfg=Config.parse(new Properties());
-        check(cfg.celestialTilt()==0 && cfg.shadowWidth()==67 && cfg.sunShadowSmoothing()==100 && cfg.handLighting() && !cfg.stainedGlassTexture(),"Lighting defaults");
+        check(cfg.celestialTilt()==0 && cfg.shadowWidth()==67 && cfg.sunShadowSmoothing()==100
+                && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(),"Lighting defaults");
         var legacy=new Properties();
         for(int i=0;i<=3;i++) for(boolean enabled:List.of(false,true)) {
             legacy.setProperty("shadowBlur",Integer.toString(i));
@@ -349,7 +350,7 @@ public final class Checks {
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,59,26,-28,
+                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,
                         new Config.Water(false,170,300,0,2,235),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));

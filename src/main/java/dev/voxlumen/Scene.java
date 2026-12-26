@@ -114,7 +114,7 @@ final class Scene implements AutoCloseable {
             int asOffset=FreeList.padded(dataBytes);
             var build=accel.new Build(s,false,t.quads(),t.opaque(),false);
             var slice=arena.allocate((long)asOffset+build.bytes);
-            if (slice==null || resident.size()>=Frame.MAX_INSTANCES-2) {
+            if (slice==null || resident.size()>=Frame.MAX_INSTANCES-3) {
                 if (slice!=null) slice.release();
                 makeSpace(eye,c.score);
                 break;
@@ -137,14 +137,14 @@ final class Scene implements AutoCloseable {
         accel.begin();
         lights.reset();
         if(config.handLighting()) geometry.addLights(lights);
-        int actors=geometry.worldQuads(), hands=geometry.handQuads();
-        int max=select(renderer,eye,Math.max(actors,hands));
+        int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
+        int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)));
         accel.ensureIndices(cmd,max);
         // At most 32 section builds share this short-lived stack frame. Reuse the layouts
         // used by the size query instead of asking the driver to size each BLAS twice.
         try (var s=MemoryStack.stackPush()) {
             stageTerrain(cmd,frame,eye,s);
-            int bytes=(actors+hands)*Geometry.QUAD;
+            int bytes=(actors+self+hands)*Geometry.QUAD;
             if (bytes>0) Gpu.copy(cmd,frame.dynamicUpload,0,frame.dynamic,0,bytes);
             Accel.uploadsReady(cmd);
             for (var upload:uploads) upload.build.record(cmd,upload.entry.blas,upload.entry.slice.address());
@@ -174,8 +174,15 @@ final class Scene implements AutoCloseable {
             // Visible to world rays and the short actor-only waterline probes.
             frame.add(blas,frame.dynamic.address,0,1|WaterPass.ACTOR_MASK,0,0,0);
         }
-        if (hands>0) {
+        if (self>0) {
             long address=frame.dynamic.address+(long)actors*Geometry.QUAD;
+            var blas=accel.rebuild(cmd,frame.self,false,self,address);
+            // Excluded from primary world rays (mask 1), included in self reflections/shadows (mask 16)
+            // and short actor-only waterline/underwater probes (WaterPass.ACTOR_MASK = 4).
+            frame.add(blas,address,0,16|WaterPass.ACTOR_MASK,0,0,0);
+        }
+        if (hands>0) {
+            long address=frame.dynamic.address+(long)(actors+self)*Geometry.QUAD;
             var blas=accel.rebuild(cmd,frame.hands,false,hands,address);
             frame.add(blas,address,0,2,0,0,0);
         }

@@ -3,6 +3,7 @@ layout(set=0,binding=2) uniform texture2D images[64];
 layout(set=0,binding=3) uniform sampler pixelSampler;
 
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
+const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SELF_MASK;
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<12, WATER_BODY=1u<<13;
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
@@ -106,9 +107,10 @@ bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
     }
     return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
 }
-bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) { return occludedExcept(p,d,limit,owner,1u); }
+bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) { return occludedExcept(p,d,limit,owner,SCENE_MASK); }
 bool occludedMask(vec3 p,vec3 d,float limit,uint mask) { return occludedExcept(p,d,limit,NO_OWNER,mask); }
-bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER,1u); }
+bool occluded(vec3 p,vec3 d,float limit,uint mask) { return occludedExcept(p,d,limit,NO_OWNER,mask); }
+bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER,SCENE_MASK); }
 
 float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
     if (limit<2*BIAS) return limit;

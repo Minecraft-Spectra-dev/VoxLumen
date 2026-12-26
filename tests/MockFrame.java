@@ -40,6 +40,9 @@ public final class MockFrame {
                         if (i==2) {
                             var entity=accel.rebuild(null,frame.actors,false,2,frame.dynamic.address);
                             frame.add(entity,frame.dynamic.address,0,1,-12,23,56);
+                            long selfAddress=frame.dynamic.address+2L*Geometry.QUAD;
+                            var self=accel.rebuild(null,frame.self,false,1,selfAddress);
+                            frame.add(self,selfAddress,0,16|WaterPass.ACTOR_MASK,0,0,0);
                         }
                         Gpu.copy(null,frame.sceneUpload,0,frame.scene,0,frame.sceneUpload.mapped.position());
                         Accel.uploadsReady(null);

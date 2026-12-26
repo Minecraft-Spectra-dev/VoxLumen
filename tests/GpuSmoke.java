@@ -89,7 +89,7 @@ public final class GpuSmoke {
                 accel.begin();
                 int quads,opaque=0;
                 float x=quality?-QualityScene.camera(f):-f*.02f,y=0,z=0;
-                int hands=0;
+                int self=0,hands=0;
                 if(water) {
                     quads=probe.prepare(frame,size,f);opaque=f>=WaterProbe.ICE_FIRST?1:quads-1;
                     x=(float)-probe.eye.x;y=(float)-probe.eye.y;z=(float)-probe.eye.z;
@@ -107,7 +107,8 @@ public final class GpuSmoke {
                     x=0;
                 } else if(lighting) {
                     quads=LightingProbe.mesh(frame,f);
-                    hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads;
+                    self=LightingProbe.selfQuads();
+                    hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads-self;
                     x=0;
                 } else if(grass) {
                     var terrain=TerrainProbe.grass(5,0x39);
@@ -121,7 +122,7 @@ public final class GpuSmoke {
                     x=-.5f;y=-.5f;z=-3.5f;
                 } else if(quality) quads=QualityScene.mesh(frame.dynamicUpload.mapped);
                 else { quads=1; fillMesh(frame.dynamicUpload.mapped); }
-                accel.ensureIndices(cmd,Math.max(quads,hands));
+                accel.ensureIndices(cmd,Math.max(quads,Math.max(self,hands)));
                 Gpu.copy(cmd,frame.dynamicUpload,0,frame.dynamic,0,frame.dynamicUpload.mapped.position());
                 Accel.uploadsReady(cmd);
                 var build=accel.new Build(s,false,quads,opaque,false);
@@ -129,13 +130,18 @@ public final class GpuSmoke {
                 build.record(cmd,blas,frame.dynamic.address);
                 int mask=(water && f>=WaterProbe.BODY_FIRST ? 1|WaterPass.ACTOR_MASK : 1)|WaterPass.STATIC_MASK;
                 frame.add(blas,frame.dynamic.address,opaque,mask,x,y,z);
+                if(self>0) {
+                    long selfAddress=frame.dynamic.address+(long)quads*Geometry.QUAD;
+                    var body=accel.rebuild(cmd,frame.self,false,self,selfAddress);
+                    frame.add(body,selfAddress,0,16|WaterPass.ACTOR_MASK,0,0,0);
+                }
                 if(hands>0) {
                     var camera=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(1,0,0),
                             new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(0,0,-1),1.2f,.675f,0,0,size,CameraMedium.AIR,0);
-                    camera.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,quads);
+                    camera.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,quads+self);
                     if(lighting && f==39) frame.sceneUpload.mapped.putInt(Frame.VIEW_BYTES-16,size.width()<<16)
                             .putInt(Frame.VIEW_BYTES-12,size.height()<<16);
-                    long handAddress=frame.dynamic.address+(long)quads*Geometry.QUAD;
+                    long handAddress=frame.dynamic.address+(long)(quads+self)*Geometry.QUAD;
                     var hand=accel.rebuild(cmd,frame.hands,false,hands,handAddress);
                     frame.add(hand,handAddress,0,2,0,0,0);
                 }

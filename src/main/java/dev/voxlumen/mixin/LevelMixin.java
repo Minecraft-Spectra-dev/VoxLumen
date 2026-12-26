@@ -4,6 +4,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.voxlumen.LevelBridge;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.state.OptionsRenderState;
 import net.minecraft.client.renderer.state.level.*;
 import net.minecraft.util.Util;
@@ -17,6 +19,7 @@ abstract class LevelMixin implements LevelBridge {
     @Shadow @Final private OptionsRenderState optionsRenderState;
     @Shadow @Final private SectionOcclusionGraph sectionOcclusionGraph;
     @Shadow @Final private net.minecraft.gizmos.SimpleGizmoCollector renderThreadGizmos;
+    @Shadow @Final private EntityRenderDispatcher entityRenderDispatcher;
     @Shadow private SectionRenderDispatcher sectionRenderDispatcher;
     @Shadow private ViewArea viewArea;
     @Shadow protected abstract void repositionCamera(CameraRenderState camera);
@@ -29,7 +32,7 @@ abstract class LevelMixin implements LevelBridge {
     @Inject(method="scheduleTranslucentSectionResort", at=@At("HEAD"), cancellable=true)
     private void vl$skipSort(CallbackInfo ci) { ci.cancel(); }
 
-    public void vl$updateAndCollect(SubmitNodeStorage storage) {
+    public void vl$updateAndCollect(SubmitNodeStorage storage, SubmitNodeStorage self) {
         // The skipped world pass normally consumes debug primitives every frame.
         // Retire them even though there is no raster debug overlay.
         renderThreadGizmos.drainGizmos();
@@ -44,7 +47,23 @@ abstract class LevelMixin implements LevelBridge {
             state.playerCompiledSectionCallback.run();
 
         var poses = new PoseStack();
+        var avatar = state.playerRenderState.avatarRenderState;
+        boolean hasSelf = false;
+        if (self != null && avatar != null) {
+            for (var entity : state.entityRenderStates) {
+                if (entity instanceof AvatarRenderState other && other.id == avatar.id) {
+                    hasSelf = true;
+                    break;
+                }
+            }
+        }
         submitEntities(poses,state,storage);
+        if (self != null && !hasSelf && avatar != null) {
+            var pos = camera.pos;
+            entityRenderDispatcher.submit(avatar,camera,
+                    avatar.x - pos.x(), avatar.y - pos.y(), avatar.z - pos.z(),
+                    poses,self);
+        }
         submitBlockEntities(poses,state,storage);
         submitTransientBlocks(poses,storage,state);
         state.particlesRenderState.submit(storage,camera);

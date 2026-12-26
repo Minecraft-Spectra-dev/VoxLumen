@@ -11,7 +11,7 @@ import java.util.*;
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
                      int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
-                     boolean stainedGlassTexture,boolean handLighting,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
+                     boolean stainedGlassTexture,boolean handLighting,boolean firstPersonPlayer,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
                      Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
@@ -69,6 +69,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
             Boolean.parseBoolean(p.getProperty("stainedGlassTexture","false")),
             Boolean.parseBoolean(p.getProperty("handLighting","true")),
+            Boolean.parseBoolean(p.getProperty("firstPersonPlayer","true")),
             number(p,"shadowWidth",(oldWidth*100+1)/3,0,100),
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
             new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
@@ -108,6 +109,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     diagnostics=%s
                     stainedGlassTexture=%s
                     handLighting=%s
+                    firstPersonPlayer=%s
                     # Independent penumbra width and sun/moon edge smoothing in percent.
                     shadowWidth=%d
                     sunShadowSmoothing=%d
@@ -144,7 +146,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     greenGain=%d
                     blueGain=%d
                     """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
-                            diagnostics,stainedGlassTexture,handLighting,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,

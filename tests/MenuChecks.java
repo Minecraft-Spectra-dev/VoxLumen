@@ -195,7 +195,7 @@ public final class MenuChecks {
             var original=saved;
             for(int page=0;page<5;page++) {
                 var child=page(root,page);
-                int count=new int[]{7,5,6,10,13}[page];
+                int count=new int[]{7,6,6,10,13}[page];
                 require(child.list.controls.size()==count && child.layout.footer.buttons.size()==1,"page "+page);
                 for(var widget:child.list.controls) {
                     if(widget instanceof CycleButton choice) {
@@ -212,7 +212,8 @@ public final class MenuChecks {
             }
             root.layout.footer.buttons.get(2).press();
             require(root.closed && saved.reconstruction()==Reconstruction.values()[i],"apply mode "+i);
-            require(saved.handLighting()!=original.handLighting() && saved.stainedGlassTexture()!=original.stainedGlassTexture(),"toggles");
+            require(saved.handLighting()!=original.handLighting() && saved.firstPersonPlayer()!=original.firstPersonPlayer()
+                    && saved.stainedGlassTexture()!=original.stainedGlassTexture(),"toggles");
             require(saved.shadowWidth()==20*i && saved.celestialTilt()==32*i-80,"orbit and shadows");
             require(saved.sunShadowSmoothing()==20*i,"PCF slider");
             require(saved.water().enabled()!=original.water().enabled() && saved.water().strength()==40*i,"waves");
@@ -260,7 +261,7 @@ public final class MenuChecks {
         reset.layout.footer.buttons.getFirst().press();
         reset.layout.footer.buttons.getLast().press();
         require(saved.equals(Config.parse(props)),"restore without changing external budgets");
-        System.out.println("  Settings PASS: 5 categories, 41 controls, all six modes, four tone mappers, save, cancel and reset");
+        System.out.println("  Settings PASS: 5 categories, 42 controls, all six modes, four tone mappers, save, cancel and reset");
     }
     private static OptionsSubScreen page(OptionsSubScreen root,int index) {
         ((Button)root.list.controls.get(index)).press();
