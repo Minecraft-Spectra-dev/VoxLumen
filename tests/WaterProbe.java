@@ -10,7 +10,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
     static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, BODY_FIRST=WALL_FIRST+3;
-    static final int BOAT_FIRST=BODY_FIRST+8, FRAMES=BOAT_FIRST+3;
+    static final int BOAT_FIRST=BODY_FIRST+8, RAFT_FIRST=BOAT_FIRST+3, FRAMES=RAFT_FIRST+2;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -35,6 +35,7 @@ final class WaterProbe implements AutoCloseable {
             .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
     }
     int prepare(Frame frame,RenderSize size,int index){
+        if(index>=RAFT_FIRST)return raftEdge(frame,size,index-RAFT_FIRST);
         if(index>=BOAT_FIRST)return boat(frame,size,index-BOAT_FIRST);
         if(index>=BODY_FIRST)return body(frame,size,index-BODY_FIRST);
         if(index>=WALL_FIRST)return submergedWall(frame,size,index-WALL_FIRST);
@@ -226,12 +227,60 @@ final class WaterProbe implements AutoCloseable {
         WaterChecks.require(Math.abs(wetSide-edge)<3,"Hull clipped water outside its beam");
         WaterChecks.require(variant==1?center>wetCenter+45:Math.abs(center-wetCenter)<3,"Water inside boat or between sheets");
     }
+    private static void box(ByteBuffer b,float x0,float x1,float y0,float y1,float z0,float z1,int color,int flags) {
+        plane(b,x0,x1,y1,z0,z1,flags);
+        plane(b,x0,x1,y0,z0,z1,flags);
+        for(float z:new float[]{z0,z1})
+            for(int i=0;i<4;i++) b.putFloat(i>=2?x1:x0).putFloat(i==1||i==2?y1:y0).putFloat(z)
+                .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+        for(float x:new float[]{x0,x1})
+            for(int i=0;i<4;i++) b.putFloat(x).putFloat(i==1||i==2?y1:y0).putFloat(i>=2?z1:z0)
+                .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+    }
+    // A closed raft straddling y=0 with an active bow crest ahead of it.
+    // Parallax displacement in waveHit must never push the water hit inside the hull.
+    private int raftEdge(Frame frame,RenderSize size,int variant) {
+        day=true;
+        eye=new Vec3(0,1.45,0);
+        var b=frame.dynamicUpload.mapped.clear();
+        plane(b,-16,16,-4,-16,16,0);
+        plane(b,-16,16,0,-16,16,Geometry.WATER|Geometry.GLASS);
+        box(b,-.625f,.625f,-.06f,.24f,-.875f,.875f,0xffa0e0e0,Geometry.DYNAMIC|Geometry.CUTOUT|Geometry.WATER_BODY);
+        var data=frame.sceneUpload.mapped;
+        float c=(float)Math.sqrt(.5);
+        data.putFloat(20,c).putFloat(24,-c).putFloat(36,-c).putFloat(40,-c);
+        data.putFloat(108,0).putFloat(112,.15f).putFloat(116,.92f).putFloat(120,.36f).putInt(164,1).putInt(172,0);
+        if(variant==0)pass.map.invalidate();
+        boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
+        if(changed)WaterChecks.patch(pass.map,false,false);
+        int tick=200+variant;
+        var hull=WaterBody.of((float)Math.PI,0,.875f,.625f,0,-.40,0,.95f);
+        var kick=new WaterContacts.Kick(WaterContacts.Kind.BOAT,0,0,0,hull.reach(),1.8f,0,-1,hull);
+        var crest=new WaterContacts.Kick(WaterContacts.Kind.BOAT,0,-1.05,0,.38f,-3.2f,0,-1);
+        batch=new WaterContacts.Snapshot(tick,List.of(new WaterContacts.Batch(tick,List.of(kick,crest))));
+        var cfg=new Config.Water(true,0,100,100,1,200);
+        pass.prepare(frame,eye,size,20.+.08*variant,cfg,changed,true,false,batch);
+        return b.position()/Geometry.QUAD;
+    }
+    private void checkRaftEdge(ByteBuffer rgba,int variant) {
+        if(variant==0)return;
+        int dark=0,minLuma=255;
+        for(int y=height/6;y<height*5/6;y++){
+            int c=rgba.getInt(4*(y*width+width/2));
+            int luma=(int)(.2126*(c&255)+.7152*((c>>8)&255)+.0722*((c>>16)&255));
+            minLuma=Math.min(minLuma,luma);
+            if(luma<12)dark++;
+        }
+        System.out.printf("Raft edge GPU | min centerline luma %d, dark pixels %d%n",minLuma,dark);
+        WaterChecks.require(dark==0 && minLuma>20,"Water parallax clipped into solid raft interior (dark="+dark+" min="+minLuma+")");
+    }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
         if(day)Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");
+        if(index>=RAFT_FIRST){checkRaftEdge(rgba,index-RAFT_FIRST);return;}
         if(index>=BOAT_FIRST){checkBoat(rgba,index-BOAT_FIRST);return;}
         if(index>=BODY_FIRST){checkBody(index-BODY_FIRST);return;}
         if(index>=WALL_FIRST){checkWall(rgba,index-WALL_FIRST);return;}

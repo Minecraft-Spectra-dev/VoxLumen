@@ -82,12 +82,12 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,v
     return alpha>=.28;
 }
 
-bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) {
+bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
     if (limit<2*BIAS) return false;
     rayQueryEXT q;
     uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
     if(owner!=NO_OWNER) flags|=gl_RayFlagsNoOpaqueEXT;
-    rayQueryInitializeEXT(q,world,flags,1u,p,BIAS,d,limit);
+    rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q,false)!=gl_RayQueryCandidateIntersectionTriangleEXT) continue;
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
@@ -103,7 +103,25 @@ bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) {
     }
     return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
 }
-bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER); }
+bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) { return occludedExcept(p,d,limit,owner,1u); }
+bool occludedMask(vec3 p,vec3 d,float limit,uint mask) { return occludedExcept(p,d,limit,NO_OWNER,mask); }
+bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER,1u); }
+
+float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
+    if (limit<2*BIAS) return limit;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
+            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+                      rayQueryGetIntersectionGeometryIndexEXT(q,false),
+                      rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
+                      rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
+            rayQueryConfirmIntersectionEXT(q);
+    }
+    return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT
+            ? limit : rayQueryGetIntersectionTEXT(q,true);
+}
 
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hit) {
     rayQueryEXT q;

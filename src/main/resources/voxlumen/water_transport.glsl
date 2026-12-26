@@ -122,6 +122,21 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
                 delta=clamp(delta+blend*confidence*clamp((corrected.z-delta*d.y)/denom,-.17,.17),-limit,limit);
             field=mix(field,corrected,blend);
         }
+        vec2 stepXZ=delta*d.xz;
+        float stepLen=length(stepXZ);
+        if(stepLen>.002 && t<24.) {
+            float upSign=sign(geometric.y);
+            vec3 base=p+vec3(0,upSign*.003,0);
+            vec3 horiz=vec3(stepXZ.x,0.,stepXZ.y)/stepLen;
+            float probe=stepLen*2.2+.044;
+            float clear=solidDistance(base,horiz,probe,1u);
+            if(delta<-.004 && t<18.) {
+                float lift=min(.18,max(.08,abs(delta*d.y)));
+                if(!occludedMask(base,vec3(0,upSign,0),lift,1u))
+                    clear=min(clear,solidDistance(p+vec3(0,upSign*lift,0),horiz,probe,1u));
+            }
+            if(clear<probe) delta*=max(0.,clear-.024)/(probe-.024);
+        }
         vec2 local=p.xz+scene.tide.xy;
         if(apron(local)>0. && (openLayer(ivec2(floor(local+delta*d.xz)),y)<0 ||
                 dryHull(p+vec3(delta*d.x,0,delta*d.z))))delta=0.;
