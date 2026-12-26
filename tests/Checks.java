@@ -1,0 +1,372 @@
+package dev.voxlumen;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.*;
+
+import java.lang.Math;
+import java.nio.*;
+import java.nio.file.*;
+import java.util.*;
+
+/** CPU and native struct tests only. No game bootstrap, VkInstance, VkDevice, driver calls or presentation. */
+public final class Checks {
+    private static int n;
+    private static void check(boolean condition,String message) {
+        n++;
+        if (!condition) throw new AssertionError(message);
+    }
+    static void expectFailure(Runnable op) {
+        try { op.run(); throw new AssertionError("Expected input rejection"); }
+        catch (IllegalArgumentException|IllegalStateException ok) { n++; }
+    }
+    public static void main(String[] args) throws Exception {
+        System.out.println("Offline Mixin transform (class files only)");
+        int transformed=TransformChecks.run();
+        check(transformed>=18,"Missing client hooks");
+        testVersions();
+        testAtlas();
+        testPacking();
+        testAllocator();
+        testFixedSizes();
+        MenuChecks.run();
+        testIndigoStream();
+        TerrainProbe.checkCpu();
+        testStatistics();
+        testFeatures();
+        testDescriptorLimits();
+        testBuildInfo();
+        testLightSet();
+        testShaders();
+        MockRecorder.run();
+        System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
+    }
+    private static void testVersions() throws Exception {
+        try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
+            var metadata=com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
+                    java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            var declared=metadata.getAsJsonObject("depends").get("minecraft").getAsString();
+            check("26.4.x".equals(declared),"Exact requested Minecraft dependency");
+            var predicate=net.fabricmc.loader.api.metadata.version.VersionPredicate.parse(declared);
+            for (var version:List.of("26.3","26.4","26.4.0","26.4.1","26.4.2","26.4.99","26.5","27.4")) {
+                boolean matches=predicate.test(net.fabricmc.loader.api.Version.parse(version));
+                check(matches==List.of("26.4","26.4.0","26.4.1","26.4.2","26.4.99").contains(version),"Fabric predicate "+version);
+            }
+        }
+    }
+    private static void testDescriptorLimits() {
+        try (var s=MemoryStack.stackPush()) {
+            var limits=VkPhysicalDeviceProperties2.calloc(s).sType$Default().properties().limits();
+            var accel=VkPhysicalDeviceAccelerationStructurePropertiesKHR.calloc(s).sType$Default();
+            var core=org.lwjgl.system.MemoryUtil.memByteBuffer(limits.address(),limits.sizeof());
+            var ray=org.lwjgl.system.MemoryUtil.memByteBuffer(accel.address(),accel.sizeof());
+            int[] coreOffsets={
+                VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSAMPLEDIMAGES,
+                VkPhysicalDeviceLimits.MAXDESCRIPTORSETSAMPLEDIMAGES,
+                VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSTORAGEBUFFERS,
+                VkPhysicalDeviceLimits.MAXDESCRIPTORSETSTORAGEBUFFERS,
+                VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSAMPLERS,
+                VkPhysicalDeviceLimits.MAXDESCRIPTORSETSAMPLERS,
+                VkPhysicalDeviceLimits.MAXPERSTAGERESOURCES,
+                VkPhysicalDeviceLimits.MAXSTORAGEBUFFERRANGE
+            };
+            int[] asOffsets={
+                VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXPERSTAGEDESCRIPTORACCELERATIONSTRUCTURES,
+                VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXDESCRIPTORSETACCELERATIONSTRUCTURES
+            };
+            int[] min={64,64,6,6,1,1,72,Frame.HEADER+Frame.MAX_INSTANCES*16,1,1};
+            String[] names={"maxPerStageDescriptorSampledImages","maxDescriptorSetSampledImages",
+                "maxPerStageDescriptorStorageBuffers","maxDescriptorSetStorageBuffers","maxPerStageDescriptorSamplers",
+                "maxDescriptorSetSamplers","maxPerStageResources","maxStorageBufferRange",
+                "maxPerStageDescriptorAccelerationStructures","maxDescriptorSetAccelerationStructures"};
+            // Values reported by the RTX 5090 D, driver 621.47, in the failing case.
+            for(int offset:coreOffsets) core.putInt(offset,1<<20);
+            for(int offset:asOffsets) ray.putInt(offset,1<<20);
+            core.putInt(coreOffsets[6],0xffffffff).putInt(coreOffsets[7],0xffffffff);
+            check(limits.maxPerStageResources()<Dynamic.TEXTURES+8,"0.1.0 regression fixture");
+            RayLayout.validate(limits,accel);
+            check(RayLayout.hostRange(limits.maxStorageBufferRange())==Integer.MAX_VALUE,"unsigned range clamp");
+            check(RayLayout.hostRange(1<<27)==1<<27,"ordinary range");
+            for(int i=0;i<names.length;i++) {
+                ByteBuffer data=i<coreOffsets.length ? core:ray;
+                int offset=i<coreOffsets.length ? coreOffsets[i]:asOffsets[i-coreOffsets.length];
+                for(int good:new int[]{min[i],Integer.MAX_VALUE,Integer.MIN_VALUE,-1}) {
+                    data.putInt(offset,good);
+                    RayLayout.validate(limits,accel);
+                }
+                data.putInt(offset,min[i]-1);
+                try {
+                    RayLayout.validate(limits,accel);
+                    throw new AssertionError("Unreported limit "+names[i]);
+                } catch (UnsupportedOperationException e) {
+                    check(e.getMessage().contains(names[i]+" = "+(min[i]-1)+"，"),"Limit diagnostic "+names[i]);
+                }
+                data.putInt(offset,min[i]);
+            }
+            RayLayout.validate(limits,accel);
+            System.out.println("  RT descriptor limits: 5090 D fixture and unsigned boundaries passed; low limits rejected");
+        }
+    }
+    private static void testPacking() {
+        ByteBuffer b=ByteBuffer.allocate(160).order(ByteOrder.nativeOrder());
+        b.position(8);
+        for (int i=0;i<2;i++) {
+            b.putInt(8+i*24,0x004a1826+i).putInt(13+i*24,0xcc345678).putInt(28+i*24,i);
+        }
+        var faces=Geometry.readFaces(b,2,24,2);
+        check(Arrays.equals(faces,new int[]{0x004a1826,0x345678,0,0x004a1827,0x345678,1}),"Packed face tint or offset");
+        check(b.position()==8,"Changed vanilla buffer position");
+        expectFailure(()->Geometry.readFaces(b,2,24,1));
+        expectFailure(()->Geometry.readFaces(b,9,24,2));
+        expectFailure(()->Geometry.readFaces(b,2,16,2));
+        b.clear();
+        Geometry.indices(b,2);
+        b.flip();
+        for (int k:new int[]{0,1,2,2,3,0,4,5,6,6,7,4}) check(b.getInt()==k,"Triangle winding");
+        check((Geometry.material(0,"block/water_still",0)&6)==6,"water");
+        check((Geometry.material(0,"block/redstone_lamp",0)>>8)==0,"unlit");
+        check((Geometry.material(0,"block/torch",0)>>8)>=13,"torch");
+        check((Geometry.material(0,"block/gold_block",0)&Geometry.METAL)!=0,"metal");
+        try (var s=MemoryStack.stackPush()) {
+            ByteBuffer data=s.calloc(64).order(ByteOrder.nativeOrder());
+            Accel.writeInstance(data,0x123456,2,0x1234567890L,-4.25f,64.125f,1.5f);
+            check(data.position()==VkAccelerationStructureInstanceKHR.SIZEOF,"TLAS instance bytes");
+            var instance=new VkAccelerationStructureInstanceKHR(data.flip());
+            check(instance.instanceCustomIndex()==0x123456 && instance.mask()==2,"mask or custom index");
+            check(instance.accelerationStructureReference()==0x1234567890L,"BLAS address");
+            check(instance.flags()==1 && instance.instanceShaderBindingTableRecordOffset()==0,"AS flags");
+            check(instance.transform().matrix(3)==-4.25f && instance.transform().matrix(7)==64.125f
+                    && instance.transform().matrix(11)==1.5f,"TLAS transform");
+        }
+        for (int k=0;k<128;k++) {
+            var v=View.halton(k+1,2);
+            check(v>=0 && v<1 && View.halton(k+1,3)<1,"Jitter range");
+        }
+        check(Accel.align(257,256)==512 && Accel.align(512,512)==512,"scratch alignment");
+    }
+    private static void testAtlas() {
+        var src=ByteBuffer.allocate(4*8).order(ByteOrder.nativeOrder());
+        var dst=ByteBuffer.allocate(4*36).order(ByteOrder.nativeOrder());
+        int[] colors={0xff123456,0xff112233,0xff654321,0xff0000ff,0xffffffff,0x00123456,0x00ffeedd,0xff998877};
+        for (int c:colors) src.putInt(c);
+        src.flip();
+        for (int alpha:new int[]{0,1,78,127,128,239,255,256}) {
+            AtlasTransfers.blit(src,4,0,2,alpha,2,2,dst,7,6,4,4);
+            for (int y=0;y<4;y++) for (int x=0;x<4;x++) {
+                int a=(y/2)*4+x/2, b=a+2;
+                int pixel=dst.getInt((7+x+y*6)*4);
+                for (int k=0;k<32;k+=8) {
+                    int ref=(((colors[a]>>>k)&255)*(256-alpha)+((colors[b]>>>k)&255)*alpha)/256;
+                    check(((pixel>>>k)&255)==ref,"Tint, alpha, stride or sprite padding");
+                }
+            }
+        }
+        AtlasTransfers.blit(src,4,2,0,0,2,2,dst,0,3,2,2);
+        check(dst.getInt(0)==colors[2] && dst.getInt(16)==colors[7],"Unpadded frame");
+        check(src.position()==0 && dst.position()==0,"Moved caller's buffer position");
+    }
+    private static void testAllocator() {
+        var pool=new FreeList(1<<20);
+        var random=new java.util.Random(264);
+        var active=new ArrayList<int[]>();
+        var used=new BitSet(4096);
+        for (int i=0;i<12000;i++) {
+            if (active.isEmpty() || random.nextBoolean()) {
+                int size=random.nextInt(60000)+1;
+                int start=pool.take(size);
+                if (start<0) continue;
+                int lo=start/256,hi=lo+FreeList.padded(size)/256;
+                check(start%256==0 && hi<=4096 && used.get(lo,hi).isEmpty(),"Arena overlap");
+                used.set(lo,hi);
+                active.add(new int[]{start,size,hi});
+            } else {
+                var a=active.remove(random.nextInt(active.size()));
+                used.clear(a[0]/256,a[2]);
+                pool.give(a[0],a[1]);
+            }
+        }
+        for (var a:active) pool.give(a[0],a[1]);
+        check(pool.empty(),"Leaked arena region");
+        expectFailure(()->pool.give(0,512));
+        expectFailure(()->FreeList.padded(Long.MAX_VALUE));
+    }
+    private static void testIndigoStream() {
+        // 26.4.x: three 32-byte instances referencing two 128-byte quad records.
+        int offset=16, size=3*32+2*128;
+        var input=ByteBuffer.allocateDirect(offset+size).order(ByteOrder.nativeOrder());
+        input.position(offset);
+        int[] refs={0,1,0};
+        for (int i=0;i<3;i++) {
+            int h=offset+i*32;
+            input.putInt(h,(7+i*15)|(22<<8)|(37<<16));
+            input.putInt(h+4,Integer.rotateLeft(i==1?0x803366ff:0xffffffff,8));
+            input.putInt(h+20,refs[i]);
+        }
+        for(int m=0;m<2;m++) for(int i=0;i<4;i++) {
+            int ptr=offset+3*32+m*128+i*32;
+            float x=(i==1||i==2)?1:0, y=i>=2?1:0;
+            input.putFloat(ptr,x).putFloat(ptr+4,y).putFloat(ptr+8,.375f);
+            input.putFloat(ptr+12,m*.5f+x*.125f).putFloat(ptr+16,y*.125f);
+            input.putInt(ptr+20,m==1?0xff80ffff:0xffffffff);
+        }
+        var atlas=new BlockSpriteIndex();
+        atlas.add(0,0,.125f,.125f,"block/water_still");
+        atlas.add(.5f,0,.625f,.125f,"block/torch");
+        var layer=Geometry.decode(input.asReadOnlyBuffer(),3,32,128,0,List.of(),atlas);
+        check(layer instanceof PackedQuads && layer.count()==3,"Packed-only faces including baked face zero");
+        check(layer.lights().size()==1 && layer.lights().getFirst().intensity()>0,"UV emitter recovery");
+        check(input.position()==offset,"Source position");
+        int at=offset+20;
+        input.putInt(at,2);
+        expectFailure(()->Geometry.decode(input,3,32,128,0,List.of(),atlas));
+        input.putInt(at,0); input.limit(input.limit()-1);
+        expectFailure(()->Geometry.decode(input,3,32,128,0,List.of(),atlas));
+        input.clear();
+        while(input.hasRemaining())input.put((byte)0);
+        var out=ByteBuffer.allocate(Geometry.QUAD*3).order(ByteOrder.nativeOrder());
+        layer.write(out);
+        check(out.position()==3*Geometry.QUAD,"Output size");
+        check(out.getFloat(0)==0 && out.getFloat(4)==1 && out.getFloat(8)==2.375f,"Block offset and corner XYZ");
+        check((out.getInt(24)&Geometry.WATER)!=0 && out.getFloat(Geometry.QUAD+12)==.5f,"Water and texture UVs");
+        check(out.getInt(Geometry.QUAD+20)==0x801a66ff,"Instance tint times corner tint");
+        check(out.getFloat(2*Geometry.QUAD)==2 && out.getInt(2*Geometry.QUAD+20)==-1,"Duplicate model survives recycling");
+        System.out.println("  Packed Indigo mesh: empty vanilla list, repeated indices, UVs, alpha, lights and recycled source passed");
+    }
+    private static void testFixedSizes() throws Exception {
+        var p=new Properties();
+        p.setProperty("bounces","99");
+        var bad=Config.parse(p);
+        check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
+        var cfg=Config.parse(new Properties());
+        check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"4K Ultra Performance");
+        check(Reconstruction.QUALITY.estimate(3840,2160).equals(new RenderSize(2560,1440)),"4K quality");
+        check(Reconstruction.PERFORMANCE.estimate(1920,1080).equals(new RenderSize(960,540)),"1080p performance");
+        check(Reconstruction.NATIVE.estimate(3840,2160).equals(new RenderSize(3840,2160)),"4K native");
+        expectFailure(()->Reconstruction.DLAA.estimate(0,100));
+        p.setProperty("dlssUltraPerformance","true");
+        check(Config.parse(p).reconstruction()==Reconstruction.QUALITY,"Do not force legacy preset");
+        p.setProperty("dlssUltraPerformance","false");
+        check(Config.parse(p).reconstruction()==Reconstruction.NATIVE,"Retain native setting");
+        Path directory=Files.createTempDirectory("vlcheck");
+        Path path=directory.resolve("test.properties");
+        try {
+            for(var type:Reconstruction.values()) {
+                var setting=new Config(type,1,4,3,5,9,512,4096,true);
+                setting.write(path);
+                p.clear();
+                try (var r=Files.newBufferedReader(path)) {p.load(r);}
+                check(Config.parse(p).equals(setting),"Settings save and reload "+type);
+                check(!p.containsKey("strictHud")&&!p.containsKey("dlssUltraPerformance"),"No obsolete switches");
+            }
+        } finally { Files.deleteIfExists(path); Files.deleteIfExists(directory); }
+    }
+    static void testFeatures() {
+        var sr=Features.dlss();
+        check(sr.features().size()==3 && sr.extensions().size()==4,"DLSS Vulkan capabilities");
+        try (var stack=MemoryStack.stackPush()) {
+            var root=VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+            for(var f:sr.features()) f.set(root,true,stack);
+            check(root.features().shaderStorageImageExtendedFormats() &&
+                    root.features().shaderStorageImageWriteWithoutFormat(),"NGX image features");
+        }
+        var set=Features.rayQueries();
+        check(set.features().size()==4 && set.extensions().size()==3,"RT features");
+        try (var stack=MemoryStack.stackPush()) {
+            var root=VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+            for (var f:set.features()) f.set(root,true,stack);
+            for (var f:set.features()) check(f.get(root),"Missing pNext feature "+f);
+        }
+    }
+    private static void testBuildInfo() {
+        try (var stack=MemoryStack.stackPush()) {
+            long indices=0x124000L,vertices=0x288000L;
+            for (int i=0;i<32;i++) {
+                int quads=128+i,solid=switch(i%3) {case 0 -> 0; case 1 -> quads; default -> 16;};
+                var b=new Accel.Inputs(stack,false,quads,solid,false,indices);
+                b.input(vertices);
+                var desc=b.descriptors.get(0);
+                check(desc.geometryCount()==(solid==16 ? 2 : 1),"BLAS geometry count");
+                check(desc.pGeometries().remaining()==desc.geometryCount(),"pGeometries");
+                int triangles=0;
+                for (int j=0;j<desc.geometryCount();j++) {
+                    var g=desc.pGeometries().get(j);
+                    var tri=g.geometry().triangles();
+                    check((g.flags()&1)==(j==0 && solid>0 ? 1:0),"Alpha geometry was marked opaque");
+                    check(tri.indexData().deviceAddress()==indices+12L*triangles,"Group index base");
+                    check(tri.vertexData().deviceAddress()==vertices && tri.vertexStride()==28 && tri.maxVertex()==4*quads-1,"Vertex layout");
+                    check(b.counts.get(j)==b.ranges.get(j).primitiveCount(),"Khronos build range");
+                    triangles+=b.counts.get(j);
+                }
+                check(triangles==2*quads,"Wrong primitive total");
+            }
+            var top=new Accel.Inputs(stack,true,0,0,true,0);
+            top.input(0x334000);
+            check(top.counts.get(0)==0 && top.descriptors.get(0).pGeometries().get(0).geometry()
+                    .instances().data().deviceAddress()==0x334000L,"Empty scene TLAS");
+            var desc=VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default()
+                    .pAccelerationStructures(stack.longs(0x1000));
+            check(desc.accelerationStructureCount()==1,"AS descriptor count");
+            expectFailure(()->new Accel.Inputs(stack,false,1,2,false,indices));
+        }
+    }
+    static void testStatistics() {
+        FrameStats stats=new FrameStats();
+        FrameStats.Snapshot out=null;
+        long now=1;
+        for (int i=0;i<=1000;i++,now+=5_000_000L) out=stats.sample(now,true);
+        check(out!=null && out.frames()==1000 && out.fps()==200 && out.p99Millis()==5,"Frame interval statistics");
+        stats.sample(now,false);
+        stats.sample(now,true);
+        for (int i=0;i<500;i++) out=stats.sample(now+=10_000_000L,true);
+        check(out!=null && out.fps()==100 && out.p99Millis()==10,"Slow intervals");
+        for (int i=0;i<72;i++) {
+            stats.observeGpu((i&1)==0 ? .1 : 250);
+            check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"Fixed SR size");
+            check(Reconstruction.NATIVE.jitter(i,2)==0 && Reconstruction.NATIVE.jitter(i,3)==0,"Steady native camera");
+        }
+    }
+    static void testLightSet() {
+        var lights=new LightSet();
+        var buffer=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
+        for (int i=24;i>=1;i--) lights.add(new Geometry.Light(i,0,0,3,1,.5f,0,63),0,0,0);
+        lights.write(buffer);
+        check(buffer.getFloat(Frame.VIEW_BYTES-4)==16 && buffer.position()==Frame.HEADER,"Light count or header");
+        for (int i=0;i<16;i++) check(buffer.getFloat(Frame.VIEW_BYTES+i*32)<=16,"Not nearest light");
+        lights.reset(); lights.write(buffer);
+        check(buffer.getFloat(Frame.VIEW_BYTES-4)==0,"Stale light");
+    }
+    static void testShaders() throws Exception {
+        for (String name:List.of("trace","resolve","upscale","sr_prepare","sr_finish")) {
+            byte[] bytes;
+            try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
+                bytes=Objects.requireNonNull(stream,name).readAllBytes();
+            }
+            IntBuffer w=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            check(bytes.length%4==0 && w.get(0)==0x07230203 && w.get(1)==0x10500,"Not SPIR-V 1.5");
+            boolean ray=false, compute=false, local=false, traceOp=false, stride=false;
+            Set<Integer> bindings=new HashSet<>(), offsets=new HashSet<>();
+            for(int i=5;i<w.limit();) {
+                int op=w.get(i)&65535, words=w.get(i)>>>16;
+                if (words<1 || words+i>w.limit()) throw new AssertionError("Bad SPIR-V instruction");
+                if (op==17 && w.get(i+1)==4472) ray=true;
+                if (op==4473) traceOp=true;
+                if (op==15 && w.get(i+1)==5) compute=true;
+                if (op==16 && w.get(i+2)==17 && w.get(i+3)==8 && w.get(i+4)==8 && w.get(i+5)==1) local=true;
+                if (op==71 && w.get(i+2)==33) bindings.add(w.get(i+3));
+                if (op==71 && w.get(i+2)==6 && w.get(i+3)==Geometry.STRIDE) stride=true;
+                if (op==72 && w.get(i+3)==35) offsets.add(w.get(i+4));
+                i+=words;
+            }
+            check(compute && local,name+" dispatch shape");
+            check(ray==name.equals("trace") && traceOp==ray,"Missing or misplaced hardware ray query");
+            var expected=switch (name) {
+                case "trace" -> Set.of(0,1,2,3,4,8);
+                case "resolve" -> Set.of(1,4,5,6);
+                case "sr_prepare" -> Set.of(0,1,2,6,8);
+                case "sr_finish" -> Set.of(1,3,7);
+                default -> Set.of(1,6,7,8);
+            };
+            check(bindings.equals(expected),name+" descriptor bindings "+bindings);
+            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER),"Vertex or scene ABI "+offsets);
+        }
+    }
+}

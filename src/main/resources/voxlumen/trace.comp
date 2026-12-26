@@ -1,0 +1,323 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+
+#include "hit.glsl"
+layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
+vec3 skyLight(vec3 d,bool primary) {
+    vec3 zenith=scene.sky.rgb*scene.sky.rgb;
+    if (scene.sky.w<.5) return max(vec3(.005),zenith*.54);
+    float day=smoothstep(-.13,.2,scene.sun.y);
+    vec3 horizon=mix(vec3(.018,.025,.055),vec3(.85,.93,1),day);
+    vec3 color=mix(horizon,max(zenith,vec3(.005,.009,.022)),pow(clamp(d.y,0,1),.45));
+    color*=mix(.3,1.0,scene.sun.w);
+    if (primary) {
+        float disc=dot(scene.sun.xyz,d);
+        color+=vec3(8,6.3,4)*scene.sun.w*day*smoothstep(.99955,.99972,disc);
+        color+=vec3(.9,1,1.3)*scene.sun.w*(1-day)*smoothstep(.99958,.9997,-disc);
+        color+=vec3(.6,.29,.08)*pow(max(0,disc),32)*day;
+    }
+    return color;
+}
+vec3 directSun(vec3 p,vec3 n) {
+    if (scene.sky.w<.5) return vec3(0);
+    float day=smoothstep(-.07,.12,scene.sun.y);
+    vec3 sun=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
+    vec3 l=normalize(sun);
+    float nl=max(dot(l,n),0);
+    if (nl<=0 || occluded(p,l,min(130,scene.forwardFar.w))) return vec3(0);
+    vec3 energy=mix(vec3(.043,.065,.12),mix(vec3(2,.65,.2),vec3(2.4,2.19,1.85),smoothstep(0,.42,sun.y)),day);
+    return energy*nl*scene.sun.w*scene.sun.w;
+}
+// Each block light carries a mask of the unit faces emitted by the chunk compiler.
+// Position is camera-relative. The target is on the face, never behind the emitter shell.
+int visibleFaces(vec3 fromLight,uint exposed) {
+    int mask=0;
+    for(int axis=0;axis<3;axis++) {
+        float x=fromLight[axis];
+        if(abs(x)>.5+BIAS*.25) mask|=1<<(axis*2+(x>0?1:0));
+    }
+    return mask & int(exposed);
+}
+
+// Integrate the projected solid angle of a nearby unoccluded square. A center-point
+// inverse-square estimate produces a dark seam where a cube touches a receiving floor.
+vec3 edgeIntegral(vec3 a,vec3 b) {
+    vec3 v=cross(a,b);
+    float m=length(v);
+    return v*(atan(m,dot(a,b))/max(m,1e-8));
+}
+float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
+    vec3 a=center-u-v,b=center+u-v,c=center+u+v,d=center-u+v;
+    vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
+    return .5*abs(dot(n,integral));
+}
+float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
+    int axis=face>>1;
+    vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
+    facing[axis]=(face&1)==0 ? -1:1;
+    u[(axis+1)%3]=.5;
+    v[(axis+2)%3]=.5;
+    vec3 center=delta+.5*facing;
+    float normalDistance=dot(n,center);
+    if (normalDistance<=0) return 0;
+    float d2=dot(center,center);
+    float power=normalDistance*max(-dot(center,facing),0)/(d2*d2);
+    if(d2<9) power=mix(projectedSquare(center,u,v,n),power,smoothstep(4,9,d2));
+    if(power<.00002) return 0;
+    // Stratify the face rather than choosing a new point emitter each frame. Only the
+    // fractional visibility is sampled. Unblocked faces have no sampling noise.
+    bool filtering=(scene.mode.z&255u)!=0u;
+    int taps=filtering ? (d2<16 ? 4 : (d2<49 ? 2:1)) : 9;
+    vec2 phase=vec2(0);
+    if(filtering) {
+        uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
+        h=((h>>((h>>28u)+4u))^h)*277803737u;
+        h=(h>>22u)^h;
+        phase=fract(vec2(h&65535u,h>>16)/65536.0+
+                    vec2(.754877666,.569840296)*float(scene.mode.x&1023u));
+    }
+    float total=0,visible=0;
+    for(int k=0;k<taps;k++) {
+        vec2 xy;
+        if (!filtering) xy=(vec2(k%3,k/3)+.5)/3;
+        else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
+        else xy=fract(phase+float(k)*vec2(.5,.5));
+        // Stay just inside the face footprint and just outside its plane.
+        vec3 toFace=center+u*((xy.x*2-1)*.998)+v*((xy.y*2-1)*.998)+facing*BIAS;
+        float len2=max(1e-9,dot(toFace,toFace));
+        float len=sqrt(len2);
+        float w=max(dot(n,toFace),0)/(len2*len2);
+        total+=w;
+        if(w>0 && !occluded(p,toFace/len,len-BIAS)) visible+=w;
+    }
+    return power*visible/max(total,1e-9);
+}
+
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel) {
+    if(id<0) return vec3(0);
+    vec4 emitter=scene.lights[id*2],color=scene.lights[id*2+1];
+    vec3 delta=emitter.xyz-p;
+    float d2=dot(delta,delta);
+    float energy=emitter.w*max(0,1-d2/225);
+    if(color.w==0) {
+        // A small lantern can be hit on its own shell. A different opaque blocker,
+        // however close it is to the source, must still block this ray.
+        float r=sqrt(max(d2,1e-8));
+        vec3 dir=delta/r;
+        Surface blocker;
+        if(r>2*BIAS && traceSurface(p,dir,1u,r-BIAS,blocker) &&
+                (blocker.flags&GLASS)==0u &&
+                (((blocker.flags>>8)&15u)==0u || r-blocker.distance>.87)) return vec3(0);
+        return color.rgb*energy*max(dot(n,dir),0)/(d2+.65);
+    }
+    int faces=visibleFaces(-delta,uint(color.w));
+    float sum=0;
+    while(faces!=0) {
+        int face=findLSB(faces);
+        faces&=faces-1;
+        sum+=faceLight(p,n,delta,face,pixel);
+    }
+    return color.rgb*(energy*.76*sum);
+}
+
+vec3 localLight(vec3 p,vec3 n,uint pixel,out ivec2 selectedLights) {
+    selectedLights=ivec2(-1);
+    int count=int(scene.weather.w);
+    if (count==0 || dot(p,p)>1600) return vec3(0);
+    float best=0,second=0;
+    for(int i=0;i<count;i++) {
+        vec4 source=scene.lights[i*2];
+        vec3 diff=source.xyz-p;
+        float d2=dot(diff,diff);
+        float w=max(0,dot(n,diff))*inversesqrt(max(.001,d2))*source.w*max(0,1-d2/225)/(d2+.65);
+        if(w<=max(.0001,second)) continue;
+        uint mask=uint(scene.lights[i*2+1].w);
+        if(mask!=0u && visibleFaces(-diff,mask)==0) continue;
+        if(w>best) {
+            second=best; selectedLights.y=selectedLights.x;
+            best=w; selectedLights.x=i;
+        } else {
+            second=w; selectedLights.y=i;
+        }
+    }
+    return illuminate(p,n,selectedLights.x,pixel)+illuminate(p,n,selectedLights.y,pixel+1307u);
+}
+
+bool directlySampled(vec3 hit,ivec2 ids) {
+    for(int i=0;i<2;i++) if(ids[i]>=0) {
+        vec3 extent=abs(hit-scene.lights[2*ids[i]].xyz);
+        if(max(extent.x,max(extent.y,extent.z))<=.503) return true;
+    }
+    return false;
+}
+
+bool outline(vec3 p) {
+    if (scene.selected.w==0) return false;
+    vec3 delta=abs(p-scene.selected.xyz-vec3(.5));
+    if (any(greaterThan(delta,vec3(.502)))) return false;
+    return dot(step(vec3(.486),delta),vec3(1))>=2;
+}
+
+vec3 emitted(Surface hit) {
+    float e=float((hit.flags>>8)&15u)/15;
+    return hit.base*(5.5*e*e);
+}
+
+// Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
+// progressively instead of re-rolling an unrelated direction every frame.
+vec3 bounceDirection(vec3 normal,uint ordinal) {
+    vec2 u=fract(vec2(random01(),random01())+float(ordinal)*vec2(.754877666,.569840296));
+    float z=1-2*u.x;
+    vec3 d=normal+vec3(vec2(cos(2*PI*u.y),sin(2*PI*u.y))*sqrt(max(0,1-z*z)),z);
+    return dot(d,d)<.00001 ? normal : normalize(d);
+}
+
+vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool underwater,bool glass,ivec2 selectedLights) {
+    vec3 light=vec3(0),weight=vec3(1);
+    for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
+        Surface hit;
+        if(!traceSurface(origin,direction,1u,min(scene.forwardFar.w,72),hit)) {
+            light+=weight*skyLight(direction,false);
+            break;
+        }
+        if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
+        vec3 p=origin+hit.distance*direction, n=hit.normal;
+        // Direct light from the same sampled emitter has already been integrated.
+        if (((hit.flags>>8)&15u)!=0u && (segment>0 || !directlySampled(p,selectedLights)))
+            light+=weight*emitted(hit);
+        if ((hit.flags&GLASS)!=0u) {
+            bool water=(hit.flags&WATER)!=0u;
+            float before=glass ? 1.49 : (underwater ? 1.333:1);
+            float after=water ? (underwater ? 1:1.333) : (glass?(underwater?1.333:1):1.49);
+            vec3 r=refract(direction,n,before/after);
+            if (dot(r,r)<.01) {
+                direction=reflect(direction,n);
+                origin=p+n*BIAS;
+            } else {
+                direction=normalize(r);
+                if (water) underwater=!underwater; else glass=!glass;
+                weight*=mix(vec3(1),sqrt(hit.base),water?.27:clamp(hit.alpha*.68,.03,.65));
+                origin=p-n*BIAS;
+            }
+            continue;
+        }
+        origin=p+BIAS*n;
+        bool metal=(hit.flags&METAL)!=0u;
+        light+=weight*hit.base*(metal?.26:1)*directSun(origin,n);
+        if (++bounce>=scene.mode.y) break;
+        if (metal) {
+            direction=reflect(direction,n);
+            weight*=mix(vec3(1),hit.base,.68)*.74;
+        } else {
+            direction=bounceDirection(n,ordinal+31u*bounce);
+            weight*=hit.base;
+        }
+        if (max(weight.r,max(weight.g,weight.b))<.005) break;
+    }
+    return light;
+}
+
+vec3 reflectedLight(vec3 p,vec3 d) {
+    Surface s;
+    if (!traceSurface(p,d,1u,min(scene.forwardFar.w,72),s)) return skyLight(d,true);
+    vec3 hit=p+d*s.distance+s.normal*BIAS;
+    return emitted(s)+s.base*directSun(hit,s.normal);
+}
+
+void main() {
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
+    uint index=addressOf(pixel);
+    uint spp=clamp(scene.mode.z>>8,1u,4u);
+    vec3 origin=vec3(0),direction=rayDirection(pixel);
+    vec3 direct=vec3(0),response=vec3(0),indirect=vec3(0),weight=vec3(1);
+    float depth=scene.forwardFar.w;
+    uint packed=SKY_BIT;
+    bool underwater=scene.mode.w!=0u,glass=false;
+    // Split the first dielectric event into reflected and transmitted paths. This prevents
+    // a low-probability sky reflection from flashing on and off across an entire water plane.
+    for (int segment=0;segment<8;segment++) {
+        Surface hit;
+        if(!traceSurface(origin,direction,segment==0 ? 3u:1u,scene.forwardFar.w,hit)) {
+            direct+=weight*skyLight(direction,true);
+            break;
+        }
+        if (underwater) weight*=exp(-hit.distance*vec3(.29,.10,.046));
+        vec3 p=origin+hit.distance*direction,n=hit.normal;
+        if (segment==0) {
+            depth=hit.distance;
+            packed=encodeNormal(n);
+            if ((hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
+            if ((hit.flags&HAND)!=0u) packed|=HAND_BIT;
+            if ((hit.flags&(GLASS|METAL))!=0u) packed|=SPEC_BIT;
+            if ((hit.flags&DYNAMIC)==0u && outline(p)) packed|=EDGE_BIT;
+        }
+        direct+=weight*emitted(hit);
+        if ((hit.flags&GLASS)!=0u) {
+            bool water=(hit.flags&WATER)!=0u;
+            float before=glass?1.49:(underwater?1.333:1);
+            float after=water?(underwater?1:1.333):(glass?(underwater?1.333:1):1.49);
+            vec3 r=refract(direction,n,before/after);
+            if (dot(r,r)<.01) {
+                direction=reflect(direction,n);
+                origin=p+n*BIAS;
+                continue;
+            }
+            if (segment==0) {
+                float f0=(before-after)/(before+after);
+                f0*=f0;
+                float f=f0+(1-f0)*pow(1-clamp(dot(-direction,n),0,1),5);
+                direct+=weight*f*reflectedLight(p+BIAS*n,reflect(direction,n));
+                weight*=1-f;
+            }
+            origin=p-n*BIAS;
+            direction=normalize(r);
+            if(water) underwater=!underwater; else glass=!glass;
+            weight*=mix(vec3(1),sqrt(hit.base),water?.27:clamp(hit.alpha*.68,.03,.65));
+            continue;
+        }
+        vec3 offset=p+BIAS*n;
+        float metal=(hit.flags&METAL)!=0u ? .74:0;
+        response=weight*hit.base*(1-metal);
+        direct+=response*directSun(offset,n);
+        ivec2 selectedLights;
+        vec3 nearby=localLight(offset,n,index,selectedLights);
+        if(metal>0) direct+=weight*metal*mix(vec3(1),hit.base,.68)*reflectedLight(offset,reflect(direction,n));
+        if(scene.mode.y>1u) {
+            for(uint i=0;i<spp;i++) {
+                uint ordinal=((scene.mode.x&65535u)*spp+i)&65535u;
+                seed=(index*9781u)^0xa3c59ac3u;
+                vec3 d=bounceDirection(n,ordinal);
+                vec3 path=indirectPath(offset,d,ordinal,1u,underwater,glass,selectedLights);
+                // Soft outlier compression is applied only to stochastic secondary light.
+                float y=luma(path);
+                if (y>2.5 && (scene.mode.z&255u)!=0u) path*=(2.5+log(1+y-2.5))/y;
+                indirect+=path;
+            }
+            indirect/=float(spp);
+        }
+        indirect+=nearby;
+        break;
+    }
+    if ((packed&SKY_BIT)==0u) {
+        float fog=smoothstep(.66*scene.forwardFar.w,scene.forwardFar.w,depth);
+        direct=mix(direct,skyLight(rayDirection(pixel),false),fog);
+        response*=1-fog;
+    }
+    if(scene.mode.w!=0u) {
+        float t=exp(-depth*.085);
+        direct=mix(vec3(.008,.115,.18),direct,t);
+        response*=t;
+    }
+    if((packed&EDGE_BIT)!=0u) { direct*=.22; response*=.22; }
+    if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
+    if (any(isnan(direct)) || any(isinf(direct))) direct=vec3(0);
+    if (any(isnan(response)) || any(isinf(response))) response=vec3(0);
+    guides.data[index]=guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
+    noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),1,depth,packed));
+}

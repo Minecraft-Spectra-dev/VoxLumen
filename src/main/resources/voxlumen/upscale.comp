@@ -1,0 +1,36 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=6,std430) readonly buffer Filtered { uvec4 data[]; } filtered;
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+layout(set=0,binding=7,std430) writeonly buffer OutputColor { uint rgba[]; } outputColor;
+
+#include "display.glsl"
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(p,scene.dims.zw))) return;
+    uint index=p.y*scene.dims.z+p.x;
+    if (all(equal(scene.dims.xy,scene.dims.zw))) {
+        outputColor.rgba[index]=displayPixel(p,composeLight(decodeSample(filtered.data[index]).rgb,guides.data[index]));
+        return;
+    }
+    vec2 source=(vec2(p)+.5)*vec2(scene.dims.xy)/vec2(scene.dims.zw)-.5-scene.jitter.xy;
+    ivec2 base=ivec2(floor(source));
+    vec2 frac=fract(source);
+    uint refIndex=addressOf(ivec2(floor(source+.5)));
+    Sample reference=decodeSample(filtered.data[refIndex]);
+    reference.rgb=composeLight(reference.rgb,guides.data[refIndex]);
+    vec3 sum=vec3(0);
+    float total=0;
+    for (int i=0;i<4;i++) {
+        ivec2 offset=ivec2(i&1,i>>1);
+        vec2 weight=mix(1-frac,frac,vec2(offset));
+        uint iSample=addressOf(base+offset);
+        Sample s=decodeSample(filtered.data[iSample]);
+        s.rgb=composeLight(s.rgb,guides.data[iSample]);
+        float w=weight.x*weight.y;
+        if (!sameSurface(reference,s,reference.depth)) w*=.13;
+        sum+=w*s.rgb;
+        total+=w;
+    }
+    outputColor.rgba[p.y*scene.dims.z+p.x]=displayPixel(p,mix(sum/max(.001,total),reference.rgb,.08));
+}

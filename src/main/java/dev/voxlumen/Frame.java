@@ -1,0 +1,86 @@
+package dev.voxlumen;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.*;
+import static org.lwjgl.vulkan.VK12.*;
+
+/** A submission owns this slot until RenderPearl retires it. */
+final class Frame implements AutoCloseable {
+    static final int MAX_INSTANCES = 16384, VIEW_BYTES = 14*16, LIGHTS = 16, HEADER = VIEW_BYTES + LIGHTS*32;
+    final Gpu gpu;
+    final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
+    final Accel.Reusable actors, hands, tlas;
+    final long set, pool, timestamps;
+    private boolean measured;
+    private Gpu.Buffer staging;
+    Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
+        this.gpu=gpu;
+        instances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
+        sceneUpload=gpu.upload(HEADER+MAX_INSTANCES*16,Gpu.UPLOAD);
+        scene=gpu.buffer(sceneUpload.bytes,Gpu.COPY|Gpu.STORAGE);
+        dynamicUpload=gpu.upload(dynamicQuads*Geometry.QUAD,Gpu.UPLOAD);
+        dynamic=gpu.buffer(dynamicUpload.bytes,Gpu.INPUT|Gpu.STORAGE|Gpu.COPY);
+        actors=accel.new Reusable();
+        hands=accel.new Reusable();
+        tlas=accel.new Reusable();
+        try (var s=MemoryStack.stackPush()) {
+            var sizes=RayLayout.pool(s);
+            var ci=VkDescriptorPoolCreateInfo.calloc(s).sType$Default().maxSets(1).pPoolSizes(sizes);
+            var out=s.callocLong(1);
+            Gpu.check(vkCreateDescriptorPool(gpu.d,ci,null,out),"descriptor pool");
+            pool=out.get(0);
+            var ai=VkDescriptorSetAllocateInfo.calloc(s).sType$Default().descriptorPool(pool).pSetLayouts(s.longs(layout));
+            Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"descriptor set");
+            set=out.get(0);
+            if (gpu.timeBits>0) {
+                var qi=VkQueryPoolCreateInfo.calloc(s).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2);
+                Gpu.check(vkCreateQueryPool(gpu.d,qi,null,out),"timestamp pool");
+                timestamps=out.get(0);
+            } else timestamps=0;
+        }
+    }
+    void start(VkCommandBuffer cmd,FrameStats stats) {
+        instances.mapped.clear();
+        sceneUpload.mapped.clear();
+        if (timestamps==0) return;
+        if (measured) try (var s=MemoryStack.stackPush()) {
+            var result=s.callocLong(2);
+            int status=vkGetQueryPoolResults(gpu.d,timestamps,0,2,result,8,VK_QUERY_RESULT_64_BIT);
+            if (status==VK_SUCCESS) {
+                long ticks=(result.get(1)-result.get(0)) & (-1L >>> (64-gpu.timeBits));
+                stats.observeGpu(ticks*(double)gpu.nsPerTick/1_000_000.0);
+            }
+        }
+        vkCmdResetQueryPool(cmd,timestamps,0,2);
+        vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
+    }
+    void end(VkCommandBuffer cmd) {
+        if (timestamps!=0) {
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);
+            measured=true;
+        }
+    }
+    Gpu.Buffer staging(int bytes) {
+        if (staging==null || staging.bytes<bytes) {
+            if (staging!=null) staging.close();
+            staging=gpu.upload(Math.max(1<<20,FreeList.padded(bytes)),Gpu.UPLOAD);
+        }
+        staging.mapped.clear();
+        return staging;
+    }
+    int count() { return instances.mapped.position()/64; }
+    void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {
+        int id=count();
+        if (id>=MAX_INSTANCES || sceneUpload.mapped.position()!=HEADER+id*16)
+            throw new IllegalStateException("Instance table overflow or misaligned header");
+        Accel.writeInstance(instances.mapped,id,mask,blas.address,x,y,z);
+        sceneUpload.mapped.putLong(vertices).putInt(opaque).putInt(0);
+    }
+    public void close() {
+        if (timestamps!=0) vkDestroyQueryPool(gpu.d,timestamps,null);
+        vkDestroyDescriptorPool(gpu.d,pool,null);
+        tlas.close(); actors.close(); hands.close();
+        if (staging!=null) staging.close();
+        instances.close(); scene.close(); sceneUpload.close(); dynamicUpload.close(); dynamic.close();
+    }
+}

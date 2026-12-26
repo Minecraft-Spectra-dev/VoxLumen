@@ -1,0 +1,196 @@
+package dev.voxlumen;
+
+import com.mojang.blaze3d.vertex.*;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
+import dev.voxlumen.mixin.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.*;
+import net.minecraft.client.renderer.feature.*;
+import net.minecraft.client.renderer.block.ModelBlockRenderer;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import net.minecraft.client.renderer.texture.*;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.Direction;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
+import net.minecraft.world.level.GameType;
+import org.joml.Matrix4f;
+import java.nio.ByteBuffer;
+import java.util.*;
+import static dev.voxlumen.Geometry.*;
+
+/** CPU extraction only. All supported feature types feed a camera-relative, dynamic BLAS. */
+public final class Dynamic implements VertexConsumer {
+    public static final int TEXTURES = 64, WHITE = 255;
+    private static final Direction[] SIDES = Direction.values();
+    private final long[] views = new long[TEXTURES];
+    private final Map<Identifier,Integer> slots = new HashMap<>();
+    private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
+    private final QuadInstance instance = new QuadInstance();
+    private final PoseStack pose = new PoseStack();
+    private final int limit;
+    private ByteBuffer data;
+    private TextureManager textures;
+    private int mode, vertex = -1;
+    private boolean warned, hands;
+    private int handStart;
+    public Dynamic(int maxQuads) { limit = maxQuads; }
+    public long[] views() { return views; }
+    public int worldQuads() { return handStart; }
+    public int handQuads() { return data.position()/QUAD - handStart; }
+    public void collect(Minecraft client, ByteBuffer target) {
+        data = target.clear();
+        vertex = -1;
+        slots.clear();
+        typeSlots.clear();
+        textures = client.getTextureManager();
+        int block = texture(client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).location());
+        if (block != 0) throw new IllegalStateException("VoxLumen needs the 26.4 block texture atlas");
+        Arrays.fill(views,1,views.length,views[0]);
+
+        var game = client.gameRenderer;
+        var state = game.gameRenderState();
+        var level = state.levelRenderState;
+        var player = level.playerRenderState;
+        var camera = level.cameraRenderState;
+        hands = false;
+        var storage = new SubmitNodeStorage();
+        storage.setUseImprovedTransparency(true);
+        ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage);
+        consume(storage);
+        handStart = data.position()/QUAD;
+        hands = true;
+        if (player.hasPlayer && camera.isFirstPerson && !camera.isPanoramicMode
+                && !camera.entityRenderState.isSleeping && !state.guiRenderState.isHudHidden
+                && client.gameMode != null && client.gameMode.getPlayerMode() != GameType.SPECTATOR) {
+            var hand = new SubmitNodeStorage();
+            var poses = new PoseStack();
+            var inverse = camera.viewRotationMatrix.invert(new Matrix4f());
+            poses.mulPose(inverse);
+            float hudY = (float)Math.tan(Math.toRadians(camera.hudFov) * .5);
+            float zoom = 1 / (Math.max(.01f,hudY) * Math.max(.01f, Math.abs(camera.projectionMatrix.m11())));
+            poses.scale(zoom, zoom, 1);
+            game.firstPersonHandsAndItemsRenderer.submitHandsWithItems(camera.cameraEntityPartialTicks, poses,
+                    hand, player, player.firstPersonHandsAndItems);
+            consume(hand);
+        }
+        hands=false;
+    }
+    private void consume(SubmitNodeStorage storage) {
+        storage.drainPhases(phase -> phase.sortInto((submit, ordered) -> {
+            if (data.position() >= limit * QUAD) { reportLimit(); return; }
+            if (submit instanceof ModelFeatureRenderer.Submit<?> model) model(model);
+            else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
+            else if (submit instanceof BlockModelFeatureRenderer.Submit block) block(block);
+            else if (submit instanceof MovingBlockFeatureRenderer.Submit moving && moving.outlineColor()==0) moving(moving);
+            else if (submit instanceof QuadParticleFeatureRenderer.Submit particles) particles(particles);
+            else if (submit instanceof CustomFeatureRenderer.Submit custom && !custom.renderType().isOutline()
+                    && custom.renderType().primitiveTopology()==PrimitiveTopology.QUADS) {
+                begin(texture(custom.renderType()),CUTOUT);
+                custom.customGeometryRenderer().render(custom.pose(),this);
+            }
+            data.position(data.position() / QUAD * QUAD);
+            vertex = -1;
+        }));
+    }
+    private void reportLimit() {
+        if (!warned) {
+            Config.LOG.warn("Reached the configured dynamic geometry or texture budget. Excess features are simplified.");
+            warned = true;
+        }
+    }
+    private int texture(Identifier id) {
+        Integer known = slots.get(id);
+        if (known != null) return known;
+        if (slots.size() >= TEXTURES) { reportLimit(); return WHITE; }
+        var view = textures.getTexture(id).textureView();
+        if (!(view instanceof VulkanGpuTextureView vk) || vk.isClosed() || (vk.texture().usage() & 16) != 0)
+            return WHITE;
+        int index = slots.size();
+        views[index] = vk.vkImageView();
+        slots.put(id,index);
+        return index;
+    }
+    private int texture(RenderType type) {
+        Integer value = typeSlots.get(type);
+        if (value != null) return value;
+        var setup = ((RenderTypeAccess)type).vl$state();
+        var binding = ((RenderSetupAccess)(Object)setup).vl$textures().get("Sampler0");
+        int result = binding instanceof BindingAccess access ? texture(access.vl$location()) : WHITE;
+        typeSlots.put(type,result);
+        return result;
+    }
+    private void begin(int texture, int flags) {
+        mode = flags | DYNAMIC | (hands ? HAND : 0) | (texture << TEXTURE);
+    }
+    private <S> void model(ModelFeatureRenderer.Submit<S> s) {
+        if (s.renderType().isOutline() || s.sheetedDecalPose()!=null || s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask()) return;
+        begin(texture(s.renderType()), CUTOUT);
+        pose.last().set(s.pose());
+        s.model().setupAnim(s.state());
+        var consumer = s.uvMapping() == null ? this : s.uvMapping().wrap(this);
+        s.model().renderToBuffer(pose,consumer,s.lightCoords(),s.overlayCoords(),s.tintedColor());
+    }
+    private void item(ItemFeatureRenderer.Submit s) {
+        for (var quad:s.quads()) baked(quad,s.pose(),s.tintLayers(),-1);
+    }
+    private void moving(MovingBlockFeatureRenderer.Submit s) {
+        var mc = Minecraft.getInstance();
+        var state = s.movingBlockRenderState();
+        var block = state.blockState;
+        var renderer = new ModelBlockRenderer(false,false,mc.getBlockColors());
+        var pose = new PoseStack();
+        pose.mulPose(s.pose());
+        renderer.tesselateBlock((x,y,z,q,inst) -> {
+            pose.pushPose();
+            pose.translate(x,y,z);
+            begin(0,CUTOUT);
+            inst.setBrightness((short)255);
+            putBakedQuad(pose.last(),q,inst);
+            pose.popPose();
+        }, 0,0,0,state,state.blockPos,block,mc.getModelManager().getBlockStateModelSet().get(block),
+        block.getSeed(state.randomSeedPos));
+    }
+    private void block(BlockModelFeatureRenderer.Submit s) {
+        if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;
+        for (var part:s.modelParts()) {
+            for (var side:SIDES) for (var q:part.getQuads(side)) baked(q,s.pose(),s.tintLayers(),s.tintColor());
+            for (var q:part.getQuads(null)) baked(q,s.pose(),s.tintLayers(),s.tintColor());
+        }
+    }
+    private void baked(BakedQuad quad, PoseStack.Pose p, int[] colors, int tint) {
+        var m = quad.materialInfo();
+        int i = m.tintIndex();
+        begin(texture(m.sprite().atlasLocation()), CUTOUT | (Math.clamp(m.lightEmission(),0,15)<<EMISSION));
+        instance.setColor(i >= 0 && i < colors.length ? ARGB.multiply(tint,colors[i]) : tint);
+        putBakedQuad(p,quad,instance);
+    }
+    private void particles(QuadParticleFeatureRenderer.Submit s) {
+        for (var layer:s.particles().layers()) if (layer.translucent() == s.translucent()) {
+            begin(texture(layer.textureAtlasLocation()), CUTOUT);
+            s.particles().buildLayer(layer,this);
+        }
+    }
+
+    @Override public VertexConsumer addVertex(float x,float y,float z) {
+        if (data.remaining() < STRIDE) { vertex=-1; reportLimit(); return this; }
+        vertex = data.position();
+        data.putFloat(x).putFloat(y).putFloat(z).putFloat(0).putFloat(0).putInt(-1).putInt(mode);
+        return this;
+    }
+    @Override public VertexConsumer setColor(int color) {
+        if (vertex>=0) data.putInt(vertex+20,ARGB.toABGR(color)); return this;
+    }
+    @Override public VertexConsumer setColor(int r,int g,int b,int a) {
+        if (vertex>=0) data.putInt(vertex+20,(r&255)|((g&255)<<8)|((b&255)<<16)|(a<<24)); return this;
+    }
+    @Override public VertexConsumer setUv(float u,float v) {
+        if (vertex>=0) data.putFloat(vertex+12,u).putFloat(vertex+16,v); return this;
+    }
+    @Override public VertexConsumer setUv1(int u,int v) { return this; }
+    @Override public VertexConsumer setUv2(int u,int v) { return this; }
+    @Override public VertexConsumer setUv3(float u,float v) { return this; }
+    @Override public VertexConsumer setNormal(float x,float y,float z) { return this; }
+    @Override public VertexConsumer setLineWidth(float width) { return this; }
+}

@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8.7",
+  "package": "dev.voxlumen.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "FeaturesMixin", "InstanceMixin", "DeviceAccess", "GameMixin", "LevelMixin",
+    "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
+    "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "ExtractorMixin",
+    "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

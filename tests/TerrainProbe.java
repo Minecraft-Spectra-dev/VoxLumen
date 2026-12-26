@@ -1,0 +1,224 @@
+package dev.voxlumen;
+
+import java.io.*;
+import java.nio.*;
+import java.util.*;
+import javax.imageio.ImageIO;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.*;
+import org.joml.Vector3f;
+import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import static org.lwjgl.vulkan.VK12.*;
+import static dev.voxlumen.Geometry.*;
+
+/** Local-only probes for grass layers and for a cube lamp casting onto a test wall. */
+final class TerrainProbe {
+    private static final int W=384,H=216;
+    private static final int[][] FACE={
+        {0,4,6,2},{5,1,3,7},{0,1,5,4},{6,7,3,2},{1,0,2,3},{4,5,7,6}
+    };
+    private static final int DRY=0xff55cce0, GREEN=0xff4bd742;
+    private static final int[] alpha=new int[256];
+    private static void require(boolean ok,String detail) {
+        if(!ok) throw new AssertionError(detail);
+    }
+    private static int position(int x,int y,int z) {
+        return (7+x*15)|((7+y*15)<<8)|((7+z*15)<<16);
+    }
+    private static Layer layer(int[] sides,int[] blocks,int[] colors,String name,int order,int flags) {
+        boolean overlay=name.endsWith("_overlay");
+        var atlas=new BlockSpriteIndex();
+        float u0=overlay?.5f:0;
+        atlas.add(u0,0,u0+.5f,1,name);
+        int count=sides.length;
+        var data=ByteBuffer.allocate(count*(32+128)).order(ByteOrder.nativeOrder());
+        for(int i=0;i<count;i++) {
+            int face=sides[i];
+            data.putInt(i*32,blocks[i]).putInt(i*32+4,Integer.rotateLeft(colors[i],8)).putInt(i*32+20,i);
+            for(int k=0;k<4;k++) {
+                int corner=(order>>>(2*k))&3;
+                int code=FACE[face][corner];
+                int start=count*32+i*128+k*32;
+                data.putFloat(start,code&1).putFloat(start+4,(code>>>1)&1).putFloat(start+8,(code>>>2)&1);
+                data.putFloat(start+12,u0+((corner==1||corner==2)?.5f:0));
+                data.putFloat(start+16,corner<2?1:0).putInt(start+20,-1);
+            }
+        }
+        return Geometry.decode(data,count,32,128,flags,List.of(),atlas);
+    }
+    static Terrain grass(int face,int order) {
+        int a=position(0,0,0), b=position(1,0,0);
+        int[] dirs={face,face};
+        Layer grass=layer(dirs,new int[]{a,b},new int[]{-1,-1},"block/grass_block_side",IDENTITY,0);
+        Layer mask=layer(dirs,new int[]{b,a},new int[]{GREEN,DRY},"block/grass_block_side_overlay",order,CUTOUT);
+        return new Terrain(grass,mask,null);
+    }
+    private static ModelQuads vanilla(Layer layer) {
+        var packed=(PackedQuads)layer;
+        var models=new BakedQuad[packed.materials().length];
+        for(int i=0;i<models.length;i++) {
+            var pos=new Vector3f[4];
+            long[] uv=new long[4];
+            for(int k=0;k<4;k++) {
+                pos[k]=new Vector3f(packed.coordinate(i,k,0),packed.coordinate(i,k,1),packed.coordinate(i,k,2));
+                int word=(4*i+k)*6;
+                uv[k]=UVPair.pack(Float.intBitsToFloat(packed.corners()[word+3]),Float.intBitsToFloat(packed.corners()[word+4]));
+            }
+            models[i]=new BakedQuad(pos[0],pos[1],pos[2],pos[3],uv[0],uv[1],uv[2],uv[3],null,null);
+        }
+        return new ModelQuads(packed.faces(),models,packed.materials(),List.of());
+    }
+    static void checkCpu() {
+        for (int side:new int[]{0,1,4,5}) for(int order:new int[]{IDENTITY,0x39,0x4e,0x93,0x1b,0xb1}) {
+            Terrain terrain=grass(side,order);
+            require(terrain.opaque()==2 && terrain.quads()==2 && terrain.storageBytes()==4*QUAD,"Paired primitive count");
+            int origin=16;
+            ByteBuffer b=ByteBuffer.allocate(origin+4*QUAD).order(ByteOrder.nativeOrder()).position(origin);
+            terrain.write(b);
+            require(b.position()==b.capacity(),"Upload end");
+            var plain=new Terrain(vanilla(terrain.solid()),vanilla(terrain.cutout()),null);
+            var reference=ByteBuffer.allocate(plain.storageBytes()).order(ByteOrder.nativeOrder());
+            plain.write(reference);
+            require(plain.quads()==2 && reference.flip().equals(b.duplicate().flip().position(origin)),
+                    "Vanilla and Indigo should produce identical GPU vertices");
+            for(int q=0;q<2;q++) for(int v=0;v<4;v++) {
+                int i=origin+q*QUAD+v*STRIDE;
+                int meta=b.getInt(i+24);
+                int j=origin+(meta>>>8)*QUAD+v*STRIDE;
+                require((meta&0xc0)==0xc0 && b.getInt(i+20)==-1,"Do not tint dirt");
+                require(b.getInt(j+20)==(q==0?DRY:GREEN),"Tint must belong to the same block");
+                for(int off=0;off<12;off+=4)require(b.getFloat(i+off)==b.getFloat(j+off),"Corner order");
+                require(b.getFloat(j+12)==b.getFloat(i+12)+.5f && b.getFloat(j+16)==b.getFloat(i+16),"UV alignment");
+            }
+        }
+        var single=grass(5,IDENTITY);
+        require(new Terrain(single.solid(),null,null).quads()==2,"Bare side");
+        require(new Terrain(single.solid(),grass(0,IDENTITY).cutout(),null).quads()==4,"Unrelated faces");
+        require(material(0,"block/grass_block_snow",0)==0,"Snow must not be tinted");
+        var mixed=new Terrain(null,join(single.cutout(),single.solid()),null);
+        require(mixed.quads()==2 && mixed.opaque()==0,"Mask-first ordering");
+        var dst=ByteBuffer.allocate(mixed.storageBytes()).order(ByteOrder.nativeOrder());
+        mixed.write(dst);
+        require((dst.getInt(24)>>>8)==2 && (dst.getInt(QUAD+24)>>>8)==3,"Remapped base indices");
+        for (String id:List.of("block/glowstone","block/sea_lantern","block/ochre_froglight_top","block/ochre_froglight_side")) {
+            var lit=lamp(id);
+            require(lit.lights().size()==1 && lit.lights().getFirst().mask()==63,"Six linked faces for "+id);
+        }
+        var covered=layer(new int[]{1,3,4},new int[]{position(0,0,0),position(0,0,0),position(0,0,0)},
+                new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
+        require(covered.lights().getFirst().mask()==26,"Hidden faces are not lights");
+        System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
+    }
+    private static Layer join(Layer a,Layer b) {
+        var p=(PackedQuads)a;
+        var q=(PackedQuads)b;
+        int[] faces=concat(p.faces(),q.faces());
+        for(int i=p.faces().length+2;i<faces.length;i+=3)faces[i]+=p.materials().length;
+        return new PackedQuads(faces,concat(p.corners(),q.corners()),concat(p.materials(),q.materials()),List.of());
+    }
+    private static int[] concat(int[] a,int[] b) {
+        int[] result=Arrays.copyOf(a,a.length+b.length);
+        System.arraycopy(b,0,result,a.length,b.length);
+        return result;
+    }
+    private static Layer lamp(String id) {
+        int[] pos=new int[6],tint=new int[6];
+        Arrays.fill(pos,position(0,0,0));Arrays.fill(tint,-1);
+        return layer(new int[]{0,1,2,3,4,5},pos,tint,id,IDENTITY,0);
+    }
+    static void atlas(Gpu gpu,VkCommandBuffer cmd,StorageImage image) {
+        var transfer=gpu.upload(32*16*4,Gpu.UPLOAD);
+        gpu.later(transfer::close);
+        for(int slot=0;slot<2;slot++) {
+            String suffix=slot==1?"_overlay":"";
+            String path="/assets/minecraft/textures/block/grass_block_side"+suffix+".png";
+            try(var stream=TerrainProbe.class.getResourceAsStream(path)) {
+                var img=ImageIO.read(Objects.requireNonNull(stream,path));
+                require(img.getWidth()==16 && img.getHeight()==16,"Unexpected local sprite resolution");
+                for(int y=0;y<16;y++) for(int x=0;x<16;x++) {
+                    int argb=img.getRGB(x,y);
+                    int offset=(y*32+slot*16+x)*4;
+                    transfer.mapped.putInt(offset,(argb&0xff00ff00)|((argb&255)<<16)|((argb>>>16)&255));
+                    if(slot==1) alpha[y*16+x]=argb>>>24;
+                }
+            } catch(IOException ex){throw new UncheckedIOException(ex);}
+        }
+        try(var s=MemoryStack.stackPush()) {
+            var region=VkBufferImageCopy.calloc(1,s);
+            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+            region.imageExtent().set(32,16,1);
+            vkCmdCopyBufferToImage(cmd,transfer.handle,image.image,VK_IMAGE_LAYOUT_GENERAL,region);
+        }
+    }
+    static void grassPixels(ByteBuffer data) {
+        int tinted=0,dirt=0;
+        for(int y=0;y<16;y++) for(int x=0;x<16;x++) {
+            int addr=((145-y*5)*W+114+x*5)*4;
+            int dry=data.getInt(addr),green=data.getInt(addr+80*4);
+            int dr=(dry&255)-(green&255);
+            if(alpha[16*y+x]==255) {
+                require(dr>12,"Missing grass tint at "+x+","+y+" diff="+dr);
+                tinted++;
+            } else if(alpha[16*y+x]==0) {
+                for(int channel=0;channel<3;channel++) {
+                    int shift=channel*8;
+                    require(Math.abs(((dry>>>shift)&255)-((green>>>shift)&255))<=2,"Dirt tint leaked at "+x+","+y);
+                }
+                dirt++;
+            }
+        }
+        require(tinted>=16 && dirt>=64,"Insufficient texture coverage");
+        System.out.printf("GRASS PASS: %d opaque overlay and %d dirt texels compared across two tints%n",tinted,dirt);
+    }
+    private static void wall(ByteBuffer b,float x0,float x1,float y0,float y1,float z) {
+        for(int v=0;v<4;v++) b.putFloat(v==0||v==3?x0:x1).putFloat(v<2?y0:y1)
+            .putFloat(z).putFloat(0).putFloat(0).putInt(0xffb0b0b0).putInt(0);
+    }
+    static int lampMesh(Frame frame,int index) {
+        var scene=frame.sceneUpload.mapped;
+        scene.putFloat(108,0).putFloat(140,0).putInt(164,1);
+        var cube=lamp("block/glowstone");
+        var lights=new LightSet();
+        lights.visit(cube,-.5f,-.5f,-3.5f);
+        lights.write(scene);
+        var dst=frame.dynamicUpload.mapped.clear();
+        cube.write(dst);
+        // All positions get the cube's translation when instanced.
+        wall(dst,-6,7,-4,5,-1.5f);
+        // Frame 0 leaves part of the luminous square visible. In frame 1 the
+        // wider baffle covers the entire light as viewed from the wall probe.
+        if(index==0) wall(dst,-1.05f,-.52f,-.15f,1.15f,-.60f);
+        else wall(dst,-1.50f,-.13f,.10f,.90f,-.60f);
+        return dst.position()/QUAD;
+    }
+    private static int red(ByteBuffer pixels,int x,int y) {
+        return pixels.getInt((W*y+x)*4)&255;
+    }
+    static void lampPixels(ByteBuffer b,int index) {
+        if (Boolean.getBoolean("voxlumen.captureLamp")) {
+            try {
+                var img=new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_RGB);
+                for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+                    int c=b.getInt((y*W+x)*4);
+                    img.setRGB(x,H-1-y,(c&255)<<16|(c&0xff00)|((c>>>16)&255));
+                }
+                var file=new File("build/lamp-"+index+".png");
+                ImageIO.write(img,"png",file);
+            } catch(IOException e) { throw new UncheckedIOException(e); }
+        }
+        int min=255,max=0;
+        for(int x:new int[]{128,256}) for(int y:new int[]{44,172}) {
+            int r=red(b,x,y);
+            min=Math.min(min,r); max=Math.max(max,r);
+        }
+        int x=index==0?118:105;
+        int shadow=red(b,x,108),lit=red(b,W-1-x,108);
+        System.out.printf("LAMP %s: corners %d..%d, blocker %d, open %d%n",index==0?"penumbra":"umbra",min,max,shadow,lit);
+        require(min>64 && max-min<14,"Spurious corner occlusion");
+        require(lit>90,"Unobstructed light");
+        if (index==0) require(shadow>lit*.10 && shadow<lit*.80,"Narrow baffle should cast a partial shadow");
+        else require(shadow<=2,"Light leaking around full blocker");
+        require(b.capacity()==W*H*4,"Frame size");
+    }
+}

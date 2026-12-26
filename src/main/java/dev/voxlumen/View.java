@@ -1,0 +1,63 @@
+package dev.voxlumen;
+
+import net.minecraft.client.renderer.state.level.*;
+import net.minecraft.world.level.dimension.DimensionType.Skybox;
+import net.minecraft.world.phys.Vec3;
+import org.joml.*;
+import java.lang.Math;
+import java.nio.ByteBuffer;
+
+/** World space is relative to the eye. The native blit flips Y, so row 0 is the bottom. */
+record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX, float tanY,
+            float jx,float jy,RenderSize size,boolean underWater) {
+    static float halton(int n,int base) {
+        float digit=1, result=0;
+        for (;n>0;n/=base) { digit/=base; result+=digit*(n%base); }
+        return result;
+    }
+    static View of(LevelRenderState level, RenderSize size, int frame,Reconstruction mode) {
+        var c=level.cameraRenderState;
+        var rot=c.orientation;
+        return new View(c.pos,rot.transform(new Vector3f(1,0,0)),rot.transform(new Vector3f(0,1,0)),
+                rot.transform(new Vector3f(0,0,-1)),1/Math.max(.01f,Math.abs(c.projectionMatrix.m00())),
+                1/Math.max(.01f,Math.abs(c.projectionMatrix.m11())),
+                mode.jitter(frame,2),mode.jitter(frame,3),size,level.playerRenderState.isUnderWater);
+    }
+    private static void vec(ByteBuffer out,Vector3fc v,float w) {
+        out.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(w);
+    }
+    boolean write(ByteBuffer out,View previous,LevelRenderState state,int w,int h,int frame,
+               Config cfg,boolean showOutline,boolean dlss) {
+        boolean accept=previous!=null && size.equals(previous.size) && underWater==previous.underWater &&
+                eye.distanceToSqr(previous.eye)<64 && forward.dot(previous.forward)>.7f;
+        View old=accept ? previous : this;
+        float far=Math.max(32,Math.min(cfg.radius()*16,state.cameraRenderState.fogData.renderDistanceEnd));
+        vec(out,right,tanX); vec(out,up,tanY); vec(out,forward,far);
+        vec(out,old.right,old.tanX); vec(out,old.up,old.tanY);
+        vec(out,old.forward,dlss ? 1:0);
+        out.putFloat((float)(eye.x-old.eye.x)).putFloat((float)(eye.y-old.eye.y))
+           .putFloat((float)(eye.z-old.eye.z)).putFloat(accept ? 1:0);
+        var sky=state.skyRenderState;
+        boolean sun=sky.skybox!=Skybox.NONE && sky.skybox!=Skybox.END && sky.skyColor!=null;
+        float elevation=(float)Math.cos(sky.sunAngle);
+        out.putFloat(-(float)Math.sin(sky.sunAngle)).putFloat(elevation).putFloat(0)
+           .putFloat(sun ? Math.clamp(sky.rainBrightness,0,1):0);
+        if (sun) vec(out,sky.skyColor,1);
+        else if (sky.skybox==Skybox.END) vec(out,new Vector3f(.18f,.12f,.25f),0);
+        else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
+                state.cameraRenderState.fogData.color.z),0);
+        out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
+        out.putInt(frame).putInt(cfg.bounces()).putInt(cfg.denoise() | (cfg.samples()<<8)).putInt(underWater ? 1:0);
+        out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
+        if (showOutline && state.blockOutlineRenderState!=null) {
+            var pos=state.blockOutlineRenderState.pos();
+            out.putFloat((float)(pos.getX()-eye.x)).putFloat((float)(pos.getY()-eye.y))
+               .putFloat((float)(pos.getZ()-eye.z)).putFloat(1);
+        } else out.putLong(0).putLong(0);
+        var fog=state.cameraRenderState.fogData;
+        out.putFloat(Math.max(1,fog.renderDistanceEnd)).putFloat(fog.environmentalEnd)
+           .putFloat((state.gameTime%24000+state.worldPartialTicks)*.05f).putFloat(0);
+        if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
+        return !accept;
+    }
+}

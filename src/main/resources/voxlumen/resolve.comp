@@ -1,0 +1,101 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
+layout(set=0,binding=6,std430) writeonly buffer Filtered { uvec4 data[]; } filtered;
+
+// Reproject the current world point through the previous camera, using unjittered basis vectors.
+// Moving and disoccluded geometry is rejected instead of dragging a stationary shadow across it.
+bool reproject(ivec2 p,Sample center,ivec2 oldSize,out vec2 oldPixel,out float expected) {
+    if (scene.eyeDeltaValid.w==0 || (center.packed&MOVING_BIT)!=0u) return false;
+    vec3 point=rayDirection(p)*center.depth;
+    if ((center.packed&SKY_BIT)==0u) point+=scene.eyeDeltaValid.xyz;
+    expected=length(point);
+    float z=dot(point,scene.oldForward.xyz);
+    if (z<=.001) return false;
+    vec2 xy=vec2(dot(point,scene.oldRightX.xyz)/scene.oldRightX.w,
+                 dot(point,scene.oldUpY.xyz)/scene.oldUpY.w)/z;
+    oldPixel=(xy*.5+.5)*vec2(oldSize)-.5-scene.jitter.zw;
+    return all(greaterThanEqual(oldPixel,vec2(0))) && all(lessThanEqual(oldPixel,vec2(oldSize)-1));
+}
+// A 2-pixel apron supplies the whole 5x5 filter without 25 global loads per invocation.
+shared uvec4 tile[144];
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 block=ivec2(gl_WorkGroupID.xy)*8;
+    for(int i=int(gl_LocalInvocationIndex);i<144;i+=64) {
+        ivec2 xy=ivec2(i%12,i/12);
+        tile[i]=noisy.data[addressOf(block+xy-2)];
+    }
+    barrier();
+    if(any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
+    uint idx=addressOf(p);
+    int slot=12*(int(gl_LocalInvocationID.y)+2)+int(gl_LocalInvocationID.x)+2;
+    Sample center=decodeSample(tile[slot]);
+    uint quality=scene.mode.z&255u;
+    if (quality==0u || (center.packed&SKY_BIT)!=0u || (scene.mode.y<2u && scene.weather.w==0.0)) {
+        filtered.data[idx]=tile[slot];
+        return;
+    }
+    bool strong=quality==2u;
+    bool specular=(center.packed&SPEC_BIT)!=0u;
+    int radius=(strong && !specular)?2:1;
+    float wsum=0,second=0;
+    vec3 sum=vec3(0);
+    vec3 normal=normalOf(center.packed);
+    vec3 dir=rayDirection(p);
+    float plane=center.depth*dot(normal,dir);
+    for(int j=-radius;j<=radius;j++) for(int i=-radius;i<=radius;i++){
+        Sample tap=decodeSample(tile[slot+i+j*12]);
+        if (((tap.packed^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT))!=0u) continue;
+        if(dot(normal,normalOf(tap.packed))<.94) continue;
+        vec3 d=rayDirection(p+ivec2(i,j));
+        float error=abs(plane-tap.depth*dot(normal,d));
+        float limit=.009+.0016*center.depth;
+        float w=max(0,1-error/limit)*exp2(-float(i*i+j*j)*(strong?.31:.67));
+        w*=1/(1+.16*max(0,luma(tap.rgb)-.65));
+        sum+=tap.rgb*w;
+        wsum+=w;
+        second+=luma(tap.rgb)*luma(tap.rgb)*w;
+    }
+    vec3 average=sum/max(.0001,wsum);
+    float mean=luma(average);
+    float sigma=sqrt(max(0,second/max(wsum,.0001)-mean*mean));
+    // Never average primary albedo or the sharp visibility term.
+    vec3 curr=mix(center.rgb,average,strong?.94:.73);
+    float peak=max(.08,mean+2.1*sigma);
+    curr*=min(1,peak/max(.00001,luma(curr)));
+    vec2 oldPixel;
+    float expected;
+    vec3 historyColor=vec3(0);
+    float confidence=0,age=0;
+    ivec2 oldSize=ivec2(scene.dims.xy);
+    if (reproject(p,center,oldSize,oldPixel,expected)) {
+        vec2 frac=fract(oldPixel);
+        for (int i=0;i<4;i++) {
+            ivec2 xy=ivec2(i&1,i>>1);
+            vec2 weight=mix(1-frac,frac,vec2(xy));
+            float t=weight.x*weight.y;
+            Sample old=decodeSample(history.data[addressOf(ivec2(floor(oldPixel))+xy)]);
+            if (!sameSurface(center,old,expected)) continue;
+            historyColor+=old.rgb*t;
+            age+=old.age*t;
+            confidence+=t;
+        }
+    }
+    float retained=0;
+    if(confidence>.2) {
+        historyColor/=confidence;
+        float motion=length(oldPixel+scene.jitter.zw-vec2(p)-scene.jitter.xy);
+        float maxAge=mix(strong?32:14,strong?8:4,smoothstep(.15,10,motion));
+        if(specular) maxAge=min(maxAge,5);
+        float radiusL=max(.05,.12*mean+sigma*1.45);
+        vec3 clipped=clamp(historyColor,average-radiusL,average+radiusL);
+        retained=min(age/confidence,maxAge)*min(1,confidence*1.5);
+        if (abs(luma(historyColor)-mean)>max(.12,2.6*sigma)) retained=min(3,retained);
+        curr=mix(curr,clipped,retained/(retained+1));
+    }
+    center.rgb=curr;
+    center.age=retained+1;
+    filtered.data[idx]=encodeSample(center);
+}

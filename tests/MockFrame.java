@@ -1,0 +1,54 @@
+package dev.voxlumen;
+
+import org.lwjgl.system.MemoryStack;
+import java.util.Arrays;
+import java.util.Properties;
+
+/** Real descriptor, memory, pipeline and build-info packing against a non-rendering driver double. */
+public final class MockFrame {
+    public static void exercise() {
+        if (!(MockFrame.class.getClassLoader() instanceof MockRecorder)) throw new AssertionError("Mock loader required");
+        var gpu=new Gpu(null);
+        var stats=new FrameStats();
+        long[] textures=new long[64];
+        Arrays.fill(textures,701);
+        try (var accel=new Accel(gpu); var kernels=new Kernels(gpu);
+             var frame=new Frame(gpu,accel,kernels.descriptors,1024);
+             var arena=new Arena(gpu,128)) {
+            for (int i=0;i<3;i++) {
+                boolean odd=(i&1)!=0;
+                int width=i==2 ? 641:320, height=i==2 ? 399:180;
+                try (var images=kernels.new Images(width,height,Reconstruction.NATIVE);
+                     var stack=MemoryStack.stackPush()) {
+                    frame.start(null,stats);
+                    accel.begin();
+                    accel.ensureIndices(null,i==2 ? 8193 : 72);
+                    frame.sceneUpload.mapped.position(Frame.HEADER);
+                    var build=accel.new Build(stack,false,72,31,false);
+                    var slice=arena.allocate(8192+build.bytes);
+                    var stage=frame.staging(8192);
+                    Gpu.copy(null,stage,0,slice.buffer(),slice.offset(),72*Geometry.QUAD);
+                    Accel.uploadsReady(null);
+                    try (var blas=accel.new Structure(slice.buffer(),slice.offset()+8192,build.bytes,false)) {
+                        build.record(null,blas,slice.address());
+                        if (i!=0) frame.add(blas,slice.address(),31,1,0,0,0);
+                        if (i==2) {
+                            var entity=accel.rebuild(null,frame.actors,false,2,frame.dynamic.address);
+                            frame.add(entity,frame.dynamic.address,0,1,-12,23,56);
+                        }
+                        Gpu.copy(null,frame.sceneUpload,0,frame.scene,0,frame.sceneUpload.mapped.position());
+                        Accel.uploadsReady(null);
+                        Accel.bottomReady(null);
+                        var tlas=accel.rebuild(null,frame.tlas,true,frame.count(),frame.instances.address);
+                        Accel.topReady(null);
+                        kernels.record(null,frame,tlas,textures,images,images.input,odd,702,0,0,i==0);
+                        frame.end(null);
+                    }
+                    slice.release();
+                    MockVk.retire();
+                }
+            }
+        }
+        MockVk.finish();
+    }
+}

@@ -1,0 +1,67 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.7'
+}
+
+version = '0.1.4'
+group = 'dev.voxlumen'
+base { archivesName = 'VoxLumen-26.4' }
+
+dependencies {
+    minecraft 'com.mojang:minecraft:26.4'
+    implementation 'net.fabricmc:fabric-loader:0.20.1'
+}
+
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+    options.compilerArgs.add('-proc:none')
+}
+
+sourceSets {
+    checks {
+        java.srcDirs = ['tools', 'tests']
+        compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output.classesDirs + configurations.runtimeClasspath + configurations.compileClasspath
+    }
+}
+
+tasks.register('compileSpirv', JavaExec) {
+    dependsOn compileChecksJava
+    classpath = sourceSets.checks.runtimeClasspath
+    mainClass = 'dev.voxlumen.Spirv'
+    args 'src/main/resources/voxlumen', 'build/generated/shaders/voxlumen'
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx192m'
+    inputs.dir 'src/main/resources/voxlumen'
+    outputs.dir 'build/generated/shaders'
+}
+def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK')
+def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE')
+tasks.register('compileNgx', Exec) {
+    onlyIf { ngxSdk.isPresent() && vkInclude.isPresent() }
+    inputs.files('native/ngx.cpp', 'native/build.ps1')
+    outputs.dir('build/generated/ngx')
+    commandLine 'pwsh', '-NoProfile', '-File', file('native/build.ps1'),
+            '-Sdk', ngxSdk.getOrElse(''), '-VulkanInclude', vkInclude.getOrElse('')
+}
+tasks.named('processResources') {
+    dependsOn 'compileNgx'
+    dependsOn 'compileSpirv'
+    from 'build/generated/shaders'
+    from 'build/generated/ngx'
+}
+tasks.register('offlineChecks', JavaExec) {
+    dependsOn 'compileSpirv'
+    classpath = files('tests/resources','src/main/resources','build/generated/shaders') + sourceSets.checks.runtimeClasspath
+    mainClass = 'dev.voxlumen.Checks'
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+}
+tasks.register('gpuSmoke', JavaExec) {
+    dependsOn 'jar', 'compileChecksJava'
+    classpath = files(tasks.named('jar'), sourceSets.checks.output.classesDirs) + configurations.runtimeClasspath + configurations.compileClasspath
+    mainClass = 'dev.voxlumen.GpuSmoke'
+    args providers.gradleProperty('gpuCase').getOrElse('small')
+    systemProperty 'voxlumen.validate', providers.gradleProperty('validation').getOrElse('false')
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'
+}
+check.dependsOn offlineChecks

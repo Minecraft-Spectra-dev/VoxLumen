@@ -1,0 +1,175 @@
+package dev.voxlumen;
+
+import com.mojang.renderpearl.backend.vulkan.Destroyable;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.*;
+import java.nio.*;
+import java.util.*;
+import static org.lwjgl.vulkan.VK12.*;
+
+/** Validates host arguments only. Synthetic sizes, handles and timestamps do not measure performance. */
+public final class MockVk {
+    private static long next=100;
+    private static final List<Destroyable> retired=new ArrayList<>();
+    private static final Set<Long> handles=new HashSet<>();
+    private static final Map<Long,ByteBuffer> mapped=new HashMap<>();
+    private static final Map<Long,Long> sizes=new HashMap<>();
+    private static int dispatches, builds, copies, sets, calls;
+    private static final List<Long> programs=new ArrayList<>();
+    private static int phase;
+    private static long bound;
+    private static boolean computeBarrier, copyBarrier;
+    private static void require(boolean condition,String message) {
+        if (!condition) throw new AssertionError("Mock Vulkan: "+message);
+    }
+    public static void retire() { retired.forEach(Destroyable::destroy); retired.clear(); }
+    public static void finish() {
+        retire();
+        require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
+        require(dispatches==9 && builds==7 && copies==3 && sets==3,"Bad frame command count");
+        System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
+    }
+    public static long observe(String name,Object[] a) {
+        calls++;
+        if (name.startsWith("vkCreate") || name.equals("vkAllocateMemory")) {
+            long id=++next;
+            handles.add(id);
+            ((LongBuffer)a[a.length-1]).put(0,id);
+            switch(name) {
+                case "vkCreateBuffer" -> {
+                    var b=(VkBufferCreateInfo)a[1];
+                    require(b.size()>0 && (b.usage()&VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)!=0,"Buffer flags");
+                    sizes.put(id,b.size());
+                }
+                case "vkAllocateMemory" -> {
+                    var m=(VkMemoryAllocateInfo)a[1];
+                    require(m.allocationSize()>0 && m.pNext()!=0 && (VkMemoryAllocateFlagsInfo.create(m.pNext()).flags()&2)!=0,"Addressable allocation");
+                }
+                case "vkCreateAccelerationStructureKHR" -> {
+                    var t=(VkAccelerationStructureCreateInfoKHR)a[1];
+                    require(t.size()>0 && t.offset()%256==0 && t.offset()+t.size()<=sizes.get(t.buffer()),"AS storage");
+                }
+                case "vkCreateComputePipelines" -> {
+                    var info=((VkComputePipelineCreateInfo.Buffer)a[2]).get(0);
+                    require(info.stage().stage()==VK_SHADER_STAGE_COMPUTE_BIT && info.stage().pNameString().equals("main"),"Shader entry");
+                    require(handles.contains(info.stage().module()) && handles.contains(info.layout()),"Pipeline handles");
+                    programs.add(id);
+                }
+                case "vkCreateShaderModule" -> {
+                    var m=(VkShaderModuleCreateInfo)a[1];
+                    require(m.codeSize()>16 && m.pCode().getInt(0)==0x07230203,"Invalid module");
+                }
+                case "vkCreateDescriptorSetLayout" -> {
+                    var di=(VkDescriptorSetLayoutCreateInfo)a[1];
+                    require(di.bindingCount()==9 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
+                }
+                case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==4,"Descriptor pool");
+                case "vkCreatePipelineLayout" -> require(((VkPipelineLayoutCreateInfo)a[1]).setLayoutCount()==1,"Pipeline layout");
+                case "vkCreateQueryPool", "vkCreateSampler" -> {}
+                default -> throw new AssertionError(name);
+            }
+            return 0;
+        }
+        if (name.startsWith("vkDestroy") || name.equals("vkFreeMemory")) {
+            require(handles.remove((Long)a[1]),"Double destroy "+name);
+            sizes.remove((Long)a[1]);
+            return 0;
+        }
+        switch(name) {
+            case "queueForDestroy" -> retired.add((Destroyable)a[1]);
+            case "vkGetBufferMemoryRequirements" -> {
+                var req=(VkMemoryRequirements)a[2];
+                var bytes=MemoryUtil.memByteBuffer(req.address(),req.sizeof());
+                bytes.putLong(VkMemoryRequirements.SIZE,sizes.get((Long)a[1]));
+                bytes.putLong(VkMemoryRequirements.ALIGNMENT,256);
+                bytes.putInt(VkMemoryRequirements.MEMORYTYPEBITS,1);
+            }
+            case "vkGetBufferDeviceAddress" -> { return ((VkBufferDeviceAddressInfo)a[1]).buffer()<<26; }
+            case "vkGetAccelerationStructureDeviceAddressKHR" -> {
+                return ((VkAccelerationStructureDeviceAddressInfoKHR)a[1]).accelerationStructure()<<26;
+            }
+            case "vkMapMemory" -> {
+                var buffer=MemoryUtil.memCalloc(Math.toIntExact((long)a[3]));
+                mapped.put((Long)a[1],buffer);
+                ((PointerBuffer)a[5]).put(0,MemoryUtil.memAddress(buffer));
+            }
+            case "vkUnmapMemory" -> MemoryUtil.memFree(mapped.remove((Long)a[1]));
+            case "vkGetAccelerationStructureBuildSizesKHR" -> {
+                var d=(VkAccelerationStructureBuildGeometryInfoKHR)a[2];
+                require(d.geometryCount()>0 && d.geometryCount()==((IntBuffer)a[3]).remaining(),"Geometry size query");
+                var result=(VkAccelerationStructureBuildSizesInfoKHR)a[4];
+                var out=MemoryUtil.memByteBuffer(result.address(),result.sizeof());
+                out.putLong(VkAccelerationStructureBuildSizesInfoKHR.ACCELERATIONSTRUCTURESIZE,1024L*d.geometryCount());
+                out.putLong(VkAccelerationStructureBuildSizesInfoKHR.BUILDSCRATCHSIZE,3073);
+            }
+            case "vkCmdBuildAccelerationStructuresKHR" -> {
+                var b=((VkAccelerationStructureBuildGeometryInfoKHR.Buffer)a[1]).get(0);
+                require(b.geometryCount()>0 && handles.contains(b.dstAccelerationStructure()),"Empty AS descriptor");
+                require(b.scratchData().deviceAddress()!=0 && b.scratchData().deviceAddress()%256==0,"Scratch alignment");
+                require(((PointerBuffer)a[2]).get(0)!=0,"Build ranges");
+                builds++;
+            }
+            case "vkAllocateDescriptorSets" -> {
+                require(((VkDescriptorSetAllocateInfo)a[1]).descriptorSetCount()==1,"Allocate set");
+                ((LongBuffer)a[2]).put(0,700);
+            }
+            case "vkUpdateDescriptorSets" -> {
+                var writes=(VkWriteDescriptorSet.Buffer)a[1];
+                require(writes.remaining()==9,"Set write count");
+                for (int i=0;i<9;i++) {
+                    var w=writes.get(i);
+                    require(w.dstBinding()==i && w.dstSet()==700 && w.descriptorCount()==(i==2?64:1),"Descriptor count "+i);
+                    if (i==0) require(handles.contains(VkWriteDescriptorSetAccelerationStructureKHR.create(w.pNext()).pAccelerationStructures().get(0)),"TLAS");
+                    else if (i==2) require(w.pImageInfo().get(63).imageView()==701,"Texture array");
+                    else if (i==3) require(handles.contains(w.pImageInfo().get(0).sampler()),"Sampler");
+                    else {
+                        var bi=w.pBufferInfo().get(0);
+                        require(bi.range()==sizes.get(bi.buffer()),"SSBO range");
+                    }
+                }
+                sets++;
+            }
+            case "vkCmdCopyBuffer" -> {
+                var r=((VkBufferCopy.Buffer)a[3]).get(0);
+                require(r.srcOffset()+r.size()<=sizes.get((Long)a[1]) && r.dstOffset()+r.size()<=sizes.get((Long)a[2]),"Copy exceeds allocation");
+            }
+            case "vkCmdDispatch" -> {
+                require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
+                require(bound==programs.get(phase),"Dispatch order");
+                require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
+                if (phase==2) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                phase++;
+                computeBarrier=copyBarrier=false;
+                dispatches++;
+            }
+            case "vkCmdBindPipeline" -> {
+                require((int)a[1]==VK_PIPELINE_BIND_POINT_COMPUTE,"Unexpected non-compute pipeline");
+                bound=(long)a[2];
+            }
+            case "vkCmdPipelineBarrier" -> {
+                var barrier=((VkMemoryBarrier.Buffer)a[4]).get(0);
+                if ((barrier.srcAccessMask()&VK_ACCESS_SHADER_WRITE_BIT)!=0) {
+                    computeBarrier|=(barrier.dstAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0;
+                    copyBarrier|=(barrier.dstAccessMask()&VK_ACCESS_TRANSFER_READ_BIT)!=0;
+                }
+            }
+            case "vkCmdCopyBufferToImage" -> {
+                require(phase==3 && copyBarrier,"Copy before last dispatch or visibility barrier");
+                phase=0;
+                var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
+                require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");
+                require(4L*r.imageExtent().width()*r.imageExtent().height()==sizes.get((Long)a[1]),"Output bounds");
+                copies++;
+            }
+            case "vkGetQueryPoolResults" -> {
+                require(((int)a[6]&VK_QUERY_RESULT_WAIT_BIT)==0,"Unexpected GPU wait");
+                ((LongBuffer)a[4]).put(0,1000).put(1,2000);
+            }
+            case "vkBindBufferMemory","vkCmdBindDescriptorSets",
+                 "vkCmdResetQueryPool","vkCmdWriteTimestamp","memoryBarrier" -> {}
+            default -> throw new AssertionError("Unmocked command "+name);
+        }
+        return VK_SUCCESS;
+    }
+}

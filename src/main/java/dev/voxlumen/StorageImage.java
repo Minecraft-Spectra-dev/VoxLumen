@@ -1,0 +1,57 @@
+package dev.voxlumen;
+
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.*;
+import static org.lwjgl.vulkan.VK12.*;
+
+/** A device-local 2D image, single color subresource. No raster attachment. */
+final class StorageImage implements AutoCloseable {
+    private final Gpu gpu;
+    long image,memory,view;
+    final int width,height,format;
+    private int layout=VK_IMAGE_LAYOUT_UNDEFINED;
+    StorageImage(Gpu gpu,int width,int height,int format,int usage) {
+        this.gpu=gpu; this.width=width; this.height=height; this.format=format;
+        try(var s=MemoryStack.stackPush()) {
+            var out=s.callocLong(1);
+            var ci=VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D)
+                    .format(format).mipLevels(1).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK_IMAGE_TILING_OPTIMAL).usage(usage).sharingMode(VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
+            ci.extent().set(width,height,1);
+            Gpu.check(vkCreateImage(gpu.d,ci,null,out),"create image");
+            image=out.get(0);
+            var req=VkMemoryRequirements.calloc(s);
+            vkGetImageMemoryRequirements(gpu.d,image,req);
+            var ai=VkMemoryAllocateInfo.calloc(s).sType$Default().allocationSize(req.size())
+                    .memoryTypeIndex(gpu.memoryType(req.memoryTypeBits(),VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+            Gpu.check(vkAllocateMemory(gpu.d,ai,null,out),"image allocation");
+            memory=out.get(0);
+            Gpu.check(vkBindImageMemory(gpu.d,image,memory,0),"bind image memory");
+            var vi=VkImageViewCreateInfo.calloc(s).sType$Default().image(image).viewType(VK_IMAGE_VIEW_TYPE_2D).format(format);
+            vi.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+            Gpu.check(vkCreateImageView(gpu.d,vi,null,out),"image view");
+            view=out.get(0);
+        } catch(Throwable e) { close(); throw e; }
+    }
+    void transition(VkCommandBuffer cmd,int next) {
+        if (layout==next) return;
+        try(var s=MemoryStack.stackPush()) {
+            var b=VkImageMemoryBarrier.calloc(1,s).sType$Default()
+                .oldLayout(layout).newLayout(next).image(image)
+                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .srcAccessMask(layout==VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT)
+                .dstAccessMask(next==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_ACCESS_SHADER_READ_BIT :
+                        VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT);
+            b.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,null,null,b);
+            layout=next;
+        }
+    }
+    public void close() {
+        if(view!=0) vkDestroyImageView(gpu.d,view,null);
+        if(image!=0) vkDestroyImage(gpu.d,image,null);
+        if(memory!=0) vkFreeMemory(gpu.d,memory,null);
+        view=image=memory=0;
+    }
+}
