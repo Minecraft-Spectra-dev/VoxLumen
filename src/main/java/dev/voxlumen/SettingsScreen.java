@@ -1,107 +1,173 @@
 package dev.voxlumen;
 
+import com.google.gson.JsonParser;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.StringWidget;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
 import net.minecraft.network.chat.Component;
 import java.io.IOException;
-import java.util.EnumMap;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 
-/** Uses vanilla scrolling, focus navigation, tooltips, narration and scale. Changes are staged until Apply. */
+/** A category screen and its pages share a draft. Only Apply changes the renderer. */
 public final class SettingsScreen extends OptionsSubScreen {
-    private final Config original;
-    private final EnumMap<Reconstruction,Button> modes=new EnumMap<>(Reconstruction.class);
-    private Reconstruction selected;
-    private int denoise,spp,bounces,radius;
-    private Button filter,samples,depth,range;
-    private StringWidget preview;
+    private final String page;
+    private final Properties draft;
     private Button save;
+    // Loader-only installations can have just the vanilla resource pack.
+    private static final Map<String,String> ZH=language("zh_cn"), EN=language("en_us");
+    private static Map<String,String> language(String id) {
+        var result=new HashMap<String,String>();
+        try (var input=SettingsScreen.class.getResourceAsStream("/assets/voxlumen/lang/"+id+".json")) {
+            if(input!=null) JsonParser.parseReader(new InputStreamReader(input,StandardCharsets.UTF_8))
+                    .getAsJsonObject().entrySet().forEach(e->result.put(e.getKey(),e.getValue().getAsString()));
+        } catch(IOException | com.google.gson.JsonParseException ex) {
+            Config.LOG.warn("Cannot load VoxLumen language {}",id,ex);
+        }
+        return result;
+    }
 
-    public static Component titleText() { return text("title","VoxLumen 光线追踪"); }
-    private static Component text(String id,String fallback,Object... args) {
-        return Component.translatableWithFallback("voxlumen."+id,fallback,args);
+    static Component text(String key,Object... args) {
+        String full="voxlumen."+key;
+        var lang=Minecraft.getInstance().getLanguageManager().getSelected();
+        String fallback=(lang.startsWith("zh_")?ZH:EN).getOrDefault(full,EN.getOrDefault(full,key));
+        return Component.translatableWithFallback(full,fallback,args);
     }
+    static Component hint(String key) { return text("hint."+key); }
+    public static Component titleText() { return text("title"); }
+
     public SettingsScreen(Screen parent,Options options) {
-        super(parent,options,titleText());
-        original=Config.current();
-        select(original);
+        this(parent,options,"",Config.current().properties());
     }
-    private void select(Config cfg) {
-        selected=cfg.reconstruction(); denoise=cfg.denoise(); spp=cfg.samples();
-        bounces=cfg.bounces(); radius=cfg.radius();
+    private SettingsScreen(Screen parent,Options options,String page,Properties draft) {
+        super(parent,options,page.isEmpty()?titleText():text("page."+page));
+        this.page=page;
+        this.draft=draft;
     }
-    private Button mode(Reconstruction option) {
-        var button=Button.builder(Component.empty(),b->{selected=option;refresh();})
-                .width(150).tooltip(text("hint."+option.name().toLowerCase(java.util.Locale.ROOT),option.label)).build();
-        modes.put(option,button);
-        return button;
+    private void category(String key) {
+        list.addBig(Button.builder(text("page."+key),b->minecraft.gui.setScreen(
+                new SettingsScreen(this,options,key,draft))).width(310).tooltip(hint("page."+key)).build());
     }
-    private static Button setting(Runnable next,Component tooltip) {
-        return Button.builder(Component.empty(),b->next.run()).width(150).tooltip(tooltip).build();
+    private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
+    private void toggle(String key) {
+        list.addBig(CycleButton.onOffBuilder(Boolean.parseBoolean(draft.getProperty(key)))
+                .withTooltip(v->Tooltip.create(hint(key)))
+                .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.toString())));
+    }
+    private void choice(String key,String prefix,Integer... values) {
+        list.addBig(CycleButton.<Integer>builder(v->prefix.isEmpty()?Component.literal(v.toString()):text(prefix+"."+v),
+                    value(key)).withValues(values).withTooltip(v->Tooltip.create(hint(key)))
+                .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.toString())));
+    }
+    private void slider(String key,int min,int max,int step,String unit) {
+        list.addBig(new SettingSlider(key,unit,min,max,step,value(key),v->draft.setProperty(key,Integer.toString(v))));
+    }
+    private Tooltip resolutionHint(Reconstruction mode) {
+        int w=Math.max(1,minecraft.getWindow().getWidth()), h=Math.max(1,minecraft.getWindow().getHeight());
+        var size=mode.estimate(w,h);
+        return Tooltip.create(hint(mode.name().toLowerCase(Locale.ROOT)).copy().append(Component.literal("\n"))
+                .append(text("estimate",size.width(),size.height(),w,h)));
     }
     @Override protected void addOptions() {
-        list.addHeader(text("mode","画面重建"));
-        list.addSmall(mode(Reconstruction.NATIVE),mode(Reconstruction.DLAA));
-        list.addSmall(mode(Reconstruction.QUALITY),mode(Reconstruction.BALANCED));
-        list.addSmall(mode(Reconstruction.PERFORMANCE),mode(Reconstruction.ULTRA_PERFORMANCE));
-        preview=new StringWidget(310,20,Component.empty(),font);
-        list.addBig(preview);
-        list.addHeader(text("lighting","路径追踪"));
-        filter=setting(()->{denoise=(denoise+1)%3;refresh();},
-                text("hint.denoise","仅过滤光照，保留纹理边缘。"));
-        samples=setting(()->{spp=spp>=4?1:spp*2;refresh();},
-                text("hint.samples","增加每像素的光路采样能降低噪点，也会增加显卡负担。"));
-        depth=setting(()->{bounces=bounces%5+1;refresh();},
-                text("hint.bounces","1 只计算直接光照。"));
-        range=setting(()->{radius=radius>=32?3:radius+1;refresh();},
-                text("hint.radius","实际范围还受游戏视距限制。"));
-        list.addSmall(filter,samples);
-        list.addSmall(depth,range);
-        refresh();
-    }
-    private void refresh() {
-        for (var entry:modes.entrySet()) {
-            var mode=entry.getKey();
-            var name=Component.translatableWithFallback(mode.key(),mode.label);
-            entry.getValue().setMessage(mode==selected ? Component.literal("✓ ").append(name).withColor(0x8BF69B) : name);
+        switch(page) {
+            case "" -> {
+                category("quality");
+                category("lighting");
+                category("water");
+                category("clouds");
+                category("grading");
+            }
+            case "quality" -> {
+                list.addBig(CycleButton.<Reconstruction>builder(mode->text("mode."+mode.name().toLowerCase(Locale.ROOT)),
+                            Reconstruction.parse(draft.getProperty("reconstruction")))
+                        .withValues(Reconstruction.values()).withTooltip(this::resolutionHint)
+                        .create(0,0,310,20,text("mode"),(button,v)->draft.setProperty("reconstruction",v.name())));
+                choice("denoise","strength",0,1,2);
+                choice("samples","",1,2,4);
+                slider("bounces",1,5,1,"");
+                slider("radius",3,32,1,"");
+                slider("sectionsPerFrame",1,32,1,"");
+                toggle("diagnostics");
+            }
+            case "lighting" -> {
+                slider("shadowWidth",0,100,1,"%");
+                slider("sunShadowSmoothing",0,100,1,"%");
+                slider("celestialTilt",-80,80,1,"°");
+                toggle("handLighting");
+                toggle("stainedGlassTexture");
+            }
+            case "water" -> {
+                toggle("waterWaves");
+                choice("waveDetail","quality",0,1,2);
+                slider("waveStrength",0,200,1,"%");
+                slider("waveScale",25,400,1,"%");
+                slider("waveSpeed",0,300,1,"%");
+            }
+            case "clouds" -> {
+                toggle("volumetricClouds");
+                choice("cloudQuality","quality",0,1,2);
+                slider("cloudCoverage",0,100,1,"%");
+                slider("cloudDensity",0,300,1,"%");
+                slider("cloudNoiseDensity",25,400,1,"%");
+                slider("cloudDetail",1,6,1,"");
+                slider("cloudHeight",96,3000,4,"");
+                slider("cloudThickness",40,2000,5,"");
+                slider("cloudSpeed",0,400,1,"%");
+                slider("cloudShadows",0,100,1,"%");
+            }
+            case "grading" -> {
+                list.addBig(CycleButton.<Config.ToneMap>builder(mode->text("toneMap."+mode.name().toLowerCase(Locale.ROOT)),
+                            Config.ToneMap.parse(draft.getProperty("toneMap")))
+                        .withValues(Config.ToneMap.values())
+                        .withTooltip(mode->Tooltip.create(hint("toneMap."+mode.name().toLowerCase(Locale.ROOT))))
+                        .create(0,0,310,20,text("toneMap"),(button,v)->draft.setProperty("toneMap",v.name())));
+                slider("exposureTenths",-40,40,1," EV");
+                slider("contrast",50,150,1,"%");
+                slider("shadows",-100,100,1,"%");
+                slider("highlights",-100,100,1,"%");
+                slider("temperature",-100,100,1,"");
+                slider("tint",-100,100,1,"");
+                slider("hue",-180,180,1,"°");
+                slider("saturation",0,200,1,"%");
+                slider("vibrance",-100,100,1,"%");
+                slider("redGain",0,200,1,"%");
+                slider("greenGain",0,200,1,"%");
+                slider("blueGain",0,200,1,"%");
+            }
+            default -> throw new IllegalStateException(page);
         }
-        int w=Math.max(1,minecraft.getWindow().getWidth()),h=Math.max(1,minecraft.getWindow().getHeight());
-        var size=selected.estimate(w,h);
-        preview.setMessage(text("estimate","预计 %s×%s → %s×%s",size.width(),size.height(),w,h).copy().withColor(0xCECECE));
-        filter.setMessage(text("denoise","降噪 %s",text("strength."+denoise,new String[]{"关","标准","强"}[denoise])));
-        samples.setMessage(text("samples","每像素采样 %s",spp));
-        depth.setMessage(text("bounces","光路深度 %s",bounces));
-        range.setMessage(text("radius","光追距离 %s 区块",radius));
-        if(save!=null) save.setMessage(text("apply","应用并返回"));
-    }
-    @Override protected void repositionElements() {
-        super.repositionElements();
-        if(preview!=null) refresh();
     }
     @Override protected void addFooter() {
         var row=layout.addToFooter(LinearLayout.horizontal().spacing(5));
-        row.addChild(Button.builder(text("reset","恢复默认"),b->{select(Config.defaults());refresh();}).width(95).build());
-        row.addChild(Button.builder(text("cancel","取消"),b->onClose()).width(85).build());
-        save=row.addChild(Button.builder(text("apply","应用并返回"),b->commit()).width(120).build());
+        if(!page.isEmpty()) {
+            row.addChild(Button.builder(text("back"),b->onClose()).width(200).build());
+            return;
+        }
+        row.addChild(Button.builder(text("reset"),b->{
+            var defaults=Config.defaults().properties();
+            defaults.remove("terrainMiB");
+            defaults.remove("dynamicQuads");
+            draft.putAll(defaults);
+            b.setMessage(text("resetDone"));
+        }).width(95).build());
+        row.addChild(Button.builder(text("cancel"),b->onClose()).width(85).build());
+        save=row.addChild(Button.builder(text("apply"),b->commit()).width(120).build());
     }
     private void commit() {
-        Config cfg=new Config(selected,denoise,spp,bounces,original.sectionsPerFrame(),radius,
-                              original.memoryMiB(),original.dynamicQuads(),original.diagnostics(),
-                              original.stainedGlassTexture(),original.handLighting(),
-                              original.shadowWidth(),original.sunShadowSmoothing(),original.celestialTilt(),
-                              original.water(),original.clouds(),original.grading());
         try {
-            Config.apply(cfg);
+            Config.apply(Config.parse(draft));
             onClose();
         } catch (IOException | SecurityException error) {
             Config.LOG.error("Cannot save VoxLumen settings",error);
-            save.setMessage(text("error","保存失败，重试").copy().withColor(0xFF7777));
+            save.setMessage(text("error").copy().withColor(0xFF7777));
             save.setTooltip(Tooltip.create(Component.literal(String.valueOf(error.getMessage()))));
         }
     }
-    @Override public void removed() { /* This screen never changes vanilla options. */ }
+    @Override public void removed() { /* The draft does not change vanilla options. */ }
 }

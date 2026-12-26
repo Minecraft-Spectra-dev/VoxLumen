@@ -17,7 +17,9 @@ public final class MenuChecks {
         static MutableComponent empty() { return new MutableComponent(""); }
         static MutableComponent literal(String text) { return new MutableComponent(text); }
         static MutableComponent translatableWithFallback(String key,String text) { return literal(text); }
-        static MutableComponent translatableWithFallback(String key,String text,Object... args) { return literal(text.formatted(args)); }
+        static MutableComponent translatableWithFallback(String key,String text,Object... args) {
+            return literal(args.length==0?text:text.formatted(args));
+        }
         default MutableComponent copy() { return literal(toString()); }
     }
     public static final class MutableComponent implements Component {
@@ -30,7 +32,17 @@ public final class MenuChecks {
     public static class Screen {}
     public static class Options {}
     public static class Font {}
-    public static class Minecraft { public Window getWindow(){return new Window();} }
+    public static class Gui {
+        Screen current;
+        public void setScreen(Screen next){current=next;}
+    }
+    public static class Minecraft {
+        public static Minecraft getInstance(){return new Minecraft();}
+        public LanguageManager getLanguageManager(){return new LanguageManager();}
+        public final Gui gui=new Gui();
+        public Window getWindow(){return new Window();}
+    }
+    public static class LanguageManager { public String getSelected(){return "zh_cn";} }
     public static class Window { public int getWidth(){return 3840;} public int getHeight(){return 2160;} }
     public abstract static class OptionsSubScreen extends Screen {
         protected OptionsList list=new OptionsList();
@@ -38,11 +50,13 @@ public final class MenuChecks {
         protected Minecraft minecraft=new Minecraft();
         protected Font font=new Font();
         boolean closed;
-        public OptionsSubScreen(Screen previous,Options options,Component title) {}
+        protected final Options options;
+        final Screen parent;
+        public OptionsSubScreen(Screen previous,Options options,Component title) { this.options=options;parent=previous; }
         protected abstract void addOptions();
         protected abstract void addFooter();
         protected void repositionElements() {}
-        public void onClose() { closed=true; }
+        public void onClose() { closed=true; minecraft.gui.setScreen(parent); }
     }
     public interface LayoutElement {}
     public static class AbstractWidget implements LayoutElement {
@@ -67,15 +81,54 @@ public final class MenuChecks {
         void press(){ action.onPress(this); }
     }
     public static class Tooltip { public static Tooltip create(Component c){return new Tooltip();} }
-    public static class StringWidget extends AbstractWidget {
-        public StringWidget(int w,int h,Component c,Font f) {}
+    public static class OptionInstance {
+        public interface TooltipSupplier { Tooltip apply(Object value); }
+    }
+    public static class AbstractCycleButton extends AbstractWidget {
+        public interface OnValueChange { void onValueChange(AbstractCycleButton widget,Object v); }
+        public static class Builder {
+            Object[] values;
+            OptionInstance.TooltipSupplier hint;
+            public Builder withValues(Object... values){this.values=values;return this;}
+            public Builder withTooltip(OptionInstance.TooltipSupplier hint){this.hint=hint;return this;}
+        }
+    }
+    public static class CycleButton extends AbstractCycleButton {
+        Object value;
+        Object[] values;
+        OnValueChange action;
+        OptionInstance.TooltipSupplier hint;
+        public static class Builder extends AbstractCycleButton.Builder {
+            Object initial;
+            public CycleButton create(int x,int y,int w,int h,Component label,OnValueChange action) {
+                var b=new CycleButton();
+                b.setMessage(label);b.value=initial;b.action=action;b.values=values;b.hint=hint;
+                require(Arrays.asList(values).contains(initial) && hint.apply(initial)!=null,"initial cycle value or tooltip");
+                return b;
+            }
+        }
+        public static Builder onOffBuilder(boolean initial) {
+            var b=new Builder(); b.initial=initial;b.withValues(true,false);return b;
+        }
+        public static Builder builder(java.util.function.Function<?,?> fn,Object initial) {
+            var b=new Builder();b.initial=initial;return b;
+        }
+        void next(){
+            value=values[(Arrays.asList(values).indexOf(value)+1)%values.length];
+            action.onValueChange(this,value);
+            require(hint.apply(value)!=null,"missing choice tooltip");
+        }
+    }
+    public abstract static class AbstractSliderButton extends AbstractWidget {
+        protected double value;
+        public AbstractSliderButton(int x,int y,int w,int h,Component c,double v) { value=v; }
+        protected abstract void updateMessage();
+        protected abstract void applyValue();
+        void move(double v) { value=v; applyValue(); updateMessage(); }
     }
     public static class OptionsList {
-        List<Button> buttons=new ArrayList<>();
-        StringWidget estimate;
-        public void addHeader(Component c) {}
-        public void addSmall(AbstractWidget a,AbstractWidget b){buttons.add((Button)a);buttons.add((Button)b);}
-        public void addBig(AbstractWidget w){estimate=(StringWidget)w;}
+        List<AbstractWidget> controls=new ArrayList<>();
+        public void addBig(AbstractWidget w){ controls.add(w); }
     }
     public static class LinearLayout implements LayoutElement {
         List<Button> buttons=new ArrayList<>();
@@ -93,11 +146,17 @@ public final class MenuChecks {
         var names=new Remapper() {
             public String map(String name) {
                 if (name.equals("dev/voxlumen/SettingsScreen")) return "dev/voxlumen/WidgetTestScreen";
+                if (name.equals("dev/voxlumen/SettingSlider")) return "dev/voxlumen/WidgetTestSlider";
                 if (name.startsWith("net/minecraft/") || name.startsWith("com/mojang/blaze3d/platform/"))
                     return "dev/voxlumen/MenuChecks$"+name.substring(name.lastIndexOf('/')+1);
                 return name;
             }
         };
+        try(var stream=MenuChecks.class.getResourceAsStream("/dev/voxlumen/SettingSlider.class")) {
+            var slider=new ClassWriter(0);
+            new ClassReader(stream).accept(new ClassRemapper(slider,names),0);
+            MethodHandles.lookup().defineClass(slider.toByteArray());
+        }
         var mock=new ClassVisitor(Opcodes.ASM9,new ClassRemapper(writer,names)) {
             @Override public MethodVisitor visitMethod(int acc,String n,String descriptor,String sig,String[] exceptions) {
                 return new MethodVisitor(Opcodes.ASM9,super.visitMethod(acc,n,descriptor,sig,exceptions)) {
@@ -113,33 +172,95 @@ public final class MenuChecks {
             new ClassReader(stream).accept(mock,0);
         }
         var ctor=MethodHandles.lookup().defineClass(writer.toByteArray()).getConstructor(Screen.class,Options.class);
-        saved=Config.defaults();
+        var props=Config.defaults().properties();
+        for(String language:List.of("zh_cn","en_us")) {
+            try(var stream=MenuChecks.class.getResourceAsStream("/assets/voxlumen/lang/"+language+".json")) {
+                var messages=com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
+                        java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                for(String key:props.stringPropertyNames()) {
+                    if(Set.of("reconstruction","toneMap","terrainMiB","dynamicQuads").contains(key)) continue;
+                    for(String prefix:List.of("voxlumen.","voxlumen.hint."))
+                        require(messages.has(prefix+key) && !messages.get(prefix+key).getAsString().isBlank(),
+                                language+" missing "+prefix+key);
+                }
+            }
+        }
+        props.setProperty("terrainMiB","512");
+        saved=Config.parse(props);
         var options=new Options();
-        for (int i=0;i<6;i++) {
-            var screen=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
-            screen.addOptions(); screen.addFooter(); screen.repositionElements();
-            var initial=saved;
-            var buttons=screen.list.buttons;
-            require(buttons.size()==10 && screen.layout.footer.buttons.size()==3,"controls missing");
-            buttons.get(i).press();
-            require(screen.list.estimate.text.contains("3840×2160"),"output dimensions");
-            require(buttons.get(i).text.contains("✓") && buttons.stream().filter(b->b.text.contains("✓")).count()==1,"radio group");
-            if(i==5) require(screen.list.estimate.text.contains("1280×720"),"ultra input dimensions");
-            for (int j=6;j<10;j++) buttons.get(j).press();
-            require(saved==initial && !screen.closed,"changed before Apply");
-            screen.layout.footer.buttons.get(2).press();
-            require(screen.closed && saved.reconstruction()==Reconstruction.values()[i],"apply mode "+i);
-            require(saved.samples()!=initial.samples() && saved.bounces()!=initial.bounces() &&
-                    saved.denoise()!=initial.denoise() && saved.radius()!=initial.radius(),"quality settings");
+        for(int i=0;i<6;i++) {
+            var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
+            root.addOptions(); root.addFooter();
+            require(root.list.controls.size()==5 && root.layout.footer.buttons.size()==3,"two-level menu root");
+            var original=saved;
+            for(int page=0;page<5;page++) {
+                var child=page(root,page);
+                int count=new int[]{7,5,5,10,13}[page];
+                require(child.list.controls.size()==count && child.layout.footer.buttons.size()==1,"page "+page);
+                for(var widget:child.list.controls) {
+                    if(widget instanceof CycleButton choice) {
+                        if(choice.value instanceof Reconstruction) {
+                            for(int step=0;step<6 && choice.value!=Reconstruction.values()[i];step++) choice.next();
+                            require(choice.value==Reconstruction.values()[i],"missing reconstruction");
+                        } else choice.next();
+                    } else if(widget instanceof AbstractSliderButton slider) {
+                        slider.move(0); slider.move(1); slider.move(i/5.0);
+                    } else throw new AssertionError("Unsupported control or third level");
+                }
+                child.layout.footer.buttons.getFirst().press();
+                require(child.minecraft.gui.current==root && saved==original,"Back applied settings");
+            }
+            root.layout.footer.buttons.get(2).press();
+            require(root.closed && saved.reconstruction()==Reconstruction.values()[i],"apply mode "+i);
+            require(saved.handLighting()!=original.handLighting() && saved.stainedGlassTexture()!=original.stainedGlassTexture(),"toggles");
+            require(saved.shadowWidth()==20*i && saved.celestialTilt()==32*i-80,"orbit and shadows");
+            require(saved.sunShadowSmoothing()==20*i,"PCF slider");
+            require(saved.water().enabled()!=original.water().enabled() && saved.water().strength()==40*i,"waves");
+            require(saved.clouds().enabled()!=original.clouds().enabled() && saved.clouds().noiseDensity()==25+i*75,"noise");
+            require(saved.clouds().coverage()==20*i && saved.clouds().shadows()==20*i,"cloud controls");
+            var grading=saved.grading();
+            require(grading.toneMap().ordinal()==(original.grading().toneMap().ordinal()+1)%4,"tone mapper");
+            require(grading.exposureTenths()==16*i-40 && grading.contrast()==50+20*i && grading.saturation()==40*i,"grading sliders");
+            require(grading.shadows()==40*i-100 && grading.highlights()==40*i-100,"tonal ranges");
+            require(grading.temperature()==40*i-100 && grading.tint()==40*i-100 && grading.hue()==72*i-180
+                    && grading.vibrance()==40*i-100,"color adjustments");
+            require(grading.redGain()==40*i && grading.greenGain()==40*i && grading.blueGain()==40*i,"RGB sliders");
+            require(saved.samples()!=original.samples() && saved.denoise()!=original.denoise(),"quality");
             var committed=saved;
             var second=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
-            second.addOptions();second.addFooter();
-            require(second.list.buttons.get(i).text.contains("✓"),"reopen");
+            second.addOptions(); second.addFooter();
+            require(((CycleButton)page(second,0).list.controls.get(0)).value==saved.reconstruction(),"reopen");
+            var lighting=page(second,1).list.controls;
+            require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth()+"%"),"reopen width");
+            require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing()+"%"),"reopen PCF");
+            require(page(second,1).list.controls.get(2).text.endsWith(saved.celestialTilt()+"°"),"reopen tilt");
+            require(((CycleButton)page(second,4).list.controls.get(0)).value==grading.toneMap(),"reopen tone mapper");
+            require(page(second,4).list.controls.get(1).text.endsWith(grading.exposureTenths()/10.0+" EV"),"exposure units");
+            require(page(second,4).list.controls.get(7).text.endsWith(grading.hue()+"°"),"hue units");
+            require(page(second,4).list.controls.get(12).text.endsWith(grading.blueGain()+"%"),"gain units");
             second.layout.footer.buttons.get(0).press();
-            require(second.list.buttons.get(2).text.contains("✓"),"defaults");
+            require(((CycleButton)page(second,0).list.controls.get(0)).value==Reconstruction.QUALITY,"reset");
+            require(((AbstractSliderButton)page(second,1).list.controls.get(0)).value==.67,"reset width");
+            require(((AbstractSliderButton)page(second,1).list.controls.get(1)).value==1,"reset PCF");
+            require(((AbstractSliderButton)page(second,1).list.controls.get(2)).value==.5,"reset tilt");
+            require(((CycleButton)page(second,3).list.controls.get(0)).value.equals(true),"reset clouds");
+            require(((CycleButton)page(second,4).list.controls.get(0)).value==Config.ToneMap.ACES,"reset tone mapper");
+            for(var slider:page(second,4).list.controls.subList(1,13))
+                require(((AbstractSliderButton)slider).value==.5,"reset grading "+slider.text);
             second.layout.footer.buttons.get(1).press();
             require(second.closed && committed==saved,"cancel");
         }
-        System.out.println("  Settings widget model PASS: 6 choices, preview, apply, reopen, defaults, cancel");
+        var reset=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
+        reset.addOptions();reset.addFooter();
+        reset.layout.footer.buttons.getFirst().press();
+        reset.layout.footer.buttons.getLast().press();
+        require(saved.equals(Config.parse(props)),"restore without changing external budgets");
+        System.out.println("  Settings PASS: 5 categories, 40 controls, all six modes, four tone mappers, save, cancel and reset");
+    }
+    private static OptionsSubScreen page(OptionsSubScreen root,int index) {
+        ((Button)root.list.controls.get(index)).press();
+        var child=(OptionsSubScreen)root.minecraft.gui.current;
+        child.addOptions();child.addFooter();
+        return child;
     }
 }

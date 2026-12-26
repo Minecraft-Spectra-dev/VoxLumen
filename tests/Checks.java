@@ -298,6 +298,9 @@ public final class Checks {
             }
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
+        var defaults=new Properties();
+        try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
+        check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
         View.writeGrading(display,cfg.grading());
         check(display.position()==3*16,"Display parameters ABI");
