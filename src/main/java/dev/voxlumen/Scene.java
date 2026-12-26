@@ -57,7 +57,13 @@ final class Scene implements AutoCloseable {
             var mesh=section.getSectionMesh();
             if (!(mesh instanceof Geometry.SectionLink link)) continue;
             Geometry.Terrain terrain=link.vl$terrain();
-            if (terrain==null || terrain.quads()==0) continue;
+            if (terrain==null) continue;
+            if (terrain.quads()==0) {
+                var pos=section.getRenderOrigin();
+                for(var light:terrain.lights()) lights.add(light,(float)(pos.getX()-eye.x),
+                        (float)(pos.getY()-eye.y),(float)(pos.getZ()-eye.z));
+                continue;
+            }
             double d=distance(section,eye);
             if (d>radius*radius || pending.size()>=config.sectionsPerFrame() && d>=pending.peek().score) continue;
             pending.add(new Candidate(section,mesh,terrain,d));
@@ -120,6 +126,8 @@ final class Scene implements AutoCloseable {
 
     Accel.Structure build(VkCommandBuffer cmd, Frame frame, LevelRenderer renderer, Vec3 eye, Dynamic geometry) {
         accel.begin();
+        lights.reset();
+        if(config.handLighting()) geometry.addLights(lights);
         int actors=geometry.worldQuads(), hands=geometry.handQuads();
         int max=select(renderer,eye,Math.max(actors,hands));
         accel.ensureIndices(cmd,max);
@@ -134,7 +142,6 @@ final class Scene implements AutoCloseable {
         } finally {
             uploads.clear();
         }
-        lights.reset();
         frame.sceneUpload.mapped.position(Frame.HEADER);
         // Position subtraction is double precision, before conversion to the TLAS's float space.
         for (var section:resident.keySet()) {
@@ -144,9 +151,7 @@ final class Scene implements AutoCloseable {
             frame.add(entry.blas,entry.slice.address(),entry.opaque,1,x,y,z);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
                 var t=((Geometry.SectionLink)entry.source).vl$terrain();
-                lights.visit(t.solid(),x,y,z);
-                lights.visit(t.cutout(),x,y,z);
-                lights.visit(t.translucent(),x,y,z);
+                for(var light:t.lights()) lights.add(light,x,y,z,frame.count()-1);
             }
         }
         lights.write(frame.sceneUpload.mapped);

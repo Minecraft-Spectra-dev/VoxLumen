@@ -35,6 +35,9 @@ public final class Dynamic implements VertexConsumer {
     private int mode, vertex = -1;
     private boolean warned, hands;
     private int handStart;
+    private final HeldLights held=new HeldLights();
+    private HeldLights.Hand heldItem;
+    void addLights(LightSet lights) { held.addTo(lights); }
     public Dynamic(int maxQuads) { limit = maxQuads; }
     public long[] views() { return views; }
     public int worldQuads() { return handStart; }
@@ -54,6 +57,7 @@ public final class Dynamic implements VertexConsumer {
         var level = state.levelRenderState;
         var player = level.playerRenderState;
         var camera = level.cameraRenderState;
+        held.update(level,client.gameMode!=null && client.gameMode.getPlayerMode()!=GameType.SPECTATOR);
         hands = false;
         var storage = new SubmitNodeStorage();
         storage.setUseImprovedTransparency(true);
@@ -133,7 +137,11 @@ public final class Dynamic implements VertexConsumer {
         s.model().renderToBuffer(pose,consumer,s.lightCoords(),s.overlayCoords(),s.tintedColor());
     }
     private void item(ItemFeatureRenderer.Submit s) {
+        int start=data.position();
+        heldItem=hands && s.displayContext().firstPerson() ? held.get(s.displayContext().leftHand()) : null;
         for (var quad:s.quads()) baked(quad,s.pose(),s.tintLayers(),-1);
+        if(heldItem!=null) heldItem.locate(data,start);
+        heldItem=null;
     }
     private void moving(MovingBlockFeatureRenderer.Submit s) {
         var mc = Minecraft.getInstance();
@@ -161,14 +169,17 @@ public final class Dynamic implements VertexConsumer {
     }
     private void baked(BakedQuad quad, PoseStack.Pose p, int[] colors, int tint) {
         var m = quad.materialInfo();
-        int i = m.tintIndex();
-        begin(texture(m.sprite().atlasLocation()), CUTOUT | (Math.clamp(m.lightEmission(),0,15)<<EMISSION));
+        int i = m==null ? -1 : m.tintIndex();
+        int flags=material(CUTOUT,quad,BlockSpriteIndex.current());
+        if(heldItem!=null && !heldItem.name.isEmpty())
+            flags=(flags&~(15<<EMISSION)) | (heldItem.level<<EMISSION) | heldItem.glass;
+        begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags);
         instance.setColor(i >= 0 && i < colors.length ? ARGB.multiply(tint,colors[i]) : tint);
         putBakedQuad(p,quad,instance);
     }
     private void particles(QuadParticleFeatureRenderer.Submit s) {
         for (var layer:s.particles().layers()) if (layer.translucent() == s.translucent()) {
-            begin(texture(layer.textureAtlasLocation()), CUTOUT);
+            begin(texture(layer.textureAtlasLocation()), CUTOUT | PARTICLE);
             s.particles().buildLayer(layer,this);
         }
     }

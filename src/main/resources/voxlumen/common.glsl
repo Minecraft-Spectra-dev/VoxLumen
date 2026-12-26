@@ -1,4 +1,5 @@
 // Descriptor ABI shared with Frame, View and Kernels. All sizes are in physical pixels.
+struct Emitter { vec4 centerPower; vec3 color; uint tag; };
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 rightX, upY, forwardFar;
@@ -6,14 +7,16 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter + path count, camera submerged
+    uvec4 mode;    // frame, path length, filter / samples / glass, camera submerged
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
     vec4 balance;  // linear RGB gain minus one, vibrance
     vec4 color;    // cosine minus one, sine of hue angle, shadows, highlights
-    vec4 weather;  // render distance, fog end, seconds, local light count
-    vec4 lights[32]; // center.xyz + power, RGB + six exposed cube faces (zero for small sources)
+    uvec2 handRange; // x and y each pack a pair of 16-bit internal pixel bounds
+    uint reserved;
+    float lightCount;
+    Emitter lights[64]; // tag packs instance, local cell and six exposed cube faces
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved
 } scene;
 

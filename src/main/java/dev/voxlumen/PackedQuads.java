@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.List;
 import static dev.voxlumen.Geometry.*;
 
 /**
@@ -10,7 +9,7 @@ import static dev.voxlumen.Geometry.*;
  * empty. Read the finalized stream, including the extra ABGR word at each corner. Store only
  * the six useful words per corner, because the section builder is recycled immediately.
  */
-record PackedQuads(int[] faces, int[] corners, int[] materials, List<Light> lights) implements Layer {
+record PackedQuads(int[] faces, int[] corners, int[] materials) implements Layer {
     private static final int WORDS=6;
     static PackedQuads decode(ByteBuffer source,int count,int faceBytes,int quadBytes,int base,BlockSpriteIndex atlas) {
         if (count<0 || faceBytes<24 || quadBytes<4*WORDS*4 || quadBytes%4!=0)
@@ -29,7 +28,6 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, List<Light> ligh
         }
         int[] corners=new int[Math.multiplyExact(modelCount,4*WORDS)];
         int[] materials=new int[modelCount];
-        String[] ids=new String[modelCount];
         int start=data.position()+(int)header;
         int stride=quadBytes/4;
         for (int i=0;i<modelCount;i++) {
@@ -41,11 +39,9 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, List<Light> ligh
                 u+=Float.intBitsToFloat(corners[off+3]);
                 v+=Float.intBitsToFloat(corners[off+4]);
             }
-            ids[i]=atlas.lookup(u*.25f,v*.25f);
-            materials[i]=material(base,ids[i],0);
+            materials[i]=material(base,atlas.lookup(u*.25f,v*.25f),0);
         }
-        var layer=new PackedQuads(faces,corners,materials,List.of());
-        return new PackedQuads(faces,corners,materials,Geometry.lights(layer,ids));
+        return new PackedQuads(faces,corners,materials);
     }
     @Override public float coordinate(int model,int vertex,int axis) {
         return Float.intBitsToFloat(corners[(model*4+vertex)*WORDS+axis]);
@@ -53,7 +49,7 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, List<Light> ligh
     @Override public void writeQuad(ByteBuffer dst,int number,int order) {
         int i=number*3,pos=faces[i],tint=faces[i+1],model=faces[i+2];
         float x=channel(pos),y=channel(pos>>>8),z=channel(pos>>>16);
-        int flags=materials[model];
+        int flags=instanceMaterial(materials[model],pos);
         for (int k=0;k<4;k++) {
             int off=(model*4+((order>>>(k*2))&3))*WORDS;
             dst.putFloat(x+Float.intBitsToFloat(corners[off]))

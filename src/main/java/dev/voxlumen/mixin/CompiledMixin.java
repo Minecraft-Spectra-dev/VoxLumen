@@ -1,6 +1,7 @@
 package dev.voxlumen.mixin;
 
 import dev.voxlumen.Geometry;
+import dev.voxlumen.BlockLights;
 import net.minecraft.client.renderer.chunk.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
@@ -12,7 +13,8 @@ abstract class CompiledMixin implements Geometry.SectionLink {
     @Inject(method="<init>",at=@At("RETURN"))
     private void vl$attach(TranslucencyPointOfView view, SectionCompiler.Results result, long time, CallbackInfo ci) {
         vl$mesh = new Geometry.Terrain(vl$layer(result,ChunkSectionLayer.SOLID),
-            vl$layer(result,ChunkSectionLayer.CUTOUT),vl$layer(result,ChunkSectionLayer.TRANSLUCENT));
+            vl$layer(result,ChunkSectionLayer.CUTOUT),vl$layer(result,ChunkSectionLayer.TRANSLUCENT),
+            ((BlockLights.Link)(Object)result).vl$lights());
     }
     @Unique private static Geometry.Layer vl$layer(SectionCompiler.Results r, ChunkSectionLayer l) {
         var mesh = r.renderedLayers.get(l);

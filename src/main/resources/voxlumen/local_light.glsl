@@ -1,0 +1,106 @@
+// Each block light carries a mask of the unit faces emitted by the chunk compiler.
+// Position is camera-relative. The target is on the face, never behind the emitter shell.
+int visibleFaces(vec3 fromLight,uint exposed) {
+    int mask=0;
+    for(int axis=0;axis<3;axis++) {
+        float x=fromLight[axis];
+        if(abs(x)>.5+BIAS*.25) mask|=1<<(axis*2+(x>0?1:0));
+    }
+    return mask & int(exposed);
+}
+
+// Integrate the projected solid angle of a nearby unoccluded square. A center-point
+// inverse-square estimate produces a dark seam where a cube touches a receiving floor.
+vec3 edgeIntegral(vec3 a,vec3 b) {
+    vec3 v=cross(a,b);
+    float m=length(v);
+    return v*(atan(m,dot(a,b))/max(m,1e-8));
+}
+float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
+    vec3 a=center-u-v,b=center+u-v,c=center+u+v,d=center-u+v;
+    vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
+    return .5*abs(dot(n,integral));
+}
+float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
+    int axis=face>>1;
+    vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
+    facing[axis]=(face&1)==0 ? -1:1;
+    u[(axis+1)%3]=.5;
+    v[(axis+2)%3]=.5;
+    vec3 center=delta+.5*facing;
+    float normalDistance=dot(n,center);
+    if (normalDistance<=0) return 0;
+    float d2=dot(center,center);
+    float power=normalDistance*max(-dot(center,facing),0)/(d2*d2);
+    if(d2<9) power=mix(projectedSquare(center,u,v,n),power,smoothstep(4,9,d2));
+    if(power<.00002) return 0;
+    // Stratify the face rather than choosing a new point emitter each frame. Only the
+    // fractional visibility is sampled. Unblocked faces have no sampling noise.
+    bool filtering=(scene.mode.z&255u)!=0u;
+    int taps=filtering ? (d2<16 ? 4 : (d2<49 ? 2:1)) : 9;
+    vec2 phase=vec2(0);
+    if(filtering) {
+        uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
+        h=((h>>((h>>28u)+4u))^h)*277803737u;
+        h=(h>>22u)^h;
+        phase=fract(vec2(h&65535u,h>>16)/65536.0+
+                    vec2(.754877666,.569840296)*float(scene.mode.x&1023u));
+    }
+    float total=0,visible=0;
+    for(int k=0;k<taps;k++) {
+        vec2 xy;
+        if (!filtering) xy=(vec2(k%3,k/3)+.5)/3;
+        else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
+        else xy=fract(phase+float(k)*vec2(.5,.5));
+        // Stay just inside the face footprint and just outside its plane.
+        vec3 toFace=center+u*((xy.x*2-1)*.998)+v*((xy.y*2-1)*.998)+facing*BIAS;
+        float len2=max(1e-9,dot(toFace,toFace));
+        float len=sqrt(len2);
+        float w=max(dot(n,toFace),0)/(len2*len2);
+        total+=w;
+        if(w>0 && !occluded(p,toFace/len,len-BIAS)) visible+=w;
+    }
+    return power*visible/max(total,1e-9);
+}
+
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel) {
+    if(id<0) return vec3(0);
+    vec4 emitter=scene.lights[id].centerPower;
+    vec3 color=scene.lights[id].color;
+    vec3 delta=emitter.xyz-p;
+    float d2=dot(delta,delta);
+    float energy=emitter.w*max(0,1-d2/225);
+    uint tag=scene.lights[id].tag;
+    uint mask=tag&63u;
+    if(mask==0u) {
+        float r=sqrt(max(d2,1e-8));
+        vec3 dir=delta/r;
+        if(occludedExcept(p,dir,r-BIAS,tag>>6)) return vec3(0);
+        return color.rgb*energy*max(dot(n,dir),0)/(d2+.65);
+    }
+    int faces=visibleFaces(-delta,mask);
+    float sum=0;
+    while(faces!=0) {
+        int face=findLSB(faces);
+        faces&=faces-1;
+        sum+=faceLight(p,n,delta,face,pixel);
+    }
+    return color.rgb*(energy*.76*sum);
+}
+
+vec3 localLight(vec3 p,vec3 n,uint pixel) {
+    int count=int(scene.lightCount);
+    if(count==0 || dot(p,p)>1600) return vec3(0);
+    vec3 sum=vec3(0);
+    for(int i=0;i<count;i++) {
+        vec4 source=scene.lights[i].centerPower;
+        vec3 diff=source.xyz-p;
+        float d2=dot(diff,diff);
+        float cosine=dot(n,diff);
+        if(d2>=225 || cosine<=0) continue;
+        float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
+        if(w<.0001) continue;
+        sum+=illuminate(p,n,i,pixel+uint(i)*1307u);
+    }
+    return sum;
+}

@@ -13,7 +13,7 @@ void main() {
     vec3 dir=rayDirection(p);
     vec3 point=dir*s.depth;
     float z=max(.05,dot(point,scene.forwardFar.xyz));
-    float reversed=sky ? 0.0 : .05/z;
+    float reversed=(s.packed&HAND_BIT)!=0u ? 1.0 : (sky ? 0.0 : .05/z);
     if (!sky) point+=scene.eyeDeltaValid.xyz;
     float oldZ=dot(point,scene.oldForward.xyz);
     vec2 motionPx=vec2(0);

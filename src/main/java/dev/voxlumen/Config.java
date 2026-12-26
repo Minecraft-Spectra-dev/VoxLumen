@@ -11,6 +11,7 @@ import java.util.*;
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
                      int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
+                     boolean stainedGlassTexture,boolean handLighting,
                      Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
@@ -60,6 +61,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             number(p,"bounces",2,1,5),number(p,"sectionsPerFrame",6,1,32),
             number(p,"radius",10,3,32),number(p,"terrainMiB",1024,128,4096),
             number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
+            Boolean.parseBoolean(p.getProperty("stainedGlassTexture","false")),
+            Boolean.parseBoolean(p.getProperty("handLighting","true")),
             new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),number(p,"exposureTenths",0,-40,40),
                     number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
                     number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
@@ -88,6 +91,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     terrainMiB=%d
                     dynamicQuads=%d
                     diagnostics=%s
+                    stainedGlassTexture=%s
+                    handLighting=%s
                     # ACES, AGX, REINHARD, LINEAR. Exposure is in tenths of a stop.
                     toneMap=%s
                     exposureTenths=%d
@@ -104,6 +109,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     greenGain=%d
                     blueGain=%d
                     """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,diagnostics,
+                            stainedGlassTexture,handLighting,
                             grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain),

@@ -61,7 +61,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
                 state.cameraRenderState.fogData.color.z),0);
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
-        out.putInt(frame).putInt(cfg.bounces()).putInt(cfg.denoise() | (cfg.samples()<<8)).putInt(underWater ? 1:0);
+        out.putInt(frame).putInt(cfg.bounces())
+           .putInt(cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)).putInt(underWater ? 1:0);
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState!=null) {
             var pos=state.blockOutlineRenderState.pos();
@@ -69,10 +70,38 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
                .putFloat((float)(pos.getZ()-eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
         writeGrading(out,cfg.grading());
-        var fog=state.cameraRenderState.fogData;
-        out.putFloat(Math.max(1,fog.renderDistanceEnd)).putFloat(fog.environmentalEnd)
-           .putFloat((state.gameTime%24000+state.worldPartialTicks)*.05f).putFloat(0);
+        out.putLong(0).putLong(0); // hand ranges, reserved and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         return !accept;
+    }
+    // Bounds apply only to the first ray. Glass can bend subsequent rays outside the box.
+    void writeHandRange(ByteBuffer out,ByteBuffer vertices,int worldQuads) {
+        int start=worldQuads*Geometry.QUAD;
+        if(start==vertices.position()) {
+            out.putLong(Frame.VIEW_BYTES-16,0);
+            return;
+        }
+        float x0=1,y0=1,x1=-1,y1=-1;
+        for(int i=start;i<vertices.position();i+=Geometry.STRIDE) {
+            float x=vertices.getFloat(i),y=vertices.getFloat(i+4),z=vertices.getFloat(i+8);
+            float depth=forward.dot(x,y,z);
+            float u=right.dot(x,y,z)/(tanX*depth),v=up.dot(x,y,z)/(tanY*depth);
+            if(!(depth>.0001f) || !Float.isFinite(u) || !Float.isFinite(v)) {
+                // Primitives crossing the eye plane can reach any part of the viewport.
+                x0=y0=-1;
+                x1=y1=1;
+                break;
+            }
+            x0=Math.min(x0,u); x1=Math.max(x1,u);
+            y0=Math.min(y0,v); y1=Math.max(y1,v);
+        }
+        out.putInt(Frame.VIEW_BYTES-16,range(x0,x1,size.width()));
+        out.putInt(Frame.VIEW_BYTES-12,range(y0,y1,size.height()));
+    }
+    private static int range(float low,float high,int size) {
+        // Half-open pixel interval with a two-pixel guard for jitter and rounding.
+        int min=(int)Math.max(0,(low+1)*(.5f*size)-2);
+        int max=(int)Math.min(size,(high+1)*(.5f*size)+3);
+        return min | (max<<16);
     }
 }

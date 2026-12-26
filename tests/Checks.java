@@ -36,6 +36,8 @@ public final class Checks {
         testDescriptorLimits();
         testBuildInfo();
         testLightSet();
+        testStateLights();
+        testHandRange();
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
@@ -213,7 +215,12 @@ public final class Checks {
         atlas.add(.5f,0,.625f,.125f,"block/torch");
         var layer=Geometry.decode(input.asReadOnlyBuffer(),3,32,128,0,List.of(),atlas);
         check(layer instanceof PackedQuads && layer.count()==3,"Packed-only faces including baked face zero");
-        check(layer.lights().size()==1 && layer.lights().getFirst().intensity()>0,"UV emitter recovery");
+        var states=new BlockLights.Emitter[4096];
+        states[0x211]=new BlockLights.Emitter("torch",14,false);
+        states[0x210]=new BlockLights.Emitter("sea_pickle",6,false);
+        BlockLights.bind(states,layer);
+        check(states[0x211].finish(0x211).intensity()>0,"Packed emitter recovery");
+        check(!states[0x210].any,"Waterlogged light should not bind to the water surface");
         check(input.position()==offset,"Source position");
         int at=offset+20;
         input.putInt(at,2);
@@ -227,6 +234,8 @@ public final class Checks {
         check(out.position()==3*Geometry.QUAD,"Output size");
         check(out.getFloat(0)==0 && out.getFloat(4)==1 && out.getFloat(8)==2.375f,"Block offset and corner XYZ");
         check((out.getInt(24)&Geometry.WATER)!=0 && out.getFloat(Geometry.QUAD+12)==.5f,"Water and texture UVs");
+        check((out.getInt(24)>>>8&15)==0,"Water surface emitted light");
+        check((out.getInt(Geometry.QUAD+24)>>>8&0xffff)==0x211e,"Packed owner and emission");
         check(out.getInt(Geometry.QUAD+20)==0x801a66ff,"Instance tint times corner tint");
         check(out.getFloat(2*Geometry.QUAD)==2 && out.getInt(2*Geometry.QUAD+20)==-1,"Duplicate model survives recycling");
         System.out.println("  Packed Indigo mesh: empty vanilla list, repeated indices, UVs, alpha, lights and recycled source passed");
@@ -237,6 +246,7 @@ public final class Checks {
         var bad=Config.parse(p);
         check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
         var cfg=Config.parse(new Properties());
+        check(cfg.handLighting() && !cfg.stainedGlassTexture(),"Lighting defaults");
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
         View.writeGrading(display,cfg.grading());
@@ -273,7 +283,7 @@ public final class Checks {
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true,
+                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
@@ -352,12 +362,98 @@ public final class Checks {
     static void testLightSet() {
         var lights=new LightSet();
         var buffer=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
-        for (int i=24;i>=1;i--) lights.add(new Geometry.Light(i,0,0,3,1,.5f,0,63),0,0,0);
+        for (int i=Frame.LIGHTS+8;i>=1;i--) lights.add(new Geometry.Light(i*.25f,0,0,3,1,.5f,0,63),0,0,0);
         lights.write(buffer);
-        check(buffer.getFloat(Frame.VIEW_BYTES-4)==16 && buffer.position()==Frame.HEADER,"Light count or header");
-        for (int i=0;i<16;i++) check(buffer.getFloat(Frame.VIEW_BYTES+i*32)<=16,"Not nearest light");
+        check(buffer.getFloat(Frame.VIEW_BYTES-4)==Frame.LIGHTS && buffer.position()==Frame.HEADER,"Light count or header");
+        for (int i=0;i<Frame.LIGHTS;i++) check(buffer.getFloat(Frame.VIEW_BYTES+i*32)<=Frame.LIGHTS*.25f,"Not nearest light");
         lights.reset(); lights.write(buffer);
         check(buffer.getFloat(Frame.VIEW_BYTES-4)==0,"Stale light");
+    }
+    static void testHandRange() {
+        var out=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
+        var data=ByteBuffer.allocate(3*Geometry.QUAD).order(ByteOrder.nativeOrder());
+        int start=Geometry.QUAD,addr=Frame.VIEW_BYTES-16;
+        var view=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(0,0,1),
+                new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(1,0,0),1,.8f,.49f,-.49f,
+                new RenderSize(641,399),false);
+        data.position(start);
+        for(int i=0;i<8;i++) {
+            float d=1+(i&1);
+            data.putFloat(d).putFloat(-.4f*d).putFloat(i<4?.65f*d:-.65f*d);
+            data.position(data.position()+Geometry.STRIDE-12);
+            if(i==3) {
+                view.writeHandRange(out,data,1);
+                int x=out.getInt(addr),y=out.getInt(addr+4);
+                check((x&65535)>520 && (x&65535)<528 && (x>>>16)>529 && (x>>>16)<535,"Right item range");
+                check((y&65535)>95 && (y&65535)<99 && (y>>>16)>100 && (y>>>16)<105,"Vertical hand range");
+            }
+        }
+        view.writeHandRange(out,data,1);
+        check((out.getInt(addr)&65535)<112 && (out.getInt(addr)>>>16)>529,"Both hands");
+        for(float depth:new float[]{-.5f,0,Float.NaN}) {
+            data.putFloat(start,depth);
+            view.writeHandRange(out,data,1);
+            check(out.getInt(addr)==641<<16 && out.getInt(addr+4)==399<<16,"Hand crossing the eye plane");
+        }
+        view.writeHandRange(out,data.position(start),1);
+        check(out.getLong(addr)==0 && out.position()==Frame.HEADER && data.position()==start,"Stale hands");
+    }
+    static void testStateLights() {
+        var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+                "light_gray","cyan","purple","blue","brown","green","red","black");
+        for(int i=0;i<colors.size();i++) {
+            int flags=Geometry.GLASS|((i+1)<<Geometry.GLASS_COLOR);
+            for(String suffix:List.of("","_pane","_pane_top"))
+                check(Geometry.glass("block/"+colors.get(i)+"_stained_glass"+suffix)==flags,"Dye "+i+suffix);
+        }
+        check(Geometry.glass("glass")==Geometry.GLASS && Geometry.glass("spyglass")==0,"Clear glass");
+        check(Geometry.glass("tinted_glass")== (Geometry.GLASS|17<<24),"Tinted glass");
+        int[] corners=new int[24];
+        for(int i=0;i<4;i++) {
+            corners[6*i]=Float.floatToIntBits(i==0||i==3?.15f:.35f);
+            corners[6*i+1]=Float.floatToIntBits(i<2?.1f:.6f);
+            corners[6*i+2]=Float.floatToIntBits(.75f);
+        }
+        int model=Geometry.material(Geometry.CUTOUT,"block/torch",0);
+        var layer=new PackedQuads(new int[]{0x070707,-1,0,0xe8e8e8,-1,0},corners,new int[]{model});
+        for(var id:List.of("torch","soul_wall_torch","lantern","soul_lantern","candle","campfire","end_rod")) {
+            var states=new BlockLights.Emitter[4096];
+            states[4095]=new BlockLights.Emitter(id,10,false);
+            BlockLights.bind(states,layer);
+            var l=states[4095].finish(4095);
+            float y=switch(id) {
+                case "torch" -> .72f;
+                case "soul_wall_torch" -> .91f;
+                case "lantern","soul_lantern" -> .42f;
+                case "candle" -> .645f;
+                case "campfire" -> .48f;
+                default -> .35f;
+            };
+            check(l.mask()==0 && Math.abs(l.y()-15-y)<.00001f && l.x()==15.25f && l.z()==15.75f,"Partial source "+id);
+            check(Geometry.instanceMaterial(model,layer.faces()[0])==Geometry.CUTOUT,"Shared unlit face");
+            check(Geometry.instanceMaterial(model,layer.faces()[3])==(Geometry.CUTOUT|10<<8|4095<<12),"Shared lit face");
+            if(id.startsWith("soul")) check(l.b()>l.r(),"Soul color");
+        }
+        BlockLights.bind(null,layer);
+        check(Geometry.instanceMaterial(model,layer.faces()[3])==Geometry.CUTOUT,"Stale emission after off");
+        check(new BlockLights.Emitter("light",7,false).finish(0)!=null,"Invisible light");
+        check(new BlockLights.Emitter("glowstone",15,true).finish(0)==null,"Fully buried light");
+        var set=new LightSet();
+        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        var held=new HeldLights.Hand();
+        held.name="soul_torch"; held.level=10;
+        held.center.set(.4f,-.6f,-1);
+        held.clampToEye();
+        check(Math.abs(held.center.length()-.25f)<1e-5,"Held light went through wall");
+        held.addTo(set);
+        set.add(BlockLights.source("torch",14,15.5f,15.5f,15.5f,0),-15,-15,-15,Frame.MAX_INSTANCES-3);
+        set.write(scene);
+        check(scene.getInt(Frame.VIEW_BYTES+28)>>>6==0x3ffffff,"Held owner sentinel");
+        check(scene.getInt(Frame.VIEW_BYTES+60)>>>6==((Frame.MAX_INSTANCES-3)<<12|4095),"Last terrain owner");
+        held.clear();
+        set.reset(); held.addTo(set); set.write(scene);
+        check(scene.getFloat(Frame.VIEW_BYTES-4)==0 && held.center.lengthSquared()==0,"Empty hand retained light");
+        System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
         for (String name:List.of("trace","resolve","upscale","sr_prepare","sr_finish")) {

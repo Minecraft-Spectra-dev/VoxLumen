@@ -73,6 +73,7 @@ public final class PathRenderer implements AutoCloseable {
         var view=View.of(state.levelRenderState,size,number,images.jitterMode());
         boolean reset=view.write(frame.sceneUpload.mapped,previous,state.levelRenderState,width,height,number,config,visible,
                 images.dlss!=null && images.dlss.available());
+        view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.worldQuads());
         var tlas=scene.build(cmd,frame,level,view.eye(),dynamic);
         kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset);
         if (reset) Config.LOG.info("VoxLumen | {} | {}x{} -> {}x{} | {} spp | denoise {}",

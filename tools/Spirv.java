@@ -18,6 +18,7 @@ public final class Spirv {
                 String source = Files.readString(src.resolve(shader + ".comp"))
                     .replace("#include \"common.glsl\"", Files.readString(src.resolve("common.glsl")))
                     .replace("#include \"hit.glsl\"", Files.readString(src.resolve("hit.glsl")))
+                    .replace("#include \"local_light.glsl\"", Files.readString(src.resolve("local_light.glsl")))
                     .replace("#include \"display.glsl\"", Files.readString(src.resolve("display.glsl")));
                 long result = shaderc_compile_into_spv(compiler, source, shaderc_compute_shader, shader, "main", options);
                 if (result == 0) throw new IllegalStateException("shaderc returned null");

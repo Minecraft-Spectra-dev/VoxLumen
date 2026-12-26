@@ -18,7 +18,13 @@ abstract class BuilderMixin {
     @Inject(method="build", at=@At("RETURN"))
     private void vl$capture(CallbackInfoReturnable<MeshData> cir) {
         MeshData data = cir.getReturnValue();
-        if (data != null) ((Geometry.LayerLink)data).vl$set(Geometry.read(data.vertexBuffer(),
-            data.drawState().vertexCount()/4, layer, bakedQuads));
+        if (data == null) return;
+        try {
+            ((Geometry.LayerLink)data).vl$set(Geometry.read(data.vertexBuffer(),
+                data.drawState().vertexCount()/4, layer, bakedQuads));
+        } catch (RuntimeException e) {
+            dev.voxlumen.Config.LOG.error("VoxLumen failed to capture {} geometry",layer,e);
+            throw e;
+        }
     }
 }

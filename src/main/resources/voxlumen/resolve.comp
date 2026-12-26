@@ -33,7 +33,7 @@ void main() {
     int slot=12*(int(gl_LocalInvocationID.y)+2)+int(gl_LocalInvocationID.x)+2;
     Sample center=decodeSample(tile[slot]);
     uint quality=scene.mode.z&255u;
-    if (quality==0u || (center.packed&SKY_BIT)!=0u || (scene.mode.y<2u && scene.weather.w==0.0)) {
+    if (quality==0u || (center.packed&SKY_BIT)!=0u || (scene.mode.y<2u && scene.lightCount==0.0)) {
         filtered.data[idx]=tile[slot];
         return;
     }

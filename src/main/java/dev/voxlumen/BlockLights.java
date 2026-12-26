@@ -1,0 +1,112 @@
+package dev.voxlumen;
+
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.state.BlockState;
+import static dev.voxlumen.Geometry.*;
+
+/** Resolve once on the section worker, using the same immutable block snapshot as the mesh. */
+public final class BlockLights {
+    private BlockLights() {}
+    public interface Link {
+        List<Light> vl$lights();
+        void vl$setLights(List<Light> lights);
+    }
+    static int cell(int packed) {
+        return Math.round(channel(packed)) | Math.round(channel(packed>>>8))<<4 | Math.round(channel(packed>>>16))<<8;
+    }
+    static String name(BlockState state) {
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+    }
+    static int color(String id) {
+        if(id.contains("soul")) return 0x42ceff;
+        if(id.contains("redstone") && !id.contains("lamp")) return 0xff2714;
+        if(id.contains("copper") && !id.contains("bulb")) return 0x42ffb8;
+        if(id.contains("sea_lantern") || id.contains("beacon") || id.contains("conduit")) return 0xabfaff;
+        if(id.contains("sculk") || id.contains("glow_lichen") || id.contains("sea_pickle")) return 0x54ffcd;
+        if(id.contains("verdant")) return 0xb6ff99;
+        if(id.contains("pearlescent") || id.contains("cherry")) return 0xffaee4;
+        if(id.contains("portal") || id.contains("amethyst") || id.contains("obsidian") || id.contains("respawn_anchor")) return 0xb261ff;
+        if(id.contains("end_rod") || id.equals("light")) return 0xfff2ff;
+        if(id.contains("lava") || id.contains("magma") || id.contains("furnace") || id.contains("fire")) return 0xff6117;
+        if(id.contains("glowstone") || id.contains("ochre") || id.contains("lamp")) return 0xffb353;
+        return 0xff933d;
+    }
+    static Light source(String name,int level,float x,float y,float z,int mask) {
+        int c=color(name);
+        return new Light(x,y,z,level*level*.026f, (c>>16)/255f, ((c>>8)&255)/255f,(c&255)/255f,mask);
+    }
+    static final class Emitter {
+        final int level;
+        final String id;
+        final boolean solid;
+        float x0=1,y0=1,z0=1,x1,y1,z1;
+        int mask;
+        boolean partial, any;
+        Emitter(String id,int level,boolean solid) { this.id=id; this.level=level; this.solid=solid; }
+        void include(Layer layer,int model) {
+            any=true;
+            int plane=plane(corners(layer,model));
+            if(plane>=0) mask|=1<<plane;
+            else partial=true;
+            for(int k=0;k<4;k++) {
+                float x=layer.coordinate(model,k,0),y=layer.coordinate(model,k,1),z=layer.coordinate(model,k,2);
+                x0=Math.min(x0,x); y0=Math.min(y0,y); z0=Math.min(z0,z);
+                x1=Math.max(x1,x); y1=Math.max(y1,y); z1=Math.max(z1,z);
+            }
+        }
+        Light finish(int key) {
+            if(!any && solid) return null;
+            int sides=partial?0:mask;
+            float x=.5f,y=.5f,z=.5f;
+            if(any && sides==0) {
+                x=(x0+x1)*.5f; y=(y0+y1)*.5f; z=(z0+z1)*.5f;
+                if(id.endsWith("torch")) y=id.contains("wall")?.91f:.72f;
+                else if(id.contains("candle")) y=y1+.045f;
+                else if(id.contains("campfire")) y=.48f;
+                else if(id.contains("lantern")) y=y0+.32f;
+            }
+            return source(id,level,(key&15)+Math.clamp(x,.04f,.96f),((key>>4)&15)+Math.clamp(y,.04f,.96f),
+                    (key>>8)+Math.clamp(z,.04f,.96f),sides);
+        }
+    }
+    static void bind(Emitter[] emitters,Layer layer) {
+        if(layer==null) return;
+        var faces=layer.faces();
+        for(int i=0;i<faces.length;i+=3) {
+            int key=cell(faces[i]);
+            var light=key<0 || key>=4096 || emitters==null ? null : emitters[key];
+            int model=faces[i+2];
+            int flags=layer.materials()[model];
+            if((flags&WATER)!=0) light=null;
+            if(light!=null) light.include(layer,model);
+            // Position uses 24 bits. Its remaining byte is per instance, unlike a shared BakedQuad.
+            faces[i]=(faces[i]&0xffffff)|0x80000000|((light==null?0:light.level)<<24);
+        }
+    }
+    public static List<Light> capture(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
+        var origin=section.origin();
+        var at=new BlockPos.MutableBlockPos();
+        Emitter[] emitters=null;
+        for(int k=0;k<4096;k++) {
+            var state=region.getBlockState(at.set(origin.getX()+(k&15),origin.getY()+((k>>4)&15),origin.getZ()+(k>>8)));
+            int level=state.getLightEmission();
+            if(level<=0) continue;
+            if(emitters==null) emitters=new Emitter[4096];
+            emitters[k]=new Emitter(name(state),Math.min(15,level),state.isSolidRender());
+        }
+        for(var mesh:results.renderedLayers.values()) bind(emitters,((LayerLink)mesh).vl$get());
+        if(emitters==null) return List.of();
+        var out=new ArrayList<Light>();
+        for(int k=0;k<4096;k++) if(emitters[k]!=null) {
+            var light=emitters[k].finish(k);
+            if(light!=null) out.add(light);
+        }
+        return List.copyOf(out);
+    }
+}

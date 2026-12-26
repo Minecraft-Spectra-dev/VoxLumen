@@ -7,8 +7,6 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import org.joml.Vector3fc;
 import java.nio.*;
 import java.util.List;
-import java.util.ArrayList;
-import java.util.HashMap;
 
 /** Each rendered face becomes exactly two triangles, with original corner order and atlas UVs. */
 public final class Geometry {
@@ -17,6 +15,9 @@ public final class Geometry {
     public static final int GRASS_BASE=64, GRASS_OVERLAY=128;
     static final int IDENTITY=0xe4; // Two bits per corner, in order 0, 1, 2, 3.
     public static final int EMISSION = 8, TEXTURE = 16;
+    public static final int PARTICLE=1<<12, GLASS_COLOR=24;
+    private static final List<String> DYES=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
+            "light_gray","cyan","purple","blue","brown","green","red","black");
     private Geometry() {}
 
     public interface LayerLink {
@@ -38,10 +39,14 @@ public final class Geometry {
         default void write(ByteBuffer dst) {
             for(int i=0;i<count();i++) writeQuad(dst,i,IDENTITY);
         }
-        List<Light> lights();
     }
     static float channel(int packed) { return SectionBufferBuilder.unpackPositionChannel(packed); }
-    record ModelQuads(int[] faces, BakedQuad[] models, int[] materials, List<Light> lights) implements Layer {
+    static int instanceMaterial(int model,int pos) {
+        if(pos>=0) return model;
+        int level=(pos>>>24)&15;
+        return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
+    }
+    record ModelQuads(int[] faces, BakedQuad[] models, int[] materials) implements Layer {
         public float coordinate(int model,int vertex,int axis) {
             return models[model].position(vertex).get(axis);
         }
@@ -56,7 +61,7 @@ public final class Geometry {
                 long uv=quad.packedUV(src);
                 dst.putFloat(x+v.x()).putFloat(y+v.y()).putFloat(z+v.z())
                     .putFloat(UVPair.unpackU(uv)).putFloat(UVPair.unpackV(uv))
-                    .putInt(tint).putInt(materials[index]);
+                    .putInt(tint).putInt(instanceMaterial(materials[index],p));
             }
         }
     }
@@ -87,9 +92,12 @@ public final class Geometry {
         return -1;
     }
 
-    public record Terrain(Layer solid, Layer cutout, Layer translucent, GrassSides grass) {
+    public record Terrain(Layer solid, Layer cutout, Layer translucent, List<Light> lights, GrassSides grass) {
         public Terrain(Layer solid,Layer cutout,Layer translucent) {
-            this(solid,cutout,translucent,GrassSides.pair(solid,cutout,translucent));
+            this(solid,cutout,translucent,List.of());
+        }
+        public Terrain(Layer solid,Layer cutout,Layer translucent,List<Light> lights) {
+            this(solid,cutout,translucent,lights,GrassSides.pair(solid,cutout,translucent));
         }
         private int records() {return (solid==null?0:solid.count())+(cutout==null?0:cutout.count())
                 +(translucent==null?0:translucent.count());}
@@ -114,42 +122,24 @@ public final class Geometry {
             return PackedQuads.decode(src,count,stride,quadBytes,base,atlas);
         int[] faces = readFaces(src, count, stride, models.size());
         int[] materials = new int[models.size()];
-        String[] ids = new String[models.size()];
         for (int i=0; i<materials.length; i++) {
-            var material = models.get(i).materialInfo();
-            ids[i]=material.sprite().contents().name().getPath();
-            materials[i] = material(base, ids[i], material.lightEmission());
+            materials[i]=material(base,models.get(i),atlas);
         }
-        var data=new ModelQuads(faces,models.toArray(BakedQuad[]::new),materials,List.of());
-        return new ModelQuads(faces,data.models,materials,lights(data,ids));
+        return new ModelQuads(faces,models.toArray(BakedQuad[]::new),materials);
     }
 
-    static List<Light> lights(Layer layer,String[] ids) {
-        int[] faces=layer.faces(),materials=layer.materials();
-        var lights = new ArrayList<Light>();
-        var seen = new HashMap<Integer,Integer>();
-        for (int i=0; i<faces.length; i+=3) {
-            int p=faces[i]&0xffffff, index=faces[i+2];
-            int emission=(materials[index]>>>EMISSION)&15;
-            if (emission<4) continue;
-            int side=plane(corners(layer,index));
-            int mask=side<0?0:1<<side;
-            Integer previous=seen.get(p);
-            if(previous!=null) {
-                var l=lights.get(previous);
-                if((l.mask&mask)!=mask) lights.set(previous,new Light(l.x,l.y,l.z,l.intensity,l.r,l.g,l.b,l.mask|mask));
-                continue;
-            }
-            if(lights.size()>=64) continue;
-            seen.put(p,lights.size());
-            var id=ids[index];
-            boolean cold=id.contains("soul") || id.contains("sea_lantern");
-            lights.add(new Light(SectionBufferBuilder.unpackPositionChannel(p)+.5f,
-                SectionBufferBuilder.unpackPositionChannel(p>>>8)+(id.endsWith("torch") ? .72f : .5f),
-                SectionBufferBuilder.unpackPositionChannel(p>>>16)+.5f,
-                emission*emission*.026f, cold ? .32f:1, cold ? .78f:.58f, cold ? 1:.24f,mask));
+    static int material(int base,BakedQuad quad,BlockSpriteIndex atlas) {
+        var m=quad.materialInfo();
+        if(m!=null && m.sprite()!=null)
+            return material(base,m.sprite().contents().name().getPath(),m.lightEmission());
+        // Vanilla fluid quads carry their atlas coordinates but no MaterialInfo.
+        float u=0,v=0;
+        for(int k=0;k<4;k++) {
+            long uv=quad.packedUV(k);
+            u+=UVPair.unpackU(uv);
+            v+=UVPair.unpackV(uv);
         }
-        return List.copyOf(lights);
+        return material(base,atlas.lookup(u*.25f,v*.25f),m==null?0:m.lightEmission());
     }
 
     public static int[] readFaces(ByteBuffer src, int count, int stride, int models) {
@@ -162,7 +152,7 @@ public final class Geometry {
             int idx = in.getInt(pos+20);
             if (idx < 0 || idx >= models) throw new IllegalArgumentException(
                     "Terrain face "+i+" references baked index "+idx+" outside [0,"+models+")");
-            faces[3*i] = in.getInt(pos);
+            faces[3*i] = in.getInt(pos)&0xffffff;
             faces[3*i+1] = in.getInt(pos+5) & 0xffffff;
             faces[3*i+2] = idx;
         }
@@ -170,6 +160,7 @@ public final class Geometry {
     }
 
     public static int material(int flags, String id, int emission) {
+        flags|=glass(id);
         if (id.equals("block/grass_block_side")) flags|=GRASS_BASE;
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;
         if (id.contains("water_still") || id.contains("water_flow")) flags |= WATER | GLASS;
@@ -181,6 +172,17 @@ public final class Geometry {
                 || id.endsWith("_froglight_side") || id.endsWith("_froglight_top")
                 || id.endsWith("furnace_front_on")) emission = Math.max(13, emission);
         return flags | Math.clamp(emission,0,15) << EMISSION;
+    }
+
+    static int glass(String id) {
+        if(!id.contains("glass")) return 0;
+        String name=id.substring(id.lastIndexOf('/')+1);
+        if(name.equals("glass") || name.equals("glass_pane_top") || name.equals("glass_pane")) return GLASS;
+        if(name.equals("tinted_glass")) return GLASS|(17<<GLASS_COLOR);
+        int suffix=name.indexOf("_stained_glass");
+        if(suffix<0) return 0;
+        int dye=DYES.indexOf(name.substring(0,suffix));
+        return dye<0?0:GLASS|((dye+1)<<GLASS_COLOR);
     }
 
     public static void indices(ByteBuffer out, int quads) {

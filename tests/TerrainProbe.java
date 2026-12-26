@@ -67,9 +67,14 @@ final class TerrainProbe {
             }
             models[i]=new BakedQuad(pos[0],pos[1],pos[2],pos[3],uv[0],uv[1],uv[2],uv[3],null,null);
         }
-        return new ModelQuads(packed.faces(),models,packed.materials(),List.of());
+        return new ModelQuads(packed.faces(),models,packed.materials());
     }
     static void checkCpu() {
+        var fluid=vanilla(lamp("block/water_still")).models()[0];
+        var atlas=new BlockSpriteIndex();
+        atlas.add(0,0,.5f,1,"block/water_still");
+        require(material(GLASS,fluid,atlas)==(GLASS|WATER),"Missing vanilla fluid MaterialInfo");
+        require(material(GLASS,fluid,new BlockSpriteIndex())==GLASS,"Missing atlas entry");
         for (int side:new int[]{0,1,4,5}) for(int order:new int[]{IDENTITY,0x39,0x4e,0x93,0x1b,0xb1}) {
             Terrain terrain=grass(side,order);
             require(terrain.opaque()==2 && terrain.quads()==2 && terrain.storageBytes()==4*QUAD,"Paired primitive count");
@@ -103,11 +108,11 @@ final class TerrainProbe {
         require((dst.getInt(24)>>>8)==2 && (dst.getInt(QUAD+24)>>>8)==3,"Remapped base indices");
         for (String id:List.of("block/glowstone","block/sea_lantern","block/ochre_froglight_top","block/ochre_froglight_side")) {
             var lit=lamp(id);
-            require(lit.lights().size()==1 && lit.lights().getFirst().mask()==63,"Six linked faces for "+id);
+            require(bindLamp(lit,id).mask()==63,"Six linked faces for "+id);
         }
         var covered=layer(new int[]{1,3,4},new int[]{position(0,0,0),position(0,0,0),position(0,0,0)},
                 new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
-        require(covered.lights().getFirst().mask()==26,"Hidden faces are not lights");
+        require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
     }
     private static Layer join(Layer a,Layer b) {
@@ -115,12 +120,18 @@ final class TerrainProbe {
         var q=(PackedQuads)b;
         int[] faces=concat(p.faces(),q.faces());
         for(int i=p.faces().length+2;i<faces.length;i+=3)faces[i]+=p.materials().length;
-        return new PackedQuads(faces,concat(p.corners(),q.corners()),concat(p.materials(),q.materials()),List.of());
+        return new PackedQuads(faces,concat(p.corners(),q.corners()),concat(p.materials(),q.materials()));
     }
     private static int[] concat(int[] a,int[] b) {
         int[] result=Arrays.copyOf(a,a.length+b.length);
         System.arraycopy(b,0,result,a.length,b.length);
         return result;
+    }
+    private static Light bindLamp(Layer layer,String id) {
+        var states=new BlockLights.Emitter[4096];
+        states[0]=new BlockLights.Emitter(id,15,true);
+        BlockLights.bind(states,layer);
+        return states[0].finish(0);
     }
     private static Layer lamp(String id) {
         int[] pos=new int[6],tint=new int[6];
@@ -180,7 +191,7 @@ final class TerrainProbe {
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1);
         var cube=lamp("block/glowstone");
         var lights=new LightSet();
-        lights.visit(cube,-.5f,-.5f,-3.5f);
+        lights.add(bindLamp(cube,"glowstone"),-.5f,-.5f,-3.5f,0);
         lights.write(scene);
         var dst=frame.dynamicUpload.mapped.clear();
         cube.write(dst);

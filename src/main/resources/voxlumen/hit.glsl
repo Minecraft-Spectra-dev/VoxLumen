@@ -4,10 +4,21 @@ layout(set=0,binding=3) uniform sampler pixelSampler;
 
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
 const uint GRASS_PAIR=0xc0u;
+const uint PARTICLE=1u<<12;
+const vec3 glassDye[17]=vec3[](
+    vec3(.96,.98,1),vec3(1,.51,.11),vec3(.83,.30,.79),vec3(.31,.74,.98),
+    vec3(1,.86,.20),vec3(.53,.84,.19),vec3(.99,.58,.72),vec3(.36,.40,.43),
+    vec3(.68,.70,.68),vec3(.15,.65,.69),vec3(.61,.29,.84),vec3(.24,.34,.85),
+    vec3(.56,.36,.21),vec3(.39,.56,.15),vec3(.85,.18,.15),vec3(.17,.16,.19),vec3(.13,.10,.17));
 const float BIAS=.0012;
 struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
-struct Surface { vec3 normal; vec3 base; uint flags; float alpha; float distance; };
+struct Surface { vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; };
+const uint NO_OWNER=0x3ffffffu;
+uint ownerOf(uint instance,uint flags) {
+    if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
+    return (instance<<12)|((flags>>12)&4095u);
+}
 uint seed;
 float random01() {
     seed=seed*747796405u+2891336453u;
@@ -24,7 +35,7 @@ vec3 cosineSample(vec3 n) {
 }
 vec3 positionOf(Vertex a) { return vec3(a.x,a.y,a.z); }
 vec4 texel(uint material,vec2 uv,float lod) {
-    uint slot=(material>>16)&255u;
+    uint slot=(material&DYNAMIC)!=0u ? (material>>16)&255u : 0u;
     if (slot>=64u) return vec4(1);
     return textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,lod);
 }
@@ -54,9 +65,10 @@ vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     vec4 tint=unpackUnorm4x8(x.color)*(1-bary.x-bary.y)+unpackUnorm4x8(y.color)*bary.x+unpackUnorm4x8(z.color)*bary.y;
     return texel(0u,interpUv(x,y,z,bary),lod)*tint;
 }
-bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow) {
+bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary) {
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
+    if(!primary && (a.material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
     if ((a.material&GLASS)!=0u) return !shadow;
     if ((a.material&CUTOUT)==0u) return true;
     bool grass=pairedGrass(a.material);
@@ -65,22 +77,30 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow) {
     return alpha>=.28;
 }
 
-bool occluded(vec3 p,vec3 d,float limit) {
+bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) {
     if (limit<2*BIAS) return false;
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsTerminateOnFirstHitEXT,1u,p,BIAS,d,limit);
+    uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
+    if(owner!=NO_OWNER) flags|=gl_RayFlagsNoOpaqueEXT;
+    rayQueryInitializeEXT(q,world,flags,1u,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
-        if (rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
-            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
-                      rayQueryGetIntersectionGeometryIndexEXT(q,false),
-                      rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                      rayQueryGetIntersectionBarycentricsEXT(q,false),true))
+        if (rayQueryGetIntersectionTypeEXT(q,false)!=gl_RayQueryCandidateIntersectionTriangleEXT) continue;
+        uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
+        uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
+        uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        if((owner>>12)==id && owner!=NO_OWNER) {
+            Vertex a,b,c;
+            triangle(id,group,prim,a,b,c);
+            if(ownerOf(id,a.material)==owner) continue;
+        }
+        if(acceptHit(id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false))
             rayQueryConfirmIntersectionEXT(q);
     }
     return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
 }
+bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER); }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hit) {
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,maxT);
     while (rayQueryProceedEXT(q)) {
@@ -88,7 +108,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
             acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
                       rayQueryGetIntersectionGeometryIndexEXT(q,false),
                       rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                      rayQueryGetIntersectionBarycentricsEXT(q,false),false))
+                      rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary))
             rayQueryConfirmIntersectionEXT(q);
     }
     if (rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) return false;
@@ -103,10 +123,18 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
     hit.distance=rayQueryGetIntersectionTEXT(q,true);
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
+    hit.owner=ownerOf(id,hit.flags);
     float footprint=32.0*scene.upY.w*hit.distance/float(scene.dims.y);
     float lod=(hit.flags&DYNAMIC)!=0u ? 0.0 : clamp(log2(max(.6,footprint)),0.0,4.0);
     vec4 tint=unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     vec4 albedo=texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
+    if((hit.flags&(GLASS|WATER))==GLASS) {
+        uint dye=hit.flags>>24;
+        if(dye>=1u && dye<=16u && (scene.mode.z&(1u<<16))==0u)
+            albedo=vec4(glassDye[dye-1u],.67);
+        else if(dye==17u) albedo=vec4(glassDye[16],.93);
+        else if(dye==0u && albedo.a<.02) albedo=vec4(.97,.99,1,.04);
+    }
     if(grass) {
         vec4 layer=grassLayer(id,prim,a.material,bc,lod);
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
@@ -115,4 +143,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
     hit.base=albedo.rgb*albedo.rgb;
     hit.alpha=albedo.a;
     return true;
+}
+bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
+    return traceSurface(p,d,mask,maxT,false,hit);
 }
