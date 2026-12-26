@@ -27,7 +27,7 @@ float lightTap(ivec2 p,float top,float t) {
     // leak past a column at the edge of a shadow.
     vec2 beam=unpackHalf2x16(sea.beam[id]);
     float vis=beam.y*smoothstep(-.018,.006,beam.x-t);
-    if((scene.water.x&WATER_ENABLED)==0u)return vis;
+    if((scene.water.x&WATER_ENABLED)==0u || frozen(p/LIGHT_SUB,j))return vis;
     float caustic=clamp(float(sea.flux[id])/1024.,.18,4.25);
     return vis*mix(1.,caustic,.83*smoothstep(.18,2.9,t)*(1.-smoothstep(10.,25.,t)));
 }

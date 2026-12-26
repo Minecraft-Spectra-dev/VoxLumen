@@ -108,8 +108,29 @@ vec3 bounceDirection(vec3 normal,uint ordinal) {
     return dot(d,d)<.00001 ? normal : normalize(d);
 }
 
+// Ice can end directly in water. Only a successful transmission changes media.
+vec2 interfaceIor(Surface hit,bool underwater,bool glass,bool ice) {
+    float before=ice?1.31:(glass?1.49:(underwater?1.333:1.));
+    float after;
+    if((hit.flags&ICE)!=0u)after=ice?(hit.waterline>=0.?1.333:1.):1.31;
+    else if((hit.flags&WATER)!=0u)after=underwater?1.:1.333;
+    else after=glass?(underwater?1.333:1.):1.49;
+    return vec2(before,after);
+}
+void crossInterface(Surface hit,inout bool underwater,inout bool glass,inout bool ice) {
+    if((hit.flags&ICE)!=0u) {
+        underwater=ice && hit.waterline>=0.;
+        ice=!ice;
+        glass=false;
+    }else if((hit.flags&WATER)!=0u) {
+        underwater=!underwater;
+    }else glass=!glass;
+}
+const vec3 iceExtinction=vec3(.47,.22,.105);
+
 vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool underwater,bool glass) {
     vec3 light=vec3(0),weight=vec3(1);
+    bool ice=false;
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
         if(!traceSurface(origin,direction,1u,min(scene.forwardFar.w,72),hit)) {
@@ -120,22 +141,22 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,bool under
             light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
             break;
         }
-        if (underwater && !glass) weight*=extinctionOver(hit.distance);
+        if (ice)weight*=exp(-iceExtinction*hit.distance);
+        else if (underwater && !glass) weight*=extinctionOver(hit.distance);
         vec3 p=origin+hit.distance*direction, n=hit.normal;
         // Direct light from the same sampled emitter has already been integrated.
         if (((hit.flags>>8)&15u)!=0u && (segment>0 || !directlySampled(hit.owner,origin)))
             light+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
             bool water=(hit.flags&WATER)!=0u;
-            float before=glass ? 1.49 : (underwater ? 1.333:1);
-            float after=water ? (underwater ? 1:1.333) : (glass?(underwater?1.333:1):1.49);
-            vec3 r=refract(direction,n,before/after);
+            vec2 media=interfaceIor(hit,underwater,glass,ice);
+            vec3 r=refract(direction,n,media.x/media.y);
             if (dot(r,r)<.01) {
                 direction=reflect(direction,n);
                 origin=p+n*BIAS;
             } else {
                 direction=normalize(r);
-                if (water) underwater=!underwater; else glass=!glass;
+                crossInterface(hit,underwater,glass,ice);
                 weight*=mix(vec3(1),sqrt(hit.base),water?.05:clamp(hit.alpha*.68,.03,.65));
                 origin=p-n*BIAS;
             }
@@ -210,7 +231,7 @@ void main() {
     vec3 direct=vec3(0),response=vec3(0),indirect=vec3(0),weight=vec3(1);
     float depth=scene.forwardFar.w;
     uint packed=SKY_BIT;
-    bool underwater=scene.mode.w!=0u,glass=false;
+    bool underwater=scene.mode.w!=0u,glass=false,ice=false;
     float top=scene.tide.w,surfaceSpeed=0.;
     bool waterSurface=false;
     vec2 wetGuide=vec2(0);
@@ -233,6 +254,7 @@ void main() {
                 foreground=false;
                 origin=vec3(0);
                 glass=false;
+                ice=false;
             }
         }
         if(!found && !traceSurface(origin,direction,1u,scene.forwardFar.w,true,hit)) {
@@ -252,10 +274,11 @@ void main() {
                 surfaceSpeed=vertical;
             }
         }
+        if(ice)weight*=exp(-iceExtinction*hit.distance);
         if(underwater && !glass && !foreground)
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            float visibility=underwater?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
+            float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*skyLight(direction,false);
             weight*=visibility;
             travel+=hit.distance;
@@ -271,8 +294,9 @@ void main() {
         }
         direct+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
-            float before=glass?1.49:(underwater?1.333:1);
-            float after=water?(underwater?1:1.333):(glass?(underwater?1.333:1):1.49);
+            vec2 media=interfaceIor(hit,underwater,glass,ice);
+            float before=media.x,after=media.y;
+            bool iceFace=(hit.flags&ICE)!=0u;
             vec3 r=refract(direction,optical,before/after);
             if(dot(r,n)>0) {optical=n;r=refract(direction,n,before/after);}
             if (dot(r,r)<.01) {
@@ -283,21 +307,25 @@ void main() {
             if (segment==0) {
                 float f0=(before-after)/(before+after);
                 f0*=f0;
-                float f=water?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
+                float f=water || iceFace?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
                 direct+=weight*f*reflectedLight(foreground?vec3(0):p+BIAS*n,reflect(direction,optical),
                                                travel,index,underwater,top,water);
                 weight*=1-f;
             }
+            if(iceFace && !ice){
+                // Preserve ice's own cracks, tint and scattering. No animated water normal here.
+                float frost=.16+.28*hit.alpha;
+                vec3 diffuse=skyLight(n,false)*.32+surfaceSun(p+BIAS*n,n,underwater,top)*.50;
+                direct+=weight*hit.base*diffuse*frost;
+                weight*=(1.-frost)*mix(vec3(1),sqrt(hit.base),.36);
+            }
             origin=p-n*BIAS;
             direction=normalize(r);
-            if(water) {
-                underwater=!underwater;
-                if(underwater) {
-                    top=scene.tide.z+p.y;
-                    weight*=mix(vec3(1),sqrt(hit.base),.09);
-                }
-            } else {
-                glass=!glass;
+            crossInterface(hit,underwater,glass,ice);
+            if(water || iceFace) {
+                if(underwater) top=scene.tide.z+p.y+max(0.,hit.waterline);
+                if(water && underwater)weight*=mix(vec3(1),sqrt(hit.base),.09);
+            }else{
                 weight*=mix(vec3(1),sqrt(hit.base),clamp(hit.alpha*.68,.03,.65));
             }
             continue;

@@ -9,7 +9,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
-    static final int FRAMES=32;
+    static final int ICE_FIRST=32, FRAMES=ICE_FIRST+3;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -20,6 +20,7 @@ final class WaterProbe implements AutoCloseable {
     private boolean day;
     private int[] frozen;
     private int[] stationary;
+    private int[] iceReference;
     WaterProbe(Gpu gpu,int w,int h){
         pass=new WaterPass(gpu);
         width=w;height=h;
@@ -31,6 +32,7 @@ final class WaterProbe implements AutoCloseable {
             .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
     }
     int prepare(Frame frame,RenderSize size,int index){
+        if(index>=ICE_FIRST)return iceSheet(frame,index-ICE_FIRST);
         boolean wall=index<11;
         boolean underwater=index<20 || index>=26;
         // A wave starts before dawn. The first daylight frame grows the path
@@ -71,12 +73,38 @@ final class WaterProbe implements AutoCloseable {
         if(index==24)WaterChecks.require((data.getInt(Frame.WATER_OFFSET)&(WIND|RIPPLES))==0,"Flat mode retained waves");
         return quads;
     }
+    private int iceSheet(Frame frame,int variant) {
+        day=false;
+        eye=new Vec3(0,2.2,3);
+        var data=frame.sceneUpload.mapped;
+        data.putInt(164,1).putFloat(108,0);
+        var b=frame.dynamicUpload.mapped.clear();
+        plane(b,-32,32,-4,-32,32,12<<Geometry.EMISSION);
+        plane(b,-32,32,1,-32,32,Geometry.GLASS|Geometry.ICE);
+        plane(b,-32,32,0,-32,32,Geometry.GLASS|Geometry.ICE|(63<<12));
+        if(variant>0) {
+            int first=b.position();
+            plane(b,-32,32,-.001f,-32,32,Geometry.GLASS|Geometry.WATER|Geometry.SEALED);
+            // Half of a slope can lie inside the ray bias, the other half outside.
+            if(variant==2)b.putFloat(first+4,-.112f);
+        }
+        return b.position()/Geometry.QUAD;
+    }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
         if(day)Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");
+        if(index>=ICE_FIRST){
+            if(index==ICE_FIRST){
+                iceReference=new int[width*height];
+                rgba.asIntBuffer().get(iceReference);
+                WaterChecks.require(iceReference[width/2]!=iceReference[(height-1)*width+width/2],"No visible ice");
+            } else for(int i=0;i<iceReference.length;i++)
+                WaterChecks.require(iceReference[i]==rgba.getInt(i*4),"Duplicate ice / water intersection");
+            return;
+        }
         if(index==22) {
             frozen=new int[width*height];
             rgba.asIntBuffer().get(frozen);

@@ -9,7 +9,7 @@ void deposit(ivec2 p,float top,float w){
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     int j=int(gl_GlobalInvocationID.z);
-    if(sea.beam[sunIndex(p,j)]==0u)return;
+    if(sea.beam[sunIndex(p,j)]==0u || frozen(p/LIGHT_SUB,j))return;
     float top=sea.columns[columnIndex(p/LIGHT_SUB)][j];
     vec2 local=(vec2(p)+.5)/LIGHT_SUB;
     vec4 wave=wake(local,j)*scene.waveStrength;

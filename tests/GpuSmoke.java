@@ -91,7 +91,7 @@ public final class GpuSmoke {
                 float x=quality?-QualityScene.camera(f):-f*.02f,y=0,z=0;
                 int hands=0;
                 if(water) {
-                    quads=probe.prepare(frame,size,f);opaque=quads-1;
+                    quads=probe.prepare(frame,size,f);opaque=f>=WaterProbe.ICE_FIRST?1:quads-1;
                     x=(float)-probe.eye.x;y=(float)-probe.eye.y;z=(float)-probe.eye.z;
                 } else if(denoise) {
                     quads=DenoiseProbe.mesh(frame,f);

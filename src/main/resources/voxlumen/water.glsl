@@ -20,6 +20,7 @@ layout(set=0,binding=12,std430) buffer WaterField {
 
 bool inside(ivec2 p,int n){return all(greaterThanEqual(p,ivec2(0))) && all(lessThan(p,ivec2(n)));}
 int columnIndex(ivec2 p){return p.y*SIDE+p.x;}
+bool frozen(ivec2 cell,int layer){return sea.columns[columnIndex(cell)][layer+2]<0.;}
 int layerAt(ivec2 c,float y){
     if(scene.water.y==0u || !inside(c,SIDE))return -1;
     vec2 delta=abs(sea.columns[columnIndex(c)].xy-y);

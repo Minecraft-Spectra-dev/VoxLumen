@@ -51,7 +51,7 @@ void main(){
     int j=int(gl_GlobalInvocationID.z),k=columnIndex(c);
     int dst=(1-stepper.readIndex)*2*CELLS+gridIndex(p,j);
     float top=sea.columns[k][j];
-    if(top==DRY){sea.pair[dst]=0u;return;}
+    if(top==DRY || frozen(c,j)){sea.pair[dst]=0u;return;}
     vec2 q=state(p,j);
     float h=q.x,v=q.y;
     vec2 xz=(vec2(p)+.5)/SUB;

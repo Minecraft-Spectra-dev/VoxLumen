@@ -32,11 +32,12 @@ void main(){
     float top=sea.columns[block][layer];
     sea.beam[i]=0u;
     if(top==DRY)return;
+    bool capped=frozen(c,layer);
     vec2 xz=(vec2(p)+.5)/LIGHT_SUB-scene.tide.xy;
     vec3 o=vec3(xz.x,top-scene.tide.z,xz.y);
     if(all(equal(p%LIGHT_SUB,ivec2(0)))){
         vec3 center=vec3(c.x+.5-scene.tide.x,o.y,c.y+.5-scene.tide.y);
-        float depth=clearance(center,vec3(0,-1,0),24.);
+        float depth=capped?0.:clearance(center,vec3(0,-1,0),24.);
         float fetch=mod(sea.columns[block][layer+2],2.);
         float sky=1.;
         if(occluded(center,vec3(0,1,0),min(80.,scene.forwardFar.w))) {
@@ -52,6 +53,7 @@ void main(){
     }
     if((scene.water.x&WATER_SUN)==0u)return;
     float visible=sunDiskVisibility(o+vec3(0,.005,0),scene.waterSun.xyz,false);
+    if(capped)visible*=.63;
     if(visible>0.)
         sea.beam[i]=packHalf2x16(vec2(clearance(o,-sunlightDirection(),36.),visible));
 }

@@ -82,6 +82,7 @@ final class TerrainProbe {
             require(tile!=null && Arrays.equals(tile.tops(),new float[]{5.5f,3,6.5f}),"Isolate liquid tops");
         }
         require((Geometry.material(GLASS,"block/water_overlay",0)&WATER)!=0,"Water overlay");
+        checkIce();
         for (int side:new int[]{0,1,4,5}) for(int order:new int[]{IDENTITY,0x39,0x4e,0x93,0x1b,0xb1}) {
             Terrain terrain=grass(side,order);
             require(terrain.opaque()==2 && terrain.quads()==2 && terrain.storageBytes()==4*QUAD,"Paired primitive count");
@@ -133,6 +134,29 @@ final class TerrainProbe {
         int[] result=Arrays.copyOf(a,a.length+b.length);
         System.arraycopy(b,0,result,a.length,b.length);
         return result;
+    }
+    private static void checkIce() {
+        int ice=material(0,"block/ice",0), still=material(GLASS,"block/water_still",0);
+        require((ice&(GLASS|ICE))==(GLASS|ICE) && (ice&WATER)==0,"Ice is its own dielectric");
+        require(material(0,"block/frosted_ice_3",0)==ice,"Frosted ice");
+        for (String name:List.of("blue_ice","packed_ice","white_stained_glass","tinted_glass"))
+            require((material(0,"block/"+name,0)&ICE)==0,"Non-ice material "+name);
+        int tagged=IceBoundary.mark(position(5,2,6),8f/9);
+        require(BlockLights.cell(tagged)==0x625 && (instanceMaterial(ice,tagged)>>12&63)==56,"Side waterline");
+        require((instanceMaterial(still,tagged)&SEALED)!=0,"Suppress paired liquid face");
+        var faces=layer(new int[]{3,2,5},new int[]{position(5,2,6),position(5,2,6),position(5,2,6)},
+                new int[]{-1,-1,-1},"block/water_still",IDENTITY,GLASS);
+        for(var sample:List.of(faces,vanilla(faces))){
+            require(IceBoundary.planeOf(sample,0)==3 && IceBoundary.planeOf(sample,1)==2 &&
+                    IceBoundary.planeOf(sample,2)==5,"Liquid face directions");
+            sample.faces()[0]=tagged;
+            WaterMap map=new WaterMap();
+            map.begin(8,2.5,8);
+            map.add(WaterMap.Tile.read(sample),0,0,0);
+            map.finish();
+            int cell=(6-map.z)*WaterMap.SIDE+5-map.x;
+            require(map.surfaceAbove(5.5,2.5,6.5)==3 && map.slot(cell,3)<0,"Frozen column admitted a wake");
+        }
     }
     private static Light bindLamp(Layer layer,String id) {
         var states=new BlockLights.Emitter[4096];

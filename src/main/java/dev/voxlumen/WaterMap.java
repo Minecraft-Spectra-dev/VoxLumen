@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.BitSet;
 import net.minecraft.core.SectionPos;
 import static dev.voxlumen.WaterContacts.DRY;
 
@@ -14,6 +15,7 @@ final class WaterMap {
     static final float STEP=.43f;
     private static final int PAD=7, STRIDE=SIDE+PAD*2, PLANE=STRIDE*STRIDE;
     private final float[] heights=new float[PLANE*LAYERS];
+    private final boolean[] frozen=new boolean[PLANE*LAYERS];
     private final int[] distance=new int[PLANE*LAYERS];
     private float[] current=new float[AREA*LAYERS], old=new float[AREA*LAYERS];
     private final float[] links=new float[AREA*LAYERS];
@@ -26,11 +28,13 @@ final class WaterMap {
 
     // A top face may also be submitted backwards by the liquid renderer. Identical
     // heights collapse during insertion. Side faces and the bottom lip are excluded.
-    record Tile(float[] tops) {
+    record Tile(float[] tops,BitSet frozen) {
+        Tile(float[] tops){this(tops,null);}
         static Tile read(Geometry.Layer layer) {
             if (layer==null) return null;
             int[] mat=layer.materials(), faces=layer.faces();
             float[] out=null;
+            BitSet covers=null;
             int count=0;
             for (int i=0;i<faces.length;i+=3) {
                 int model=faces[i+2];
@@ -46,11 +50,16 @@ final class WaterMap {
                 if (maxX-minX<.5f || maxZ-minZ<.5f || y<.012f) continue;
                 if(count==out.length) out=Arrays.copyOf(out,out.length*2);
                 int p=faces[i];
+                if((p&IceBoundary.JOIN)!=0){
+                    if(covers==null)covers=new BitSet();
+                    covers.set(count/3);
+                    y=1;
+                }
                 out[count++]=Geometry.channel(p)+(minX+maxX)*.5f;
                 out[count++]=Geometry.channel(p>>>8)+y;
                 out[count++]=Geometry.channel(p>>>16)+(minZ+maxZ)*.5f;
             }
-            return out==null ? null : new Tile(Arrays.copyOf(out,count));
+            return out==null ? null : new Tile(Arrays.copyOf(out,count),covers);
         }
     }
 
@@ -83,24 +92,27 @@ final class WaterMap {
         for (int i=0;i<faces.length;i+=3) {
             int u=sx-x+PAD+(int)Math.floor(faces[i]);
             int v=sz-z+PAD+(int)Math.floor(faces[i+2]);
-            if (u>=0 && v>=0 && u<STRIDE && v<STRIDE) insert(u+v*STRIDE,sy+faces[i+1]);
+            if (u>=0 && v>=0 && u<STRIDE && v<STRIDE)
+                insert(u+v*STRIDE,sy+faces[i+1],tile.frozen!=null && tile.frozen.get(i/3));
         }
     }
-    private void insert(int idx,float top) {
+    private void insert(int idx,float top,boolean capped) {
         for(int j=0;j<LAYERS;j++,idx+=PLANE) {
             float a=heights[idx];
-            if (Math.abs(a-top)<.04f) return;
+            if (Math.abs(a-top)<.04f) {frozen[idx]|=capped;return;}
             if (a==DRY || Math.abs(top-eyeY)<Math.abs(a-eyeY) ||
                     Math.abs(top-eyeY)==Math.abs(a-eyeY) && top>a) {
                 heights[idx]=top;
+                boolean wasFrozen=frozen[idx];
+                frozen[idx]=capped;capped=wasFrozen;
                 if(a==DRY)return;
                 top=a;
             }
         }
     }
     private int near(int cell,float h) {
-        if(Math.abs(heights[cell]-h)<STEP)return distance[cell];
-        if(Math.abs(heights[cell+PLANE]-h)<STEP)return distance[cell+PLANE];
+        if(Math.abs(heights[cell]-h)<STEP)return frozen[cell]?0:distance[cell];
+        if(Math.abs(heights[cell+PLANE]-h)<STEP)return frozen[cell+PLANE]?0:distance[cell+PLANE];
         return 0;
     }
     // Distance to the closest dry edge sets wind fetch. Samples outside the simulation
@@ -123,6 +135,8 @@ final class WaterMap {
             float h=current[i]=heights[a];
             if (h==DRY){links[i]=0;continue;}
             layers=Math.max(layers,j+1);
+            // Keep a lighting column under ice but don't expose it to wind or moving bodies.
+            if(frozen[a]){links[i]=-1;continue;}
             int ox=u+moveX,oz=v+moveZ,source=0;
             if(ox>=0&&ox<SIDE&&oz>=0&&oz<SIDE){
                 int before=oz*SIDE+ox;
@@ -132,7 +146,7 @@ final class WaterMap {
         }
     }
     int slot(int cell,float y){
-        for (int k=0;k<layers;k++)if(Math.abs(current[cell+k*AREA]-y)<STEP)return k;
+        for (int k=0;k<layers;k++)if(links[cell+k*AREA]>=0 && Math.abs(current[cell+k*AREA]-y)<STEP)return k;
         return -1;
     }
     float height(int cell,int slot){return current[cell+AREA*slot];}

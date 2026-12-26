@@ -17,7 +17,7 @@ void main() {
     // so the next dispatch can accumulate it without a separate full-grid pass.
     if((scene.water.x&WATER_SUN)!=0u && inside(p,LIGHT))sea.flux[sunIndex(p,j)]=0u;
     float top=sea.columns[columnIndex(p/SUB)][j];
-    if(top==DRY){sea.surface[k]=uvec2(0);return;}
+    if(top==DRY || frozen(p/SUB,j)){sea.surface[k]=uvec2(0);return;}
     vec2 local=(vec2(p)+.5)/SUB;
     float blend=apron(local);
     float exposure=mix(.92,windExposure(local,top),blend);
