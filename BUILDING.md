@@ -28,6 +28,7 @@ python tools/verify_archive.py build/libs/voxlumen-fabric-mc26.4-0.0.2.jar --req
 .\gradlew.bat gpuSmoke -PgpuCase=presets
 .\gradlew.bat gpuSmoke -PgpuCase=native-quality
 .\gradlew.bat gpuSmoke -PgpuCase=quality
+.\gradlew.bat gpuSmoke -PgpuCase=ultra-quality
 .\gradlew.bat gpuSmoke -PgpuCase=denoise
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-denoise
 .\gradlew.bat runClient

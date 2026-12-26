@@ -41,7 +41,7 @@ vec3 adjustChroma(vec3 t) {
     return clamp(y+c*gain,0,1);
 }
 // Both native and reconstructed HDR enter here. Minecraft draws the GUI afterwards.
-uint displayPixel(uvec2 p,vec3 linear) {
+vec3 displayColor(uvec2 p,vec3 linear) {
     vec3 x=clamp(linear,vec3(0),vec3(64))*(.96*(1+scene.grading.y));
     x*=1+scene.balance.rgb;
     if(scene.color.z!=0 || scene.color.w!=0) {
@@ -62,5 +62,8 @@ uint displayPixel(uvec2 p,vec3 linear) {
     vec3 rgb=mix(12.92*t,1.055*pow(t,vec3(1.0/2.4))-.055,greaterThan(t,vec3(.0031308)));
     float dither=fract(52.982*(fract(dot(vec2(p),vec2(.06711056,.00583715)))))-.5;
     rgb+=dither/255;
-    return packUnorm4x8(vec4(rgb,1));
+    return rgb;
+}
+uint displayPixel(uvec2 p,vec3 linear) {
+    return packUnorm4x8(vec4(displayColor(p,linear),1));
 }
