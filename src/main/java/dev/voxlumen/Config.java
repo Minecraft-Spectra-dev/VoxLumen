@@ -11,7 +11,7 @@ import java.util.*;
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
                      int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
-                     boolean stainedGlassTexture,boolean handLighting,
+                     boolean stainedGlassTexture,boolean handLighting,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
                      Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
@@ -57,12 +57,17 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
         var mode=Reconstruction.parse(p.getProperty("reconstruction",
             "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance"))?"NATIVE":"QUALITY"));
         int spp=number(p,"samples",1,1,4);
+        // In 0.1.6 the PCF switch had no effect at the hard-shadow preset.
+        int oldWidth=number(p,"shadowBlur",2,0,3);
+        boolean oldPcf=oldWidth!=0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
         return new Config(mode,number(p,"denoise",2,0,2),spp==3?2:spp,
             number(p,"bounces",2,1,5),number(p,"sectionsPerFrame",6,1,32),
             number(p,"radius",10,3,32),number(p,"terrainMiB",1024,128,4096),
             number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
             Boolean.parseBoolean(p.getProperty("stainedGlassTexture","false")),
             Boolean.parseBoolean(p.getProperty("handLighting","true")),
+            number(p,"shadowWidth",(oldWidth*100+1)/3,0,100),
+            number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
             new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),number(p,"exposureTenths",0,-40,40),
                     number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
                     number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
@@ -93,6 +98,10 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     diagnostics=%s
                     stainedGlassTexture=%s
                     handLighting=%s
+                    # Independent penumbra width and sun/moon edge smoothing in percent.
+                    shadowWidth=%d
+                    sunShadowSmoothing=%d
+                    celestialTilt=%d
                     # ACES, AGX, REINHARD, LINEAR. Exposure is in tenths of a stop.
                     toneMap=%s
                     exposureTenths=%d
@@ -109,7 +118,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     greenGain=%d
                     blueGain=%d
                     """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,diagnostics,
-                            stainedGlassTexture,handLighting,
+                            stainedGlassTexture,handLighting,shadowWidth,sunShadowSmoothing,celestialTilt,
                             grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain),

@@ -23,6 +23,10 @@ public final class MockFrame {
                     frame.start(null,stats);
                     accel.begin();
                     accel.ensureIndices(null,i==2 ? 8193 : 72);
+                    frame.sceneUpload.mapped.position(16*16);
+                    View.writeShadows(frame.sceneUpload.mapped,67,100);
+                    frame.sceneUpload.mapped.putInt(10*16+8,2);
+                    LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);
                     frame.sceneUpload.mapped.position(Frame.HEADER);
                     var build=accel.new Build(stack,false,72,31,false);
                     var slice=arena.allocate(8192+build.bytes);

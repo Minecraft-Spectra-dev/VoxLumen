@@ -1,0 +1,223 @@
+package dev.voxlumen;
+
+import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.util.Locale;
+import javax.imageio.ImageIO;
+
+/** Dark diffuse bounce, a small emissive panel and a switchable point light on a neutral wall. */
+final class DenoiseProbe {
+    static final int W=640,H=360,STILL=64,SWITCH=96,DENSE=120,PERIOD=32;
+    static final int OCCLUSION=DENSE+PERIOD*2,REVEAL=OCCLUSION+24,NOISY=REVEAL+24;
+    static final int DARK=NOISY+40,RELIGHT=DARK+24,SHADOW=RELIGHT+16,FRAMES=SHADOW+64;
+    private static double edgeNoise,edgePeak,edgeMean;
+    private static int edgeCount;
+    private static final int[] reference=new int[W*H];
+    private static final double[] last=new double[W*H],means=new double[FRAMES];
+    private static double sum,spatial,temporal,energy,peak;
+    private static double borderDelta,borderPeak;
+    private static int samples;
+    private static void check(boolean ok,String problem) {
+        if(!ok) throw new AssertionError(problem);
+    }
+    private static void wall(ByteBuffer b,float x0,float x1,float y0,float y1,float z,int color,int flags) {
+        for(int v=0;v<4;v++) b.putFloat(v==0||v==3?x0:x1).putFloat(v<2?y0:y1).putFloat(z)
+                .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+    }
+    static int mesh(Frame frame,int f) {
+        var b=frame.sceneUpload.mapped;
+        b.putFloat(96,0).putFloat(108,f==0 || f==STILL?0:1).putFloat(140,0);
+        b.putFloat(128,.205f).putFloat(132,.205f).putFloat(136,.205f);
+        var dst=frame.dynamicUpload.mapped.clear();
+        wall(dst,-6,6,-4,4,-3,0xffb0b0b0,0);
+        if(f>=SHADOW) {
+            b.putFloat(108,f==SHADOW?0:1);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100,100);
+            wall(dst,.6f,1.5f,-.8f,.8f,-2,0xff707070,0);
+            var lights=new LightSet();
+            lights.add(new Geometry.Light(1.2f,0,-1,.95f,1,.7f,.45f,0),0,0,0);
+            lights.add(new Geometry.Light(-1.2f,0,-1,.05f,.5f,.65f,1,0),0,0,0);
+            lights.write(b);
+        } else if(f>=NOISY) {
+            b.putFloat(108,f==NOISY?0:1);
+            wall(dst,-.38f,.38f,-.38f,.38f,.4f,0xffb0d4ff,10<<8);
+            var lights=new LightSet();
+            if(f<DARK || f>=RELIGHT)
+                lights.add(new Geometry.Light(0,0,-1,.26f,1,.65f,.35f,0),0,0,0);
+            lights.write(b);
+        } else if(f>=OCCLUSION) {
+            b.putFloat(108,f==OCCLUSION?0:1).putInt(164,1);
+            for(int v=0;v<4;v++) dst.putFloat(v==0||v==3?-5:5).putFloat(-.65f).putFloat(v<2?0:-4)
+                    .putFloat(0).putFloat(0).putInt(0xffa0a0a0).putInt(0);
+            float shift=f<REVEAL ? 0:2.5f;
+            wall(dst,.36f+shift,.84f+shift,-.58f,.58f,-2,0xff707070,Geometry.DYNAMIC);
+            var lights=new LightSet();
+            lights.add(new Geometry.Light(1.2f,0,-1,.28f,1,.65f,.4f,0),0,0,0);
+            lights.add(new Geometry.Light(-1.2f,0,-1,.1f,.5f,.65f,1,0),0,0,0);
+            lights.write(b);
+        } else if(f>=DENSE) {
+            int phase=(f-DENSE)%PERIOD;
+            b.putInt(160,phase).putInt(164,1).putFloat(108,phase==0?0:1);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),67,100);
+            wall(dst,-.16f,.06f,-1.25f,.87f,-2.45f,0xffcdcdcd,0);
+            wall(dst,.35f,.92f,-1.6f,-.95f,-2.75f,0xff8f8f8f,0);
+            var lights=new LightSet();
+            for(int i=0;i<7;i++) {
+                lights.add(new Geometry.Light((i-3)*.85f,(i%2==0?.9f:-.9f),-1.95f,.53f,
+                        i<=2?1:.12f,i==3?.9f:.22f,i>=4?1:.13f,0),0,0,0);
+            }
+            if(f>=DENSE+PERIOD) lights.add(new Geometry.Light(0,0,0,0,0,0,0,0),0,0,0);
+            lights.write(b);
+        } else if(f<STILL) {
+            // A rare, bright secondary hit with a known solid angle. Albedo edges are
+            // separate from indirect irradiance, so the black stripes must stay sharp.
+            wall(dst,-.38f,.38f,-.38f,.38f,.4f,0xffb0d4ff,10<<8);
+            for(int x=0;x<8;x++)
+                wall(dst,-1.7f+x*.046f,-1.68f+x*.046f,-.5f,.5f,-2.98f,0xff161616,0);
+            wall(dst,1.4f,1.46f,.55f,.61f,-2.94f,0xffd0f4ff,15<<8);
+        } else {
+            b.putInt(164,1);
+            var lights=new LightSet();
+            lights.add(new Geometry.Light(0,0,-1,.08f,1,1,1,0),0,0,0);
+            if(f<SWITCH || f>=SWITCH+12)
+                lights.add(new Geometry.Light(0,0,-1,.16f,1,.65f,.35f,0),0,0,0);
+            lights.write(b);
+        }
+        return dst.position()/Geometry.QUAD;
+    }
+    private static double luma(int p) {
+        return .2126*(p&255)+.7152*(p>>>8&255)+.0722*(p>>>16&255);
+    }
+    private static void save(ByteBuffer b,int f,boolean sr) {
+        var image=new BufferedImage(W,H,BufferedImage.TYPE_INT_RGB);
+        for(int y=0;y<H;y++) for(int x=0;x<W;x++) {
+            int c=b.getInt(4*(y*W+x));
+            image.setRGB(x,H-1-y,(c&255)<<16|(c&0xff00)|(c>>>16&255));
+        }
+        try {
+            var dir=Files.createDirectories(Path.of("build/gpu-test"));
+            ImageIO.write(image,"png",dir.resolve((sr?"dlss":"native")+"-denoise-"+f+".png").toFile());
+        } catch(java.io.IOException e) {throw new java.io.UncheckedIOException(e);}
+    }
+    static void pixels(ByteBuffer b,int f,boolean sr) {
+        double[] y=new double[W*H];
+        for(int i=0;i<y.length;i++) y[i]=luma(b.getInt(i*4));
+        if(f>=32 && f<STILL) {
+            for(int j=0;j<H;j++) for(int i=0;i<W;i+=(j==0 || j==H-1 ? 1:W-1)) {
+                int k=j*W+i;
+                borderDelta+=Math.abs(y[k]-last[k]);
+                borderPeak=Math.max(borderPeak,y[k]);
+            }
+        }
+        for(int j=H/2-60;j<H/2+60;j++) for(int i=W/2-72;i<W/2+72;i++) {
+            int k=j*W+i;
+            means[f]+=y[k]/(144*120);
+            if(f>=32 && f<STILL) {
+                sum+=y[k];
+                energy+=y[k]*y[k];
+                spatial+=Math.abs(y[k]-.25*(y[k+1]+y[k-1]+y[k+W]+y[k-W]));
+                temporal+=Math.abs(y[k]-last[k]);
+                peak=Math.max(peak,y[k]);
+                samples++;
+            }
+        }
+        if(f>=SHADOW+32) {
+            for(int j=130;j<230;j++) for(int i=310;i<330;i++) {
+                int id=j*W+i;
+                edgeNoise+=Math.abs(y[id]-last[id]);
+                edgePeak=Math.max(edgePeak,Math.abs(y[id]-last[id]));
+                edgeMean+=y[id];
+                edgeCount++;
+            }
+            if(f==FRAMES-1) {
+                System.out.printf(Locale.ROOT,"FILTER penumbra mean=%.3f delta=%.3f peak=%.3f%n",edgeMean/edgeCount,edgeNoise/edgeCount,edgePeak);
+                if(Integer.getInteger("voxlumen.filter",2)==2)
+                    check(edgeMean/edgeCount>34 && edgeMean/edgeCount<48 && edgeNoise/edgeCount<.5,
+                            "Unstable or biased soft shadow");
+                save(b,f,sr);
+            }
+        }
+        System.arraycopy(y,0,last,0,y.length);
+        if(f==7 || f==STILL-1 || f==SWITCH-1 || f==SWITCH || f==SWITCH+11) save(b,f,sr);
+        if(f==STILL-1) {
+            double stripes=0;
+            for(int j=155;j<205;j++) {
+                double min=255,max=0;
+                for(int i=169;i<199;i++) {
+                    min=Math.min(min,y[j*W+i]);
+                    max=Math.max(max,y[j*W+i]);
+                }
+                stripes+=(max-min)/50;
+            }
+            double hot=y[(H/2+52)*W+W/2+130];
+            double mean=sum/samples;
+            double border=borderDelta/((STILL-32)*(2*W+2*H-4));
+            System.out.printf(Locale.ROOT,"BORDER delta=%.4f peak=%.1f%n",border,borderPeak);
+            System.out.printf(Locale.ROOT,"NOISE mean=%.4f sigma=%.4f highFreq=%.4f delta=%.4f peak=%.1f stripes=%.2f hot=%.1f%n",
+                    mean,Math.sqrt(Math.max(0,energy/samples-mean*mean)),spatial/samples,temporal/samples,peak,stripes,hot);
+            int quality=Integer.getInteger("voxlumen.filter",2);
+            check(stripes>16 && hot>230,"Missing stripes or emitter detail");
+            if(quality==0 && !sr && Integer.getInteger("voxlumen.paths",1)==1) {
+                // A raw rare hit clips in the display transform before any averaging.
+                check(mean>14 && mean<18 && peak>220 && temporal/samples>4,"Unfiltered radiance changed");
+            } else if(quality!=0) check(mean>24 && mean<30,"Dark region brightness");
+            if(quality==1) {
+                check(temporal/samples<(sr?.60:1.05) && spatial/samples<1.4,"Excessive standard filter noise");
+            } else if(quality==2) {
+                check(border<.65 && borderPeak<65,"Unstable screen border on a static camera");
+                check(temporal/samples<(sr?.21:.49),"High temporal noise on a dark wall");
+                check(spatial/samples<(sr?.60:.75),"Too many isolated bright pixels");
+            }
+        }
+        if(f==DENSE-1) {
+            double lit=means[SWITCH-1],off=means[SWITCH+11];
+            System.out.printf(Locale.ROOT,"LIGHTSTEP lit=%.3f off=%.3f after1=%.3f after3=%.3f after6=%.3f on1=%.3f on3=%.3f%n",
+                    lit,off,means[SWITCH],means[SWITCH+2],means[SWITCH+5],means[SWITCH+12],means[SWITCH+14]);
+            check(lit-off>10 && Math.abs(means[SWITCH]-off)<1 && Math.abs(means[SWITCH+12]-lit)<1,"Lingering light after switch");
+        }
+        if(f==DENSE+PERIOD-1) for(int i=0;i<reference.length;i++) reference[i]=b.getInt(4*i);
+        if(f==OCCLUSION-1) {
+            double abs=0,energy=0,bias=0;
+            int worst=0;
+            for(int i=0;i<reference.length;i++) for(int k=0;k<=16;k+=8) {
+                int d=(b.getInt(4*i)>>>k&255)-(reference[i]>>>k&255);
+                abs+=Math.abs(d);
+                energy+=d*d;
+                bias+=d;
+                worst=Math.max(worst,Math.abs(d));
+            }
+            int count=W*H*3;
+            System.out.printf(Locale.ROOT,"STRESS rgbMAE=%.4f rms=%.4f bias=%.4f worst=%d%n",
+                    abs/count,Math.sqrt(energy/count),bias/count,worst);
+            check(abs/count<.45 && Math.abs(bias/count)<.1 && Math.sqrt(energy/count)<1.25,"Dense lights disagree with full rate reference");
+            save(b,f,sr);
+        }
+        if(f>=NOISY && f<SHADOW) {
+            if(f==DARK-1 || f==DARK || f==DARK+5 || f==RELIGHT-1 || f==RELIGHT) save(b,f,sr);
+            if(f==SHADOW-1) {
+                System.out.printf(Locale.ROOT,"FILTER noisy switch lit=%.3f off1=%.3f off3=%.3f off6=%.3f off12=%.3f off24=%.3f on1=%.3f on3=%.3f on6=%.3f on16=%.3f%n",
+                        means[DARK-1],means[DARK],means[DARK+2],means[DARK+5],means[DARK+11],means[RELIGHT-1],
+                        means[RELIGHT],means[RELIGHT+2],means[RELIGHT+5],means[SHADOW-1]);
+                if(Integer.getInteger("voxlumen.filter",2)==2) {
+                    check(means[DARK-1]-means[RELIGHT-1]>12,"Missing light switch under diffuse noise");
+                    check(Math.abs(means[DARK]-means[RELIGHT-1])<1.5 && Math.abs(means[RELIGHT]-means[DARK-1])<1.5,
+                            "Indirect noise delayed a local light switch");
+                }
+            }
+        } else if(f>=OCCLUSION && f<NOISY) {
+            double light=0;
+            for(int j=165;j<195;j++) for(int i=304;i<336;i++) light+=y[j*W+i]/960;
+            means[f]=light;
+            if(f==REVEAL-1 || f==REVEAL || f==NOISY-1) save(b,f,sr);
+            if(f==REVEAL && !sr) for(int i=0;i<reference.length;i++) reference[i]=b.getInt(i*4);
+            if(f==NOISY-1) {
+                if(!sr) for(int i=0;i<reference.length;i++)
+                    check(reference[i]==b.getInt(i*4),"Residual outline after removing a hard shadow");
+                System.out.printf(Locale.ROOT,"FILTER reveal dark=%.3f first=%.3f second=%.3f stable=%.3f%n",
+                        means[REVEAL-1],means[REVEAL],means[REVEAL+1],light);
+                check(light-means[REVEAL-1]>12 && Math.abs(means[REVEAL]-light)<1,"Stale moving shadow");
+            }
+        }
+    }
+}

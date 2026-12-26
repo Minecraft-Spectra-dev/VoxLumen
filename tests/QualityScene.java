@@ -28,6 +28,8 @@ final class QualityScene {
         b.clear();
         wall(b,-2.5f,.30f,-1.10f,1.25f,-3,0xff233ad8,0);
         wall(b,.65f,2.6f,-1.10f,.51f,-3.2f,0xff9fb273,0);
+        // A neutral backboard supplies contrast independently of the sky palette.
+        wall(b,-3.5f,3.5f,-1.1f,3,-4,0xffbcbcbc,0);
         quad(b,new float[]{-6,-1.1f,-5, 6,-1.1f,-5, 6,-1.1f,-.4f, -6,-1.1f,-.4f},0xffacaca8,0);
         wall(b,-1.53f,-1.04f,-1.10f,-.22f,-2.24f,0xffbf6632,0);
         quad(b,new float[]{-1.53f,-.22f,-2.76f, -1.04f,-.22f,-2.76f, -1.04f,-.22f,-2.24f, -1.53f,-.22f,-2.24f},0xffbf6632,0);
@@ -84,6 +86,9 @@ final class QualityScene {
             System.out.println("EDGE Y "+Arrays.toString(top));
             if (contrast/(STILL-10)<28 || mean/stillCount<20 || right[STILL-1]<3 || right[STILL-1]>15)
                 throw new AssertionError("Invalid chart contrast or edge mask");
+            if(Integer.getInteger("voxlumen.filter",2)==2 && (contrast/(STILL-10)<90 ||
+                    temporal/stillCount>.11 || panTemporal/panCount>.4 || std(right,STILL+2,FRAMES)>.35))
+                throw new AssertionError("Excessive flicker, soft edges or unstable pan");
         }
     }
     private static double std(double[] a,int start,int end) {

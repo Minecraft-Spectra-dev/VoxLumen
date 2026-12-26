@@ -13,14 +13,18 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
     vec4 balance;  // linear RGB gain minus one, vibrance
     vec4 color;    // cosine minus one, sine of hue angle, shadows, highlights
+    vec4 shadow;   // celestial radius, block face spread, point radius, PCF strength
     uvec2 handRange; // x and y each pack a pair of 16-bit internal pixel bounds
-    uint reserved;
+    uint denseLighting;
     float lightCount;
     Emitter lights[64]; // tag packs instance, local cell and six exposed cube faces
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved
 } scene;
 
 const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, SPEC_BIT=1u<<28;
+// Top three bits: 0 = regular normal, 1..6 = direction + local light.
+// 7 marks pending local shading in trace, or an unstable light in history.
+const uint LOCAL_MASK=7u<<29;
 const float PI=3.14159265359;
 struct Sample {
     vec3 rgb;
@@ -36,6 +40,31 @@ vec3 rayDirection(ivec2 p) {
     vec2 uv=(vec2(p)+.5+scene.jitter.xy)*2.0/vec2(scene.dims.xy)-1.0;
     return normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
 }
+// Axis-aligned static faces need only six normal codes. Use the remaining
+// bits for a separate local irradiance estimate in both noisy and history.
+// Only the change detector reads this RGB6/7/6 value; scene RGB stays FP16.
+bool axisAligned(uint flags) {
+    uint n=flags&0xffffffu;
+    return n==127u || n==129u || n==(127u<<8) || n==(129u<<8) || n==(127u<<16) || n==(129u<<16);
+}
+uint withLight(uint flags,vec3 n,vec3 light) {
+    float peak=max(light.r,max(light.g,light.b));
+    if(peak<.00006) return flags&~LOCAL_MASK;
+    uint direction=uint(abs(n.x)>.5 ? (n.x>0?1:2) : abs(n.y)>.5 ? (n.y>0?3:4) : (n.z>0?5:6));
+    // The exponent is shared across channels.
+    int exponent=clamp(int(floor(log2(peak)))+1,-14,16);
+    uvec3 code=uvec3(round(clamp(light*exp2(-float(exponent)),0,1)*vec3(63,127,63)));
+    return (direction<<29)|(flags&EDGE_BIT)|code.r|(code.g<<6)|(code.b<<13)|(uint(exponent+14)<<19);
+}
+vec3 lightOf(uint flags) {
+    if((flags&LOCAL_MASK)==0u || (flags&LOCAL_MASK)==LOCAL_MASK) return vec3(0);
+    return vec3(flags&63u,(flags>>6)&127u,(flags>>13)&63u)*(1/vec3(63,127,63))*exp2(float((flags>>19)&31u)-14);
+}
+uint geometryOf(uint flags) {
+    if((flags&LOCAL_MASK)==0u || (flags&LOCAL_MASK)==LOCAL_MASK) return flags&~LOCAL_MASK;
+    const uint normals[7]=uint[](0u,127u,129u,127u<<8,129u<<8,127u<<16,129u<<16);
+    return normals[flags>>29]|(flags&EDGE_BIT);
+}
 uint encodeNormal(vec3 n) { return packSnorm4x8(vec4(n,0)) & 0xffffffu; }
 vec3 normalOf(uint packed) { return unpackSnorm4x8(packed).xyz; }
 uvec4 encodeSample(Sample a) {
@@ -46,10 +75,22 @@ Sample decodeSample(uvec4 a) {
     return Sample(vec3(unpackHalf2x16(a.x),ba.x),ba.y,uintBitsToFloat(a.z),a.w);
 }
 float luma(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
+bool usePcf() { return scene.shadow.w>0; }
+// Radius is continuous. Only the number of rays is discrete.
+uint shadowBudget() {
+    return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;
+}
+vec3 sunEnergy() {
+    float h=scene.sun.y;
+    // Ground illumination changes sides at the horizon. Fade out before the switch.
+    if(h<=0) return vec3(.093,.146,.248)*smoothstep(0,.21,-h);
+    vec3 sunlight=mix(vec3(2.08,.49,.125),vec3(2.4,2.19,1.85),smoothstep(.012,.39,h));
+    return sunlight*smoothstep(0,.105,h);
+}
 bool sameSurface(Sample a, Sample b, float expected) {
     if (((a.packed^b.packed)&(SKY_BIT|MOVING_BIT|EDGE_BIT|HAND_BIT|SPEC_BIT))!=0u) return false;
     if ((a.packed&SKY_BIT)!=0u) return true;
-    return abs(expected-b.depth)<max(.045,.024*expected) && dot(normalOf(a.packed),normalOf(b.packed))>.87;
+    return abs(expected-b.depth)<max(.045,.024*expected) && dot(normalOf(geometryOf(a.packed)),normalOf(geometryOf(b.packed)))>.87;
 }
 
 // Radiance = deterministic direct term + indirect irradiance * material response.

@@ -26,6 +26,11 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     private static void vec(ByteBuffer out,Vector3fc v,float w) {
         out.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(w);
     }
+    static Vector3f sunDirection(float angle,int tilt) {
+        float y=(float)Math.cos(angle);
+        double t=Math.toRadians(tilt);
+        return new Vector3f(-(float)Math.sin(angle),y*(float)Math.cos(t),y*(float)Math.sin(t));
+    }
     static void writeGrading(ByteBuffer out, Config.Grading g) {
         out.putFloat(g.toneMap().ordinal()).putFloat((float)Math.pow(2,g.exposureTenths()/10.0)-1)
            .putFloat((g.contrast()-100)*.01f).putFloat((g.saturation()-100)*.01f);
@@ -40,6 +45,18 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat((float)(Math.cos(hue)-1)).putFloat((float)Math.sin(hue))
            .putFloat(g.shadows()*.01f).putFloat(g.highlights()*.01f);
     }
+    // Preserve the old sampling footprints at 0, 33, 67 and 100 percent.
+    private static float footprint(int width,float low,float medium,float high) {
+        if(width<=33) return low*(width/33f);
+        if(width<=67) return low+(medium-low)*((width-33)/34f);
+        return medium+(high-medium)*((width-67)/33f);
+    }
+    static void writeShadows(ByteBuffer out,int width,int smoothing) {
+        out.putFloat(footprint(width,.0046f,.012f,.026f))
+           .putFloat(footprint(width,.42f,.78f,.998f))
+           .putFloat(footprint(width,.035f,.08f,.15f))
+           .putFloat(smoothing*.01f);
+    }
     boolean write(ByteBuffer out,View previous,LevelRenderState state,int w,int h,int frame,
                Config cfg,boolean showOutline,boolean dlss) {
         boolean accept=previous!=null && size.equals(previous.size) && underWater==previous.underWater &&
@@ -53,9 +70,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
            .putFloat((float)(eye.z-old.eye.z)).putFloat(accept ? 1:0);
         var sky=state.skyRenderState;
         boolean sun=sky.skybox!=Skybox.NONE && sky.skybox!=Skybox.END && sky.skyColor!=null;
-        float elevation=(float)Math.cos(sky.sunAngle);
-        out.putFloat(-(float)Math.sin(sky.sunAngle)).putFloat(elevation).putFloat(0)
-           .putFloat(sun ? Math.clamp(sky.rainBrightness,0,1):0);
+        vec(out,sunDirection(sky.sunAngle,cfg.celestialTilt()),sun ? Math.clamp(sky.rainBrightness,0,1):0);
         if (sun) vec(out,sky.skyColor,1);
         else if (sky.skybox==Skybox.END) vec(out,new Vector3f(.18f,.12f,.25f),0);
         else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
@@ -70,7 +85,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
                .putFloat((float)(pos.getZ()-eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
         writeGrading(out,cfg.grading());
-        out.putLong(0).putLong(0); // hand ranges, reserved and emitter count
+        writeShadows(out,cfg.shadowWidth(),cfg.sunShadowSmoothing());
+        out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         return !accept;
     }

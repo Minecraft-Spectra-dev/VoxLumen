@@ -27,7 +27,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==9 && builds==7 && copies==3 && sets==3,"Bad frame command count");
+        require(dispatches==10 && builds==7 && copies==3 && sets==3,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -136,9 +136,12 @@ public final class MockVk {
             }
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
-                require(bound==programs.get(phase),"Dispatch order");
+                int program=phase;
+                if(copies<2 && program>=1) program++;
+                require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
-                if (phase==2) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==3) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==1) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
                 phase++;
                 computeBarrier=copyBarrier=false;
                 dispatches++;
@@ -155,7 +158,7 @@ public final class MockVk {
                 }
             }
             case "vkCmdCopyBufferToImage" -> {
-                require(phase==3 && copyBarrier,"Copy before last dispatch or visibility barrier");
+                require(phase==(copies==2?4:3) && copyBarrier,"Copy before last dispatch or visibility barrier");
                 phase=0;
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
                 require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");

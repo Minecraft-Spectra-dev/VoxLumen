@@ -1,0 +1,57 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "local_light.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+
+// Each invocation owns an aligned 2x2 quad, including partial viewport edges.
+// Only share a soft-light estimate over a small patch of the same plane.
+void main() {
+    ivec2 base=ivec2(gl_GlobalInvocationID.xy)*2;
+    ivec2 size=ivec2(scene.dims.xy);
+    if(any(greaterThanEqual(base,size))) return;
+    uint first=uint(base.y)*scene.dims.x+uint(base.x);
+    uvec4 pixels[4];
+    vec3 points[4];
+    bool merge=true;
+    uint activeMask=0;
+    vec3 normal=vec3(0);
+    vec3 sum=vec3(0);
+    for(int i=0;i<4;i++) {
+        ivec2 p=base+ivec2(i&1,i>>1);
+        if(any(greaterThanEqual(p,size))) continue;
+        uvec4 raw=noisy.data[first+uint(i&1)+uint(i>>1)*scene.dims.x];
+        if((raw.w&LOCAL_MASK)!=LOCAL_MASK) continue;
+        float depth=uintBitsToFloat(raw.z);
+        if(depth>=40.01) continue;
+        activeMask|=1u<<i;
+        pixels[i]=raw;
+        vec3 pt=rayDirection(p)*depth;
+        points[i]=pt;
+        sum+=pt;
+        if(i==0) normal=normalOf(raw.w);
+        else if((activeMask&1u)!=0u) {
+            vec3 delta=pt-points[0];
+            merge=merge && raw.w==pixels[0].w && abs(dot(normal,delta))<.0005
+                    && dot(delta,delta)<min(.0036,scene.shadow.z*scene.shadow.z);
+        }
+    }
+    if(activeMask==0u) return;
+    merge=merge && activeMask==15u;
+    vec3 sharedLight=vec3(0);
+    if(merge) sharedLight=localLight(sum*.25+normal*BIAS,normal,first,true);
+    for(int i=0;i<4;i++) {
+        if((activeMask&(1u<<i))==0u) continue;
+        uint id=first+uint(i&1)+uint(i>>1)*scene.dims.x;
+        Sample tap=decodeSample(pixels[i]);
+        vec3 n=normalOf(tap.packed);
+        vec3 light=merge ? sharedLight : localLight(points[i]+n*BIAS,n,id,true);
+        tap.packed=scene.mode.y>1u ? withLight(tap.packed,n,light) : tap.packed&~LOCAL_MASK;
+        tap.rgb=min(tap.rgb+light,vec3(16));
+        noisy.data[id]=encodeSample(tap);
+    }
+}

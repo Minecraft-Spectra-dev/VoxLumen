@@ -246,7 +246,34 @@ public final class Checks {
         var bad=Config.parse(p);
         check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
         var cfg=Config.parse(new Properties());
-        check(cfg.handLighting() && !cfg.stainedGlassTexture(),"Lighting defaults");
+        check(cfg.celestialTilt()==0 && cfg.shadowWidth()==67 && cfg.sunShadowSmoothing()==100 && cfg.handLighting() && !cfg.stainedGlassTexture(),"Lighting defaults");
+        var legacy=new Properties();
+        for(int i=0;i<=3;i++) for(boolean enabled:List.of(false,true)) {
+            legacy.setProperty("shadowBlur",Integer.toString(i));
+            legacy.setProperty("pcfShadows",Boolean.toString(enabled));
+            var migrated=Config.parse(legacy);
+            check(migrated.shadowWidth()==new int[]{0,33,67,100}[i] &&
+                    migrated.sunShadowSmoothing()==(enabled && i>0?100:0),"Legacy shadows "+i+" "+enabled);
+        }
+        legacy.setProperty("shadowWidth","-4");
+        legacy.setProperty("sunShadowSmoothing","150");
+        check(Config.parse(legacy).shadowWidth()==0 && Config.parse(legacy).sunShadowSmoothing()==100,"Slider limits");
+        var shadows=ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
+        float[] previous={-1,-1,-1,-1};
+        for(int i=0;i<=100;i++) {
+            View.writeShadows(shadows.clear(),i,i);
+            for(int j=0;j<4;j++) {
+                float value=shadows.getFloat(4*j);
+                check(value>previous[j] && value<=1 && (i>0 || value==0),"Shadow slider "+i+" channel "+j);
+                previous[j]=value;
+            }
+        }
+        for(int tilt=-80;tilt<=80;tilt+=5) {
+            var noon=View.sunDirection(0,tilt);
+            check(Math.abs(noon.length()-1)<1e-6 && noon.y>0 && Math.signum(noon.z)==Math.signum(tilt),"Tilted orbit");
+            check(Math.abs(View.sunDirection((float)(Math.PI/2),tilt).y)<1e-6,"Horizon");
+            check(noon.dot(View.sunDirection((float)Math.PI,tilt))<-.99999,"Opposite moon");
+        }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
         View.writeGrading(display,cfg.grading());
@@ -283,7 +310,7 @@ public final class Checks {
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,
+                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,59,26,-28,
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
@@ -368,6 +395,13 @@ public final class Checks {
         for (int i=0;i<Frame.LIGHTS;i++) check(buffer.getFloat(Frame.VIEW_BYTES+i*32)<=Frame.LIGHTS*.25f,"Not nearest light");
         lights.reset(); lights.write(buffer);
         check(buffer.getFloat(Frame.VIEW_BYTES-4)==0,"Stale light");
+        for(int quality=0;quality<=2;quality++) for(int n:new int[]{7,8,64})
+            for(float radius:new float[]{0,.029f,.03f,.15f}) {
+                buffer.putInt(168,quality|(4<<8)).putFloat(264,radius);
+                LightSet.writeCount(buffer,n);
+                check((buffer.getInt(Frame.VIEW_BYTES-8)!=0)==(quality==2 && n>=8 && radius>=.03f),
+                        "Dense light threshold");
+            }
     }
     static void testHandRange() {
         var out=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
@@ -456,7 +490,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("trace","resolve","upscale","sr_prepare","sr_finish")) {
+        for (String name:List.of("trace","local","resolve","upscale","sr_prepare","sr_finish")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
                 bytes=Objects.requireNonNull(stream,name).readAllBytes();
@@ -478,10 +512,11 @@ public final class Checks {
                 i+=words;
             }
             check(compute && local,name+" dispatch shape");
-            check(ray==name.equals("trace") && traceOp==ray,"Missing or misplaced hardware ray query");
+            check(ray==(name.equals("trace") || name.equals("local")) && traceOp==ray,"Missing or misplaced hardware ray query");
             var expected=switch (name) {
                 case "trace" -> Set.of(0,1,2,3,4,8);
-                case "resolve" -> Set.of(1,4,5,6);
+                case "local" -> Set.of(0,1,2,3,4);
+                case "resolve" -> Set.of(1,4,5,6,8);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
                 case "sr_finish" -> Set.of(1,3,7);
                 default -> Set.of(1,6,7,8);

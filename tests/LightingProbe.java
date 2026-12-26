@@ -1,0 +1,205 @@
+package dev.voxlumen;
+
+import java.nio.ByteBuffer;
+import static dev.voxlumen.Geometry.*;
+
+/** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
+final class LightingProbe {
+    static final int FRAMES=41;
+    private static final int[] fullHands=new int[384*216];
+    private static int[] prior;
+    private static int edgeValue;
+    private static void shadows(ByteBuffer scene,int width,int smooth) {
+        View.writeShadows(scene.duplicate().order(scene.order()).position(16*16),width,smooth);
+    }
+    private static int legacyJump,pcfWidth;
+    private static int base,previousWidth,previousContrast,openWater;
+    private static void quad(ByteBuffer b,float x0,float x1,float z,int color,int flags) {
+        for(int i=0;i<4;i++) b.putFloat(i==0||i==3?x0:x1).putFloat(i<2?-4:4).putFloat(z)
+                .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+    }
+    private static void light(LightSet s,float x,float r,float g,float b) {
+        s.add(new Light(x,0,-1,1,r,g,b,0),0,0,0);
+    }
+    private static void horizontal(ByteBuffer b,float y,int color,int flags) {
+        for(int i=0;i<4;i++) b.putFloat(i==0||i==3?-8:8).putFloat(y).putFloat(i<2?0:-40)
+                .putFloat(0).putFloat(0).putInt(color).putInt(flags);
+    }
+    static int mesh(Frame frame,int index) {
+        ByteBuffer scene=frame.sceneUpload.mapped;
+        scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
+        var dst=frame.dynamicUpload.mapped.clear();
+        var lights=new LightSet();
+        if(index<=3) {
+            quad(dst,-5,5,-3,-1,0);
+            light(lights,1,1,0,0);
+            light(lights,-1,0,1,0);
+            light(lights,0,0,0,1);
+            if(index==1 || index==2) quad(dst,.3f,.7f,-2,-1,CUTOUT|DYNAMIC|(index==1?PARTICLE:0));
+            if(index==3) {
+                lights.reset();
+                // The source belongs to the local cell (1,0,0), translated with the BLAS.
+                lights.add(new Light(1.5f,.5f,.5f,1,1,0,0,0),-.5f,-.5f,-1.5f,0);
+                quad(dst,.82f,1.2f,-1.15f,-1,(15<<EMISSION)|(1<<12));
+            }
+        } else if(index>=39) {
+            scene.putFloat(176,.48f).putFloat(180,-.49f);
+            quad(dst,-5,5,-.1f,0xffff0000,12<<EMISSION);
+            quad(dst,-.42f,-.22f,-.5f,0xff00ff00,DYNAMIC|HAND|(12<<EMISSION));
+            quad(dst,.22f,.42f,-.5f,0xff0000ff,DYNAMIC|HAND|(12<<EMISSION));
+            for(int q=1;q<=2;q++) for(int i=0;i<4;i++)
+                dst.putFloat(q*QUAD+i*STRIDE+4,i<2?-.27f:-.13f);
+            return 1;
+        } else if(index<=6) {
+            int hand=DYNAMIC|HAND;
+            quad(dst,-5,5,-.1f,index==4?0xffff0000:0xff808080,12<<EMISSION);
+            if(index==4) quad(dst,-1,1,-.5f,0xff0000ff,hand|(12<<EMISSION));
+            else {
+                if(index==6) scene.putInt(168,(1<<16)|(1<<8));
+                int glass=hand|Geometry.glass("block/red_stained_glass");
+                quad(dst,-1,1,-.5f,0x99ffffff,glass);
+                quad(dst,-1,1,-.7f,0x99ffffff,glass);
+            }
+            return 1;
+        } else if(index<=10) {
+            shadows(scene,new int[]{0,33,67,100}[index-7],0);
+            quad(dst,-5,5,-3,-1,0);
+            light(lights,1,1,1,1);
+            quad(dst,.5f,1.5f,-2,-1,CUTOUT);
+        } else if(index<=13) {
+            // The mirror faces the eye. A red wall behind the camera moves through the fog.
+            scene.putFloat(44,32).putFloat(128,.8f).putFloat(132,.8f).putFloat(136,.8f);
+            quad(dst,-5,5,-2,-1,METAL);
+            quad(dst,-5,5,index==11?4:index==12?24:27.95f,0xff0000ff,10<<EMISSION);
+        } else if(index<=17 || index==25) {
+            // Low viewing angle across water. A dark shore and its reflection must lose
+            // contrast together, including the distance from the camera to the surface.
+            scene.putFloat(44,32).putFloat(128,.8f).putFloat(132,.8f).putFloat(136,.8f);
+            horizontal(dst,-.65f,-1,WATER|GLASS);
+            horizontal(dst,-1.3f,0xff000000,0);
+            if(index>14) quad(dst,-5,5,index==15?-18:index==16?-27:index==25?-29:-31.8f,0xff000000,0);
+        } else if(index==26 || index==27) {
+            // The nearer face is shadowed, but the visible receiver just to
+            // its left is fully lit. Filtering across this depth step leaks light.
+            quad(dst,-5,5,-3,0xff808080,0);
+            quad(dst,0,5,-2,0xff808080,0);
+            quad(dst,-1.05f,-.35f,-1,-1,0);
+            scene.putFloat(112,-.6f).putFloat(116,.35f).putFloat(120,.8f).putFloat(140,1);
+            shadows(scene,100,index==27?100:0);
+        } else {
+            // A vertical edge casts a shadow onto the receiver at x=0. The occluder
+            // is outside the measured columns in camera space.
+            quad(dst,-5,5,-3,0xff808080,0);
+            quad(dst,1.5f,6,-1,-1,0);
+            float side=index==24?-1:1;
+            scene.putFloat(112,.6f*side).putFloat(116,.35f*side).putFloat(120,.8f*side).putFloat(140,1);
+            int width=index==18 || (index>=28 && index<=33)?0:index==20?33:index==21?67:100;
+            shadows(scene,width,index>=34?(index-34)*25:index>=28?(index-28)*20:index<=19?0:100);
+            scene.putInt(168,1<<8 | (index==23?2:0));
+        }
+        lights.write(scene);
+        return dst.position()/QUAD;
+    }
+    private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
+    static void pixels(ByteBuffer b,int f) {
+        int center=b.getInt(4*(108*384+192));
+        int r=center&255,g=center>>8&255,blue=center>>16&255;
+        System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);
+        switch(f) {
+            case 39,40 -> {
+                int green=b.getInt(4*(50*384+92))>>>8&255,red=b.getInt(4*(50*384+292))&255;
+                check(green>200 && red>200 && blue>200,"Cropped hands behind a wall");
+                for(int i=0;i<fullHands.length;i++) {
+                    if(f==39) fullHands[i]=b.getInt(i*4);
+                    else check(fullHands[i]==b.getInt(i*4),"Hand bounds changed rendered pixels");
+                }
+            }
+            case 0 -> { check(Math.min(r,Math.min(g,blue))>80,"Missing third source"); base=center; }
+            case 1 -> check(center==base,"Particle shadow");
+            case 2 -> check(r<5 && g>80 && blue>80,"Real blocker should affect red only");
+            case 3 -> check(r>80,"Blocked by emitter shell");
+            case 4 -> check(r>200 && blue<5,"Wall covered hand");
+            case 5 -> check(r>110 && r>g+25,"Missing dye or wall behind hand glass");
+            case 6 -> check(g>110 && Math.abs(g-r)<6,"Texture option ignored");
+            case 7,8,9,10 -> {
+                int partial=0;
+                for(int x=165;x<=215;x++) {
+                    int red=b.getInt((108*384+x)*4)&255;
+                    if(red>10 && red<100) partial++;
+                }
+                System.out.println("  Penumbra pixels "+partial);
+                if(f==7) check(partial==0,"Hard shadows blurred");
+                else check(partial>previousWidth,"Penumbra did not widen");
+                previousWidth=partial;
+            }
+            case 11 -> check(r>blue+100,"Near reflection");
+            case 12 -> check(blue>5 && r>blue+15,"Partial reflection fog");
+            case 13 -> check(blue>80 && Math.abs(r-blue)<8,"Far reflection fog");
+            case 14,15,16,17 -> {
+                int shore=b.getInt((114*384+192)*4)&255;
+                int water=b.getInt((94*384+192)*4)&255;
+                if(f==14) openWater=water;
+                int contrast=openWater-water;
+                System.out.printf("  Shore %d, reflection %d, open water %d%n",shore,water,openWater);
+                if(f==15) check(shore<4 && contrast>100,"Missing nearby reflection");
+                if(f==16) check(shore>57 && shore<95 && water>40 && water<75 && contrast>previousContrast/2,"Early or missing distance fog");
+                if(f==17) check(shore>140 && Math.abs(contrast)<3,"Distant silhouette in water");
+                previousContrast=contrast;
+            }
+            case 25 -> {
+                int shore=b.getInt((114*384+192)*4)&255;
+                int water=b.getInt((94*384+192)*4)&255;
+                check(shore>120 && shore<180 && water>92 && water<openWater-5,"Late fog or missing reflected fog");
+            }
+            case 26,27 -> {
+                int left=b.getInt((108*384+191)*4)&255;
+                check(left>180 && r<3,"Shadow leaked across depth boundary");
+            }
+            case 28,29,30,31,32,33 -> {
+                System.out.printf("  Sun edge at width 0%% | smoothing %d%% shadow side %d%n",(f-28)*20,r);
+                if(f==28) check(r<3,"Unfiltered hard edge");
+                else check(r>edgeValue,"Intermediate smoothing not applied");
+                edgeValue=r;
+            }
+            case 34,35,36,37,38 -> {
+                int[] edge=new int[32];
+                int variation=0;
+                for(int x=0;x<edge.length;x++) {
+                    edge[x]=b.getInt(4*(108*384+176+x))&255;
+                    for(int y=80;y<135;y++) {
+                        int v=b.getInt(4*(y*384+176+x))&255;
+                        variation=Math.max(variation,Math.abs(edge[x]-v));
+                    }
+                }
+                System.out.printf("  Wide edge | smoothing %d%% variation %d%n",(f-34)*25,variation);
+                check(variation<=2,"Visible noise on straight shadow edge");
+                if(f>34) check(!java.util.Arrays.equals(prior,edge),"Wide edge ignored smoothing");
+                prior=edge;
+            }
+            case 18,19,20,21,22,23,24 -> {
+                int row=108*384;
+                // Use the dominant channel of each illuminant to resolve small penumbra steps.
+                int shift=f==24?16:0;
+                int bright=(b.getInt((row+174)*4)>>>shift)&255;
+                int dark=(b.getInt((row+210)*4)>>>shift)&255;
+                int last=bright,partial=0,jump=0;
+                for(int x=175;x<=210;x++) {
+                    int v=(b.getInt((row+x)*4)>>>shift)&255;
+                    jump=Math.max(jump,Math.abs(last-v));
+                    if(v>dark+3 && v<bright-3) partial++;
+                    last=v;
+                }
+                System.out.printf("  Sun PCF %d | lit=%d dark=%d transition=%d largest step=%d%n",f,bright,dark,partial,jump);
+                check(bright>dark+8 && dark<3,"Missing shadow contrast");
+                if(f==18) check(partial==0,"PCF affected hard shadows");
+                if(f==19) legacyJump=jump;
+                if(f>=20 && f<=22) {
+                    check(partial>pcfWidth,"PCF width did not increase");
+                    pcfWidth=partial;
+                }
+                if(f==22 || f==23) check(jump<legacyJump && partial==pcfWidth,"PCF steps or denoise dependence");
+                if(f==24) check(partial>2,"Moon PCF");
+            }
+        }
+    }
+}

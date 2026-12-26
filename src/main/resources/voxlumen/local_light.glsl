@@ -1,3 +1,8 @@
+vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
+    vec3 a=normalize(cross(dir,abs(dir.y)<.9?vec3(0,1,0):vec3(1,0,0)));
+    float phi=float(k)*2.39996323;
+    return (a*cos(phi)+cross(dir,a)*sin(phi))*radius*sqrt((float(k)+.5)/float(taps));
+}
 // Each block light carries a mask of the unit faces emitted by the chunk compiler.
 // Position is camera-relative. The target is on the face, never behind the emitter shell.
 int visibleFaces(vec3 fromLight,uint exposed) {
@@ -37,7 +42,13 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
     // Stratify the face rather than choosing a new point emitter each frame. Only the
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
     bool filtering=(scene.mode.z&255u)!=0u;
-    int taps=filtering ? (d2<16 ? 4 : (d2<49 ? 2:1)) : 9;
+    uint blur=shadowBudget();
+    if(blur==0u) {
+        float dist=sqrt(d2);
+        return occluded(p,center/dist,dist-BIAS)?0:power;
+    }
+    int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1)) : 9;
+    float spread=scene.shadow.y;
     vec2 phase=vec2(0);
     if(filtering) {
         uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
@@ -50,10 +61,11 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
     for(int k=0;k<taps;k++) {
         vec2 xy;
         if (!filtering) xy=(vec2(k%3,k/3)+.5)/3;
+        else if (taps==6) xy=(vec2(k%3,k/3)+fract(phase+float(k)*vec2(.31,.61)))/vec2(3,2);
         else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
         else xy=fract(phase+float(k)*vec2(.5,.5));
         // Stay just inside the face footprint and just outside its plane.
-        vec3 toFace=center+u*((xy.x*2-1)*.998)+v*((xy.y*2-1)*.998)+facing*BIAS;
+        vec3 toFace=center+u*((xy.x*2-1)*spread)+v*((xy.y*2-1)*spread)+facing*BIAS;
         float len2=max(1e-9,dot(toFace,toFace));
         float len=sqrt(len2);
         float w=max(dot(n,toFace),0)/(len2*len2);
@@ -63,7 +75,7 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel) {
     return power*visible/max(total,1e-9);
 }
 
-vec3 illuminate(vec3 p,vec3 n,int id,uint pixel) {
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal) {
     if(id<0) return vec3(0);
     vec4 emitter=scene.lights[id].centerPower;
     vec3 color=scene.lights[id].color;
@@ -75,8 +87,24 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel) {
     if(mask==0u) {
         float r=sqrt(max(d2,1e-8));
         vec3 dir=delta/r;
-        if(occludedExcept(p,dir,r-BIAS,tag>>6)) return vec3(0);
-        return color.rgb*energy*max(dot(n,dir),0)/(d2+.65);
+        uint blur=shadowBudget();
+        float radius=min(.2*r,scene.shadow.z);
+        int taps=blur==0u || d2>49 ? 1 : int[](1,3,4,7)[blur];
+        if(temporal && taps>1) {
+            uint h=pixel*747796405u+2891336453u;
+            int sampleId=int(((h>>16u)+scene.mode.x*11u)&31u);
+            vec3 ray=delta+diskOffset(dir,sampleId,32,radius);
+            float len=length(ray);
+            if(occludedExcept(p,ray/len,len-BIAS,tag>>6)) return vec3(0);
+            return color*energy*max(dot(n,dir),0)/(d2+.65);
+        }
+        float visible=0;
+        for(int k=0;k<taps;k++) {
+            vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
+            float dist=max(.0001,length(ray));
+            if(!occludedExcept(p,ray/dist,dist-BIAS,tag>>6)) visible+=1;
+        }
+        return color.rgb*energy*max(dot(n,dir),0)*visible/(float(taps)*(d2+.65));
     }
     int faces=visibleFaces(-delta,mask);
     float sum=0;
@@ -88,7 +116,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel) {
     return color.rgb*(energy*.76*sum);
 }
 
-vec3 localLight(vec3 p,vec3 n,uint pixel) {
+vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
     int count=int(scene.lightCount);
     if(count==0 || dot(p,p)>1600) return vec3(0);
     vec3 sum=vec3(0);
@@ -100,7 +128,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel) {
         if(d2>=225 || cosine<=0) continue;
         float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
         if(w<.0001) continue;
-        sum+=illuminate(p,n,i,pixel+uint(i)*1307u);
+        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && (scene.mode.z&255u)!=0u);
     }
     return sum;
 }

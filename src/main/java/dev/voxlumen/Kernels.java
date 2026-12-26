@@ -7,7 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One descriptor set per in-flight submission. No image read from the vanilla world renderer. */
 final class Kernels implements AutoCloseable {
     final Gpu gpu;
-    final long descriptors, layout, sampler, trace, resolve, upscale;
+    final long descriptors, layout, sampler, trace, local, resolve, upscale;
     Kernels(Gpu gpu) {
         this.gpu=gpu;
         try (var s=MemoryStack.stackPush()) {
@@ -29,6 +29,7 @@ final class Kernels implements AutoCloseable {
             sampler=out.get(0);
         }
         trace=gpu.pipeline(layout,"trace");
+        local=gpu.pipeline(layout,"local");
         resolve=gpu.pipeline(layout,"resolve");
         upscale=gpu.pipeline(layout,"upscale");
     }
@@ -106,6 +107,10 @@ final class Kernels implements AutoCloseable {
         bind(cmd,frame,tlas,views,images,odd);
         dispatch(cmd,trace,size.width(),size.height());
         next(cmd);
+        if(frame.sceneUpload.mapped.getInt(Frame.VIEW_BYTES-8)!=0) {
+            dispatch(cmd,local,(size.width()+1)/2,(size.height()+1)/2);
+            next(cmd);
+        }
         dispatch(cmd,resolve,size.width(),size.height());
         next(cmd);
         boolean sr=images.dlss!=null && images.dlss.record(cmd,frame,jx,jy,reset);
@@ -126,6 +131,7 @@ final class Kernels implements AutoCloseable {
     public void close() {
         vkDestroyPipeline(gpu.d,upscale,null);
         vkDestroyPipeline(gpu.d,resolve,null);
+        vkDestroyPipeline(gpu.d,local,null);
         vkDestroyPipeline(gpu.d,trace,null);
         vkDestroySampler(gpu.d,sampler,null);
         vkDestroyPipelineLayout(gpu.d,layout,null);

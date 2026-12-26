@@ -189,6 +189,7 @@ final class TerrainProbe {
     static int lampMesh(Frame frame,int index) {
         var scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1);
+        View.writeShadows(scene.duplicate().order(scene.order()).position(16*16),67,0);
         var cube=lamp("block/glowstone");
         var lights=new LightSet();
         lights.add(bindLamp(cube,"glowstone"),-.5f,-.5f,-3.5f,0);

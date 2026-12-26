@@ -91,7 +91,9 @@ public final class SettingsScreen extends OptionsSubScreen {
     private void commit() {
         Config cfg=new Config(selected,denoise,spp,bounces,original.sectionsPerFrame(),radius,
                               original.memoryMiB(),original.dynamicQuads(),original.diagnostics(),
-                              original.stainedGlassTexture(),original.handLighting(),original.grading());
+                              original.stainedGlassTexture(),original.handLighting(),
+                              original.shadowWidth(),original.sunShadowSmoothing(),original.celestialTilt(),
+                              original.grading());
         try {
             Config.apply(cfg);
             onClose();

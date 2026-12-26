@@ -27,7 +27,8 @@ final class LightSet {
         } else if (d>emitters[worst+7]) worst=i;
     }
     static void writeCount(ByteBuffer scene,int count) {
-        scene.putInt(Frame.VIEW_BYTES-8,0);
+        boolean dense=count>=8 && (scene.getInt(10*16+8)&255)==2 && scene.getFloat(16*16+8)>=.03f;
+        scene.putInt(Frame.VIEW_BYTES-8,dense?1:0);
         scene.putFloat(Frame.VIEW_BYTES-4,count);
     }
     void write(ByteBuffer scene) {
