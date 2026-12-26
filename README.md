@@ -22,7 +22,7 @@
 | 光照与材质 | 阴影过渡宽度、日月阴影边缘平滑度、日月倾角、手持光照、第一人称玩家实体、染色玻璃原版纹理、雨水坑、雨水坑距离上限 |
 | 水面波浪 | 动态水波、水波细节、风浪强度、交互强度、波长、波浪速度 |
 | 体积云 | 开关、质量、覆盖率、浓度、噪声密度、噪声层数、云底高度、厚度、风速、地面云影强度 |
-| 调色 | 色调映射、曝光补偿、对比度、阴影亮度、高光亮度、色温、色调、色相偏移、饱和度、自然饱和度、红绿蓝通道增益 |
+| 调色 | 色调映射、自动曝光、曝光补偿、对比度、阴影亮度、高光亮度、色温、色调、色相偏移、饱和度、自然饱和度、红绿蓝通道增益 |
 
 旧版的 `config/voxlumen.properties` 可以继续使用。缺少的选项采用默认值，第一次应用后写入文件。恢复默认值会保留手工指定的 `terrainMiB` 和 `dynamicQuads`。
 
@@ -30,7 +30,20 @@
 
 晴天从深蓝天顶过渡到浅蓝地平线。日落时云层和水面会映出橙红余晖，入夜后逐渐出现星空。云层和雨天会遮挡星光。下界和末地沿用各自的背景。
 
-调色在画面重建后生效，保留原版界面颜色。默认使用旧版 ACES 拟合曲线。AgX 的亮部过渡较柔和，Reinhard 降低高光反差，线性模式直接截断超出显示范围的亮部。曝光补偿范围为 −4.0 到 +4.0 EV，每步 0.1 EV。对比度范围为 50% 到 150%，饱和度范围为 0% 到 200%，两者默认均为 100%。
+调色在画面重建后生效，保留原版界面颜色。默认使用旧版 ACES 拟合曲线。AgX 的亮部过渡较柔和，Reinhard 降低高光反差，线性模式直接截断超出显示范围的亮部。对比度范围为 50% 到 150%，饱和度范围为 0% 到 200%，两者默认均为 100%。
+
+在 **调色 → 自动曝光** 中点击按钮，循环切换下列选项。默认关闭，旧配置会沿用原来的亮度。启用后，进入洞穴时画面逐渐提亮，走回阳光下时更快压暗。自动调整限制在 −2.0 到 +2.5 EV，保留昼夜明暗差异。第一人称手部和界面不参与测光。
+
+| 自动曝光 | 配置项 `autoExposure` | 如何选择 |
+| --- | --- | --- |
+| 关闭 | `OFF` | 固定曝光，适合在同一亮度下对比画面。 |
+| 直方图 | `HISTOGRAM` | 降低天空和画面边缘的权重，去掉加权后最亮和最暗的各 5%。日常探索可以从这里开始。 |
+| 对数平均 | `LOG_AVERAGE` | 全画面均匀采样，计算亮度的几何平均值。主体移到边缘时，测光结果变化较小。 |
+| 中央重点 | `CENTER_WEIGHTED` | 越靠近画面中央，权重越高。适合观察逆光下的建筑或生物。 |
+| 点测光 | `SPOT` | 只测量准星附近的小圆，半径为画面短边的 8%。适合从亮处看向暗洞。 |
+| 高光优先 | `HIGHLIGHT_PRIORITY` | 按每个像素最亮的颜色通道测光，取第 96 到 99 百分位的亮部限制曝光，优先保留洞口、雪地和云层的细节。 |
+
+**曝光补偿** 在所有模式下都生效，默认 0 EV，范围为 −4.0 到 +4.0 EV，每步 0.1 EV。设为 +1.0 EV 时，色调映射前的亮度翻倍，设为 −1.0 EV 时减半。开启自动曝光后，补偿叠加在测光结果上。手动编辑配置时，`exposureTenths=10` 对应 +1.0 EV。
 
 | 颜色调整 | 范围与默认值 | 用法 |
 | --- | --- | --- |
@@ -130,7 +143,7 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 
 ### GPU 回归与实机检查
 
-以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡。带 `dlss-` 或 `ultra-` 前缀的用例以及 `presets` 和 `quality` 需要兼容的 NVIDIA RTX 显卡。可加 `-Pvalidation=true` 启用本机 Vulkan 验证层。`storm` 和 `lightning` 系列会把对照图写入 `build/gpu-test/storm/`。
+以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡。带 `dlss-`、`dlaa-` 或 `ultra-` 前缀的用例以及 `presets` 和 `quality` 需要兼容的 NVIDIA RTX 显卡。可加 `-Pvalidation=true` 启用本机 Vulkan 验证层。`storm` 和 `lightning` 系列会把对照图写入 `build/gpu-test/storm/`。
 
 ```powershell
 .\gradlew.bat gpuSmoke -PgpuCase=water
@@ -145,6 +158,9 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-atmosphere
+.\gradlew.bat gpuSmoke -PgpuCase=exposure
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-exposure
+.\gradlew.bat gpuSmoke -PgpuCase=dlaa-exposure
 .\gradlew.bat gpuSmoke -PgpuCase=lighting
 .\gradlew.bat gpuSmoke -PgpuCase=lamp
 .\gradlew.bat gpuSmoke -PgpuCase=grass

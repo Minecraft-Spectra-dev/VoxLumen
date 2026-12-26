@@ -35,7 +35,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "clouds", "trace", "local", "resolve", "precipitation", "upscale", "sr_prepare", "sr_finish",
+            "clouds", "trace", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "sr_finish",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_volume");
 
     private ArchiveVerifier() {}
@@ -186,6 +186,8 @@ public final class ArchiveVerifier {
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("waveStrength=100") && defaultSet.contains("interactionStrength=100"),
                     "Missing independent wave controls");
+            require(defaultSet.contains("autoExposure=OFF") && defaultSet.contains("exposureTenths=0"),
+                    "Missing neutral exposure defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
                     "Missing rain puddle defaults");
 
@@ -204,11 +206,16 @@ public final class ArchiveVerifier {
                     require(nonEmptyString(messages, "voxlumen.toneMap." + tone)
                             && nonEmptyString(messages, "voxlumen.hint.toneMap." + tone), "Missing mapper " + tone);
                 }
+                require(nonEmptyString(messages, "voxlumen.autoExposure"), "Missing auto exposure control");
+                for (String mode : List.of("off", "histogram", "log_average", "center_weighted", "spot", "highlight_priority")) {
+                    require(nonEmptyString(messages, "voxlumen.autoExposure." + mode)
+                            && nonEmptyString(messages, "voxlumen.hint.autoExposure." + mode), "Missing metering mode " + mode);
+                }
                 for (String line : defaults) {
                     if (line.isEmpty() || line.startsWith("#")) continue;
                     int eq = line.indexOf('=');
                     String key = eq >= 0 ? line.substring(0, eq) : line;
-                    if (Set.of("terrainMiB", "dynamicQuads", "reconstruction", "toneMap").contains(key)) continue;
+                    if (Set.of("terrainMiB", "dynamicQuads", "reconstruction", "toneMap", "autoExposure").contains(key)) continue;
                     require(nonEmptyString(messages, "voxlumen." + key)
                             && nonEmptyString(messages, "voxlumen.hint." + key), "Missing setting " + key);
                 }

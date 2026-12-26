@@ -178,7 +178,13 @@ public final class MenuChecks {
                 var messages=com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
                         java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
                 for(String key:props.stringPropertyNames()) {
-                    if(Set.of("reconstruction","toneMap","terrainMiB","dynamicQuads").contains(key)) continue;
+                    if(Set.of("reconstruction","toneMap","autoExposure","terrainMiB","dynamicQuads").contains(key)) continue;
+                    for(String prefix:List.of("voxlumen.","voxlumen.hint."))
+                        require(messages.has(prefix+key) && !messages.get(prefix+key).getAsString().isBlank(),
+                                language+" missing "+prefix+key);
+                }
+                for(var mode:Config.AutoExposure.values()) {
+                    String key="autoExposure."+mode.name().toLowerCase(Locale.ROOT);
                     for(String prefix:List.of("voxlumen.","voxlumen.hint."))
                         require(messages.has(prefix+key) && !messages.get(prefix+key).getAsString().isBlank(),
                                 language+" missing "+prefix+key);
@@ -188,6 +194,22 @@ public final class MenuChecks {
         props.setProperty("terrainMiB","512");
         saved=Config.parse(props);
         var options=new Options();
+        var cancel=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
+        cancel.addOptions(); cancel.addFooter();
+        var draft=page(cancel,4);
+        ((CycleButton)draft.list.controls.get(1)).next();
+        var bias=(AbstractSliderButton)draft.list.controls.get(2);
+        for(int step=-40;step<=40;step++) {
+            bias.move((step+40)/80.);
+            require(bias.text.endsWith(step/10.0+" EV"),"exposure step "+step);
+        }
+        draft.onClose();
+        var reopened=page(cancel,4);
+        require(((CycleButton)reopened.list.controls.get(1)).value==Config.AutoExposure.HISTOGRAM
+                && reopened.list.controls.get(2).text.endsWith("4.0 EV"),"Esc lost exposure draft");
+        reopened.onClose();
+        cancel.onClose();
+        require(saved.equals(Config.parse(props)),"Esc applied exposure draft");
         for(int i=0;i<6;i++) {
             var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
             root.addOptions(); root.addFooter();
@@ -195,7 +217,7 @@ public final class MenuChecks {
             var original=saved;
             for(int page=0;page<5;page++) {
                 var child=page(root,page);
-                int count=new int[]{7,8,6,10,13}[page];
+                int count=new int[]{7,8,6,10,14}[page];
                 require(child.list.controls.size()==count && child.layout.footer.buttons.size()==1,"page "+page);
                 for(var widget:child.list.controls) {
                     if(widget instanceof CycleButton choice) {
@@ -224,6 +246,7 @@ public final class MenuChecks {
             require(saved.clouds().coverage()==20*i && saved.clouds().shadows()==20*i,"cloud controls");
             var grading=saved.grading();
             require(grading.toneMap().ordinal()==(original.grading().toneMap().ordinal()+1)%4,"tone mapper");
+            require(grading.autoExposure().ordinal()==(original.grading().autoExposure().ordinal()+1)%6,"metering cycle");
             require(grading.exposureTenths()==16*i-40 && grading.contrast()==50+20*i && grading.saturation()==40*i,"grading sliders");
             require(grading.shadows()==40*i-100 && grading.highlights()==40*i-100,"tonal ranges");
             require(grading.temperature()==40*i-100 && grading.tint()==40*i-100 && grading.hue()==72*i-180
@@ -244,10 +267,12 @@ public final class MenuChecks {
             var waves=page(second,2).list.controls;
             require(waves.get(2).text.endsWith(saved.water().strength()+"%") &&
                     waves.get(3).text.endsWith(saved.water().interactionStrength()+"%"),"reopen wave sliders");
-            require(((CycleButton)page(second,4).list.controls.get(0)).value==grading.toneMap(),"reopen tone mapper");
-            require(page(second,4).list.controls.get(1).text.endsWith(grading.exposureTenths()/10.0+" EV"),"exposure units");
-            require(page(second,4).list.controls.get(7).text.endsWith(grading.hue()+"°"),"hue units");
-            require(page(second,4).list.controls.get(12).text.endsWith(grading.blueGain()+"%"),"gain units");
+            var color=page(second,4).list.controls;
+            require(((CycleButton)color.get(0)).value==grading.toneMap(),"reopen tone mapper");
+            require(((CycleButton)color.get(1)).value.equals(grading.autoExposure()),"reopen auto exposure");
+            require(color.get(2).text.endsWith(grading.exposureTenths()/10.0+" EV"),"exposure units");
+            require(color.get(8).text.endsWith(grading.hue()+"°"),"hue units");
+            require(color.get(13).text.endsWith(grading.blueGain()+"%"),"gain units");
             second.layout.footer.buttons.get(0).press();
             require(((CycleButton)page(second,0).list.controls.get(0)).value==Reconstruction.QUALITY,"reset");
             require(((AbstractSliderButton)page(second,1).list.controls.get(0)).value==.67,"reset width");
@@ -257,8 +282,10 @@ public final class MenuChecks {
                     ((AbstractSliderButton)page(second,1).list.controls.get(7)).value==1,"reset puddles");
             require(page(second,2).list.controls.get(3).text.endsWith("100%"),"reset interaction");
             require(((CycleButton)page(second,3).list.controls.get(0)).value.equals(true),"reset clouds");
-            require(((CycleButton)page(second,4).list.controls.get(0)).value==Config.ToneMap.ACES,"reset tone mapper");
-            for(var slider:page(second,4).list.controls.subList(1,13))
+            var defaults=page(second,4).list.controls;
+            require(((CycleButton)defaults.get(0)).value==Config.ToneMap.ACES,"reset tone mapper");
+            require(((CycleButton)defaults.get(1)).value==Config.AutoExposure.OFF,"reset auto exposure");
+            for(var slider:defaults.subList(2,14))
                 require(((AbstractSliderButton)slider).value==.5,"reset grading "+slider.text);
             second.layout.footer.buttons.get(1).press();
             require(second.closed && committed==saved,"cancel");
@@ -268,7 +295,7 @@ public final class MenuChecks {
         reset.layout.footer.buttons.getFirst().press();
         reset.layout.footer.buttons.getLast().press();
         require(saved.equals(Config.parse(props)),"restore without changing external budgets");
-        System.out.println("  Settings PASS: 5 categories, 44 controls, all six modes, four tone mappers, save, cancel and reset");
+        System.out.println("  Settings PASS: 5 categories, 45 controls, six reconstruction and six exposure modes, four tone mappers, save, cancel and reset");
     }
     private static OptionsSubScreen page(OptionsSubScreen root,int index) {
         ((Button)root.list.controls.get(index)).press();

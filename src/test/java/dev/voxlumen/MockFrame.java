@@ -26,7 +26,7 @@ public final class MockFrame {
                     frame.sceneUpload.mapped.position(13*16);
                     View.writeAtmosphere(frame.sceneUpload.mapped,new net.minecraft.world.phys.Vec3(0,i==2?850:64,0),
                             1234.5,Config.defaults(),i>0);
-                    frame.sceneUpload.mapped.putInt(10*16+8,2);
+                    frame.sceneUpload.mapped.putInt(Frame.FLAGS_OFFSET,2 | (i==2?Config.AutoExposure.HISTOGRAM.ordinal()<<Frame.EXPOSURE_SHIFT:0));
                     LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);
                     if(i==2)frame.sceneUpload.mapped.putFloat(Frame.WEATHER_OFFSET+12,10);
                     frame.sceneUpload.mapped.position(Frame.HEADER);
@@ -50,7 +50,7 @@ public final class MockFrame {
                         Accel.bottomReady(null);
                         var tlas=accel.rebuild(null,frame.tlas,true,frame.count(),frame.instances.address);
                         Accel.topReady(null);
-                        kernels.record(null,frame,tlas,textures,images,images.input,odd,702,0,0,i==0);
+                        kernels.record(null,frame,tlas,textures,images,images.input,odd,702,0,0,i==0,i*16_000_000L);
                         frame.end(null);
                     }
                     slice.release();

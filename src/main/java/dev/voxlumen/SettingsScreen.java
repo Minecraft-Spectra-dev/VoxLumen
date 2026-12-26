@@ -68,6 +68,12 @@ public final class SettingsScreen extends OptionsSubScreen {
     private void slider(String key,int min,int max,int step,String unit) {
         list.addBig(new SettingSlider(key,unit,min,max,step,value(key),v->draft.setProperty(key,Integer.toString(v))));
     }
+    private <E extends Enum<E>> void gradingChoice(String key,E initial,E[] values) {
+        list.addBig(CycleButton.<E>builder(mode->text(key+"."+mode.name().toLowerCase(Locale.ROOT)),initial)
+                .withValues(values)
+                .withTooltip(mode->Tooltip.create(hint(key+"."+mode.name().toLowerCase(Locale.ROOT))))
+                .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.name())));
+    }
     private Tooltip resolutionHint(Reconstruction mode) {
         int w=Math.max(1,minecraft.getWindow().getWidth()), h=Math.max(1,minecraft.getWindow().getHeight());
         var size=mode.estimate(w,h);
@@ -126,11 +132,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("cloudShadows",0,100,1,"%");
             }
             case "grading" -> {
-                list.addBig(CycleButton.<Config.ToneMap>builder(mode->text("toneMap."+mode.name().toLowerCase(Locale.ROOT)),
-                            Config.ToneMap.parse(draft.getProperty("toneMap")))
-                        .withValues(Config.ToneMap.values())
-                        .withTooltip(mode->Tooltip.create(hint("toneMap."+mode.name().toLowerCase(Locale.ROOT))))
-                        .create(0,0,310,20,text("toneMap"),(button,v)->draft.setProperty("toneMap",v.name())));
+                gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());
+                gradingChoice("autoExposure",Config.AutoExposure.parse(draft.getProperty("autoExposure")),Config.AutoExposure.values());
                 slider("exposureTenths",-40,40,1," EV");
                 slider("contrast",50,150,1,"%");
                 slider("shadows",-100,100,1,"%");

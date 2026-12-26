@@ -1,0 +1,124 @@
+package dev.voxlumen;
+
+import java.nio.ByteBuffer;
+import java.util.Properties;
+import static dev.voxlumen.Config.AutoExposure.*;
+import static dev.voxlumen.Geometry.*;
+
+/** Known linear HDR levels and a deterministic clock, independent of GPU or host frame rate. */
+final class ExposureProbe {
+    private record Shot(int millis,int light,Config.AutoExposure mode,int tenths) {}
+    private static final Shot[] shots={
+        new Shot(0,1,OFF,0), new Shot(100,1,HISTOGRAM,0),
+        new Shot(200,1,HISTOGRAM,10), new Shot(300,1,HISTOGRAM,-10),
+        new Shot(400,1,HISTOGRAM,0), // small highlight
+        new Shot(500,1,HISTOGRAM,0), // bright first-person hand
+        new Shot(600,6,OFF,0), new Shot(700,6,HISTOGRAM,0),
+        new Shot(800,1,HISTOGRAM,0), new Shot(950,1,HISTOGRAM,0), // 100 + 150 ms
+        new Shot(1050,1,OFF,0), new Shot(1150,6,HISTOGRAM,0),
+        new Shot(1400,1,HISTOGRAM,0), // same transition in a single step
+        new Shot(1550,6,HISTOGRAM,0), new Shot(1650,1,OFF,0),
+        new Shot(1750,0,HISTOGRAM,0), new Shot(1850,0,OFF,0),
+        new Shot(1950,15,HISTOGRAM,0),
+        new Shot(2050,1,HIGHLIGHT_PRIORITY,0), // isolated hot pixels
+        new Shot(2150,1,OFF,0), new Shot(2250,1,HIGHLIGHT_PRIORITY,0) // small saturated window
+    };
+    private static final Config.AutoExposure[] modes=Config.AutoExposure.values();
+    private static final int CENTER=shots.length, EDGE=CENTER+modes.length;
+    static final int FRAMES=EDGE+modes.length;
+    private static final double[] ev=new double[FRAMES];
+    private static final int[] gray=new int[FRAMES];
+
+    private static Shot shot(int f) {
+        if(f<CENTER) return shots[f];
+        return new Shot(shots[CENTER-1].millis+(f-CENTER+1)*100,f<EDGE?1:4,modes[(f-CENTER)%modes.length],0);
+    }
+    static boolean enabled(int frame) { return shot(frame).mode!=OFF; }
+    static long time(int frame) { return shot(frame).millis*1_000_000L; }
+    private static void quad(ByteBuffer dst,float left,float right,float z,int flags) {
+        for(int i=0;i<4;i++) dst.putFloat(i==0||i==3?left:right).putFloat(i<2?-4:4).putFloat(z)
+                .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
+    }
+    static int mesh(Frame frame,int f) {
+        var shot=shot(f);
+        var props=new Properties();
+        props.setProperty("autoExposure",shot.mode.name());
+        props.setProperty("exposureTenths",Integer.toString(shot.tenths));
+        props.setProperty("toneMap","LINEAR");
+        var config=Config.parse(props);
+        // Invalidate reprojection like a sharp turn. Exposure must still adapt over time.
+        var scene=frame.sceneUpload.mapped;
+        scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(config));
+        View.writeGrading(scene.position(13*16),config.grading());
+        scene.position(Frame.HEADER);
+        var dst=frame.dynamicUpload.mapped.clear();
+        if(f>=CENTER) {
+            // Identical distribution: 25% dark subject, 55% midtones, 20% bright window.
+            // Move the subject from the crosshair to the left edge without changing its size.
+            quad(dst,-5,5,-3,4<<EMISSION);
+            float left=f<EDGE?-.6f:-2.4f;
+            quad(dst,left,left+1.2f,-2,1<<EMISSION);
+            quad(dst,1.44f,3,-2,10<<EMISSION);
+            return 3;
+        }
+        quad(dst,-5,5,-3,shot.light<<EMISSION);
+        if(f==4) quad(dst,1.86f,1.98f,-2,15<<EMISSION);
+        if(f==5) quad(dst,.08f,1,-.5f,DYNAMIC|HAND|(15<<EMISSION));
+        if(f==18 || f==20) {
+            float radius=f==18?.012f:.12f; // 0.5% or 5% of the field of view
+            quad(dst,1.92f-radius,1.92f+radius,-2,10<<EMISSION);
+            for(int i=0;i<4;i++) dst.putInt(QUAD+i*STRIDE+20,0xff4020ff);
+            return 2;
+        }
+        return f==4?2:1;
+    }
+    private static void check(boolean condition,String detail) {
+        if(!condition) throw new AssertionError("Exposure: "+detail);
+    }
+    static void pixels(ByteBuffer src,int f) {
+        var shot=shot(f);
+        int center=src.getInt(0);
+        gray[f]=center&255;
+        check((center>>>24)==255 && Math.abs(gray[f]-((center>>>8)&255))<=2
+                && Math.abs(gray[f]-((center>>>16)&255))<=2,"non-neutral output");
+        double gain=shot.mode==OFF?1:src.getFloat(12);
+        ev[f]=Math.log(gain)/Math.log(2);
+        System.out.printf("Exposure %d | %s | light %d | auto %.3f EV | bias %.1f EV | gray %d%n",
+                f,shot.mode,shot.light,ev[f],shot.tenths*.1,gray[f]);
+        // Check the actual pixels, including the fixed display scale and exactly one manual gain.
+        double linear=.96*5.5*Math.pow(shot.light/15.,2)*gain*Math.pow(2,shot.tenths*.1);
+        double srgb=linear<.0031308?linear*12.92:1.055*Math.pow(linear,1/2.4)-.055;
+        check(Math.abs(255*Math.min(srgb,1)-gray[f])<4,"incorrect displayed gain at frame "+f);
+        if(f>=CENTER) {
+            if(shot.mode==HIGHLIGHT_PRIORITY) check((src.getInt(8)&255)<247,"window clipped");
+            if(f==FRAMES-1) compareModes();
+            return;
+        }
+        switch(f) {
+            case 1 -> check(ev[f]>1.5 && gray[f]>gray[0]+25,"dark scene not lifted");
+            case 2,3,4,5 -> {
+                check(Math.abs(ev[f]-ev[1])<.02,"feedback, bright outlier or hand affected metering");
+                if(f>=4) check((src.getInt(8)&255)>245,"missing highlight or hand");
+            }
+            case 7 -> check(ev[f]<-1 && gray[f]<gray[6]-40,"bright scene not reduced");
+            case 9 -> check(ev[7]<ev[8] && ev[8]<ev[9] && ev[9]<ev[1]-.5,"abrupt dark adaptation");
+            case 10,14 -> check(Math.abs(gray[f]-gray[0])<=2,"disabled mode retained history");
+            case 11 -> check(Math.abs(ev[f]-ev[7])<.001,"stale history on re-enable");
+            case 12 -> check(Math.abs(ev[f]-ev[9])<.001,"frame-rate dependent response");
+            case 13 -> check(Math.abs(ev[f]-(ev[7]+ev[12])*.5)<.001,"bright adaptation half-life");
+            case 15 -> check(Math.abs(ev[f]-2.5)<.001 && gray[f]<=1,"black frame or upper bound");
+            case 17 -> check(Math.abs(ev[f]+2)<.001,"lower bound");
+            case 18 -> check(Math.abs(ev[f]-ev[1])<.02,"hot pixels reduced highlight-priority exposure");
+            case 20 -> check(ev[f]<-1 && (src.getInt(8)&255)<247,"small saturated window clipped");
+        }
+    }
+    private static void compareModes() {
+        double average=ev[CENTER+LOG_AVERAGE.ordinal()],histogram=ev[CENTER+HISTOGRAM.ordinal()];
+        double weighted=ev[CENTER+CENTER_WEIGHTED.ordinal()],spot=ev[CENTER+SPOT.ordinal()];
+        check(ev[CENTER+HIGHLIGHT_PRIORITY.ordinal()]<average-.5,"highlight protection");
+        check(average+.15<histogram && histogram+.15<weighted && weighted+.5<spot,"metering modes indistinguishable");
+        check(Math.abs(spot-ev[1])<.02 && ev[EDGE+SPOT.ordinal()]<-.5,"spot missed the subject");
+        check(Math.abs(average-ev[EDGE+LOG_AVERAGE.ordinal()])<.04,"log average depends on subject position");
+        check(weighted>ev[EDGE+CENTER_WEIGHTED.ordinal()]+.5,"missing center weighting");
+    }
+}

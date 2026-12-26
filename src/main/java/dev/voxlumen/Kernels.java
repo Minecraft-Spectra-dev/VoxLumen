@@ -7,7 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One descriptor set per in-flight submission. No image read from the vanilla world renderer. */
 final class Kernels implements AutoCloseable {
     final Gpu gpu;
-    final long descriptors, layout, sampler, trace, local, resolve, upscale, clouds, noiseSampler, precipitation;
+    final long descriptors, layout, sampler, trace, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private final Gpu.Buffer weatherMap;
     private final Gpu.Buffer emptyWater;
@@ -46,8 +46,9 @@ final class Kernels implements AutoCloseable {
         trace=gpu.pipeline(layout,"trace");
         local=gpu.pipeline(layout,"local");
         resolve=gpu.pipeline(layout,"resolve");
-        upscale=gpu.pipeline(layout,"upscale");
+        exposure=gpu.pipeline(layout,"exposure");
         precipitation=gpu.pipeline(layout,"precipitation");
+        upscale=gpu.pipeline(layout,"upscale");
         emptyWater=gpu.buffer(16,Gpu.STORAGE);
         water=new WaterPass.Programs(gpu,layout);
     }
@@ -69,10 +70,12 @@ final class Kernels implements AutoCloseable {
     }
     final class Images implements AutoCloseable {
         final Gpu.Buffer samples, historyA,historyB, output, guides;
-        final int width,height;
+        final int width,height,pixelBytes;
         final RenderSize input;
         final Reconstruction request;
         Dlss dlss;
+        private long lastExposureNanos;
+        private int lastExposureMode;
         int strikeSignature;
         Images(int w,int h,Reconstruction requested) {
             width=w; height=h; request=requested;
@@ -83,16 +86,31 @@ final class Kernels implements AutoCloseable {
                 }
             }
             input=dlss==null ? new RenderSize(w,h) : dlss.input;
-            long outBytes=4L*w*h, frameBytes=16L*input.width()*input.height();
+            // One float after the copied RGBA pixels holds the gain across in-flight frames.
+            long outBytes=4L*w*h+Float.BYTES, frameBytes=16L*input.width()*input.height();
             if (Math.max(outBytes,frameBytes)>gpu.maxStorage)
                 throw new IllegalArgumentException("VoxLumen: framebuffer exceeds maxStorageBufferRange");
+            pixelBytes=(int)(outBytes-Float.BYTES);
             // Resolve is the last consumer of noisy radiance. Reuse it for one RGBA per
             // output pixel in wet weather, including 3x reconstruction on each axis.
-            samples=gpu.buffer((int)Math.max(frameBytes,outBytes),Gpu.STORAGE|Gpu.COPY);
+            samples=gpu.buffer((int)Math.max(frameBytes,pixelBytes),Gpu.STORAGE|Gpu.COPY);
             guides=gpu.buffer((int)frameBytes,Gpu.STORAGE|Gpu.UPLOAD);
             historyA=gpu.buffer((int)frameBytes,Gpu.STORAGE);
             historyB=gpu.buffer((int)frameBytes,Gpu.STORAGE);
             output=gpu.buffer((int)outBytes,Gpu.STORAGE|Gpu.UPLOAD);
+        }
+        void resetExposure() { lastExposureMode=0; }
+        private void meter(VkCommandBuffer cmd,int mode,long now) {
+            if(mode==0) { resetExposure(); return; }
+            // Adapt through fast turns even when reprojection had to discard its own history.
+            float seconds=lastExposureMode==mode ? Math.clamp((now-lastExposureNanos)*1e-9f,0f,.25f) : -1f;
+            lastExposureNanos=now;
+            lastExposureMode=mode;
+            try(var s=MemoryStack.stackPush()) {
+                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,s.floats(seconds));
+            }
+            dispatch(cmd,exposure,8,8);
+            next(cmd);
         }
         Reconstruction jitterMode() { return dlss!=null && dlss.available() ? request:Reconstruction.NATIVE; }
         String mode() {
@@ -145,7 +163,7 @@ final class Kernels implements AutoCloseable {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     }
     void record(VkCommandBuffer cmd,Frame frame,Accel.Structure tlas,long[] views,Images images,
-                RenderSize size,boolean odd,long target,float jx,float jy,boolean reset) {
+                RenderSize size,boolean odd,long target,float jx,float jy,boolean reset,long now) {
         var view=frame.sceneUpload.mapped;
         int side=(int)view.getFloat(Frame.VIEW_BYTES-24);
         if(side<0 || side>MAX_SKY || side%16!=0) throw new IllegalStateException("Invalid cloud map side");
@@ -172,11 +190,12 @@ final class Kernels implements AutoCloseable {
         }
         dispatch(cmd,resolve,size.width(),size.height());
         next(cmd);
+        images.meter(cmd,(view.getInt(Frame.FLAGS_OFFSET)>>>Frame.EXPOSURE_SHIFT)&7,now);
         int radius=(int)view.getFloat(Frame.WEATHER_OFFSET+12);
         if(radius>0) {
             Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-            vkCmdFillBuffer(cmd,images.samples.handle,0,images.output.bytes,0);
+            vkCmdFillBuffer(cmd,images.samples.handle,0,images.pixelBytes,0);
             Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
             int span=2*radius+3; // include one cell of lateral drift
@@ -208,6 +227,7 @@ final class Kernels implements AutoCloseable {
         noise.close();
         vkDestroySampler(gpu.d,noiseSampler,null);
         vkDestroyPipeline(gpu.d,upscale,null);
+        vkDestroyPipeline(gpu.d,exposure,null);
         vkDestroyPipeline(gpu.d,resolve,null);
         vkDestroyPipeline(gpu.d,local,null);
         vkDestroyPipeline(gpu.d,trace,null);

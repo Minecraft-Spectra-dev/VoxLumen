@@ -20,9 +20,25 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             catch(IllegalArgumentException ex) { return ACES; }
         }
     }
-    public record Grading(ToneMap toneMap,int exposureTenths,int contrast,int saturation,
+    // Ordinals are shared with exposure.comp.
+    public enum AutoExposure {
+        OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY;
+        static AutoExposure parse(String name) {
+            String mode=name.strip().toUpperCase(Locale.ROOT);
+            if(mode.equals("TRUE")) return HISTOGRAM;
+            try { return valueOf(mode); }
+            catch(IllegalArgumentException ex) { return OFF; }
+        }
+    }
+    public record Grading(ToneMap toneMap,AutoExposure autoExposure,int exposureTenths,int contrast,int saturation,
                           int shadows,int highlights,int temperature,int tint,int hue,int vibrance,
                           int redGain,int greenGain,int blueGain) {
+        public Grading(ToneMap toneMap,int exposureTenths,int contrast,int saturation,
+                       int shadows,int highlights,int temperature,int tint,int hue,int vibrance,
+                       int redGain,int greenGain,int blueGain) {
+            this(toneMap,AutoExposure.OFF,exposureTenths,contrast,saturation,shadows,highlights,
+                    temperature,tint,hue,vibrance,redGain,greenGain,blueGain);
+        }
         public Grading(ToneMap toneMap,int exposureTenths,int contrast,int saturation) {
             this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
         }
@@ -84,7 +100,9 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     number(p,"cloudHeight",700,96,3000),number(p,"cloudThickness",440,40,2000),
                     number(p,"cloudSpeed",100,0,400),number(p,"cloudDetail",4,1,6),
                     number(p,"cloudShadows",25,0,100)),
-            new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),number(p,"exposureTenths",0,-40,40),
+            new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),
+                    AutoExposure.parse(p.getProperty("autoExposure","OFF")),
+                    number(p,"exposureTenths",0,-40,40),
                     number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
                     number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
                     number(p,"temperature",0,-100,100),number(p,"tint",0,-100,100),
@@ -134,8 +152,11 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     cloudSpeed=%d
                     cloudDetail=%d
                     cloudShadows=%d
-                    # ACES, AGX, REINHARD, LINEAR. Exposure is in tenths of a stop.
+                    # ACES, AGX, REINHARD, LINEAR.
                     toneMap=%s
+                    # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
+                    autoExposure=%s
+                    # Exposure compensation in tenths of a stop applies in every mode.
                     exposureTenths=%d
                     contrast=%d
                     saturation=%d
@@ -155,7 +176,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
-                            grading.toneMap,grading.exposureTenths,grading.contrast,grading.saturation,
+                            grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);
     }

@@ -7,6 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** A submission owns this slot until RenderPearl retires it. */
 final class Frame implements AutoCloseable {
     static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
+    static final int FLAGS_OFFSET=10*16+8, EXPOSURE_SHIFT=17;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16, VIEW_BYTES = WATER_OFFSET+WATER_BYTES+4*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;

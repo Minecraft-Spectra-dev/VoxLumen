@@ -8,7 +8,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass, camera medium
+    uvec4 mode;    // frame, path length, filter / samples / glass / auto exposure, camera medium
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)

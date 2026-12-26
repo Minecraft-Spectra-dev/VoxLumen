@@ -1,11 +1,17 @@
 layout(set=0,binding=6,std430) readonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
 
+void unpackGuide(uvec4 g,out vec3 direct,out vec3 response) {
+    vec2 pair=unpackHalf2x16(g.y);
+    direct=vec3(unpackHalf2x16(g.x),pair.x);
+    response=vec3(pair.y,unpackHalf2x16(g.z));
+}
+
 // Snow and thin ice reveal small errors in indirect lighting. Gather a sparse
 // second ring after temporal resolve, without feeding the blur back into history.
 vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
-    vec2 pair=unpackHalf2x16(g.y);
-    vec3 direct=vec3(unpackHalf2x16(g.x),pair.x),response=vec3(pair.y,unpackHalf2x16(g.z));
+    vec3 direct,response;
+    unpackGuide(g,direct,response);
     Sample center=decodeSample(raw);
     center.packed=geometryOf(center.packed);
     uint quality=scene.mode.z&255u;

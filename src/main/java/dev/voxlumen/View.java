@@ -35,6 +35,10 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     private static float wrap(double value,double cycle) {
         return (float)(value-cycle*Math.floor(value/cycle));
     }
+    static int flags(Config cfg) {
+        return cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)
+                | (cfg.grading().autoExposure().ordinal()<<Frame.EXPOSURE_SHIFT);
+    }
     static void writeGrading(ByteBuffer out, Config.Grading g) {
         out.putFloat(g.toneMap().ordinal()).putFloat((float)Math.pow(2,g.exposureTenths()/10.0)-1)
            .putFloat((g.contrast()-100)*.01f).putFloat((g.saturation()-100)*.01f);
@@ -104,8 +108,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         else vec(out,new Vector3f(state.cameraRenderState.fogData.color.x,state.cameraRenderState.fogData.color.y,
                 state.cameraRenderState.fogData.color.z),0);
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
-        int flags=cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0);
-        out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(medium.ordinal());
+        out.putInt(frame).putInt(cfg.bounces()).putInt(flags(cfg)).putInt(medium.ordinal());
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState!=null) {
             var pos=state.blockOutlineRenderState.pos();

@@ -387,6 +387,7 @@ public final class Checks {
             }
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
+        check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==0,"Legacy exposure changed");
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
@@ -407,6 +408,20 @@ public final class Checks {
         p.setProperty("saturation","-32");
         p.setProperty("contrast","155");
         check(Config.parse(p).grading().equals(new Config.Grading(Config.ToneMap.ACES,40,150,0)),"Grading validation");
+        p.setProperty("autoExposure","invalid");
+        check(Config.parse(p).grading().autoExposure()==Config.AutoExposure.OFF,"Invalid auto exposure");
+        p.setProperty("autoExposure"," True ");
+        var auto=Config.parse(p);
+        check(auto.grading().autoExposure()==Config.AutoExposure.HISTOGRAM,"Boolean auto exposure");
+        for(var mode:Config.AutoExposure.values()) {
+            p.setProperty("autoExposure"," "+mode.name().toLowerCase(Locale.ROOT)+" ");
+            var setting=Config.parse(p);
+            check(setting.grading().autoExposure()==mode && (View.flags(setting)^View.flags(cfg))==(mode.ordinal()<<Frame.EXPOSURE_SHIFT),
+                    "Exposure flag interferes with other settings "+mode);
+        }
+        View.writeGrading(display.clear(),auto.grading());
+        check(display.getFloat(4)==15,"Manual +4 EV must still apply in auto mode");
+        p.remove("autoExposure");
         p.setProperty("toneMap"," AgX ");
         check(Config.parse(p).grading().toneMap()==Config.ToneMap.AGX,"Case insensitive tone map");
         p.setProperty("temperature","222");
@@ -444,10 +459,11 @@ public final class Checks {
         Path directory=Files.createTempDirectory("vlcheck");
         Path path=directory.resolve("test.properties");
         try {
+            var metering=Config.AutoExposure.values();
             for(var type:Reconstruction.values()) {
                 var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,false,7,
                         new Config.Water(false,170,300,0,2,235),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
-                        new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
+                        new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],metering[type.ordinal()%metering.length],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
                 p.clear();
@@ -630,7 +646,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("clouds","trace","local","resolve","precipitation","upscale","sr_prepare","sr_finish",
+        for (String name:List.of("clouds","trace","local","resolve","exposure","precipitation","upscale","sr_prepare","sr_finish",
                 "wind","water_contact","water_step","water_normals","water_light","water_focus","water_volume")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
@@ -665,7 +681,9 @@ public final class Checks {
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
                 case "sr_finish" -> Set.of(1,3,4,7);
                 case "precipitation" -> Set.of(1,4,6,8);
-                default -> Set.of(1,4,6,7,8);
+                case "exposure" -> Set.of(1,6,7,8);
+                case "upscale" -> Set.of(1,4,6,7,8);
+                default -> throw new AssertionError("Missing shader layout check for "+name);
             };
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&

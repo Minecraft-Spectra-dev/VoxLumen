@@ -1,0 +1,100 @@
+#version 460
+#include "common.glsl"
+#include "reconstruct.glsl"
+#include "output.glsl"
+
+// One 8x8 workgroup meters the same resolved HDR source for native, NGX and spatial fallback.
+layout(push_constant) uniform Adaptation { float seconds; } clockData;
+// Config.AutoExposure ordinals. OFF skips this pass entirely.
+const uint HISTOGRAM=1u, LOG_AVERAGE=2u, CENTER_WEIGHTED=3u, SPOT=4u, HIGHLIGHT_PRIORITY=5u;
+shared uint histogram[64];
+shared vec2 partial[64];
+
+// Return the mean log luminance between two weighted percentiles, including fractional bins.
+float trimmedMean(float low,float high) {
+    float sum=0.,prefix=0.;
+    for(int i=0;i<64;i++) {
+        float end=prefix+float(histogram[i]);
+        float kept=max(0.,min(end,high)-max(prefix,low));
+        sum+=kept*(float(i)*.25-10.);
+        prefix=end;
+    }
+    return sum/(high-low);
+}
+
+void main() {
+    uint lane=gl_LocalInvocationIndex;
+    uint mode=exposureMode();
+    bool binned=mode==HISTOGRAM || mode==HIGHLIGHT_PRIORITY;
+    histogram[lane]=0u;
+    barrier();
+
+    // Fixed stratified samples avoid both resolution-dependent cost and a moving noise pattern.
+    vec2 moments=vec2(0);
+    for(uint i=lane;i<64u*32u;i+=64u) {
+        vec2 cell=vec2(i%64u,i/64u);
+        vec2 uv=(cell+fract((float(i)+.5)*vec2(.75487767,.56984029)))/vec2(64,32);
+        vec2 d=uv*2-1;
+        float radius2=dot(d,d);
+        if(mode==SPOT) {
+            if(radius2>1.) continue;
+            // Resample the entire grid inside a circle of radius 8% of the shorter side.
+            uv=.5+.08*d*float(min(scene.dims.x,scene.dims.y))/vec2(scene.dims.xy);
+        }
+        uint index=addressOf(ivec2(uv*vec2(scene.dims.xy)));
+        Sample s=decodeSample(filtered.data[index]);
+        uint flags=geometryOf(s.packed);
+        if((flags&HAND_BIT)!=0u) continue;
+        vec3 direct,response;
+        unpackGuide(guides.data[index],direct,response);
+        vec3 rgb=direct+response*s.rgb;
+        // A saturated channel can clip while the luminance of the same pixel is still low.
+        float y=mode==HIGHLIGHT_PRIORITY ? max(rgb.r,max(rgb.g,rgb.b)) : luma(rgb);
+        if(isnan(y) || isinf(y)) continue;
+        float logY=log2(max(y,1./1024.));
+        if(!binned) {
+            float weight=mode==CENTER_WEIGHTED ? exp2(-5.*radius2) : 1.;
+            moments+=vec2(logY,1)*weight;
+            continue;
+        }
+
+        // Highlight priority needs the full sky. Split between adjacent quarter-stop
+        // bins so smooth light changes don't step between EV levels.
+        float weight=256.;
+        if(mode==HISTOGRAM) weight=((flags&SKY_BIT)!=0u ? 64. : 256.)/(1.+2.*radius2);
+        float bin=clamp(40.+4.*logY,0.,63.);
+        uint upper=uint(round(weight*fract(bin)));
+        atomicAdd(histogram[uint(bin)],uint(round(weight))-upper);
+        atomicAdd(histogram[min(63u,uint(bin)+1u)],upper);
+    }
+    partial[lane]=moments;
+    barrier();
+    if(lane!=0u) return;
+
+    vec2 sum=vec2(0);
+    if(binned) {
+        for(int i=0;i<64;i++) sum.y+=float(histogram[i]);
+    } else {
+        for(int i=0;i<64;i++) sum+=partial[i];
+    }
+    bool reset=clockData.seconds<0.;
+    float total=sum.y;
+    if(total==0.) {
+        if(reset) outputColor.rgba[exposureIndex()]=floatBitsToUint(1.);
+        return;
+    }
+    // Correct only part of the distance to middle gray so nights still look dark.
+    float mean=binned ? trimmedMean(.05*total,.95*total) : sum.x/total;
+    float ev=.6*(log2(.18/BASE_GAIN)-mean);
+    if(mode==HIGHLIGHT_PRIORITY) {
+        // Keep broad highlights below clipping without chasing the sun or isolated hot pixels.
+        ev=min(ev,log2(.85/BASE_GAIN)-trimmedMean(.96*total,.99*total));
+    }
+    ev=clamp(ev,-2.,2.5);
+    if(!reset) {
+        float old=log2(exposureGain());
+        float halfLife=ev>old ? .5 : .15;
+        ev=mix(ev,old,exp2(-clockData.seconds/halfLife));
+    }
+    outputColor.rgba[exposureIndex()]=floatBitsToUint(exp2(ev));
+}

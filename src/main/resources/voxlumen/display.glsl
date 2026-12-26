@@ -49,7 +49,9 @@ vec3 displayColor(uvec2 p,vec3 linear) {
         vec4 drop=unpackUnorm4x8(weatherLayer.pixels[p.y*scene.dims.z+p.x]);
         linear=mix(linear,4.*drop.rgb*drop.rgb,drop.a);
     }
-    vec3 x=clamp(linear,vec3(0),vec3(64))*(.96*(1+scene.grading.y));
+    float gain=BASE_GAIN*(1+scene.grading.y);
+    if(exposureMode()!=0u) gain*=exposureGain();
+    vec3 x=clamp(linear,vec3(0),vec3(64))*gain;
     x*=1+scene.balance.rgb;
     if(scene.color.z!=0 || scene.color.w!=0) {
         float y=luma(x);

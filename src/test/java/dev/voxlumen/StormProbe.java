@@ -18,7 +18,8 @@ import static dev.voxlumen.Geometry.*;
 final class StormProbe {
     private enum Shot {
         DRY, RAIN, RAIN_LATER, SNOW, SNOW_LATER, BORDER, WALL, BLOCKED, PANE, WINDOW, WINDOW_LATER,
-        ROOF, CLEAR_AGAIN, PAUSED, OVERCAST, THUNDER, GROUND, SPLASH, FALLING, FROST, FROST_CONTROL,
+        ROOF, CLEAR_AGAIN, PAUSED, OVERCAST, THUNDER, METERED_RAIN, METERED_LATER,
+        GROUND, SPLASH, FALLING, FROST, FROST_CONTROL,
         LAKE, WET_LAKE, RIPPLE, SNOW_LAKE, SNOW_CONTROL
     }
     private static final int AIR_FRAMES=Shot.values().length;
@@ -44,7 +45,8 @@ final class StormProbe {
         boolean snow=shot==Shot.SNOW || shot==Shot.SNOW_LATER || shot==Shot.SNOW_LAKE || shot==Shot.SNOW_CONTROL
                 || shot==Shot.FROST || shot==Shot.FROST_CONTROL;
         boolean window=shot==Shot.WINDOW || shot==Shot.WINDOW_LATER;
-        boolean later=shot==Shot.RAIN_LATER || shot==Shot.SNOW_LATER || shot==Shot.WINDOW_LATER;
+        boolean later=shot==Shot.RAIN_LATER || shot==Shot.SNOW_LATER || shot==Shot.WINDOW_LATER
+                || shot==Shot.METERED_LATER;
         var weather=new WeatherRenderState();
         weather.radius=10;
         weather.intensity=1;
@@ -58,9 +60,11 @@ final class StormProbe {
         var settings=new Properties();
         settings.setProperty("volumetricClouds",Boolean.toString(sky || lake));
         settings.setProperty("cloudSpeed","0");
+        settings.setProperty("denoise","0");
+        if(shot==Shot.METERED_RAIN || shot==Shot.METERED_LATER)settings.setProperty("autoExposure","HISTOGRAM");
         var cfg=Config.parse(settings);
         var view=frame.sceneUpload.mapped;
-        view.putFloat(96,0).putFloat(108,0).putFloat(124,0).putInt(164,1).putInt(168,1<<8);
+        view.putFloat(96,0).putFloat(108,0).putFloat(124,0).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg));
         view.putLong(176,0).putLong(184,0);
         var eye=new Vec3(.5,65.625,.5);
         long tick=later?68:65;
@@ -202,6 +206,12 @@ final class StormProbe {
         check(change(Shot.BORDER,Shot.DRY,W/2-60,W/2+60,0,H,4)==0,"Precipitation in a dry strip");
         check(change(Shot.BORDER,Shot.SNOW,0,W/4,0,H,16)>1000 &&
               change(Shot.BORDER,Shot.RAIN,3*W/4,W,0,H,16)>1000,"Mixed biome populations");
+        // The meter must still lift the dark backdrop, and reusing the noisy
+        // buffer must leave moving drops visible in both presentation paths.
+        int moving=delta(Shot.METERED_RAIN,Shot.METERED_LATER);
+        int center=H/2*W+W/2;
+        check((captures.get(Shot.METERED_RAIN)[center]&255)>(captures.get(Shot.RAIN)[center]&255)+15 &&
+                moving>3000 && moving<W*H/3,"Auto exposure and precipitation did not compose");
         check(delta(Shot.THUNDER,Shot.OVERCAST)>W*H/2,"Thunder did not change sky");
         int spray=change(Shot.GROUND,Shot.SPLASH,0,W,0,H/2,15);
         System.out.printf("Ground spray | %d pixels%n",spray);

@@ -13,7 +13,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean quality,denoise,ice,lightning;
-    private static boolean grass,lamp,lighting,weather,atmosphere,water,storm;
+    private static boolean grass,lamp,lighting,weather,atmosphere,water,storm,exposure;
     private static Reconstruction mode;
     private static boolean allPresets;
     private static final List<Runnable> retired=new ArrayList<>();
@@ -67,7 +67,7 @@ public final class GpuSmoke {
              var probe=water?new WaterProbe(gpu,w,h):null;
              var atlas=new StorageImage(gpu,grass?32:1,grass?16:1,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
              var output=new StorageImage(gpu,w,h,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-             var readback=gpu.upload(fullImage()?w*h*4:3*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+             var readback=gpu.upload(fullImage()?w*h*4:exposure?16:12,VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
             if (sr) require(image.dlss!=null,"NGX initialization failed for "+mode);
             RenderSize size=image.input;
             long[] textures=new long[Dynamic.TEXTURES];
@@ -102,6 +102,10 @@ public final class GpuSmoke {
                     x=0;
                 } else if(atmosphere) {
                     quads=AtmosphereProbe.mesh(frame,f);
+                    x=0;
+                } else if(exposure) {
+                    quads=ExposureProbe.mesh(frame,f);
+                    hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads;
                     x=0;
                 } else if(lightning) {
                     quads=LightningProbe.mesh(frame,f);
@@ -157,10 +161,12 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset=f==0 || (denoise || ice || storm || lightning) && frame.sceneUpload.mapped.getFloat(108)==0;
+                boolean reset=f==0 || (denoise || ice || storm || lightning || exposure) && frame.sceneUpload.mapped.getFloat(108)==0;
                 kernels.record(cmd,frame,tlas,textures,image,size,(f&1)!=0,output.image,
-                        frame.sceneUpload.mapped.getFloat(176),frame.sceneUpload.mapped.getFloat(180),reset);
+                        frame.sceneUpload.mapped.getFloat(176),frame.sceneUpload.mapped.getFloat(180),reset,
+                        exposure?ExposureProbe.time(f):System.nanoTime());
                 frame.end(cmd);
+                if(exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd,image.output,4L*w*h,readback,12,Float.BYTES);
                 if(water)probe.copy(cmd);
                 if(storm)Gpu.copy(cmd,image.guides,0,radiance,0,radiance.bytes);
                 boolean fullImage=fullImage();
@@ -201,6 +207,11 @@ public final class GpuSmoke {
                 if (lighting) { LightingProbe.pixels(readback.mapped,f);continue; }
                 if (water) { probe.verify(f,readback.mapped);continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped,f);continue; }
+                if (exposure) {
+                    require(!sr || image.dlss.active(),"No NGX in exposure test");
+                    ExposureProbe.pixels(readback.mapped,f);
+                    continue;
+                }
                 if (lightning) {
                     require(!sr || image.dlss.active(),"No DLSS in lightning test");
                     LightningProbe.pixels(readback.mapped,f,mode);
@@ -285,12 +296,14 @@ public final class GpuSmoke {
     public static void main(String[] args) {
         var cases=List.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp",
                 "lighting","weather","water","atmosphere","dlss-atmosphere","denoise","dlss-denoise","ice","dlss-ice",
+                "exposure","dlss-exposure","dlaa-exposure",
                 "storm","dlss-storm","ultra-storm","lightning","dlss-lightning","ultra-lightning");
         if(args.length!=1 || !cases.contains(args[0])) throw new IllegalArgumentException(String.join(" | ",cases));
         ice=args[0].equals("ice") || args[0].equals("dlss-ice");
         water=args[0].equals("water");
         denoise=args[0].endsWith("denoise");
         atmosphere=args[0].endsWith("atmosphere");
+        exposure=args[0].endsWith("exposure");
         weather=args[0].equals("weather");
         storm=args[0].endsWith("storm");
         lightning=args[0].endsWith("lightning");
@@ -300,7 +313,8 @@ public final class GpuSmoke {
         allPresets=args[0].equals("presets");
         mode=switch(args[0]) {
             case "dlss-ice" -> Reconstruction.PERFORMANCE;
-            case "dlss-atmosphere","dlss-denoise","dlss-storm","dlss-lightning","quality" -> Reconstruction.QUALITY;
+            case "dlss-atmosphere","dlss-denoise","dlss-exposure","dlss-storm","dlss-lightning","quality" -> Reconstruction.QUALITY;
+            case "dlaa-exposure" -> Reconstruction.DLAA;
             case "dlss","4k","ultra-quality","ultra-storm","ultra-lightning","presets" -> Reconstruction.ULTRA_PERFORMANCE;
             default -> Reconstruction.NATIVE;
         };
@@ -347,6 +361,7 @@ public final class GpuSmoke {
                 else if(lightning)device(instance,selected,sr,StormProbe.W,StormProbe.H,LightningProbe.FRAMES);
                 else if(ice) device(instance,selected,sr,IceProbe.W,IceProbe.H,IceProbe.FRAMES);
                 else if(denoise) device(instance,selected,sr,DenoiseProbe.W,DenoiseProbe.H,DenoiseProbe.FRAMES);
+                else if(exposure) device(instance,selected,sr,sr?960:383,sr?540:215,ExposureProbe.FRAMES);
                 else if(atmosphere) device(instance,selected,sr,AtmosphereProbe.W,AtmosphereProbe.H,sr?AtmosphereProbe.GRADING_FRAMES:AtmosphereProbe.FRAMES);
                 else device(instance,selected,sr,quality?QualityScene.W:full?W:sr?1920:384,
                     quality?QualityScene.H:full?H:sr?1080:216,weather?WeatherProbe.FRAMES:lighting?LightingProbe.FRAMES:quality?QualityScene.FRAMES:sr||lamp?2:1);

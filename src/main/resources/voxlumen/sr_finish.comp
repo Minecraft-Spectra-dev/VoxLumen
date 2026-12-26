@@ -1,8 +1,8 @@
 #version 460
 #include "common.glsl"
+#include "output.glsl"
 #include "display.glsl"
 layout(set=1,binding=3,rgba16f) uniform readonly image2D reconstructed;
-layout(set=0,binding=7,std430) buffer OutputColor { uint rgba[]; } outputColor;
 void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(p,scene.dims.zw))) return;

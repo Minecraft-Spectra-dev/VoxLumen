@@ -27,7 +27,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==13 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
+        require(dispatches==14 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -146,19 +146,25 @@ public final class MockVk {
                 require(r.srcOffset()+r.size()<=sizes.get((Long)a[1]) && r.dstOffset()+r.size()<=sizes.get((Long)a[2]),"Copy exceeds allocation");
             }
             case "vkCmdFillBuffer" -> {
-                require(copies==2 && phase==4 && clearReady && !cleared,"Early precipitation clear");
+                require(copies==2 && phase==5 && clearReady && !cleared,"Early precipitation clear");
                 require((long)a[2]==0 && (long)a[3]==641L*399*4 && (long)a[3]<=sizes.get((Long)a[1]) &&
                         (int)a[4]==0,"Weather buffer range");
                 cleared=true;
             }
+            case "vkCmdPushConstants" -> {
+                require(copies==2 && ((FloatBuffer)a[4]).get(0)<0,"New exposure history must not be read");
+            }
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
-                int program=phase+(copies==0?1:0);
-                if(copies<2 && program>=2) program++;
-                if(copies==2 && phase>=4)program=phase==4 ? 5 : 4;
+                int program=switch(copies) {
+                    case 0 -> new int[]{1,3,6}[phase]; // trace, resolve, display
+                    case 1 -> new int[]{0,1,3,6}[phase]; // add clouds
+                    default -> phase; // also run dense lighting, exposure and precipitation
+                };
                 require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
-                if (program==4) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==6) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==4) require((int)a[1]==1 && (int)a[2]==1,"Single exposure group");
                 if (program==2) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
                 if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
                 if (program==5) require(dropletsReady && (int)a[1]==46 && (int)a[2]==23,"Precipitation order or extent");
@@ -177,7 +183,7 @@ public final class MockVk {
                     break;
                 }
                 var barrier=((VkMemoryBarrier.Buffer)a[4]).get(0);
-                if(phase==4 && copies==2) {
+                if(phase==5 && copies==2) {
                     if((barrier.srcAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0 &&
                             (barrier.dstAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0) clearReady=true;
                     if(cleared && (barrier.srcAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0 &&
@@ -195,11 +201,12 @@ public final class MockVk {
                     noiseUploads++;
                     break;
                 }
-                require(phase==3+copies+(copies==2?1:0) && copyBarrier,"Copy before last dispatch or visibility barrier");
+                require(phase==new int[]{3,4,7}[copies] && copyBarrier,"Copy before last dispatch or visibility barrier");
                 phase=0;
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
                 require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");
-                require(4L*r.imageExtent().width()*r.imageExtent().height()==sizes.get((Long)a[1]),"Output bounds");
+                require(r.bufferOffset()==0 && 4L*r.imageExtent().width()*r.imageExtent().height()+Float.BYTES==sizes.get((Long)a[1]),
+                        "Exposure history must stay outside the output copy");
                 copies++;
             }
             case "vkGetQueryPoolResults" -> {

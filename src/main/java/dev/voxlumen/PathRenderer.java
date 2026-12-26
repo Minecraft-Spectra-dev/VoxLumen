@@ -50,6 +50,7 @@ public final class PathRenderer implements AutoCloseable {
             area=level.viewArea();
             if (scene!=null) gpu.later(scene::close);
             scene=new Scene(gpu,accel,config);
+            if (images!=null) images.resetExposure();
             previous=null;
         }
         if (available.isEmpty()) {
@@ -80,7 +81,7 @@ public final class PathRenderer implements AutoCloseable {
         frame.puddles=config.rainPuddles()?weather.puddles:null;
         var contacts=minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot():null;
         var tlas=scene.build(cmd,frame,level,view,dynamic,(state3d.gameTime+(double)state3d.worldPartialTicks)/20,contacts);
-        kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset);
+        kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset,System.nanoTime());
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
         if(view.underWater())state3d.playerRenderState.waterOverlay=null;
         if (reset) Config.LOG.info("VoxLumen | {} | {}x{} -> {}x{} | {} spp | denoise {}",
