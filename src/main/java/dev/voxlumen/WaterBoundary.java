@@ -11,6 +11,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.SlimeBlock;
 import net.minecraft.world.level.material.FluidIds;
+import java.util.Arrays;
+import java.util.BitSet;
 import static dev.voxlumen.Geometry.*;
 
 /** Classify each interface on the section worker, including the one-block halo.
@@ -19,10 +21,19 @@ import static dev.voxlumen.Geometry.*;
 public final class WaterBoundary {
     private WaterBoundary() {}
     static final int JOIN=1<<30;
-    static final int GLASS_BLOCK=16;
+    static final int GLASS_BLOCK=16, OPAQUE=1<<28;
     private static final int SHARED=10, INTERNAL=11;
     private static final Direction[] SIDE={Direction.WEST,Direction.EAST,Direction.DOWN,
             Direction.UP,Direction.NORTH,Direction.SOUTH};
+    // Four horizontal edges of a sealed top face: dx, dz, x0, z0, x1, z1, cornerA, cornerB.
+    // Corner indices use cz*2 + cx where (0,0)=0, (1,0)=1, (0,1)=2, (1,1)=3.
+    private static final int[][] EDGES={
+            {-1,0, 0,0, 0,1, 0,2},
+            { 1,0, 1,1, 1,0, 3,1},
+            { 0,-1, 1,0, 0,0, 1,0},
+            { 0, 1, 0,1, 1,1, 2,3}
+    };
+    private static int waterHeight(int cell) { return cell>=0 && cell<=9 ? cell : 0; }
 
     static int planeOf(Layer layer,int model) {
         for(int axis=0;axis<3;axis++){
@@ -66,23 +77,33 @@ public final class WaterBoundary {
             if(state.getBlock() instanceof IceBlock)return ICE;
             if(glassBlock(state.getBlock()))return GLASS_BLOCK;
             var water=state.getFluidState();
-            return water.is(FluidIds.WATER)?Math.round(9*water.getHeight(region,at)):0;
+            if(water.is(FluidIds.WATER))return Math.round(9*water.getHeight(region,at));
+            return state.isSolidRender()?OPAQUE:0;
         };
         // Clear glass is usually CUTOUT, stained glass and ice are TRANSLUCENT.
         for(var entry:results.renderedLayers.entrySet()) {
             if(entry.getKey()==ChunkSectionLayer.SOLID)continue;
-            var layer=((LayerLink)entry.getValue()).vl$get();
-            if(layer!=null)bind(layer,cells);
+            var link=(LayerLink)entry.getValue();
+            var layer=link.vl$get();
+            if(layer!=null) {
+                var bound=bind(layer,cells);
+                if(bound!=layer)link.vl$set(bound);
+            }
         }
     }
 
     // Section-local coordinates include a one-block halo. Values are ICE,
-    // GLASS_BLOCK, zero for dry cells, or the water height in ninths.
+    // GLASS_BLOCK, OPAQUE, zero for air/non-solid, or the water height in ninths.
     @FunctionalInterface interface Cells { int get(int x,int y,int z); }
 
-    static void bind(Layer layer,Cells cells) {
+    static Layer bind(Layer layer,Cells cells) {
         int[] faces=layer.faces(),materials=layer.materials();
         int last=-1,solid=0;
+        BitSet lipped=null;
+        float[] lipVerts=null;
+        int[] lipTints=null;
+        int lipCount=0;
+        float[] cornerH=new float[4];
         for(int i=0;i<faces.length;i+=3) {
             int model=faces[i+2],flags=materials[model];
             int position=faces[i],cell=BlockLights.cell(position);
@@ -99,15 +120,62 @@ public final class WaterBoundary {
             boolean block=neighbor==ICE || neighbor==GLASS_BLOCK;
             if(liquid){
                 // Keep the free surface in a real gap above a shallow stream.
-                if(block && (side!=Direction.UP || cells.get(x,y,z)>=8))faces[i]=tag(position,9);
+                if(block && (side!=Direction.UP || waterHeight(cells.get(x,y,z))>=8)){
+                    faces[i]=tag(position,9);
+                    // Sealing the top face raises this water cell to y+1. Close any exposed
+                    // vertical strip [ha..1, hb..1] facing air or an air-capped water cell
+                    // so rays cannot slip under glass/ice without entering water.
+                    if(side==Direction.UP && cell>=0 && cell<4096) {
+                        if(lipped==null) lipped=new BitSet(4096);
+                        if(!lipped.get(cell)) {
+                            lipped.set(cell);
+                            Arrays.fill(cornerH,1f);
+                            for(int k=0;k<4;k++) {
+                                int cx=layer.coordinate(model,k,0)>.5f?1:0;
+                                int cz=layer.coordinate(model,k,2)>.5f?1:0;
+                                cornerH[cz*2+cx]=layer.coordinate(model,k,1);
+                            }
+                            float bx=channel(position),by=channel(position>>>8),bz=channel(position>>>16);
+                            int tint=layer.tint(i/3);
+                            for(int[] e:EDGES) {
+                                float ha=cornerH[e[6]],hb=cornerH[e[7]];
+                                if(ha>=.999f && hb>=.999f)continue;
+                                int nx=x+e[0],nz=z+e[1];
+                                int adj=cells.get(nx,y,nz);
+                                boolean closed=adj==ICE || adj==GLASS_BLOCK || adj==OPAQUE || waterHeight(adj)>=9;
+                                if(!closed && waterHeight(adj)>=8) {
+                                    int above=cells.get(nx,y+1,nz);
+                                    closed=above==ICE || above==GLASS_BLOCK;
+                                }
+                                if(closed)continue;
+                                if(lipTints==null) {
+                                    lipVerts=new float[48];
+                                    lipTints=new int[4];
+                                } else if(lipCount==lipTints.length) {
+                                    lipVerts=Arrays.copyOf(lipVerts,lipVerts.length*2);
+                                    lipTints=Arrays.copyOf(lipTints,lipTints.length*2);
+                                }
+                                int o=lipCount*12;
+                                float x0=bx+e[2],z0=bz+e[3],x1=bx+e[4],z1=bz+e[5],top=by+1f;
+                                lipVerts[o]=x0;   lipVerts[o+1]=by+ha; lipVerts[o+2]=z0;
+                                lipVerts[o+3]=x1; lipVerts[o+4]=by+hb; lipVerts[o+5]=z1;
+                                lipVerts[o+6]=x1; lipVerts[o+7]=top;   lipVerts[o+8]=z1;
+                                lipVerts[o+9]=x0; lipVerts[o+10]=top;  lipVerts[o+11]=z0;
+                                lipTints[lipCount++]=tint;
+                            }
+                        }
+                    }
+                }
             } else {
+                int w=waterHeight(neighbor);
                 int code;
                 if(block)code=neighbor==solid?INTERNAL:SHARED;
-                else if(side==Direction.DOWN)code=neighbor>=8?9:0;
-                else if(side==Direction.UP)code=neighbor>0?9:0;
-                else code=neighbor;
+                else if(side==Direction.DOWN)code=w>=8?9:0;
+                else if(side==Direction.UP)code=w>0?9:0;
+                else code=w;
                 faces[i]=tag(position,(solid==ICE?0:GLASS_BLOCK)|code);
             }
         }
+        return lipCount==0?layer:new JoinedLayer(layer,Arrays.copyOf(lipVerts,lipCount*12),Arrays.copyOf(lipTints,lipCount));
     }
 }

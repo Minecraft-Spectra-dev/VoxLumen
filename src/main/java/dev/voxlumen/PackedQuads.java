@@ -46,6 +46,10 @@ record PackedQuads(int[] faces, int[] corners, int[] materials) implements Layer
     @Override public float coordinate(int model,int vertex,int axis) {
         return Float.intBitsToFloat(corners[(model*4+vertex)*WORDS+axis]);
     }
+    @Override public int tint(int face) {
+        int i=face*3;
+        return modulate(faces[i+1],corners[faces[i+2]*4*WORDS+5]);
+    }
     @Override public void writeQuad(ByteBuffer dst,int number,int order) {
         int i=number*3,pos=faces[i],tint=faces[i+1],model=faces[i+2];
         float x=channel(pos),y=channel(pos>>>8),z=channel(pos>>>16);

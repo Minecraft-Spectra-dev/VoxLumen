@@ -34,14 +34,32 @@ public final class Geometry {
     // the mapped upload ring only when this section enters the GPU cache.
     // Bit order: -X, +X, -Y, +Y, -Z, +Z. A zero mask denotes a small non-cube source.
     public record Light(float x, float y, float z, float intensity, float r,float g,float b,int mask) {}
-    public sealed interface Layer permits ModelQuads,PackedQuads {
+    public sealed interface Layer permits ModelQuads,PackedQuads,JoinedLayer {
         int[] faces();
         int[] materials();
         float coordinate(int model,int vertex,int axis);
         default int count() { return faces().length/3; }
+        default int tint(int face) { return faces()[face*3+1]|0xff000000; }
         void writeQuad(ByteBuffer dst,int quad,int order);
         default void write(ByteBuffer dst) {
             for(int i=0;i<count();i++) writeQuad(dst,i,IDENTITY);
+        }
+    }
+    /** Appends generated vertical water boundary lips without copying the section's base mesh. */
+    record JoinedLayer(Layer base,float[] quads,int[] tints) implements Layer {
+        public int[] faces() { return base.faces(); }
+        public int[] materials() { return base.materials(); }
+        public float coordinate(int model,int vertex,int axis) { return base.coordinate(model,vertex,axis); }
+        public int count() { return base.count()+tints.length; }
+        public void writeQuad(ByteBuffer dst,int number,int order) {
+            int baseCount=base.count();
+            if(number<baseCount) { base.writeQuad(dst,number,order); return; }
+            int idx=number-baseCount, tint=tints[idx]|0xff000000, off=idx*12;
+            for(int k=0;k<4;k++) {
+                int src=(order>>>(k*2))&3;
+                dst.putFloat(quads[off+src*3]).putFloat(quads[off+src*3+1]).putFloat(quads[off+src*3+2])
+                   .putFloat(0).putFloat(0).putInt(tint).putInt(GLASS|WATER);
+            }
         }
     }
     static float channel(int packed) { return SectionBufferBuilder.unpackPositionChannel(packed); }

@@ -193,7 +193,47 @@ final class TerrainProbe {
                 }
             }
         }
-        System.out.println("  Ice and glass PASS: vanilla + Indigo, six sides, source, shallow flow, tinted interfaces and thaw");
+        // Sealed water under glass/ice must close exposed 1/9-block vertical lips facing open air or air-capped water.
+        int cell=position(2,2,2);
+        var topPair=(PackedQuads)layer(new int[]{3,3},new int[]{cell,cell},new int[]{0xffcc8844,0xffcc8844},
+                "block/water_still",IDENTITY,GLASS);
+        for(int k=0;k<4;k++) topPair.corners()[6*k+1]=Float.floatToIntBits(.8879f);
+        topPair.faces()[5]=0; // Duplicate top quad (vanilla renders both front & back)
+        for(boolean vanilla:new boolean[]{true,false}) {
+            Layer w=vanilla?vanilla(topPair):topPair;
+            BlockLights.bind(null,w);
+            // West (1,2,2) is air-capped water (8); East (3,2,2) is opaque; North (2,2,1) is glass-capped water; South (2,2,3) is full water (9).
+            WaterBoundary.Cells well=(x,y,z)->{
+                if(x==2&&y==3&&z==2) return WaterBoundary.GLASS_BLOCK;
+                if(x==2&&y==2&&z==2) return 8;
+                if(x==1&&y==2&&z==2) return 8;
+                if(x==3&&y==2&&z==2) return WaterBoundary.OPAQUE;
+                if(x==2&&y==2&&z==1) return 8;
+                if(x==2&&y==3&&z==1) return WaterBoundary.GLASS_BLOCK;
+                if(x==2&&y==2&&z==3) return 9;
+                return 0;
+            };
+            Layer sealed=WaterBoundary.bind(w,well);
+            require(sealed.count()==3,"Expected exactly one deduplicated west lip, got "+(sealed.count()-2));
+            var t=new Terrain(null,null,sealed);
+            require(t.quads()==3 && t.storageBytes()==3*QUAD,"Terrain count with water lip");
+            var buf=ByteBuffer.allocate(t.storageBytes()).order(ByteOrder.nativeOrder());
+            t.write(buf);
+            require(buf.position()==buf.capacity(),"Lip write byte count");
+            int baseOff=2*QUAD;
+            for(int k=0;k<4;k++) {
+                float lx=buf.getFloat(baseOff+k*STRIDE), ly=buf.getFloat(baseOff+k*STRIDE+4);
+                require(Math.abs(lx-2f)<.001f,"Lip must sit on west face x=2, got "+lx);
+                require(k<2 ? Math.abs(ly-2.8879f)<.001f : Math.abs(ly-3f)<.001f,"Lip vertical span");
+                require(buf.getInt(baseOff+k*STRIDE+24)==(GLASS|WATER),"Lip material");
+            }
+            // Full-height top quad (all corners 1.0, e.g. surrounded by diagonal water) emits zero lips.
+            var full=(PackedQuads)layer(new int[]{3},new int[]{cell},new int[]{-1},"block/water_still",IDENTITY,GLASS);
+            Layer fw=vanilla?vanilla(full):full;
+            BlockLights.bind(null,fw);
+            require(WaterBoundary.bind(fw,well)==fw,"Full-height top quad should not emit lips");
+        }
+        System.out.println("  Ice and glass PASS: vanilla + Indigo, six sides, source, shallow flow, water lips, tinted interfaces and thaw");
     }
     private static Layer join(Layer a,Layer b) {
         var p=(PackedQuads)a;

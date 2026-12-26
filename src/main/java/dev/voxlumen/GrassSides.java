@@ -36,7 +36,7 @@ final class GrassSides {
                 if(layer==null) continue;
                 var faces=layer.faces();
                 int flag=pass==0 ? GRASS_OVERLAY:GRASS_BASE;
-                for(int i=0;i<layer.count();i++) {
+                for(int i=0;i<faces.length/3;i++) {
                     int model=faces[3*i+2];
                     if((layer.materials()[model]&flag)==0) continue;
                     int corners=Geometry.corners(layer,model);

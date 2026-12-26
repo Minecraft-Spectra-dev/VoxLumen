@@ -5,6 +5,7 @@ import java.nio.file.*;
 import java.util.HashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.lwjgl.system.MemoryUtil;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
 public final class Spirv {
@@ -34,7 +35,17 @@ public final class Spirv {
                     if(header==null)throw new IllegalArgumentException(input+" missing "+match.group(1));
                     return Matcher.quoteReplacement(header);
                 });
-                long result = shaderc_compile_into_spv(compiler, source, shaderc_compute_shader, shader, "main", options);
+                ByteBuffer srcBuf = MemoryUtil.memUTF8(source, false);
+                ByteBuffer nameBuf = MemoryUtil.memUTF8(shader, true);
+                ByteBuffer entryBuf = MemoryUtil.memUTF8("main", true);
+                long result;
+                try {
+                    result = shaderc_compile_into_spv(compiler, srcBuf, shaderc_compute_shader, nameBuf, entryBuf, options);
+                } finally {
+                    MemoryUtil.memFree(entryBuf);
+                    MemoryUtil.memFree(nameBuf);
+                    MemoryUtil.memFree(srcBuf);
+                }
                 if (result == 0) throw new IllegalStateException("shaderc returned null");
                 try {
                     if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success)
