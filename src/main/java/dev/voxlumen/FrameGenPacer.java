@@ -24,7 +24,7 @@ final class FrameGenPacer implements AutoCloseable {
     private static final int MAX_TRACKED_BATCH = 6;
     private static final long BLOCK_AVG_DIVISOR = 16L;
     private static final long MIN_BLOCK_CAP_NS = 1_000_000L;
-    private static final long FINAL_SPIN_WINDOW_NS = 2_200_000L;
+    private static final long FINAL_SPIN_WINDOW_NS = 480_000L;
 
     @FunctionalInterface
     interface Presenter {
@@ -54,12 +54,13 @@ final class FrameGenPacer implements AutoCloseable {
         final long readyTimeline;
         final long[] stageSeqs;
         final long frameId;
-        final int count;
+        final int count, generated;
+        int released;
         final boolean fifoMode;
         final long fallbackRealNs;
 
         Batch(long swapchain, int[] images, long[] presentSems, long readyTimeline,
-              long[] stageSeqs, long frameId, int count, boolean fifoMode, long fallbackRealNs) {
+              long[] stageSeqs, long frameId, int count, int generated, boolean fifoMode, long fallbackRealNs) {
             this.swapchain = swapchain;
             this.images = images;
             this.presentSems = presentSems;
@@ -67,6 +68,7 @@ final class FrameGenPacer implements AutoCloseable {
             this.stageSeqs = stageSeqs;
             this.frameId = frameId;
             this.count = count;
+            this.generated = generated;
             this.fifoMode = fifoMode;
             this.fallbackRealNs = fallbackRealNs;
         }
@@ -79,7 +81,15 @@ final class FrameGenPacer implements AutoCloseable {
     private final AtomicInteger ownedImages = new AtomicInteger();
     private Thread worker;
     private volatile boolean flushing, closed;
-    private boolean busy;
+    private boolean busy, failed;
+
+    boolean takeFailure() {
+        synchronized (lock) {
+            boolean result = failed;
+            failed = false;
+            return result;
+        }
+    }
 
     // Pacing state (owned exclusively by worker thread)
     private final ArrayDeque<Long> recentGpuPeriods = new ArrayDeque<>(PERIOD_WINDOW + 1);
@@ -130,9 +140,10 @@ final class FrameGenPacer implements AutoCloseable {
         worker.start();
     }
 
-    /** Enqueues a multi-frame batch for paced presentation and returns immediately (<5 us). */
+    /** Enqueues a batch without waiting on GPU work. */
     void enqueue(long swapchain, int[] images, long[] presentSems, long readyTimeline,
-                 long[] stageSeqs, long frameId, int count, boolean fifoMode) {
+                 long[] stageSeqs, long frameId, int count, int generated, boolean fifoMode) {
+        if (count < 1 || generated < 0 || generated >= count) throw new IllegalArgumentException("Invalid FG batch");
         long now = System.nanoTime();
         if (lastEnqueueNs != 0L) {
             long dt = Math.clamp(now - lastEnqueueNs, 1_500_000L, 100_000_000L);
@@ -148,7 +159,7 @@ final class FrameGenPacer implements AutoCloseable {
         System.arraycopy(stageSeqs, 0, seqCopy, 0, count);
 
         var batch = new Batch(swapchain, imgCopy, semCopy, readyTimeline, seqCopy, frameId,
-                count, fifoMode, emaSubmitIntervalNs);
+                count, generated, fifoMode, emaSubmitIntervalNs);
         ownedImages.addAndGet(count);
         synchronized (lock) {
             ensureStartedLocked();
@@ -223,7 +234,7 @@ final class FrameGenPacer implements AutoCloseable {
         while (!shouldExpedite()) {
             long rem = deadlineNs - System.nanoTime();
             if (rem <= 0L) break;
-            if (rem > FINAL_SPIN_WINDOW_NS + 300_000L) {
+            if (rem > FINAL_SPIN_WINDOW_NS + 60_000L) {
                 LockSupport.parkNanos(Math.min(rem - FINAL_SPIN_WINDOW_NS, 1_000_000L));
             } else {
                 Thread.onSpinWait();
@@ -300,6 +311,12 @@ final class FrameGenPacer implements AutoCloseable {
             try {
                 processBatch(batch, waited);
             } catch (Throwable t) {
+                // Ask the surface to replace this swapchain. Do not strand its acquisition budget.
+                synchronized (lock) {
+                    failed = true;
+                    ownedImages.addAndGet(batch.released - batch.count);
+                }
+                resetEstimator();
                 Config.LOG.warn("FrameGen pacer error: {}", t.toString());
             } finally {
                 synchronized (lock) {
@@ -312,18 +329,24 @@ final class FrameGenPacer implements AutoCloseable {
         }
     }
 
+    private boolean present(Batch b, int i) {
+        boolean ok = presenter.present(b.swapchain, b.images[i], b.presentSems[i],
+                Reflex.presentationId(b.frameId, i), b.frameId);
+        // After an evaluation error the remaining acquired images still have to be returned.
+        // They contain copies of the real frame and must not inflate the FPS counters.
+        if (ok && (i < b.generated || i == b.count - 1)) {
+            FrameGen.recordPresented(1, i < b.generated ? 1 : 0);
+        }
+        b.released++;
+        ownedImages.decrementAndGet();
+        notifyOwnedChanged();
+        return ok;
+    }
+
     private void processBatch(Batch b, boolean waited) {
         if (b.fifoMode || b.count <= 1) {
             // In FIFO (VSync ON) mode, the WSI FIFO queue naturally paces 1 frame per VBlank without dropping frames.
-            for (int i = 0; i < b.count; i++) {
-                boolean generated = i < b.count - 1;
-                boolean ok = presenter.present(b.swapchain, b.images[i], b.presentSems[i], Reflex.presentationId(b.frameId, i), b.frameId);
-                ownedImages.decrementAndGet();
-                notifyOwnedChanged();
-                if (ok) {
-                    FrameGen.recordPresented(1, generated ? 1 : 0);
-                }
-            }
+            for (int i = 0; i < b.count; i++) present(b, i);
             resetEstimator();
             prevBatchCount = b.count;
             prevSwapchain = b.swapchain;
@@ -370,16 +393,8 @@ final class FrameGenPacer implements AutoCloseable {
                 long leadNs = presentLeadNs(b.count, i, stepNs);
                 waitUntil(nextDeadlineNs - leadNs);
             }
-            boolean generated = i < b.count - 1;
             long t0 = System.nanoTime();
-            boolean ok = presenter.present(b.swapchain, b.images[i], b.presentSems[i], Reflex.presentationId(b.frameId, i), b.frameId);
-            long blockedNs = System.nanoTime() - t0;
-            ownedImages.decrementAndGet();
-            notifyOwnedChanged();
-            if (ok) {
-                recordPresentBlock(b.count, i, blockedNs, stepNs);
-                FrameGen.recordPresented(1, generated ? 1 : 0);
-            }
+            if (present(b, i)) recordPresentBlock(b.count, i, System.nanoTime() - t0, stepNs);
             nextDeadlineNs += stepNs;
             // Re-check ready backlog mid-batch so a suddenly faster frame drains smoothly without bursting.
             if (backlog == 0 && i < b.count - 1 && readyBacklogCount() > 0) {

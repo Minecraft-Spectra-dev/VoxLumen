@@ -41,15 +41,19 @@ vec4 texel(uint material,vec2 uv,float lod) {
     if (slot>=64u) return vec4(1);
     return textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,lod);
 }
-// Both data fetch and hardware triangle tests use the very same index order, including the second geometry.
-void triangle(uint id,uint group,uint primitive,out Vertex a,out Vertex b,out Vertex c) {
-    uvec4 entry=scene.objects[id];
-    Vertices verts=Vertices(entry.xy);
-    uint base=((primitive>>1)+(group>0u ? entry.z:0u))*4u;
-    bool odd=(primitive&1u)!=0u;
+// Accel.Inputs builds triangle-only BLASes. Every candidate is a triangle,
+// and both the material probe and full fetch use the same indexed quad.
+uint quadBase(uvec4 entry,uint group,uint primitive) {
+    return ((primitive>>1)+(group>0u ? entry.z:0u))*4u;
+}
+void triangle(Vertices verts,uint base,bool odd,out Vertex a,out Vertex b,out Vertex c) {
     a=verts.v[base+(odd?2u:0u)];
     b=verts.v[base+(odd?3u:1u)];
     c=verts.v[base+(odd?0u:2u)];
+}
+void triangle(uint id,uint group,uint primitive,out Vertex a,out Vertex b,out Vertex c) {
+    uvec4 entry=scene.objects[id];
+    triangle(Vertices(entry.xy),quadBase(entry,group,primitive),(primitive&1u)!=0u,a,b,c);
 }
 vec2 interpUv(Vertex a,Vertex b,Vertex c,vec2 bc) {
     return vec2(a.u,a.v)*(1-bc.x-bc.y)+vec2(b.u,b.v)*bc.x+vec2(c.u,c.v)*bc.y;
@@ -74,18 +78,25 @@ vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     return texel(0u,interpUv(x,y,z,bary),lod)*tint;
 }
 bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
-    Vertex a,b,c;
-    triangle(id,group,prim,a,b,c);
-    if(!primary && (a.material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
+    // Most rejected candidates only need one material word. Delay the UV and
+    // vertex color loads until the surface actually requires an alpha test.
+    uvec4 entry=scene.objects[id];
+    Vertices verts=Vertices(entry.xy);
+    uint base=quadBase(entry,group,prim);
+    bool odd=(prim&1u)!=0u;
+    uint material=verts.v[base+(odd?2u:0u)].material;
+    if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
 #ifdef STATIC_ONLY
-    if((a.material&DYNAMIC)!=0u) return false;
+    if((material&DYNAMIC)!=0u) return false;
 #endif
-    if((a.material&(GLASS|SEALED))==(GLASS|SEALED))return false;
+    if((material&(GLASS|SEALED))==(GLASS|SEALED))return false;
 #ifdef CLIP_BOAT_INTERIORS
-    if(!shadow && (a.material&WATER)!=0u && dryHull(point))return false;
+    if(!shadow && (material&WATER)!=0u && dryHull(point))return false;
 #endif
-    if ((a.material&GLASS)!=0u) return !shadow;
-    if ((a.material&CUTOUT)==0u) return true;
+    if ((material&GLASS)!=0u) return !shadow;
+    if ((material&CUTOUT)==0u) return true;
+    Vertex a,b,c;
+    triangle(verts,base,odd,a,b,c);
     bool grass=pairedGrass(a.material);
     float alpha=texel(grass?0u:a.material,interpUv(a,b,c,bary),0).a*unpackUnorm4x8(a.color).a;
     if (grass && alpha<.28) alpha=max(alpha,grassLayer(id,prim,a.material,bary,0).a);
@@ -99,7 +110,6 @@ bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
     if(owner!=NO_OWNER) flags|=gl_RayFlagsNoOpaqueEXT;
     rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
-        if (rayQueryGetIntersectionTypeEXT(q,false)!=gl_RayQueryCandidateIntersectionTriangleEXT) continue;
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
@@ -123,8 +133,7 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
-        if (rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
-            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+        if (acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
                       rayQueryGetIntersectionGeometryIndexEXT(q,false),
                       rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
                       rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
@@ -138,8 +147,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
     while (rayQueryProceedEXT(q)) {
-        if (rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionTriangleEXT &&
-            acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+        if (acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
                       rayQueryGetIntersectionGeometryIndexEXT(q,false),
                       rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
                       rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,

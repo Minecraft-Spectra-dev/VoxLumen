@@ -115,6 +115,20 @@ public final class Reflex {
     }
 
     static void onSwapchainDestroyed(long handle) {
+        // The pacer has drained before teardown. Finish any early-returned driver request
+        // while the swapchain still exists and without holding the marker lock.
+        VkDevice pendingDevice;
+        long sem, value;
+        synchronized (LOCK) {
+            if (swapchain != handle) return;
+            pendingDevice = device;
+            sem = sleepSemaphore;
+            value = sleepValue;
+        }
+        if (value != 0 && pendingDevice != null) {
+            int result = FrameGen.Session.waitTimeline(pendingDevice, sem, value, 5_000_000_000L);
+            if (result != VK_ERROR_DEVICE_LOST) Gpu.check(result, "retire Reflex sleep");
+        }
         synchronized (LOCK) {
             if (swapchain == handle) {
                 swapchain = VK_NULL_HANDLE;
@@ -147,21 +161,50 @@ public final class Reflex {
         }
     }
 
-    /** Computes Reflex minimumIntervalUs for a given Minecraft FPS limit and active FG multiplier. */
-    static int computeMinimumIntervalUs(int framerateLimit, int fgOutputMultiplier) {
+    /** VK_NV_low_latency2 applies minimumIntervalUs between swapchain presents, including
+     * generated images. Scaling the interval again would divide the target FPS twice. */
+    static int computeMinimumIntervalUs(int framerateLimit) {
         if (framerateLimit <= 0 || framerateLimit >= 260) return 0;
-        int mult = Math.clamp(fgOutputMultiplier, 1, 4);
-        return (int) (((long) mult * 1_000_000L + framerateLimit - 1L) / framerateLimit);
+        return Math.ceilDiv(1_000_000, framerateLimit);
     }
 
-    /**
-     * Called once per Minecraft tick/frame at the head of runTick(boolean):
-     * advances presentID, updates sleep mode, runs vkLatencySleepNV (outside locks), and stamps SIMULATION_START.
-     */
+    /** Keep a fifth of the smoothed world GPU time for preparing the next submission.
+     * Without GPU timestamps, only the actual graphics timeline bounds the driver's delay. */
+    static long inputWaitNs(long worldNs, long elapsedNs, long maxNs) {
+        if (worldNs <= 0) return maxNs;
+        long lead = worldNs / 5;
+        return Math.clamp(worldNs - lead - Math.max(0L, elapsedNs), 0L, maxNs);
+    }
+
+    /** Arm at most one driver sleep. An early graphics wake can leave it outstanding. */
+    private static boolean armSleepLocked() {
+        if (!ensureSleepSemaphoreLocked()) return false;
+        if (sleepValue > 0 && !FrameGen.Session.isTimelineSignaled(device, sleepSemaphore, sleepValue)) return true;
+        long next = sleepValue + 1;
+        try (var s = MemoryStack.stackPush()) {
+            var info = VkLatencySleepInfoNV.calloc(s).sType$Default().signalSemaphore(sleepSemaphore).value(next);
+            int result;
+            FrameGen.QUEUE_LOCK.lock();
+            try {
+                result = vkLatencySleepNV(device, swapchain, info);
+            } finally {
+                FrameGen.QUEUE_LOCK.unlock();
+            }
+            if (result != VK_SUCCESS) {
+                failLocked("vkLatencySleepNV", result);
+                return false;
+            }
+            sleepValue = next;
+            return true;
+        }
+    }
+
+    /** Called before input sampling and simulation. Explicit FPS caps retain the full driver wait. */
     public static void onFrameStart(Mode mode, int framerateLimit, int fgOutputMultiplier) {
         long semToWait = 0L;
         long valToWait = 0L;
         VkDevice devToWait = null;
+        int intervalUs;
 
         synchronized (LOCK) {
             if (!enabledLocked()) {
@@ -171,7 +214,7 @@ public final class Reflex {
             }
             boolean wantLowLatency = (mode != Mode.OFF);
             boolean wantBoost = (mode == Mode.ON_BOOST);
-            int intervalUs = wantLowLatency ? computeMinimumIntervalUs(framerateLimit, fgOutputMultiplier) : 0;
+            intervalUs = wantLowLatency ? computeMinimumIntervalUs(framerateLimit) : 0;
             if (!applySleepModeLocked(wantLowLatency, wantBoost, intervalUs)) {
                 submissionPresentId = 0L;
                 handlesLimit = false;
@@ -187,32 +230,24 @@ public final class Reflex {
 
             if (warmupRemaining > 0) {
                 warmupRemaining--;
-            } else if (ensureSleepSemaphoreLocked()) {
-                long nextVal = ++sleepValue;
-                try (var s = MemoryStack.stackPush()) {
-                    var info = VkLatencySleepInfoNV.calloc(s).sType$Default()
-                            .signalSemaphore(sleepSemaphore).value(nextVal);
-                    int r;
-                    FrameGen.QUEUE_LOCK.lock();
-                    try {
-                        r = vkLatencySleepNV(device, swapchain, info);
-                    } finally {
-                        FrameGen.QUEUE_LOCK.unlock();
-                    }
-                    if (r == VK_SUCCESS) {
-                        semToWait = sleepSemaphore;
-                        valToWait = nextVal;
-                        devToWait = device;
-                    } else {
-                        failLocked("vkLatencySleepNV", r);
-                    }
-                }
+            } else if (armSleepLocked()) {
+                semToWait = sleepSemaphore;
+                valToWait = sleepValue;
+                devToWait = device;
             }
         }
 
-        // Wait outside LOCK and QUEUE_LOCK so FrameGenPacer keeps presenting evenly while render thread sleeps.
+        // Do not hold either lock across a host wait. FG may have additional presentations
+        // pending for the previous simulation frame on the independent presentation queue.
         if (semToWait != 0L && devToWait != null) {
-            FrameGen.Session.waitTimeline(devToWait, semToWait, valToWait, SLEEP_TIMEOUT_NS);
+            var fg = intervalUs == 0 && fgOutputMultiplier > 1 ? FrameGen.currentSession() : null;
+            if (fg == null || !fg.waitForInput(devToWait, semToWait, valToWait, SLEEP_TIMEOUT_NS)) {
+                int result = FrameGen.Session.waitTimeline(devToWait, semToWait, valToWait,
+                        SLEEP_TIMEOUT_NS + intervalUs * 1000L);
+                if (result != VK_SUCCESS) {
+                    synchronized (LOCK) { failLocked("vkWaitSemaphores", result); }
+                }
+            }
         }
 
         frameMarker(VK_LATENCY_MARKER_SIMULATION_START_NV);

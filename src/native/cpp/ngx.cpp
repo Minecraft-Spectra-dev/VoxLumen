@@ -34,6 +34,58 @@ std::wstring directory;
 const wchar_t* paths[1]{};
 NVSDK_NGX_FeatureCommonInfo common{};
 
+// NGX 310.9.16 can transition its internal images for shader access before clearing
+// them as transfer destinations, and can issue overlapping transfer fills. Scope the
+// dependencies to the exact subresources used by the SDK. The app and other providers
+// still use their original Vulkan dispatch. The existing NGX owner lock allows one device.
+PFN_vkGetDeviceProcAddr deviceProc{};
+PFN_vkCmdPipelineBarrier pipelineBarrier{};
+PFN_vkCmdClearColorImage clearColor{};
+PFN_vkCmdFillBuffer fillData{};
+
+VKAPI_ATTR void VKAPI_CALL orderedClear(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+        const VkClearColorValue* color, uint32_t count, const VkImageSubresourceRange* ranges) {
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = barrier.newLayout = layout;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    for (uint32_t i = 0; i < count; i++) {
+        barrier.subresourceRange = ranges[i];
+        pipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        0, 0, nullptr, 0, nullptr, 1, &barrier);
+    }
+    clearColor(cmd, image, layout, color, count, ranges);
+}
+
+VKAPI_ATTR void VKAPI_CALL orderedFill(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
+                                       VkDeviceSize size, uint32_t data) {
+    VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = buffer;
+    barrier.offset = offset;
+    barrier.size = size;
+    pipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, 0, nullptr, 1, &barrier, 0, nullptr);
+    fillData(cmd, buffer, offset, size, data);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL resolveNgx(VkDevice device, const char* name) {
+    if (!std::strcmp(name, "vkCmdClearColorImage")) return reinterpret_cast<PFN_vkVoidFunction>(&orderedClear);
+    if (!std::strcmp(name, "vkCmdFillBuffer")) return reinterpret_cast<PFN_vkVoidFunction>(&orderedFill);
+    return deviceProc(device, name);
+}
+
+PFN_vkGetDeviceProcAddr ngxDispatch(VkDevice device, PFN_vkGetDeviceProcAddr loader) {
+    deviceProc = loader;
+    pipelineBarrier = reinterpret_cast<PFN_vkCmdPipelineBarrier>(loader(device, "vkCmdPipelineBarrier"));
+    clearColor = reinterpret_cast<PFN_vkCmdClearColorImage>(loader(device, "vkCmdClearColorImage"));
+    fillData = reinterpret_cast<PFN_vkCmdFillBuffer>(loader(device, "vkCmdFillBuffer"));
+    return pipelineBarrier && clearColor && fillData ? &resolveNgx : loader;
+}
+
 struct UpscaleSession {
     int kind{};
     NVSDK_NGX_Parameter* params{};
@@ -78,7 +130,7 @@ bool acquireNgx(JNIEnv* env, jlong instance, jlong physical, jlong device,
             directory.c_str(), reinterpret_cast<VkInstance>(instance),
             reinterpret_cast<VkPhysicalDevice>(physical), d,
             reinterpret_cast<PFN_vkGetInstanceProcAddr>(getInstanceProc),
-            reinterpret_cast<PFN_vkGetDeviceProcAddr>(getDeviceProc),
+            ngxDispatch(d, reinterpret_cast<PFN_vkGetDeviceProcAddr>(getDeviceProc)),
             &common, NVSDK_NGX_Version_API);
         if (NVSDK_NGX_FAILED(status)) {
             fail(env, "Vulkan initialization", status);

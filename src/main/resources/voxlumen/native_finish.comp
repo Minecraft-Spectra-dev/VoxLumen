@@ -1,0 +1,21 @@
+#version 460
+#include "common.glsl"
+#include "reconstruct.glsl"
+#include "output.glsl"
+#include "display.glsl"
+layout(set=0,binding=7,r32ui) uniform writeonly uimage2D outputColor;
+layout(set=1,binding=1,r32f) uniform writeonly image2D depth;
+layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
+    uint index=addressOf(p);
+    uvec4 raw=filtered.data[index];
+    Sample s=decodeSample(raw);
+    uvec4 guide=guides.data[index];
+    #include "motion.glsl"
+    uint rgba=displayPixel(uvec2(p),composeLight(p,raw,guide));
+    imageStore(outputColor,p,uvec4(rgba));
+    imageStore(depth,p,vec4(reversed,0,0,0));
+    imageStore(motion,p,vec4(motionPx,0,0));
+}

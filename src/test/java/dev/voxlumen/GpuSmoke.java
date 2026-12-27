@@ -9,7 +9,6 @@ import java.nio.*;
 import java.nio.file.Path;
 import java.util.*;
 import static org.lwjgl.vulkan.VK12.*;
-import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 import static org.lwjgl.vulkan.KHRSynchronization2.*;
 import static org.lwjgl.vulkan.EXTDebugUtils.*;
 import static dev.voxlumen.Gpu.check;
@@ -28,15 +27,6 @@ public final class GpuSmoke {
     private static final int W = 3840, H = 2160;
     private static final boolean VALIDATE = Boolean.getBoolean("voxlumen.validate");
 
-    private static int unpackGenerated(int pixel, int format) {
-        if (format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return pixel;
-        // Unsigned 11/11/10 floats use the same five exponent bits as float16.
-        int r = Math.round(255 * Float.float16ToFloat((short) ((pixel & 2047) << 4)));
-        int g = Math.round(255 * Float.float16ToFloat((short) (((pixel >>> 11) & 2047) << 4)));
-        int b = Math.round(255 * Float.float16ToFloat((short) ((pixel >>> 22) << 5)));
-        return 0xff000000 | Math.clamp(b, 0, 255) << 16 | Math.clamp(g, 0, 255) << 8 | Math.clamp(r, 0, 255);
-    }
-
     private static void require(boolean ok, String problem) {
         if (!ok) throw new AssertionError(problem);
     }
@@ -45,10 +35,20 @@ public final class GpuSmoke {
         b.putFloat(x).putFloat(y).putFloat(z).putFloat(w);
     }
 
-    private static View header(Frame frame, int w, int h, RenderSize size, int index, int phases, boolean rr) {
+    private static float cameraStep() {
+        return fgBackend != FrameGen.Backend.OFF && !fgBench ? .054f : .02f;
+    }
+
+    private static float cameraX(int index, float step) {
+        if (quality) return QualityScene.camera(index);
+        return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
+    }
+
+    private static View header(Frame frame, int w, int h, RenderSize size, int index, int phases, boolean rr, float step) {
         var b = frame.sceneUpload.mapped.clear();
         for (int i = 0; i < Frame.HEADER; i += 4) b.putInt(i, 0);
-        float dx = quality ? QualityScene.dx(index) : index == 0 ? 0 : .02f;
+        float x = cameraX(index, step);
+        float dx = quality ? QualityScene.dx(index) : index == 0 ? 0 : x - cameraX(index - 1, step);
         for (int n = 0; n < 2; n++) {
             vec(b, 1, 0, 0, 1.2f);
             vec(b, 0, 1, 0, .675f);
@@ -65,7 +65,7 @@ public final class GpuSmoke {
         float pjx = mode.jitter(Math.max(0, index - 1), 2, phases), pjy = mode.jitter(Math.max(0, index - 1), 3, phases);
         vec(b, jx, jy, pjx, pjy);
         b.position(Frame.HEADER);
-        return new View(new net.minecraft.world.phys.Vec3(index * .02, 0, 0),
+        return new View(new net.minecraft.world.phys.Vec3(x, 0, 0),
                 new org.joml.Vector3f(1, 0, 0), new org.joml.Vector3f(0, 1, 0), new org.joml.Vector3f(0, 0, -1),
                 1.2f, .675f, jx, jy, size, CameraMedium.AIR, 0f);
     }
@@ -87,7 +87,8 @@ public final class GpuSmoke {
 
     private static void render(VkDevice d, int family, VkQueue q, int compFamily, VkQueue compQ,
                                VkCommandBuffer cmd, int w, int h, boolean sr, int frames) throws Exception {
-        var gpu = new Gpu(d, family, compQ, compFamily, null, retired::add);
+        // Always exercise the single-queue fallback. Test the real async path separately below.
+        var gpu = new Gpu(d, family, null, retired::add);
         var stats = new FrameStats();
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
@@ -101,7 +102,7 @@ public final class GpuSmoke {
              var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
              var readback = gpu.upload(fullImage() ? w * h * 4 : exposure ? 16 : 12, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-             var fgReadback = useFg ? gpu.upload(3 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT) : null;
+             var motion = useFg ? new FrameGenerationProbe(gpu, w, h, fgMultiplier) : null;
              var fg = useFg ? new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
                      VK_FORMAT_R8G8B8A8_UNORM) : null) {
             if (sr) require(image.upscaler != null, upscalerBackend.label + " initialization failed for " + mode);
@@ -110,11 +111,7 @@ public final class GpuSmoke {
             long[] textures = new long[Dynamic.TEXTURES];
             Arrays.fill(textures, atlas.view);
             View prevView = null;
-            int totalGenerated = 0;
-            long benchStartNs = 0;
-            int warmup = fgBench ? 4 : 0;
             for (int f = 0; f < frames; f++) try (var s = MemoryStack.stackPush()) {
-                if (fgBench && f == warmup) benchStartNs = System.nanoTime();
                 if (f > 0) check(vkResetCommandBuffer(cmd, 0), "reset");
                 check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
                         .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin");
@@ -128,10 +125,10 @@ public final class GpuSmoke {
                 }
                 Gpu.sync(cmd);
                 frame.start(cmd, stats);
-                View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
+                View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
                 accel.begin();
                 int quads, opaque = 0;
-                float x = quality ? -QualityScene.camera(f) : -f * .02f, y = 0, z = 0;
+                float x = -cameraX(f, cameraStep()), y = 0, z = 0;
                 int self = 0, hands = 0;
                 if (water) {
                     quads = probe.prepare(frame, size, f); opaque = f >= WaterProbe.ICE_FIRST ? 1 : quads - 1;
@@ -222,7 +219,6 @@ public final class GpuSmoke {
                 if (fg != null) {
                     fg.captureWorld(cmd, output.image, image.depthImage(), image.motionImage(), currentView, prevView, reset);
                     genCount = fg.generate(cmd, output.image, fgMultiplier);
-                    totalGenerated += genCount;
                 }
                 frame.end(cmd);
                 if (exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd, image.samples, image.exposureOffset, readback, 12, Float.BYTES);
@@ -241,11 +237,7 @@ public final class GpuSmoke {
                     r.imageExtent().set(1, 1, 1);
                 }
                 vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_GENERAL, readback.handle, copy);
-                if (fg != null && genCount > 0) {
-                    // generate() already issued the GENERAL -> GENERAL transfer barrier.
-                    // An UNDEFINED transition here would invalidate the generated pixels.
-                    vkCmdCopyImageToBuffer(cmd, fg.generated0[0].image, VK_IMAGE_LAYOUT_GENERAL, fgReadback.handle, copy);
-                }
+                if (motion != null) motion.copy(cmd, output.image, fg.generated, genCount);
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
                 check(vkEndCommandBuffer(cmd), "end");
@@ -300,22 +292,7 @@ public final class GpuSmoke {
                 require((center >>> 24) == 255 && (sky >>> 24) == 255 && (bottom >>> 24) == 255, "Output alpha");
                 require((center & 255) > ((center >>> 16) & 255) + 40 && (sky & 255) < ((sky >>> 16) & 255),
                         "Expected red triangle mesh and blue sky");
-                if (fg != null && genCount > 0) {
-                    int fgCenter = unpackGenerated(fgReadback.mapped.getInt(0), fg.generated0[0].format);
-                    int fgSky = unpackGenerated(fgReadback.mapped.getInt(4), fg.generated0[0].format);
-                    if (!fgBench) {
-                        System.out.printf("  FG %s generated %d frame(s) (max %dx) | interp ABGR center %08x sky %08x%n",
-                                fgBackend.label, genCount, fg.maxMultiFrame + 1, fgCenter, fgSky);
-                    }
-                    require((fgCenter & 255) > ((fgCenter >>> 16) & 255) + 30 && (fgSky & 255) < ((fgSky >>> 16) & 255),
-                            "Interpolated frame did not preserve red mesh and blue sky");
-                }
-            }
-            if (fgBench && frames > warmup) {
-                double avgMs = (System.nanoTime() - benchStartNs) / (1e6 * (frames - warmup));
-                int mult = useFg ? fgMultiplier : 1;
-                System.out.printf("  BENCH 4K %s | FG=%s %dx | avg %.2f ms/real-frame (%.1f real FPS -> %.1f output FPS)%n",
-                        image.mode(), fgBackend.label, mult, avgMs, 1000.0 / avgMs, 1000.0 * mult / avgMs);
+                if (motion != null) motion.checkFrame(f, fg.generated[0].format);
             }
             // Verify empty VkSubmitInfo fence drain (used by FrameGenSurface teardown) works without error/NPE.
             try (var s = MemoryStack.stackPush()) {
@@ -329,11 +306,9 @@ public final class GpuSmoke {
                     vkDestroyFence(d, pFence.get(0), null);
                 }
             }
-            if (useFg) {
-                require(totalGenerated > 0, "Frame generation produced 0 interpolated frames");
-            }
+            if (motion != null) motion.finish(frames);
         }
-        if (useFg && compQ != null && compFamily >= 0 && compFamily != family && !fgBench) {
+        if (useFg && compQ != null && compFamily >= 0 && compFamily != family) {
             verifyAsyncComputeFg(d, family, q, compFamily, compQ, w, h, sr);
         }
     }
@@ -390,7 +365,7 @@ public final class GpuSmoke {
                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
                      var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-                     var readback = gpu.upload(3 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                     var motion = new FrameGenerationProbe(gpu, w, h, fgMultiplier);
                      var fg = new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
                              VK_FORMAT_R8G8B8A8_UNORM);
                      var pacer = new FrameGenPacer(d, (sc, idx, waitSem, pid, frameId) -> {
@@ -406,8 +381,12 @@ public final class GpuSmoke {
                     View prevView = null;
                     int swapCursor = 0;
                     int lastGenSwapIdx = -1;
+                    long lastDone = 0;
+                    require(fg.generated.length == 1, "Async FG needs only one temporary output");
                     // Include multiple complete rotations through every FFX intermediate and snapshot slot.
                     int totalFrames = fgBackend == FrameGen.Backend.FSR_FG ? 32 : 10;
+                    // Keep the mesh in view and each sub-frame separated by several pixels.
+                    float step = totalFrames > 14 ? .032f : cameraStep();
                     for (int f = 0; f < totalFrames; f++) try (var s = MemoryStack.stackPush()) {
                         int rSlot = f & 1;
                         check(vkWaitForFences(d, s.longs(gfxFences[rSlot]), true, 30_000_000_000L), "wait async gfx fence");
@@ -426,7 +405,7 @@ public final class GpuSmoke {
                         Gpu.sync(gCmd);
                         var fr = ring[rSlot];
                         fr.start(gCmd, stats);
-                        View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
+                        View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), step);
                         accel.begin();
                         fillMesh(fr.dynamicUpload.mapped);
                         accel.ensureIndices(gCmd, 1);
@@ -435,7 +414,7 @@ public final class GpuSmoke {
                         var build = accel.new Build(s, false, 1, 0, false);
                         var blas = fr.actors.fit(build);
                         build.record(gCmd, blas, fr.dynamic.address);
-                        fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -f * .02f, 0, 0);
+                        fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -f * step, 0, 0);
                         fr.uploadScene(gCmd);
                         Accel.uploadsReady(gCmd);
                         Accel.bottomReady(gCmd);
@@ -448,6 +427,7 @@ public final class GpuSmoke {
                         int fgSlot = fg.lastCapturedSlot();
                         int outCount = fg.plannedOutputCount(fgMultiplier);
                         long readySeq = fg.recordAsyncHandoff(gCmd, output.image);
+                        lastDone = readySeq;
                         fr.end(gCmd);
                         check(vkEndCommandBuffer(gCmd), "end async gfx cmd");
 
@@ -479,11 +459,12 @@ public final class GpuSmoke {
                         gfxSub.pSignalSemaphoreInfos(sigs);
                         check(vkQueueSubmit2KHR(q, gfxSub, gfxFences[rSlot]), "submit async gfx");
 
-                        fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, directStorage,
+                        int produced = fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, directStorage,
                                 VK_FORMAT_B8G8R8A8_UNORM, w, h, imgIdx, acq, presentSems, outCount, stageSeqs, 0L);
+                        require(produced == outCount - 1, "Frame generation returned fallback images");
                         if (outCount > 1) {
                             lastGenSwapIdx = imgIdx[0];
-                            pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, false);
+                            pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, produced, false);
                         }
                         // Consume mock presentSems on compQ so binary semaphores reset without stalling graphicsQueue
                         var drainSub = VkSubmitInfo2.calloc(1, s).sType$Default();
@@ -498,48 +479,31 @@ public final class GpuSmoke {
                     }
                     pacer.flushAndWait();
                     fg.drainAsyncCompute();
-                    require(lastGenSwapIdx >= 0 && presentedImages[0] >= (totalFrames - 1) * fgMultiplier,
+                    require(lastGenSwapIdx >= 0 && presentedImages[0] == (totalFrames - 1) * fgMultiplier,
                             "Async FG did not present expected frames (got " + presentedImages[0] + ")");
-                    // Read back flipped BGRA8 mock swapchain image to verify Y-flip & channel swizzle!
+                    // Include the previous real frame and every generated BGRA8 output after Y-flip.
                     try (var s = MemoryStack.stackPush()) {
                         check(vkWaitForFences(d, s.longs(gfxFences[0], gfxFences[1]), true, 30_000_000_000L), "wait before readback");
                         var gCmd = gfxCmds[0];
                         check(vkResetCommandBuffer(gCmd, 0), "reset rb cmd");
                         check(vkBeginCommandBuffer(gCmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
                                 .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin rb cmd");
-                        var b = VkImageMemoryBarrier2.calloc(1, s).sType$Default()
-                                .srcStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR).srcAccessMask(VK_ACCESS_2_MEMORY_WRITE_BIT_KHR)
-                                .dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR).dstAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT_KHR)
-                                .oldLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR).newLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-                                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                                .image(swapImgs[lastGenSwapIdx]);
-                        b.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-                        vkCmdPipelineBarrier2KHR(gCmd, VkDependencyInfo.calloc(s).sType$Default().pImageMemoryBarriers(b));
-                        var copy = VkBufferImageCopy.calloc(3, s);
-                        // Because fg_flip Y-flips the image, sky (originally y=h*8/10) is now near y=h*2/10!
-                        int[] xs = {w / 2, w / 10, w * 9 / 10};
-                        int[] ys = {h / 2, h - 1 - (h * 8 / 10), h - 1 - (h / 5)};
-                        for (int i = 0; i < 3; i++) {
-                            var r = copy.get(i).bufferOffset(i * 4L);
-                            r.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-                            r.imageOffset().set(xs[i], ys[i], 0);
-                            r.imageExtent().set(1, 1, 1);
-                        }
-                        vkCmdCopyImageToBuffer(gCmd, swapImgs[lastGenSwapIdx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.handle, copy);
+                        motion.copyPresented(gCmd, swapImgs, lastGenSwapIdx);
                         Gpu.barrier(gCmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
                         check(vkEndCommandBuffer(gCmd), "end rb cmd");
                         check(vkResetFences(d, s.longs(gfxFences[0])), "reset rb fence");
-                        check(vkQueueSubmit(q, VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(gCmd.address())), gfxFences[0]), "submit rb");
+                        var readSubmit = VkSubmitInfo2.calloc(1, s).sType$Default()
+                                .pWaitSemaphoreInfos(VkSemaphoreSubmitInfo.calloc(1, s).sType$Default()
+                                        .semaphore(fg.computeDoneSemaphore()).value(lastDone)
+                                        .stageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR))
+                                .pCommandBufferInfos(VkCommandBufferSubmitInfo.calloc(1, s).sType$Default().commandBuffer(gCmd));
+                        check(vkQueueSubmit2KHR(q, readSubmit, gfxFences[0]), "submit rb");
                         check(vkWaitForFences(d, s.longs(gfxFences[0]), true, 30_000_000_000L), "wait rb");
                     }
-                    // BGRA8 raw bytes in little-endian int: bits 0..7 = B, 8..15 = G, 16..23 = R, 24..31 = A
-                    int cBgra = readback.mapped.getInt(0), sBgra = readback.mapped.getInt(4);
-                    int cR = (cBgra >>> 16) & 255, cB = cBgra & 255;
-                    int sR = (sBgra >>> 16) & 255, sB = sBgra & 255;
-                    System.out.printf("  ASYNC FG %s (directStorage=%s) | flipped BGRA8 center R=%d B=%d sky R=%d B=%d | paced presents=%d%n",
-                            fgBackend.label, directStorage, cR, cB, sR, sB, presentedImages[0]);
-                    require(cR > cB + 30 && sB > sR, "Flipped BGRA8 swapchain did not preserve red mesh and blue sky (directStorage=" + directStorage + ")");
+                    motion.checkPresented();
+                    System.out.printf("  ASYNC FG %s (directStorage=%s) | ordered flipped BGRA8 outputs=%d | paced presents=%d%n",
+                            fgBackend.label, directStorage, fgMultiplier, presentedImages[0]);
                 }
             }
         } finally {
@@ -569,7 +533,7 @@ public final class GpuSmoke {
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         var gpu = new Gpu(d, family, compQ, compFamily, null, retired::add);
         int[] shared = gpu.sharedFamilies();
-        int swapCount = 16;
+        int swapCount = useFg ? 16 : 0;
         StorageImage[] mockSwap = new StorageImage[swapCount];
         long[] swapImgs = new long[swapCount];
         long[] swapViews = new long[swapCount];
@@ -625,10 +589,17 @@ public final class GpuSmoke {
             Arrays.fill(textures, atlas.view);
             View prevView = null;
             int swapCursor = 0;
+            require(upscalerBackend == Upscaler.Backend.NATIVE || image.upscaler != null, "Missing benchmark upscaler");
+            require(!useFg || fg.maxMultiFrame + 1 >= fgMultiplier, "Unsupported FG benchmark multiplier");
             int total = warmup + measured;
             long tStart = 0;
             for (int f = 0; f < total; f++) try (var s = MemoryStack.stackPush()) {
                 if (f == warmup) {
+                    check(vkWaitForFences(d, s.longs(gfxFences[0], gfxFences[1]), true, 30_000_000_000L), "bench warmup");
+                    if (fg != null) {
+                        fg.drainAsyncCompute();
+                        pacer.flushAndWait();
+                    }
                     presentTimestamps.clear();
                     tStart = System.nanoTime();
                 }
@@ -649,7 +620,7 @@ public final class GpuSmoke {
                 Gpu.sync(gCmd);
                 var fr = ring[rSlot];
                 fr.start(gCmd, stats);
-                View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
+                View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), .02f);
                 accel.begin();
                 int quads = QualityScene.mesh(fr.dynamicUpload.mapped);
                 accel.ensureIndices(gCmd, quads);
@@ -658,7 +629,7 @@ public final class GpuSmoke {
                 var build = accel.new Build(s, false, quads, 0, false);
                 var blas = fr.actors.fit(build);
                 build.record(gCmd, blas, fr.dynamic.address);
-                fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -QualityScene.camera(f), 0, 0);
+                fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -cameraX(f, .02f), 0, 0);
                 fr.uploadScene(gCmd);
                 Accel.uploadsReady(gCmd);
                 Accel.bottomReady(gCmd);
@@ -671,6 +642,7 @@ public final class GpuSmoke {
                     fg.captureWorld(gCmd, output.image, image.depthImage(), image.motionImage(), curView, prevView, reset);
                     int fgSlot = fg.lastCapturedSlot();
                     int outCount = fg.plannedOutputCount(fgMultiplier);
+                    if (f >= warmup) require(outCount == fgMultiplier, "FG benchmark fell back");
                     long readySeq = fg.recordAsyncHandoff(gCmd, output.image);
                     fr.end(gCmd);
                     check(vkEndCommandBuffer(gCmd), "bench cmd end");
@@ -700,10 +672,11 @@ public final class GpuSmoke {
                     gfxSub.pSignalSemaphoreInfos(sigs);
                     check(vkQueueSubmit2KHR(q, gfxSub, gfxFences[rSlot]), "bench gfx submit");
 
-                    fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, true,
+                    int produced = fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, true,
                             VK_FORMAT_B8G8R8A8_UNORM, w, h, imgIdx, acq, presSems, outCount, stageSeqs, 0L);
+                    require(produced == outCount - 1, "Frame generation failed during benchmark");
                     if (outCount > 1) {
-                        pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, false);
+                        pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, produced, false);
                     }
                     var drainSub = VkSubmitInfo2.calloc(1, s).sType$Default();
                     var pWaits = VkSemaphoreSubmitInfo.calloc(outCount, s);
@@ -725,7 +698,11 @@ public final class GpuSmoke {
             }
             if (fg != null) fg.drainAsyncCompute();
             double totalMs = (System.nanoTime() - tStart) / 1e6;
-            if (pacer != null) pacer.flushAndWait();
+            if (pacer != null) {
+                pacer.flushAndWait();
+                require(fg.active() && presentTimestamps.size() == measured * fgMultiplier, "Incomplete FG benchmark");
+            }
+            require(image.upscaler == null || image.upscaler.active(), "Inactive benchmark upscaler");
             double avgRealMs = totalMs / measured;
             int mult = useFg ? fgMultiplier : 1;
             String paceInfo = "";
@@ -737,11 +714,12 @@ public final class GpuSmoke {
                 Arrays.sort(gaps);
                 double median = gaps[gaps.length / 2];
                 double p95 = gaps[(int) (gaps.length * 0.95)];
-                double pacedFps = 1000.0 * (end - 1) / ((presentTimestamps.get(end - 1) - presentTimestamps.get(0)) / 1e6);
-                paceInfo = String.format(" | paced=%.1f FPS (median gap %.2f ms, P95 %.2f ms)", pacedFps, median, p95);
+                paceInfo = String.format(Locale.ROOT, " | %d mock presents, gap P50 %.2f ms P95 %.2f ms",
+                        presentTimestamps.size(), median, p95);
             }
-            System.out.printf("  ASYNC BENCH 4K %s | FG=%s %dx | real=%.2f ms (%.1f real FPS -> %.1f out FPS)%s%n",
-                    image.mode(), fgBackend.label, mult, avgRealMs, 1000.0 / avgRealMs, 1000.0 * mult / avgRealMs, paceInfo);
+            System.out.printf(Locale.ROOT, "  OFFSCREEN %dx%d -> %dx%d %s | FG=%s %dx | %d real frames, %.2f ms (%.1f FPS)%s%n",
+                    size.width(), size.height(), w, h, image.mode(), fgBackend.label, mult,
+                    measured, avgRealMs, 1000.0 / avgRealMs, paceInfo);
         } finally {
             try (var s = MemoryStack.stackPush()) {
                 var pFence = s.callocLong(1);
@@ -798,9 +776,8 @@ public final class GpuSmoke {
             var names = new LinkedHashSet<String>();
             List<FeatureSet> requested = new ArrayList<>();
             requested.add(Features.rayQueries());
-            if (upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench) {
-                requested.add(Features.fsr());
-            }
+            boolean usesFsr = upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench;
+            if (usesFsr) requested.add(Features.fsr());
             if (sr || fgBackend == FrameGen.Backend.DLSS_FG) {
                 if (upscalerBackend == Upscaler.Backend.DLSS || upscalerBackend == Upscaler.Backend.DLSS_RR
                         || allPresets || fgBackend == FrameGen.Backend.DLSS_FG) {
@@ -811,11 +788,9 @@ public final class GpuSmoke {
             boolean reflexExts = deviceSupportsExtension(physical, "VK_NV_low_latency2")
                     && deviceSupportsExtension(physical, "VK_KHR_present_id");
             if (reflexExts) requested.add(Features.reflex());
-            if (upscalerBackend == Upscaler.Backend.FSR) {
-                if (deviceSupportsExtension(physical, "VK_KHR_compute_shader_derivatives")
-                        && deviceSupportsExtension(physical, "VK_EXT_subgroup_size_control")) {
-                    requested.add(Features.fsr4());
-                }
+            if (usesFsr && deviceSupportsExtension(physical, "VK_KHR_compute_shader_derivatives")
+                    && deviceSupportsExtension(physical, "VK_EXT_subgroup_size_control")) {
+                requested.add(Features.fsr4());
             }
             for (var set : requested) {
                 names.addAll(set.extensions());
@@ -877,15 +852,24 @@ public final class GpuSmoke {
                         render(d, family, queue, compFamily, compQueue, cmd, 960, 540, preset != Reconstruction.NATIVE, 1);
                     }
                 } else if (fgBench) {
-                    mode = Reconstruction.QUALITY;
-                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.OFF; fgMultiplier = 1;
-                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
-                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 2;
-                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
-                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4;
-                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
-                    upscalerBackend = Upscaler.Backend.FSR; fgBackend = FrameGen.Backend.FSR_FG; fgMultiplier = 2;
-                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
+                    require(compQueue != null && compFamily != family, "Benchmark requires an async compute queue");
+                    System.out.println("OFFSCREEN uses a mock swapchain. No display FPS or end-to-end latency is measured.");
+                    for (var backend : List.of(Upscaler.Backend.DLSS_RR, Upscaler.Backend.DLSS,
+                            Upscaler.Backend.FSR, Upscaler.Backend.NATIVE)) {
+                        upscalerBackend = backend;
+                        mode = backend == Upscaler.Backend.NATIVE ? Reconstruction.NATIVE : Reconstruction.PERFORMANCE;
+                        int last = switch (backend) {
+                            case DLSS_RR -> 4;
+                            case FSR -> 2;
+                            default -> 1;
+                        };
+                        for (int multiplier = 1; multiplier <= last; multiplier++) {
+                            fgMultiplier = multiplier;
+                            fgBackend = multiplier == 1 ? FrameGen.Backend.OFF
+                                    : backend == Upscaler.Backend.FSR ? FrameGen.Backend.FSR_FG : FrameGen.Backend.DLSS_FG;
+                            benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 24, 144);
+                        }
+                    }
                 } else render(d, family, queue, compFamily, compQueue, cmd, w, h, sr, frames);
             } finally {
                 retired.forEach(Runnable::run); retired.clear();
@@ -897,8 +881,8 @@ public final class GpuSmoke {
 
     public static void main(String[] args) throws Exception {
         Set<String> validCases = Set.of(
-                "small", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
-                "4k", "quality", "native-quality", "ultra-quality", "presets",
+                "small", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
+                "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "atmosphere", "dlss-atmosphere",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
@@ -936,7 +920,7 @@ public final class GpuSmoke {
         fgBench = c.equals("fg-bench");
 
         boolean sr = !weather && !lighting && !grass && !lamp && !water
-                && !c.equals("small") && !c.equals("native-quality")
+                && !c.equals("small") && !c.startsWith("native-")
                 && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
         boolean full = c.equals("4k");
@@ -947,10 +931,17 @@ public final class GpuSmoke {
             case "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
             case "dlaa-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
             case "fsr", "fsr-exposure", "fsr-storm", "fsr-lightning" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "native-dlss-fg", "native-fsr-fg" -> {
+                upscalerBackend = Upscaler.Backend.NATIVE;
+                mode = Reconstruction.NATIVE;
+                fgBackend = c.equals("native-dlss-fg") ? FrameGen.Backend.DLSS_FG : FrameGen.Backend.FSR_FG;
+                fgMultiplier = 2;
+            }
             case "dlss-fg" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 2; }
+            case "dlss-mfg3" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 3; }
             case "dlss-mfg" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4; }
             case "fsr-fg" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.FSR_FG; fgMultiplier = 2; }
-            case "fg-bench" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4; }
+            case "fg-bench" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.PERFORMANCE; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4; }
             case "dlss-ice" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.PERFORMANCE; }
             default -> {
                 upscalerBackend = sr ? Upscaler.Backend.DLSS : Upscaler.Backend.NATIVE;
@@ -1009,9 +1000,10 @@ public final class GpuSmoke {
                 else if (atmosphere) device(instance, selected, sr, AtmosphereProbe.W, AtmosphereProbe.H, sr ? AtmosphereProbe.GRADING_FRAMES : AtmosphereProbe.FRAMES);
                 else {
                     int frames = weather ? WeatherProbe.FRAMES : lighting ? LightingProbe.FRAMES : quality ? QualityScene.FRAMES
-                            : fgBackend != FrameGen.Backend.OFF ? 4 : (sr || lamp ? 2 : 1);
-                    device(instance, selected, sr, quality ? QualityScene.W : full ? W : sr ? 1920 : 384,
-                            quality ? QualityScene.H : full ? H : sr ? 1080 : 216, frames);
+                            : fgBackend != FrameGen.Backend.OFF ? 14 : (sr || lamp ? 2 : 1);
+                    boolean hd = sr || fgBackend != FrameGen.Backend.OFF;
+                    device(instance, selected, sr, quality ? QualityScene.W : full ? W : hd ? 1920 : 384,
+                            quality ? QualityScene.H : full ? H : hd ? 1080 : 216, frames);
                 }
             } finally {
                 if (messenger != 0) vkDestroyDebugUtilsMessengerEXT(instance, messenger, null);

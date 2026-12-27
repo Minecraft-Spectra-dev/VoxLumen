@@ -19,36 +19,21 @@ void main() {
     uint idx=addressOf(p);
     // RR consumes current radiance, depth and geometry. The temporal age field is unused.
     Sample s=decodeSample(noisy.data[idx]);
-    uvec4 g=guides.data[idx];
-    if ((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u &&
+    uvec4 guide=guides.data[idx];
+    if ((scene.water.x&WATER_SUN)!=0u && (guide.w&WET_GUIDE)!=0u &&
         (scene.mode.w==IN_WATER || (s.packed&SPEC_BIT)!=0u))
-        g=resolveWater(p,g);
-    bool sky=(s.packed&SKY_BIT)!=0u;
-    vec3 dir=rayDirection(p);
-    vec3 point=dir*s.depth;
-    float z=max(.05,dot(point,scene.forwardFar.xyz));
-    float reversed=(s.packed&HAND_BIT)!=0u ? 1.0 : (sky ? 0.0 : .05/z);
-    point.y-=verticalSpeed(g.w)*scene.waterDt;
-    if (!sky) point+=scene.eyeDeltaValid.xyz;
-    float oldZ=dot(point,scene.oldForward.xyz);
-    vec2 motionPx=vec2(0);
-    if (oldZ>.001 && scene.eyeDeltaValid.w>0 && (s.packed&HAND_BIT)==0u) {
-        vec2 ndc=vec2(dot(point,scene.oldRightX.xyz)/scene.oldRightX.w,
-                      dot(point,scene.oldUpY.xyz)/scene.oldUpY.w)/oldZ;
-        motionPx=(ndc*.5+.5)*vec2(scene.dims.xy)-(vec2(p)+.5+scene.jitter.xy);
-        motionPx=clamp(motionPx,-vec2(scene.dims.xy),vec2(scene.dims.xy));
-    }
-
-    vec2 pgb=unpackHalf2x16(g.y);
-    vec3 direct=vec3(unpackHalf2x16(g.x),pgb.x);
-    vec3 response=vec3(pgb.y,unpackHalf2x16(g.z));
+        guide=resolveWater(p,guide);
+    #include "motion.glsl"
+    vec2 pgb=unpackHalf2x16(guide.y);
+    vec3 direct=vec3(unpackHalf2x16(guide.x),pgb.x);
+    vec3 response=vec3(pgb.y,unpackHalf2x16(guide.z));
     float hitDist=0.0;
     float rough=0.90;
-    if ((g.w&WET_GUIDE)!=0u) {
-        rough=(g.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
+    if ((guide.w&WET_GUIDE)!=0u) {
+        rough=(guide.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
         hitDist=0.0;
     } else {
-        vec2 aux=unpackHalf2x16(g.w);
+        vec2 aux=unpackHalf2x16(guide.w);
         hitDist=aux.x;
         rough=clamp(aux.y,.02,1.0);
     }

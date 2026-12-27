@@ -72,58 +72,59 @@ final class Kernels implements AutoCloseable {
         noiseReady = true;
     }
 
-    /** Exports depth + motion textures via sr_prepare when rendering at Native resolution with Frame Generation. */
+    /** Native display and frame-generation guides share a single pass. */
     private final class NativeGuides implements AutoCloseable {
-        final StorageImage hdr, depth, motion;
-        final long descLayout, pool, set, pipeLayout, prepare;
+        final StorageImage depth, motion;
+        final long descLayout, pool, set, pipeLayout, finish;
 
         NativeGuides(int w, int h) {
             try (var s = MemoryStack.stackPush()) {
                 int usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                         | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-                hdr = new StorageImage(gpu, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, usage);
                 depth = new StorageImage(gpu, w, h, VK_FORMAT_R32_SFLOAT, usage);
                 motion = new StorageImage(gpu, w, h, VK_FORMAT_R16G16_SFLOAT, usage);
-                var bindings = VkDescriptorSetLayoutBinding.calloc(3, s);
-                for (int i = 0; i < 3; i++) {
-                    bindings.get(i).binding(i).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                var bindings = VkDescriptorSetLayoutBinding.calloc(2, s);
+                for (int i = 0; i < 2; i++) {
+                    bindings.get(i).binding(i + 1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                             .descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
                 }
                 var out = s.callocLong(1);
                 Gpu.check(vkCreateDescriptorSetLayout(gpu.d, VkDescriptorSetLayoutCreateInfo.calloc(s).sType$Default()
                         .pBindings(bindings), null, out), "guide bindings");
                 descLayout = out.get(0);
-                var sizes = VkDescriptorPoolSize.calloc(1, s).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(3);
+                var sizes = VkDescriptorPoolSize.calloc(1, s).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(2);
                 Gpu.check(vkCreateDescriptorPool(gpu.d, VkDescriptorPoolCreateInfo.calloc(s).sType$Default()
                         .maxSets(1).pPoolSizes(sizes), null, out), "guide pool");
                 pool = out.get(0);
                 Gpu.check(vkAllocateDescriptorSets(gpu.d, VkDescriptorSetAllocateInfo.calloc(s).sType$Default()
                         .descriptorPool(pool).pSetLayouts(s.longs(descLayout)), out), "guide set");
                 set = out.get(0);
-                StorageImage[] imgs = {hdr, depth, motion};
-                var writes = VkWriteDescriptorSet.calloc(3, s);
-                for (int i = 0; i < 3; i++) {
+                StorageImage[] imgs = {depth, motion};
+                var writes = VkWriteDescriptorSet.calloc(2, s);
+                for (int i = 0; i < 2; i++) {
                     var info = VkDescriptorImageInfo.calloc(1, s).imageView(imgs[i].view)
                             .imageLayout(VK_IMAGE_LAYOUT_GENERAL);
-                    writes.get(i).sType$Default().dstSet(set).dstBinding(i)
+                    writes.get(i).sType$Default().dstSet(set).dstBinding(i + 1)
                             .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(info).descriptorCount(1);
                 }
                 vkUpdateDescriptorSets(gpu.d, writes, null);
                 Gpu.check(vkCreatePipelineLayout(gpu.d, VkPipelineLayoutCreateInfo.calloc(s).sType$Default()
                         .pSetLayouts(s.longs(descriptors, descLayout)), null, out), "guide layout");
                 pipeLayout = out.get(0);
-                prepare = gpu.pipeline(pipeLayout, "sr_prepare");
+                finish = gpu.pipeline(pipeLayout, "native_finish");
+            } catch (Throwable failure) {
+                close();
+                throw failure;
             }
         }
 
         void record(VkCommandBuffer cmd, Frame frame, int w, int h) {
             try (var s = MemoryStack.stackPush()) {
-                hdr.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 depth.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 motion.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0,
                         s.longs(frame.set, set), null);
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, prepare);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, finish);
                 vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
                 depth.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 motion.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -132,11 +133,10 @@ final class Kernels implements AutoCloseable {
 
         @Override
         public void close() {
-            if (prepare != 0) vkDestroyPipeline(gpu.d, prepare, null);
+            if (finish != 0) vkDestroyPipeline(gpu.d, finish, null);
             if (pipeLayout != 0) vkDestroyPipelineLayout(gpu.d, pipeLayout, null);
             if (pool != 0) vkDestroyDescriptorPool(gpu.d, pool, null);
             if (descLayout != 0) vkDestroyDescriptorSetLayout(gpu.d, descLayout, null);
-            if (hdr != null) hdr.close();
             if (depth != null) depth.close();
             if (motion != null) motion.close();
         }
@@ -153,7 +153,6 @@ final class Kernels implements AutoCloseable {
         final RenderSize input;
         final Upscaler.Backend requestedBackend;
         final Reconstruction request;
-        final boolean needGuideTextures;
         final long libraryGeneration;
         Upscaler upscaler;
         private NativeGuides nativeGuides;
@@ -167,7 +166,6 @@ final class Kernels implements AutoCloseable {
             height = h;
             requestedBackend = backend;
             request = requested;
-            needGuideTextures = needGuides;
             libraryGeneration = RuntimeLibraries.generation();
             if (backend != Upscaler.Backend.NATIVE && request != Reconstruction.NATIVE) {
                 try {
@@ -182,9 +180,7 @@ final class Kernels implements AutoCloseable {
                 }
             }
             input = upscaler == null ? new RenderSize(w, h) : upscaler.input();
-            if (upscaler == null && needGuides) {
-                nativeGuides = new NativeGuides(input.width(), input.height());
-            }
+            if (needGuides) enableNativeGuides(true);
             long frameBytes = 16L * input.width() * input.height();
             long outBytes = 4L * w * h;
             if (Math.max(frameBytes + 16, outBytes) > gpu.maxStorage)
@@ -201,6 +197,16 @@ final class Kernels implements AutoCloseable {
             // The final copy is bit-preserving between the two 32-bit color formats.
             output = new StorageImage(gpu, w, h, VK_FORMAT_R32_UINT,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        }
+
+        void enableNativeGuides(boolean enabled) {
+            if (upscaler != null) return;
+            if (enabled && nativeGuides == null) {
+                nativeGuides = new NativeGuides(width, height);
+            } else if (!enabled && nativeGuides != null) {
+                gpu.later(nativeGuides::close);
+                nativeGuides = null;
+            }
         }
 
         Gpu.Buffer scratch(boolean bounce, boolean wet, Gpu.Buffer previousHistory) {
@@ -405,11 +411,9 @@ final class Kernels implements AutoCloseable {
             }
             if (images.nativeGuides != null) {
                 images.nativeGuides.record(cmd, frame, size.width(), size.height());
-                try (var s = MemoryStack.stackPush()) {
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.set), null);
-                }
+            } else {
+                dispatch(cmd, upscale, images.width, images.height);
             }
-            dispatch(cmd, upscale, images.width, images.height);
         }
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);

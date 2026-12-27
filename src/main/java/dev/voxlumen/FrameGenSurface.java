@@ -282,11 +282,18 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             long deadline = System.nanoTime() + timeoutNs;
             int r;
             while (true) {
-                r = vkAcquireNextImageKHR(vkDevice, swapchain, Math.min(timeoutNs, 1_000_000L),
-                        sem, VK_NULL_HANDLE, idx);
+                // The swapchain is also accessed by the present thread and Reflex. Never
+                // block it inside acquire while the pacer still has images to release.
+                long slice = pacer.ownedImages() > 0 ? 0L : Math.min(timeoutNs, 1_000_000L);
+                FrameGen.QUEUE_LOCK.lock();
+                try {
+                    r = vkAcquireNextImageKHR(vkDevice, swapchain, slice, sem, VK_NULL_HANDLE, idx);
+                } finally {
+                    FrameGen.QUEUE_LOCK.unlock();
+                }
                 if (r != VK_TIMEOUT && r != VK_NOT_READY) break;
                 if (swapchainOutOfDate || System.nanoTime() >= deadline) return false;
-                Thread.yield();
+                java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
             }
             if (r == VK_ERROR_OUT_OF_DATE_KHR) {
                 swapchainSuboptimal = true;
@@ -309,6 +316,10 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
 
     @Override
     public void acquireNextTexture() throws SurfaceException {
+        if (pacer.takeFailure()) {
+            swapchainSuboptimal = swapchainOutOfDate = true;
+            throw new SurfaceException("Asynchronous presentation failed");
+        }
         if (eatenException != null) {
             var ex = eatenException;
             eatenException = null;
@@ -346,8 +357,9 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         int h = Math.min(swapchainHeight, srcH);
         var cmd = encoder.allocateAndBeginTransientCommandBuffer();
         try (var s = MemoryStack.stackPush()) {
+            // The layout transition itself must follow the matching acquire wait stage.
             var toTransfer = VkImageMemoryBarrier2.calloc(1, s).sType$Default()
-                    .srcStageMask(0L).srcAccessMask(0L)
+                    .srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR).srcAccessMask(0L)
                     .dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR).dstAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR)
                     .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
                     .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
@@ -378,9 +390,9 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         Gpu.check(vkEndCommandBuffer(cmd), "end surface blit");
         encoder.waitSemaphore(acquireSem, 0L, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
         encoder.execute(cmd);
-        encoder.signalSemaphore(presentSemaphores[dstImageIndex], 0L, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
+        encoder.signalSemaphore(presentSemaphores[dstImageIndex], 0L, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
         if (readyTimeline != 0L && stageSeq > 0L) {
-            encoder.signalSemaphore(readyTimeline, stageSeq, VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
+            encoder.signalSemaphore(readyTimeline, stageSeq, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
         }
     }
 
@@ -418,6 +430,8 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             if (r == VK_SUBOPTIMAL_KHR) {
                 swapchainSuboptimal = true;
             } else if (r < 0) {
+                swapchainSuboptimal = swapchainOutOfDate = true;
+                eatenException = new SurfaceException("vkQueuePresentKHR failed: " + r);
                 Config.LOG.warn("vkQueuePresentKHR returned {}", r);
                 return false;
             }
@@ -463,7 +477,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
                 for (int i = 0; i < extraAcquired; i++) {
                     long seq = session.nextStageSequence();
                     pendingStageSeqs[i] = seq;
-                    recordBlit(encoder, session.generated0[i].image, srcW, srcH,
+                    recordBlit(encoder, session.generated[i].image, srcW, srcH,
                             pendingImages[i], pendingAcquireSems[i], pendingReadyTimeline, seq);
                 }
                 long realSeq = session.nextStageSequence();
@@ -491,21 +505,25 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
 
         // RenderPearl has submitted graphicsReadySem by now. Wait for free WSI images
         // while the GPU renders the world, keeping the previous batch evenly spaced.
-        if (asyncSession != null) count = acquireBatch(pendingOutputCount);
+        if (asyncSession != null) {
+            asyncSession.graphicsSubmitted();
+            count = acquireBatch(pendingOutputCount);
+        }
         if (count == 1 && pacer.hasPending()) pacer.flushAndWait();
         long frameId = Reflex.claimFrameId();
         // The game's present ends when work is handed off. VK_NV_low_latency2 attributes every
         // subsequent vkQueuePresentKHR (including the delayed real image) to this same frame.
         Reflex.presentMarker(frameId, false, true);
         try {
+            int generated = count - 1;
             if (asyncSession != null) {
-                asyncSession.submitAsyncCompute(asyncSlot, asyncSeq, swapchainImages, swapchainViews,
+                generated = asyncSession.submitAsyncCompute(asyncSlot, asyncSeq, swapchainImages, swapchainViews,
                         swapchainStorageSupported, swapchainFormat, swapchainWidth, swapchainHeight,
                         pendingImages, pendingAcquireSems, presentSemaphores, count, pendingStageSeqs, frameId);
             }
             if (count > 1) {
                 pacer.enqueue(swapchain, pendingImages, pendingPresentSems, readyTimeline,
-                        pendingStageSeqs, frameId, count, fifoMode);
+                        pendingStageSeqs, frameId, count, generated, fifoMode);
             } else if (presentImage(swapchain, pendingImages[0], pendingPresentSems[0],
                     Reflex.presentationId(frameId, 0), 0L)) {
                 FrameGen.recordPresented(1, 0);

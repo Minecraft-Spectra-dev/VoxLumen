@@ -566,7 +566,7 @@ public final class Checks {
         }
     }
     static void testFrameGenPacer() throws Exception {
-        FrameGen.takePresentedCount();
+        long presentedBefore = FrameGen.presentedCount();
         FrameGen.consumeDisplayedGeneratedFrames();
         var timelineVal = new java.util.concurrent.atomic.AtomicLong(0L);
         var presentTimes = java.util.Collections.synchronizedList(new ArrayList<Long>());
@@ -584,13 +584,20 @@ public final class Checks {
                 return timelineVal.get() >= value;
             }
         };
-        // Verify Reflex monotonic present ID reservation and scaled frame-limit interval math
+        // Verify monotonic WSI IDs and the per-present interval used by Reflex
         check(Reflex.presentationId(0L, 3) == 0L, "No WSI id without a claimed Reflex frame");
         check(Reflex.presentationId(2L, 0) > Reflex.presentationId(1L, 3), "4x to 1x WSI ID order");
         check(Reflex.presentationId(3L, 0) > Reflex.presentationId(2L, 0), "1x to 4x WSI ID order");
-        check(Reflex.computeMinimumIntervalUs(260, 4) == 0, "Unlimited FPS yields 0us Reflex cap");
-        check(Reflex.computeMinimumIntervalUs(120, 1) == 8334, "120 FPS 1x Reflex interval");
-        check(Reflex.computeMinimumIntervalUs(120, 4) == 33334, "120 FPS 4x FG Reflex interval");
+        check(Reflex.inputWaitNs(10_000_000L, 1_000_000L, 250_000_000L) == 7_000_000L,
+                "Host processing consumes part of the FG budget");
+        check(Reflex.inputWaitNs(6_000_000L, 7_000_000L, 250_000_000L) == 0L,
+                "Never oversleep after a late present");
+        check(Reflex.inputWaitNs(0L, 50_000L, 250_000_000L) == 250_000_000L,
+                "No GPU timestamp uses the normal timeout");
+        check(Reflex.inputWaitNs(900_000_000L, 0L, 250_000_000L) == 250_000_000L, "Bounded wait after stall");
+        check(Reflex.computeMinimumIntervalUs(260) == 0, "Unlimited FPS yields 0us Reflex cap");
+        check(Reflex.computeMinimumIntervalUs(120) == 8334, "120 FPS per-present interval at all FG rates");
+        check(Reflex.computeMinimumIntervalUs(30) == 33334, "30 FPS AFK per-present interval");
 
         try (var pacer = new FrameGenPacer(fakeTimeline, (sc, img, sem, pid, frameId) -> {
             presentTimes.add(System.nanoTime());
@@ -603,12 +610,12 @@ public final class Checks {
             int[] imgs = {0, 1, 2, 3};
             long[] sems = {10, 11, 12, 13};
             long t0 = System.nanoTime();
-            pacer.enqueue(1L, imgs, sems, 1L, new long[]{1, 2, 3, 4}, 1L, 4, false);
+            pacer.enqueue(1L, imgs, sems, 1L, new long[]{1, 2, 3, 4}, 1L, 4, 3, false);
             long enqueueUs = (System.nanoTime() - t0) / 1000L;
             check(enqueueUs < 50_000L, "enqueue blocked render thread: " + enqueueUs + " us");
             // Queue batch 2 immediately (unsignaled!) just like RenderPearl CPU 1 frame ahead of GPU.
             pacer.enqueue(1L, new int[]{4, 5, 6, 7}, sems, 1L, new long[]{5, 6, 7, 8},
-                    2L, 4, false);
+                    2L, 4, 3, false);
             // GPU completes batch 1 -> batch 1 must pace across ~8-11 ms even though batch 2 is already queued!
             check(pacer.ownedImages() == 8, "Both batches initially hold swapchain images");
             timelineVal.set(4L);
@@ -624,7 +631,7 @@ public final class Checks {
             check(presentImages.size() == 8 && pacer.ownedImages() == 0, "Batch 2 did not drain cleanly");
             check(framesSeen.subList(4, 8).equals(List.of(2L, 2L, 2L, 2L)), "Queued batch retains its own frame ID");
             check(presentIdsSeen.subList(4, 8).equals(List.of(5L, 6L, 7L, 8L)), "WSI IDs increase across batches");
-            check(FrameGen.takePresentedCount() == 8L, "Presented total count mismatch");
+            check(FrameGen.presentedCount() - presentedBefore == 8L, "Presented total count mismatch");
             check(FrameGen.consumeDisplayedGeneratedFrames() == 6, "Generated frame count mismatch (expected 3*2=6)");
 
             // FIFO mode should bypass CPU sleep and present immediately
@@ -632,12 +639,35 @@ public final class Checks {
             presentImages.clear();
             long fifoStart = System.nanoTime();
             pacer.enqueue(1L, imgs, sems, 1L, new long[]{9, 10, 11, 12},
-                    3L, 4, true);
+                    3L, 4, 3, true);
             pacer.flushAndWait();
             long fifoMs = (System.nanoTime() - fifoStart) / 1_000_000L;
             check(presentImages.size() == 4 && fifoMs < 50L, "FIFO mode delayed unexpectedly: " + fifoMs + "ms");
             check(framesSeen.subList(8, 12).equals(List.of(3L, 3L, 3L, 3L)), "FIFO Reflex grouping");
-            check(FrameGen.takePresentedCount() == 4L && FrameGen.consumeDisplayedGeneratedFrames() == 3, "FIFO counters mismatch");
+            check(FrameGen.presentedCount() - presentedBefore == 12L && FrameGen.consumeDisplayedGeneratedFrames() == 3, "FIFO counters mismatch");
+            pacer.enqueue(1L, imgs, sems, 0L, sems, 4L, 4, 1, true);
+            pacer.flushAndWait();
+            check(presentImages.size() == 8 && FrameGen.presentedCount() - presentedBefore == 14L
+                    && FrameGen.consumeDisplayedGeneratedFrames() == 1, "Duplicate fallback images do not count");
+        }
+        try (var pacer = new FrameGenPacer(fakeTimeline, (sc, img, sem, pid, frameId) -> img != 0)) {
+            long before = FrameGen.presentedCount();
+            pacer.enqueue(1L, new int[]{0, 1}, new long[2], 0L, new long[2], 0L, 2, 1, true);
+            pacer.flushAndWait();
+            check(!pacer.hasPending() && FrameGen.presentedCount() == before + 1
+                    && FrameGen.consumeDisplayedGeneratedFrames() == 0, "Rejected present did not inflate FPS");
+        }
+        try (var pacer = new FrameGenPacer(fakeTimeline, (sc, img, sem, pid, frameId) -> {
+            if (img == 1) throw new IllegalStateException("Simulated presentation exception");
+            return true;
+        })) {
+            long before = FrameGen.presentedCount();
+            pacer.enqueue(1L, new int[]{0, 1, 2, 3}, new long[4], 0L, new long[4], 0L, 4, 3, true);
+            pacer.flushAndWait();
+            check(!pacer.hasPending() && pacer.ownedImages() == 0 && pacer.takeFailure() && !pacer.takeFailure(),
+                    "Interrupted presentation did not release its remaining acquisition budget");
+            check(FrameGen.presentedCount() == before + 1 && FrameGen.consumeDisplayedGeneratedFrames() == 1,
+                    "Count only completed presents after a callback exception");
         }
         System.out.println("  FrameGenPacer & Reflex: non-blocking enqueue, trimmed-mean pacing, monotonic present IDs, FIFO & FPS counters passed");
     }
@@ -729,12 +759,15 @@ public final class Checks {
         FrameStats stats = new FrameStats();
         FrameStats.Snapshot out = null;
         long now = 1;
-        for (int i = 0; i <= 1000; i++, now += 5_000_000L) out = stats.sample(now, true);
-        check(out != null && out.frames() == 1000 && out.fps() == 200 && out.p99Millis() == 5, "Frame interval statistics");
-        stats.sample(now, false);
-        stats.sample(now, true);
-        for (int i = 0; i < 500; i++) out = stats.sample(now += 10_000_000L, true);
-        check(out != null && out.fps() == 100 && out.p99Millis() == 10, "Slow intervals");
+        for (int i = 0; i <= 1000; i++, now += 5_000_000L) out = stats.sample(now, true, 4000L + i * 4L);
+        check(out != null && out.frames() == 1000 && out.fps() == 200 && out.p99Millis() == 5 && out.presentedFps() == 800, "Frame interval statistics");
+        stats.sample(now, false, 10000L);
+        stats.sample(now, true, 12000L);
+        for (int i = 0; i < 500; i++) out = stats.sample(now += 10_000_000L, true, 12000L + (i + 1L) * 2L);
+        check(out != null && out.fps() == 100 && out.p99Millis() == 10 && out.presentedFps() == 200,
+                "Slow intervals with presentations outside the sample window");
+        stats.resetWindow();
+        check(stats.sample(now + 9_000_000_000L, true, 50000L) == null, "Mode change starts a fresh interval");
         for (int i = 0; i < 72; i++) {
             stats.observeGpu((i & 1) == 0 ? .1 : 250);
             check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840, 2160).equals(new RenderSize(1280, 720)), "Fixed SR size");
@@ -849,7 +882,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("clouds", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish",
+        for (String name : List.of("clouds", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -885,6 +918,7 @@ public final class Checks {
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
                 case "sr_finish" -> Set.of(1, 3, 4, 7, 13);
+                case "native_finish" -> Set.of(1, 2, 4, 6, 7, 8, 13);
                 case "fg_flip" -> Set.of(0, 1);
                 case "precipitation" -> Set.of(1, 4, 6, 8, 13);
                 case "exposure" -> Set.of(1, 4, 6, 8, 12);

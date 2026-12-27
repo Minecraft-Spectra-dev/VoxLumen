@@ -14,6 +14,18 @@
 
 DLSS-RR、DLSS 帧生成和 AMD FSR 的额外运行库可以在游戏内按需下载，或从本地导入到游戏实例的 `.fabric/voxlumen/libs/`。仅使用可信的厂商文件。DLSS 帧生成可在支持的显卡上选择 2×、3× 或 4×，FSR 帧生成支持 2×。倍数指每个真实帧加上插入帧的总数。插帧占用 GPU 时间，实际输出增幅还受显示刷新率、帧率上限和呈现方式影响。
 
+### 怎么判断插帧效果
+
+在 **画质与性能** 打开 **性能日志**。进入世界、关闭菜单，等区块加载稳定，在游戏实例的 `logs/latest.log` 里搜索 `world FPS`。对比不同倍率时保持同一视角、输出分辨率和画质，记录垂直同步与帧率上限。切换配置后重新计时，通常约 5 秒输出一行。
+
+| 日志字段 | 读数含义 |
+| --- | --- |
+| `world FPS` | 每秒实际渲染的世界帧数。估算插帧增幅时，先看开了插帧之后这个数还剩多少 |
+| `presented FPS` | 同一时段内 Vulkan 成功接受的有效呈现次数，含生成帧。显示器能完整显示多少帧还取决于刷新率与呈现方式 |
+| `P99` | 约 99% 的世界帧间隔不超过这个毫秒数。平均帧率相近时，数值越低通常越平稳 |
+
+例如日志显示 `120 world FPS (240 presented FPS)`，说明开启 2× 后，每秒渲染约 120 个世界帧，加上生成帧共呈现约 240 次。若出现 `unavailable` 或 `Spatial fallback`，请先确认运行库和硬件支持。
+
 ## 设置
 
 在 **选项 → 视频设置 → VoxLumen 光线追踪** 中选择分类。二级页只有开关、数值滑杆和多选项。选择 **返回** 或按 Esc 暂存当前页的更改，可以接着调整其他分类。在一级菜单选择 **应用并返回** 保存，选择 **取消** 或按 Esc 放弃全部修改。
@@ -156,8 +168,11 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-rr
 .\gradlew.bat gpuSmoke -PgpuCase=fsr
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-fg
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-mfg3
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-mfg
 .\gradlew.bat gpuSmoke -PgpuCase=fsr-fg
+.\gradlew.bat gpuSmoke -PgpuCase=native-dlss-fg
+.\gradlew.bat gpuSmoke -PgpuCase=native-fsr-fg
 .\gradlew.bat gpuSmoke -PgpuCase=fg-bench
 .\gradlew.bat gpuSmoke -PgpuCase=water
 .\gradlew.bat gpuSmoke -PgpuCase=caustics
@@ -195,6 +210,6 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat runClient
 ```
 
-离屏测试默认从 `build/gpu-test/libs/` 查找额外运行库，可用 `-PlibDir=<目录>` 指定已有文件。帧生成基准使用模拟交换链，不能据此判断显示器的实际刷新率。进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
+离屏测试默认从 `build/gpu-test/libs/` 查找额外运行库，可用 `-PlibDir=<目录>` 指定已有文件。帧生成用例会在单队列下逐张检查移动物体。支持异步计算时，还会回读模拟交换链的最后一批图像，核对直接写入与暂存复制两条路径的位移、次序、颜色和上下方向。`fg-bench` 以 4K 输出比较 RR 性能档 1× 至 4×、DLSS 性能档、FSR 性能档关／开插帧和原生模式。每组预热 24 帧，测量 144 个真实帧。模拟交换链的回调间隔无法反映显示器实际刷新率。进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
 
 NVIDIA 组件适用 SDK 中的许可条款，打包时 Gradle 会将相关许可文本写入 JAR。This software contains source code provided by NVIDIA Corporation.

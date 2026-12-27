@@ -22,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * ray tracing the next real frame.
  */
 public final class FrameGen {
-    /** Synchronizes host access to RenderPearl's graphics/present VkQueue across render & present threads. */
+    /** Serializes host-side WSI, queue and latency calls across render and present threads. */
     public static final ReentrantLock QUEUE_LOCK = new ReentrantLock();
 
     public enum Backend {
@@ -73,15 +73,17 @@ public final class FrameGen {
         final StorageImage[] backbuffer;
         final StorageImage[] depthSnap;
         final StorageImage[] motionSnap;
-        final StorageImage[][] generated; // [slot][0..maxMultiFrame-1]
-        final StorageImage[] generated0;  // convenience alias for slot 0 (used by GpuSmoke)
-        private final StorageImage[] presentStaging; // fallback if swapchain lacks STORAGE_BIT
+        // Async compute flips each output into its own swapchain image before the next
+        // evaluation. Only the single-queue path needs every generated image at once.
+        final StorageImage[] generated;
+        private StorageImage presentStaging; // used by compute only when WSI lacks STORAGE_BIT
 
         private final SlotMeta[] meta;
         private long handle;
         private boolean first = true, failed, hasWorldFrame;
         private int capturedSlot;
         private long nextSeq, nextStageSeq, lastSubmittedSeq;
+        private long worldBudgetNs, graphicsSubmitNs, pacedSeq;
         private StorageImage lastDepth, lastMotion;
         private long lastFrameNs;
 
@@ -144,8 +146,7 @@ public final class FrameGen {
                 this.backbuffer = new StorageImage[slots];
                 this.depthSnap = new StorageImage[slots];
                 this.motionSnap = new StorageImage[slots];
-                this.generated = new StorageImage[slots][maxMulti];
-                this.presentStaging = new StorageImage[slots];
+                this.generated = new StorageImage[asyncCompute ? 1 : maxMulti];
                 this.meta = new SlotMeta[slots];
 
                 int usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
@@ -158,11 +159,10 @@ public final class FrameGen {
                         depthSnap[sl] = new StorageImage(gpu, renderW, renderH, VK_FORMAT_R32_SFLOAT, usage, shared);
                         motionSnap[sl] = new StorageImage(gpu, renderW, renderH, VK_FORMAT_R16G16_SFLOAT, usage, shared);
                     }
-                    for (int i = 0; i < maxMulti; i++) {
-                        generated[sl][i] = new StorageImage(gpu, width, height, generatedFormat, usage, shared);
-                    }
                 }
-                this.generated0 = generated[0];
+                for (int i = 0; i < generated.length; i++) {
+                    generated[i] = new StorageImage(gpu, width, height, generatedFormat, usage);
+                }
 
                 this.presentReadySem = createTimelineSemaphore(gpu.d);
                 if (asyncCompute) {
@@ -253,6 +253,36 @@ public final class FrameGen {
         long graphicsReadySemaphore() { return graphicsReadySem; }
         long computeDoneSemaphore() { return computeDoneSem; }
         long nextSlotPrevDoneSeq() { return meta[(int) (nextSeq & 1L)].doneSeq; }
+
+        void observeWorldTime(double millis) {
+            if (!asyncCompute || !(millis > 0) || !Double.isFinite(millis)) return;
+            long sample = Math.round(millis * 1_000_000.0);
+            // Avoid chasing short chunk rebuilds and changes of reconstruction mode.
+            if (worldBudgetNs == 0) worldBudgetNs = sample;
+            else worldBudgetNs += Math.clamp(sample - worldBudgetNs, -worldBudgetNs / 6, worldBudgetNs / 6) / 4;
+        }
+
+        void graphicsSubmitted() {
+            graphicsSubmitNs = System.nanoTime();
+        }
+
+        /** Only used for uncapped async FG. The render thread must not wait for the
+         * trailing interpolated presents once graphics can accept the next world. */
+        boolean waitForInput(VkDevice device, long sleep, long value, long maxNs) {
+            if (device != gpu.d || !asyncCompute || failed || graphicsSubmitNs == 0
+                    || lastSubmittedSeq == 0 || pacedSeq == lastSubmittedSeq) return false;
+            pacedSeq = lastSubmittedSeq;
+            long waitNs = Reflex.inputWaitNs(worldBudgetNs, System.nanoTime() - graphicsSubmitNs, maxNs);
+            if (waitNs == 0) return true;
+            try (var s = MemoryStack.stackPush()) {
+                var info = VkSemaphoreWaitInfo.calloc(s).sType$Default().flags(VK_SEMAPHORE_WAIT_ANY_BIT)
+                        .semaphoreCount(2).pSemaphores(s.longs(sleep, graphicsReadySem))
+                        .pValues(s.longs(value, lastSubmittedSeq));
+                int result = vkWaitSemaphores(device, info, waitNs);
+                if (result != VK_TIMEOUT) Gpu.check(result, "wait for Reflex or graphics");
+            }
+            return true;
+        }
 
         /** How many total output frames (real + generated) this pending frame will produce. */
         int plannedOutputCount(int requestedMultiplier) {
@@ -374,25 +404,26 @@ public final class FrameGen {
          * Submits staged frame generation + Y-flip onto gpu.computeQueue (called in FrameGenSurface.present()
          * right after RenderPearl has submitted graphicsQueue, so graphicsReadySem is already in-flight).
          * Each output frame is its own VkSubmitInfo2 stage so presentReadySem + presentSem[i] signal as soon
-         * as frame i completes.
+         * as frame i completes. Returns the number of interpolated frames before any fallback copies.
          */
-        void submitAsyncCompute(int slot, long readySeq, long[] swapchainImages, long[] swapchainViews,
+        int submitAsyncCompute(int slot, long readySeq, long[] swapchainImages, long[] swapchainViews,
                                 boolean directStorage, int swapchainFormat, int swapW, int swapH,
                                 int[] imgIndices, long[] acquireSems, long[] presentSems,
                                 int outputCount, long[] outStageSeqs, long reflexFrameId) {
             var m = meta[slot];
             // Wait for this slot's previous async compute commands (Frame N-2) before resetting its command buffers.
             if (m.doneSeq > 0L) {
-                waitTimeline(gpu.d, computeDoneSem, m.doneSeq, 5_000_000_000L);
+                Gpu.check(waitTimeline(gpu.d, computeDoneSem, m.doneSeq, 5_000_000_000L), "reuse FG slot");
             }
             boolean reset = m.reset || first;
             int genCount = Math.max(0, outputCount - 1);
             boolean needPrime = (genCount == 0) && !failed; // first or reset frame still primes NGX/FFX history
             boolean evalFailed = failed;
+            int generatedCount = 0;
 
-            if (!directStorage && presentStaging[slot] == null) {
+            if (!directStorage && presentStaging == null) {
                 int usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-                presentStaging[slot] = new StorageImage(gpu, width, height, VK_FORMAT_R8G8B8A8_UNORM, usage);
+                presentStaging = new StorageImage(gpu, width, height, VK_FORMAT_R8G8B8A8_UNORM, usage);
             }
             int swizzleRB = (!directStorage && swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM) ? 1 : 0;
 
@@ -409,14 +440,16 @@ public final class FrameGen {
                     if (!evalFailed && (isGenStage || (stage == 0 && needPrime))) {
                         int evalTotal = Math.max(1, genCount);
                         int evalIdx = isGenStage ? stage : 0;
-                        var outGen = generated[slot][evalIdx];
+                        // presentReadySem orders consecutive stages, computeDoneSem orders
+                        // consecutive batches. The previous flip must finish sampling first.
+                        var outGen = generated[0];
                         barrierImage(cmd, outGen.image,
-                                VK_PIPELINE_STAGE_2_NONE_KHR, 0L,
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT_KHR,
                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
                                 VK_ACCESS_2_SHADER_WRITE_BIT_KHR | VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
                                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
                         try {
-                            evaluateSingle(cmd, slot, evalTotal, evalIdx, reset);
+                            evaluateSingle(cmd, slot, evalTotal, evalIdx, reset, outGen);
                         } catch (IllegalStateException | LinkageError e) {
                             evalFailed = true;
                             failed = true;
@@ -430,6 +463,7 @@ public final class FrameGen {
                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT_KHR,
                                     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
                             srcForFlip = outGen;
+                            generatedCount++;
                         } else {
                             // Priming frame or error fallback: present real frame from backbuffer[slot].
                             barrierImage(cmd, backbuffer[slot].image,
@@ -453,7 +487,7 @@ public final class FrameGen {
 
                     int dstIdx = imgIndices[stage];
                     recordComputeFlip(cmd, flipSets[slot][stage], srcForFlip, swapchainImages[dstIdx],
-                            directStorage ? swapchainViews[dstIdx] : 0L, presentStaging[slot],
+                            directStorage ? swapchainViews[dstIdx] : 0L, presentStaging,
                             directStorage, swizzleRB, swapW, swapH);
                     Gpu.check(vkEndCommandBuffer(cmd), "end FG compute cmd");
 
@@ -471,22 +505,16 @@ public final class FrameGen {
                     // - Later stages wait on presentReadySem (previous stage in this frame) + acquireSem[stage],
                     //   guaranteeing strict execution order across multi-frame FG stages and backbuffer layout flip.
                     boolean waitPrevFrame = (stage == 0 && lastSubmittedSeq > 0L);
-                    int waitCount = waitPrevFrame ? 3 : 2;
-                    var waits = VkSemaphoreSubmitInfo.calloc(waitCount, s);
-                    if (stage == 0) {
-                        waits.get(0).sType$Default().semaphore(graphicsReadySem).value(readySeq)
-                                .stageMask(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR);
-                        waits.get(1).sType$Default().semaphore(acquireSems[stage]).value(0L)
-                                .stageMask(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
-                        if (waitPrevFrame) {
-                            waits.get(2).sType$Default().semaphore(computeDoneSem).value(lastSubmittedSeq)
-                                    .stageMask(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR);
-                        }
-                    } else {
-                        waits.get(0).sType$Default().semaphore(presentReadySem).value(outStageSeqs[stage - 1])
-                                .stageMask(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR);
-                        waits.get(1).sType$Default().semaphore(acquireSems[stage]).value(0L)
-                                .stageMask(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
+                    var waits = VkSemaphoreSubmitInfo.calloc(waitPrevFrame ? 3 : 2, s);
+                    long workStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+                    waits.get(0).sType$Default().semaphore(stage == 0 ? graphicsReadySem : presentReadySem)
+                            .value(stage == 0 ? readySeq : outStageSeqs[stage - 1]).stageMask(workStages);
+                    // Acquire also covers the initial layout change on every swapchain image.
+                    waits.get(1).sType$Default().semaphore(acquireSems[stage]).value(0L)
+                            .stageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
+                    if (waitPrevFrame) {
+                        waits.get(2).sType$Default().semaphore(computeDoneSem).value(lastSubmittedSeq)
+                                .stageMask(workStages);
                     }
                     info.pWaitSemaphoreInfos(waits);
 
@@ -497,9 +525,8 @@ public final class FrameGen {
                     boolean last = (stage == outputCount - 1);
                     int sigCount = last ? 3 : 2;
                     var sigs = VkSemaphoreSubmitInfo.calloc(sigCount, s);
-                    long doneStage = directStorage
-                            ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR
-                            : VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR;
+                    // Include the final layout transition and any internal SDK transfer work.
+                    long doneStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR;
                     sigs.get(0).sType$Default().semaphore(presentSems[dstIdx]).value(0L).stageMask(doneStage);
                     sigs.get(1).sType$Default().semaphore(presentReadySem).value(stageSeq).stageMask(doneStage);
                     if (last) {
@@ -511,9 +538,11 @@ public final class FrameGen {
 
                 Reflex.notifyComputeQueueOutOfBand(gpu.computeQueue);
                 Reflex.renderSubmitMarker(reflexFrameId, true, true);
+                QUEUE_LOCK.lock();
                 try {
                     Gpu.check(vkQueueSubmit2KHR(gpu.computeQueue, submits, VK_NULL_HANDLE), "submit async FG compute");
                 } finally {
+                    QUEUE_LOCK.unlock();
                     Reflex.renderSubmitMarker(reflexFrameId, true, false);
                 }
                 m.doneSeq = readySeq;
@@ -524,6 +553,7 @@ public final class FrameGen {
                     first = false;
                 }
             }
+            return generatedCount;
         }
 
         private void recordComputeFlip(VkCommandBuffer cmd, long descSet, StorageImage src,
@@ -546,12 +576,14 @@ public final class FrameGen {
 
                 if (directStorage) {
                     barrierImage(cmd, swapImg,
-                            VK_PIPELINE_STAGE_2_NONE_KHR, 0L,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, 0L,
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
                 } else {
+                    // The per-slot staging image is also the previous stage's transfer source.
+                    // Discarding its contents does not remove that read-before-write dependency.
                     barrierImage(cmd, staging.image,
-                            VK_PIPELINE_STAGE_2_NONE_KHR, 0L,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_READ_BIT_KHR,
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_WRITE_BIT_KHR,
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
                 }
@@ -571,7 +603,7 @@ public final class FrameGen {
                             VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_READ_BIT_KHR,
                             VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                     barrierImage(cmd, swapImg,
-                            VK_PIPELINE_STAGE_2_NONE_KHR, 0L,
+                            VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, 0L,
                             VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                     var region = VkImageCopy.calloc(1, s);
@@ -588,7 +620,8 @@ public final class FrameGen {
             }
         }
 
-        private void evaluateSingle(VkCommandBuffer cmd, int slot, int genCount, int genIdx, boolean reset) {
+        private void evaluateSingle(VkCommandBuffer cmd, int slot, int genCount, int genIdx,
+                                    boolean reset, StorageImage output) {
             var m = meta[slot];
             StorageImage depthImg = asyncCompute ? depthSnap[slot] : lastDepth;
             StorageImage motionImg = asyncCompute ? motionSnap[slot] : lastMotion;
@@ -620,8 +653,8 @@ public final class FrameGen {
                 dlssImages[2] = hudless[slot].image;    dlssImages[3] = hudless[slot].view;
                 dlssImages[4] = depthImg.image;         dlssImages[5] = depthImg.view;
                 dlssImages[6] = motionImg.image;        dlssImages[7] = motionImg.view;
-                dlssImages[8] = generated[slot][genIdx].image;
-                dlssImages[9] = generated[slot][genIdx].view;
+                dlssImages[8] = output.image;
+                dlssImages[9] = output.view;
                 Ngx.evaluateFg(handle, cmd.address(), dlssImages, matrices, dlssCamera,
                         genCount, genIdx + 1, reset);
             } else {
@@ -639,7 +672,7 @@ public final class FrameGen {
                 fsrCamera[11] = m.view.forward().z();
                 Ffx.dispatchFg(handle, cmd.address(),
                         backbuffer[slot].image, hudless[slot].image, depthImg.image, motionImg.image,
-                        generated[slot][0].image,
+                        output.image,
                         renderW, renderH, -m.view.jx(), -m.view.jy(), m.deltaMs, reset,
                         View.NEAR, Float.MAX_VALUE, m.view.fovY(), fsrCamera);
             }
@@ -649,18 +682,19 @@ public final class FrameGen {
          * Single-queue synchronous evaluation path (used by GpuSmoke and GPUs without a dedicated compute queue).
          */
         int generate(VkCommandBuffer cmd, long finalColorImage, int requestedMultiplier) {
+            if (asyncCompute) throw new IllegalStateException("Use submitAsyncCompute on an asynchronous session");
             if (!hasWorldFrame || failed) {
                 hasWorldFrame = false;
                 return 0;
             }
             int slot = capturedSlot;
             var m = meta[slot];
-            if (m.view == null || (!asyncCompute && (lastDepth == null || lastMotion == null))) {
+            if (m.view == null || lastDepth == null || lastMotion == null) {
                 hasWorldFrame = false;
                 return 0;
             }
             hasWorldFrame = false;
-            int count = Math.clamp(requestedMultiplier - 1, 1, maxMultiFrame);
+            int count = first || m.reset ? 1 : Math.clamp(requestedMultiplier - 1, 1, maxMultiFrame);
             barrierImage(cmd, finalColorImage,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT_KHR | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT_KHR | VK_ACCESS_2_SHADER_WRITE_BIT_KHR | VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
@@ -671,12 +705,10 @@ public final class FrameGen {
                     VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR, VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT_KHR,
                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            if (!asyncCompute) {
-                lastDepth.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                lastMotion.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            }
+            lastDepth.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            lastMotion.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             for (int i = 0; i < count; i++) {
-                barrierImage(cmd, generated[slot][i].image,
+                barrierImage(cmd, generated[i].image,
                         VK_PIPELINE_STAGE_2_NONE_KHR, 0L,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR | VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR,
                         VK_ACCESS_2_SHADER_WRITE_BIT_KHR | VK_ACCESS_2_TRANSFER_WRITE_BIT_KHR,
@@ -685,7 +717,13 @@ public final class FrameGen {
             boolean reset = m.reset || first;
             try {
                 for (int i = 0; i < count; i++) {
-                    evaluateSingle(cmd, slot, count, i, reset);
+                    if (i != 0) {
+                        // Multiple evaluates in one command buffer reuse the provider's scratch storage.
+                        int stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+                        int writes = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                        Gpu.barrier(cmd, stages, writes, stages, writes | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+                    }
+                    evaluateSingle(cmd, slot, count, i, reset, generated[i]);
                 }
             } catch (IllegalStateException | LinkageError e) {
                 failed = true;
@@ -705,7 +743,7 @@ public final class FrameGen {
                             .newLayout(VK_IMAGE_LAYOUT_GENERAL)
                             .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                             .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                            .image(generated[slot][i].image)
+                            .image(generated[i].image)
                             .subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
                 }
                 vkCmdPipelineBarrier2KHR(cmd, VkDependencyInfo.calloc(s).sType$Default().pImageMemoryBarriers(barriers));
@@ -725,18 +763,18 @@ public final class FrameGen {
             long maxDone = 0L;
             for (var m : meta) if (m != null && m.doneSeq > maxDone) maxDone = m.doneSeq;
             if (maxDone > 0L) {
-                waitTimeline(gpu.d, computeDoneSem, maxDone, 5_000_000_000L);
+                Gpu.check(waitTimeline(gpu.d, computeDoneSem, maxDone, 5_000_000_000L), "drain FG slots");
             }
         }
 
-        static void waitTimeline(VkDevice device, long semaphore, long value, long timeoutNs) {
-            if (device == null || semaphore == 0 || value <= 0) return;
+        static int waitTimeline(VkDevice device, long semaphore, long value, long timeoutNs) {
+            if (device == null || semaphore == 0 || value <= 0) return VK_SUCCESS;
             try (var s = MemoryStack.stackPush()) {
                 var wi = VkSemaphoreWaitInfo.calloc(s).sType$Default()
                         .semaphoreCount(1)
                         .pSemaphores(s.longs(semaphore))
                         .pValues(s.longs(value));
-                vkWaitSemaphores(device, wi, timeoutNs);
+                return vkWaitSemaphores(device, wi, timeoutNs);
             }
         }
 
@@ -801,10 +839,8 @@ public final class FrameGen {
             closeArray(backbuffer);
             closeArray(depthSnap);
             closeArray(motionSnap);
-            closeArray(presentStaging);
-            if (generated != null) {
-                for (var row : generated) closeArray(row);
-            }
+            if (presentStaging != null) presentStaging.close();
+            closeArray(generated);
         }
 
         private static void closeArray(StorageImage[] imgs) {
@@ -850,7 +886,7 @@ public final class FrameGen {
         return activeMultiplier;
     }
 
-    /** Effective display multiplier for Reflex frame-limit scaling (1 when FG is off or unavailable). */
+    /** Effective display multiplier for Reflex input scheduling (1 when FG is off or unavailable). */
     public static int activeOutputMultiplier() {
         var s = activeSession;
         if (s == null || !s.available()) return 1;
@@ -862,12 +898,8 @@ public final class FrameGen {
         if (generatedCount > 0) displayedGeneratedCounter.addAndGet(generatedCount);
     }
 
-    static void recordPresented(int count) {
-        recordPresented(count, 0);
-    }
-
-    static long takePresentedCount() {
-        return presentedCounter.getAndSet(0L);
+    static long presentedCount() {
+        return presentedCounter.get();
     }
 
     public static int consumeDisplayedGeneratedFrames() {
