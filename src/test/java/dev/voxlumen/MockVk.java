@@ -19,7 +19,7 @@ public final class MockVk {
     private static final List<Long> programs=new ArrayList<>();
     /** Public because the mock class loader puts its caller in another runtime package. */
     public static int programCount() { return programs.size(); }
-    private static int phase;
+    private static int phase,queryCount,queryIndex;
     private static long bound;
     private static long expectedImageAllocation, weatherScratch;
     private static boolean computeBarrier, copyBarrier, clearReady, cleared, dropletsReady;
@@ -31,6 +31,7 @@ public final class MockVk {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
         require(dispatches==19 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
+        require(queryIndex==2 && queryCount==2,"Timing remained enabled after closing diagnostics");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -89,7 +90,9 @@ public final class MockVk {
                 }
                 case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==5,"Descriptor pool");
                 case "vkCreatePipelineLayout" -> require(((VkPipelineLayoutCreateInfo)a[1]).setLayoutCount()==1,"Pipeline layout");
-                case "vkCreateQueryPool", "vkCreateSampler" -> {}
+                case "vkCreateQueryPool" -> require(((VkQueryPoolCreateInfo)a[1]).queryCount()==FrameStats.QUERIES,
+                        "Timestamp pool size");
+                case "vkCreateSampler" -> {}
                 default -> throw new AssertionError(name);
             }
             return 0;
@@ -238,10 +241,16 @@ public final class MockVk {
             }
             case "vkGetQueryPoolResults" -> {
                 require(((int)a[6]&VK_QUERY_RESULT_WAIT_BIT)==0,"Unexpected GPU wait");
-                ((LongBuffer)a[4]).put(0,1000).put(1,2000);
+                require(queryIndex==queryCount && (int)a[3]==queryCount,"Missing or stale timestamps");
+                for(int i=0;i<queryCount;i++) ((LongBuffer)a[4]).put(i,1000L*i);
             }
-            case "vkBindBufferMemory","vkBindImageMemory","vkCmdBindDescriptorSets",
-                 "vkCmdResetQueryPool","vkCmdWriteTimestamp","memoryBarrier" -> {}
+            case "vkCmdResetQueryPool" -> {
+                queryCount=(int)a[3];
+                queryIndex=0;
+                require(queryCount==(copies==1 ? FrameStats.QUERIES : 2),"Unexpected timestamp range");
+            }
+            case "vkCmdWriteTimestamp" -> require((int)a[3]==queryIndex++ && queryIndex<=queryCount,"Stage order");
+            case "vkBindBufferMemory","vkBindImageMemory","vkCmdBindDescriptorSets","memoryBarrier" -> {}
             default -> throw new AssertionError("Unmocked command "+name);
         }
         return VK_SUCCESS;

@@ -122,7 +122,7 @@ public final class PathRenderer implements AutoCloseable {
 
         var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
-        frame.start(cmd, stats);
+        frame.start(cmd, stats, config.diagnostics());
 
         var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
         boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,
@@ -138,6 +138,7 @@ public final class PathRenderer implements AutoCloseable {
         if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
         previousSeconds = seconds;
         var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts);
+        frame.mark(cmd, FrameStats.Stage.SCENE);
         kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
                 color.vkImage(), view, reset, System.nanoTime());
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
@@ -183,9 +184,9 @@ public final class PathRenderer implements AutoCloseable {
         String presentedInfo = (frameGen != null && frameGen.active() && snapshot.presentedFps() > 0)
                 ? " (" + (Math.round(snapshot.presentedFps() * 10) / 10.0) + " presented FPS)"
                 : "";
-        Config.LOG.info("VoxLumen | {} world FPS{} | P99 {} ms | RT GPU avg {} ms | {}x{} -> {}x{} | {} | FG: {} | {} sections | {} dynamic quads",
+        Config.LOG.info("VoxLumen | {} world FPS{} | P99 {} ms | RT GPU avg {} ms | GPU stages [{}] | {}x{} -> {}x{} | {} | FG: {} | {} sections | {} dynamic quads",
                 Math.round(snapshot.fps() * 10) / 10.0, presentedInfo, Math.round(snapshot.p99Millis() * 100) / 100.0,
-                gpu.timeBits > 0 ? Math.round(stats.gpuMs() * 100) / 100.0 : "N/A",
+                snapshot.gpuMean() > 0 ? Math.round(snapshot.gpuMean() * 100) / 100.0 : "N/A", snapshot.stages(),
                 size.width(), size.height(), images.width, images.height, images.mode(), fgModeLabel(), scene.size(),
                 dynamic.worldQuads() + dynamic.selfQuads() + dynamic.handQuads());
     }

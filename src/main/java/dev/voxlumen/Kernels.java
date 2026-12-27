@@ -391,6 +391,7 @@ final class Kernels implements AutoCloseable {
             lastSunY=sunY;
             lastAltitude=altitude;
         }
+        frame.mark(cmd, FrameStats.Stage.SKY);
         int stride = cloudHistory.stride(view, reset || replaced);
         if (stride > 0) {
             float y = view.getFloat(Frame.VIEW_BYTES - 56), bottom = view.getFloat(Frame.VIEW_BYTES - 48);
@@ -401,28 +402,35 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, clouds, side / stride, (inside ? side * 2 : side) / stride);
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.CLOUDS);
         if (frame.water != null) frame.water.record(cmd, water, layout);
+        frame.mark(cmd, FrameStats.Stage.WAVES);
         if (view.getInt(Volumetrics.GRID) > 0) {
             dispatch(cmd, volumetric, view.getInt(Volumetrics.GRID), view.getInt(Volumetrics.GRID + 4));
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.VOLUME);
         boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
         if (orbital && orbitalTrace == 0) orbitalTrace = gpu.pipeline(layout, "trace_orbit");
         dispatch(cmd, orbital ? orbitalTrace : trace, size.width(), size.height());
         next(cmd);
+        frame.mark(cmd, FrameStats.Stage.TRACE);
         if (bounce) {
             dispatch(cmd, indirect, size.width(), size.height());
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.INDIRECT);
         if (view.getInt(Frame.VIEW_BYTES - 8) != 0) {
             dispatch(cmd, local, (size.width() + 1) / 2, (size.height() + 1) / 2);
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.LOCAL);
         if (frame.water != null && frame.water.scatter()) {
             int scale = WaterPass.SCALE;
             dispatch(cmd, water.volume, (size.width() + scale - 1) / scale, (size.height() + scale - 1) / scale);
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.SCATTER);
         // Ray reconstruction performs its own filtering. Fuse water scattering into rr_prepare
         // and skip a full image copy. Keep resolve available on the very first failed evaluation.
         boolean rr = images.isRayReconstruction();
@@ -430,6 +438,7 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, resolve, size.width(), size.height());
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.RESOLVE);
         images.meter(cmd, (view.getInt(Frame.FLAGS_OFFSET) >>> Frame.EXPOSURE_SHIFT) & 7, now);
         if (radius > 0) {
             Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
@@ -441,6 +450,7 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, precipitation, span * 16, span * 8);
             next(cmd);
         }
+        frame.mark(cmd, FrameStats.Stage.METER_WEATHER);
         int signature = view.getInt(Lightning.SIGNATURE);
         boolean sr = images.upscaler != null && images.upscaler.record(cmd, frame, viewState,
                 reset || signature != images.strikeSignature);
@@ -459,6 +469,7 @@ final class Kernels implements AutoCloseable {
                 dispatch(cmd, upscale, images.width, images.height);
             }
         }
+        frame.mark(cmd, FrameStats.Stage.RECONSTRUCT);
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         try (var s = MemoryStack.stackPush()) {
@@ -469,6 +480,7 @@ final class Kernels implements AutoCloseable {
             vkCmdCopyImage(cmd, images.output.image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_GENERAL, region);
         }
         Gpu.sync(cmd);
+        frame.mark(cmd, FrameStats.Stage.COPY);
     }
 
     @Override

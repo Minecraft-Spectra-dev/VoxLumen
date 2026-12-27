@@ -21,7 +21,7 @@ public final class MockFrame {
                 int width=i==2 ? 641:320, height=i==2 ? 399:180;
                 try (var images=kernels.new Images(width,height,Reconstruction.NATIVE);
                      var stack=MemoryStack.stackPush()) {
-                    frame.start(null,stats);
+                    frame.start(null,stats,i==1);
                     accel.begin();
                     accel.ensureIndices(null,i==2 ? 8193 : 72);
                     frame.sceneUpload.mapped.putInt(144,width).putInt(148,height).putFloat(44,120);
@@ -56,6 +56,7 @@ public final class MockFrame {
                         Accel.bottomReady(null);
                         var tlas=accel.rebuild(null,frame.tlas,true,frame.count(),frame.instances.address);
                         Accel.topReady(null);
+                        frame.mark(null,FrameStats.Stage.SCENE);
                         kernels.record(null,frame,tlas,textures,images,images.input,odd,702,0,0,i==0,i*16_000_000L);
                         frame.end(null);
                     }

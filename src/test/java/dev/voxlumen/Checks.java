@@ -946,6 +946,23 @@ public final class Checks {
                 "Slow intervals with presentations outside the sample window");
         stats.resetWindow();
         check(stats.sample(now + 9_000_000_000L, true, 50000L) == null, "Mode change starts a fresh interval");
+        var timestamps=java.nio.LongBuffer.allocate(FrameStats.QUERIES);
+        for(int i=0;i<FrameStats.QUERIES;i++) {
+            long tick=(0xffff_ffffL-1000+500_000L*i)&0xffff_ffffL;
+            timestamps.put(i,tick);
+        }
+        stats.observeStages(timestamps,32,2f);
+        for(int i=0;i<FrameStats.QUERIES;i++) timestamps.put(i,0);
+        stats.observeStages(timestamps,64,1f);
+        out=stats.sample(now+14_000_000_000L,true,50300L);
+        check(out!=null && out.gpuMean()==7 && out.stages().contains("TRACE=0.5")
+                && out.stages().endsWith("FG_INPUT=0.5"), "GPU clock wrap, scale and skipped stages");
+        out=stats.sample(now+19_000_000_000L,true,50600L);
+        check(out!=null && out.gpuMean()==0 && out.stages().equals("N/A"), "No stale timestamps in the next window");
+        int generation=stats.generation();
+        stats.observeStages(timestamps,64,1f);
+        stats.resetWindow();
+        check(generation!=stats.generation(),"Change of preset invalidates in-flight stage statistics");
         for (int i = 0; i < 72; i++) {
             stats.observeGpu((i & 1) == 0 ? .1 : 250);
             check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840, 2160).equals(new RenderSize(1280, 720)), "Fixed SR size");

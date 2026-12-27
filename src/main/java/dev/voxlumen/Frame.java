@@ -25,7 +25,7 @@ final class Frame implements AutoCloseable {
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
     final long set, pool, timestamps;
-    private boolean measured;
+    private int queryCount,generation;
     private Gpu.Buffer staging;
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
         this.gpu=gpu;
@@ -48,35 +48,41 @@ final class Frame implements AutoCloseable {
             Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"descriptor set");
             set=out.get(0);
             if (gpu.timeBits>0) {
-                var qi=VkQueryPoolCreateInfo.calloc(s).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2);
+                var qi=VkQueryPoolCreateInfo.calloc(s).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(FrameStats.QUERIES);
                 Gpu.check(vkCreateQueryPool(gpu.d,qi,null,out),"timestamp pool");
                 timestamps=out.get(0);
             } else timestamps=0;
         }
     }
-    void start(VkCommandBuffer cmd,FrameStats stats) {
+    void start(VkCommandBuffer cmd,FrameStats stats) { start(cmd,stats,false); }
+    void start(VkCommandBuffer cmd,FrameStats stats,boolean detailed) {
         instances.mapped.clear();
         sceneUpload.mapped.clear();
         water=null;
         lightning=null;
         puddles=null;
         if (timestamps==0) return;
-        if (measured) try (var s=MemoryStack.stackPush()) {
-            var result=s.callocLong(2);
-            int status=vkGetQueryPoolResults(gpu.d,timestamps,0,2,result,8,VK_QUERY_RESULT_64_BIT);
+        if (queryCount>0) try (var s=MemoryStack.stackPush()) {
+            var result=s.callocLong(queryCount);
+            int status=vkGetQueryPoolResults(gpu.d,timestamps,0,queryCount,result,8,VK_QUERY_RESULT_64_BIT);
             if (status==VK_SUCCESS) {
-                long ticks=(result.get(1)-result.get(0)) & (-1L >>> (64-gpu.timeBits));
-                stats.observeGpu(ticks*(double)gpu.nsPerTick/1_000_000.0);
+                long mask=-1L >>> (64-gpu.timeBits);
+                long total=(result.get(queryCount-1)-result.get(0)) & mask;
+                stats.observeGpu(total*(double)gpu.nsPerTick/1_000_000.0);
+                if (queryCount>2 && generation==stats.generation())
+                    stats.observeStages(result,gpu.timeBits,gpu.nsPerTick);
             }
         }
-        vkCmdResetQueryPool(cmd,timestamps,0,2);
+        generation=stats.generation();
+        queryCount=detailed ? FrameStats.QUERIES : 2;
+        vkCmdResetQueryPool(cmd,timestamps,0,queryCount);
         vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);
     }
+    void mark(VkCommandBuffer cmd,FrameStats.Stage stage) {
+        if (queryCount>2) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,stage.ordinal()+1);
+    }
     void end(VkCommandBuffer cmd) {
-        if (timestamps!=0) {
-            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);
-            measured=true;
-        }
+        if (timestamps!=0) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,queryCount-1);
     }
     Gpu.Buffer staging(int bytes) {
         if (staging==null || staging.bytes<bytes) {

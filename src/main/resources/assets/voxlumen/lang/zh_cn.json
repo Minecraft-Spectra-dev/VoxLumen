@@ -193,7 +193,7 @@
   "voxlumen.sectionsPerFrame": "区块段 / 帧",
   "voxlumen.hint.sectionsPerFrame": "控制地形更新速度。较低的值可以减轻移动时的卡顿，远处地形会较晚出现。",
   "voxlumen.diagnostics": "性能日志",
-  "voxlumen.hint.diagnostics": "在日志中分别记录世界帧率、成功呈现帧率、P99 帧间隔与 GPU 耗时。",
+  "voxlumen.hint.diagnostics": "在日志中记录世界帧率、成功呈现帧率、P99 帧间隔和分阶段 GPU 耗时。",
   "voxlumen.shadowWidth": "阴影过渡宽度",
   "voxlumen.hint.shadowWidth": "控制日月和附近光源投影的明暗过渡范围。0% 为硬边，数值越大，过渡越宽，采样开销也会增加。",
   "voxlumen.sunShadowSmoothing": "日月阴影边缘平滑度",
