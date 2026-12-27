@@ -161,6 +161,9 @@ final class Scene implements AutoCloseable {
             stageTerrain(cmd,frame,eye,s);
             int bytes=(actors+self+hands)*Geometry.QUAD;
             if (bytes>0) Gpu.copy(cmd,frame.dynamicUpload,0,frame.dynamic,0,bytes);
+            int tail=frame.dynamicUpload.mapped.limit();
+            if(tail<frame.dynamicUpload.bytes)
+                Gpu.copy(cmd,frame.dynamicUpload,tail,frame.dynamic,tail,frame.dynamicUpload.bytes-tail);
             Accel.uploadsReady(cmd);
             for (var upload:uploads) upload.build.record(cmd,upload.entry.blas,upload.entry.slice.address());
         } finally {

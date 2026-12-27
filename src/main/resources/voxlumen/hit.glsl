@@ -89,6 +89,19 @@ vec4 entityOverlay(uint material) {
     if(code==16u) return vec4(1,0,0,178./255.);
     return vec4(1,1,1,1.-ceil(float(code)*12.75)/255.);
 }
+// The odd corner holds the layer index and count. Resolve patterns only
+// for the closest hit, using the cloth alpha for ray and shadow coverage.
+vec4 bannerLayers(uint id,uint material,uint reference,vec2 uv,vec4 cloth) {
+    Vertices vertices=Vertices(scene.objects[id].xy);
+    uint start=reference>>5, count=min(reference&31u,16u);
+    for(uint i=0u;i<count;i++) {
+        Vertex layer=vertices.v[start+i];
+        vec2 mapped=uv*vec2(layer.x,layer.y)+vec2(layer.z,layer.u);
+        vec4 pattern=texel(material,mapped,0.)*unpackUnorm4x8(layer.color);
+        cloth.rgb=mix(cloth.rgb,pattern.rgb,pattern.a);
+    }
+    return cloth;
+}
 vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     // Look up the non-indexed attributes by the absolute quad index in the same section.
     // CPU matching has already aligned the corners, including rotated and mirrored faces.
@@ -306,7 +319,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     }
     float footprint=32.0*scene.upY.w*hit.distance/float(scene.dims.y);
     float lod=(hit.flags&DYNAMIC)!=0u ? 0.0 : clamp(log2(max(.6,footprint)),0.0,4.0);
-    vec4 tint=unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
+    bool banner=(hit.flags&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|OVERLAY_MASK);
+    vec4 tint=banner ? unpackUnorm4x8(a.color) :
+        unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
     if((hit.flags&(GLASS|WATER|ICE))==GLASS) {
@@ -321,7 +336,10 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
         albedo.a+=layer.a*(1-albedo.a);
     }
-    if((hit.flags&DYNAMIC)!=0u && ((a.material|b.material|c.material)&OVERLAY_MASK)!=0u) {
+    if(banner) {
+        albedo=bannerLayers(id,hit.flags,b.color,interpUv(a,b,c,bc),albedo);
+        hit.flags&=~OVERLAY_MASK;
+    } else if((hit.flags&DYNAMIC)!=0u && ((a.material|b.material|c.material)&OVERLAY_MASK)!=0u) {
         vec4 overlay=entityOverlay(a.material)*weights.x+entityOverlay(b.material)*weights.y+entityOverlay(c.material)*weights.z;
         albedo.rgb=mix(overlay.rgb,albedo.rgb,overlay.a);
     }

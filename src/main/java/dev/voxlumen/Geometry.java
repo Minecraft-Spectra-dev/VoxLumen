@@ -19,6 +19,7 @@ public final class Geometry {
     // the overlay (0 = none, 1..15 = white, 16 = red), 17..23 the texture slot.
     public static final int PARTICLE=1<<6, WATER_BODY=1<<7, OVERLAY=12, TEXTURE=17;
     static final int RED_OVERLAY=16<<OVERLAY;
+    static final int BANNER_LAYERS=31<<OVERLAY; // Vanilla overlay codes end at 16.
     // On a non-emissive solid interface bits 12..17 hold the waterline.
     static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
     static final int ICE=1<<29, SEALED=1<<30, LAVA=1<<31;

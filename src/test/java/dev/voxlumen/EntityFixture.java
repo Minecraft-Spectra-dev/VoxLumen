@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.client.model.Model;
+import net.minecraft.client.model.object.banner.BannerFlagModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
@@ -91,9 +93,51 @@ public final class EntityFixture {
             face(data,baked|(hurt?RED_OVERLAY:0));
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
+        banners(capture,data,texture);
         originalFlames(capture,data);
         flames(capture,data);
         leashes(capture,data);
+    }
+    private static void banners(Dynamic capture,ByteBuffer data,Identifier atlas) {
+        var model=new BannerFlagModel(BannerFlagModel.createFlagLayer(true).bakeRoot());
+        var type=RenderTypes.entityCutout(atlas);
+        var storage=new SubmitNodeStorage();
+        storage.setUseImprovedTransparency(true);
+        var pose=new PoseStack();
+        var blank=new SpriteContents(Sheets.BANNER_BASE.texture(),new FrameSize(16,16),new NativeImage(16,16,true));
+        try(var cloth=new TextureAtlasSprite(atlas,blank,32,16,0,0,0) {};
+            var dye=sprite(0);var pattern=sprite(16)) {
+            for(int count:new int[]{0,1,16,17}) {
+                // Simulate an earlier world BLAS in the same upload, then a held flag.
+                data.clear().position(2*QUAD);
+                storage.submitModel(model,.25f,pose,type,0,OverlayTexture.NO_OVERLAY,-1,cloth,0);
+                storage.order(1).submitModel(model,.25f,pose,type,0,OverlayTexture.NO_OVERLAY,0xffc01234,dye,0);
+                for(int i=count-1;i>=0;i--)
+                    storage.order(i+2).submitModel(model,.25f,pose,type,0,OverlayTexture.NO_OVERLAY,
+                            0xff000000|i,pattern,0);
+                if(count==17) data.limit(8*QUAD);
+                capture.consume(storage);
+                check(data.position()==8*QUAD,"More than one flag mesh or incomplete cloth");
+                int layers=count==17?0:count;
+                int flags=DYNAMIC|CUTOUT|(63<<TEXTURE)|(layers==0?0:BANNER_LAYERS);
+                for(int i=2*QUAD;i<data.position();i+=2*STRIDE) {
+                    check(data.getInt(i+20)==0xff3412c0 && data.getInt(i+24)==flags,"Banner dye or overlay");
+                    if(layers>0) check(data.getInt(i+STRIDE+20)==(((data.limit()-2*QUAD)/STRIDE<<5)|layers),
+                            "Layer reference relative to wrong BLAS");
+                }
+                var all=data.duplicate().order(data.order()).clear();
+                for(int i=0;i<layers;i++) {
+                    int offset=data.limit()+i*STRIDE;
+                    check(all.getFloat(offset)==1 && all.getFloat(offset+4)==1 && all.getFloat(offset+8)==.5f
+                            && all.getFloat(offset+12)==0 && all.getInt(offset+20)==(0xff000000|i<<16),
+                            "Banner layer mapping, order or dye");
+                }
+            }
+        }
+        data.clear();
+        capture.consume(storage);
+        check(data.position()==0,"Stale banner layers");
+        System.out.println("  Banner dye, ordered patterns, triangle references, capacity fallback and retirement PASS");
     }
     private static void leashes(Dynamic capture,ByteBuffer data) {
         var storage=new SubmitNodeStorage();

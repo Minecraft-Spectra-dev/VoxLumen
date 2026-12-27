@@ -5,6 +5,7 @@ import net.minecraft.client.model.geom.builders.UVPair;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxlumen.mixin.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.object.banner.BannerFlagModel;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.feature.*;
 import net.minecraft.client.renderer.entity.state.BoatRenderState;
@@ -33,6 +34,7 @@ public final class Dynamic implements VertexConsumer {
     private final long[] views = new long[TEXTURES];
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
+    private final Map<Matrix4f,List<ModelFeatureRenderer.Submit<?>>> banners = new LinkedHashMap<>();
     private final QuadInstance instance = new QuadInstance();
     private final FlameFeatureRenderer flames=new FlameFeatureRenderer();
     private final PoseStack pose = new PoseStack();
@@ -115,9 +117,15 @@ public final class Dynamic implements VertexConsumer {
         hands=false;
     }
     void consume(SubmitNodeStorage storage) {
+        int instanceStart = data.position();
         storage.drainPhases(phase -> phase.sortInto((submit, ordered) -> {
-            if (data.position() >= limit * QUAD) { reportLimit(); return; }
-            if (submit instanceof ModelFeatureRenderer.Submit<?> model) model(model);
+            if (data.remaining() < QUAD || data.position() >= limit * QUAD) { reportLimit(); return; }
+            if (submit instanceof ModelFeatureRenderer.Submit<?> model) {
+                if (model.model() instanceof BannerFlagModel && model.uvMapping() instanceof TextureAtlasSprite
+                        && !model.renderType().isOutline() && model.sheetedDecalPose()==null)
+                    banners.computeIfAbsent(model.pose().pose(), key -> new ArrayList<>()).add(model);
+                else model(model);
+            }
             else if (submit instanceof FlameFeatureRenderer.Submit flame) flame(flame);
             else if (submit instanceof LeashFeatureRenderer.Submit leash) leash(leash);
             else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
@@ -132,6 +140,46 @@ public final class Dynamic implements VertexConsumer {
             data.position(data.position() / QUAD * QUAD);
             vertex = -1;
         }));
+        for (var layers : banners.values()) banner(layers,instanceStart);
+        banners.clear();
+    }
+    // Vanilla submits the unpainted cloth, dye and up to 16 patterns in separate
+    // ordered phases. Trace just the dyed cloth so coplanar triangles never race.
+    private void banner(List<ModelFeatureRenderer.Submit<?>> layers, int instanceStart) {
+        int base=layers.size()>1 && ((TextureAtlasSprite)layers.getFirst().uvMapping()).contents().name()
+                .equals(Sheets.BANNER_BASE.texture()) ? 1 : 0;
+        var cloth=layers.get(base);
+        int start=data.position();
+        model(cloth);
+        vertex=-1;
+        int count=Math.min(16,layers.size()-base-1);
+        if(count==0 || data.position()==start || texture(cloth.renderType())==WHITE) return;
+
+        // Reserve vertex-sized UV transforms in the unused tail of the dynamic buffer.
+        // The three BLASes have different origins, so store a relative vertex index.
+        int end=data.limit()-Math.ceilDiv(count,4)*QUAD;
+        if(end<data.position()) { reportLimit(); return; }
+        var sprite=(TextureAtlasSprite)cloth.uvMapping();
+        for(int i=0;i<count;i++) {
+            var layer=layers.get(base+1+i);
+            var pattern=(TextureAtlasSprite)layer.uvMapping();
+            if(!sprite.atlasLocation().equals(pattern.atlasLocation())) return;
+            float x=(pattern.getU1()-pattern.getU0())/(sprite.getU1()-sprite.getU0());
+            float y=(pattern.getV1()-pattern.getV0())/(sprite.getV1()-sprite.getV0());
+            int offset=end+i*STRIDE;
+            data.putFloat(offset,x).putFloat(offset+4,y)
+                    .putFloat(offset+8,pattern.getU0()-sprite.getU0()*x)
+                    .putFloat(offset+12,pattern.getV0()-sprite.getV0()*y)
+                    .putInt(offset+20,ARGB.toABGR(layer.tintedColor()));
+        }
+        data.limit(end);
+        int reference=((end-instanceStart)/STRIDE<<5)|count;
+        // Both triangles start on an even corner and have an odd second corner.
+        // The tint is uniform, leaving the second color word free for the reference.
+        for(int offset=start;offset<data.position();offset+=2*STRIDE) {
+            data.putInt(offset+24,data.getInt(offset+24)|BANNER_LAYERS);
+            data.putInt(offset+STRIDE+20,reference);
+        }
     }
     private void reportLimit() {
         if (!warned) {
