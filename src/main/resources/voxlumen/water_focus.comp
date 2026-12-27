@@ -20,17 +20,16 @@ vec2 refractedSlope(vec3 n,float eta) {
     return ray.xz/max(.28,-ray.y);
 }
 vec2 capillary(ivec2 p){
-    // Cross the filtered ripples at four headings. Integer coordinates and
-    // independent phase offsets avoid seams and a mirror axis at world zero.
-    // Retain a little of the shortest waves to break up regular crests.
-    ivec2 crossUV=ivec2(WIND-p.y+37,p.x+79)%WIND;
-    vec2 along=mix(windTexel(p,5).xy,windTexel(p,2).xy,.13);
-    vec2 across=mix(windTexel(crossUV,5).xy,windTexel(crossUV,2).xy,.08);
-    ivec2 uv=ivec2(p.x+p.y+83,p.y-p.x+WIND+23)%WIND;
-    vec2 right=windTexel(uv,5).xy;
-    vec2 left=windTexel(ivec2(WIND-uv.y,uv.x),5).xy;
-    return along+.92*vec2(across.y,-across.x)+
-           .47*vec2(right.x-right.y,right.x+right.y)+.36*vec2(left.x+left.y,left.y-left.x);
+    // Vary the energy of crossing wave trains with the swell. The directional
+    // component makes long folds; short ripples break only parts of the crests.
+    ivec2 side=ivec2(WIND-p.y+37,p.x+79)%WIND;
+    vec4 swell=windTexel(p,3);
+    vec2 along=mix(windTexel(p,5).xy,windTexel(p,2).xy,.124);
+    vec2 across=mix(windTexel(side,4).xy,windTexel(side,1).xy,.064);
+    vec2 small=windTexel(ivec2(p.x+p.y+83,p.y-p.x+WIND+23)%WIND,5).xy;
+    float gust=clamp(.94+6.5*swell.z,.38,1.73);
+    return along*gust+.22*vec2(across.y,-across.x)+.09*vec2(small.x-small.y,small.x+small.y)
+            +.76*swell.xy;
 }
 void fineFocus(ivec2 p){
     vec2 a=capillary(p),b=capillary(p+ivec2(1,0));
@@ -40,7 +39,7 @@ void fineFocus(ivec2 p){
     // Compress high wind and storm gains so each fold remains resolved.
     float stretch=1./(FINE_SPAN*sea.bands[2].z);
     float strength=scene.waveStrength*sea.bands[2].w;
-    float gain=1.88*sqrt(stretch)*scene.waveStrength/
+    float gain=4.18*sqrt(stretch)*scene.waveStrength/
             ((1.-ETA*scene.waterSun.y/sun.y)*max(1.,.78*strength));
     // Three samples per axis of the wind grid give two per axis at FOCUS.
     for(int i=0;i<9;i++){
@@ -52,13 +51,13 @@ void fineFocus(ivec2 p){
         vec2 origin=(vec2(p)+uv)*(float(FOCUS)/WIND)-.5;
         for(int k=0;k<3;k++){
             if(k!=1 && causticDispersion()==0.)continue;
-            // Slightly exaggerate the wavelength split at display resolution.
-            float eta=k==0?1./1.330:1./1.340;
-            vec2 delta=k==1?vec2(0):(refractedSlope(n,eta)-ray)*(5.*FOCUS/FINE_SPAN);
-            delta*=causticDispersion()*inversesqrt(1.+dot(delta,delta)/1.2);
+            // Trace each wavelength through the same facet. Keep the light
+            // concentrated in a white core, even at near-grazing incidence.
+            float eta=k==0?1./1.330:1./1.338;
+            vec2 delta=k==1?vec2(0):(refractedSlope(n,eta)-ray)*(FOCUS/FINE_SPAN);
+            delta*=3.85*causticDispersion()*inversesqrt(1.+12.*dot(delta,delta));
             splat(origin+shift+delta,0,k);
-            // Limit the spread of the deeper lobe to keep its fringes connected.
-            splat(origin+1.48*shift+1.25*delta,1,k);
+            splat(origin+1.48*(shift+delta),1,k);
         }
     }
 }

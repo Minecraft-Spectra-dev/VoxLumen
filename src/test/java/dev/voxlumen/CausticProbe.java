@@ -10,7 +10,7 @@ import static dev.voxlumen.WaterChecks.require;
 
 /** An untextured, stepped pool plus a uniform receiver viewed from below the surface. */
 final class CausticProbe {
-    private enum Shot { SHORE, MONO, OFF, LATER, PAUSED, BELOW, SCROLL, STILL, FROZEN, SHADE, LOW_SUN, NIGHT }
+    private enum Shot { SHORE, MONO, OFF, LATER, PAUSED, LONG_WAVES, BELOW, SCROLL, REPEAT, STILL, FROZEN, SHADE, LOW_SUN, NIGHT }
     static final int FRAMES=Shot.values().length;
     private static final int SAND=0xff9cc5da;
     private static long[] lit,moving;
@@ -22,7 +22,7 @@ final class CausticProbe {
     private static void wall(ByteBuffer b,float x,float z,float u,float v,float bottom,float top) {
         quad(b,SAND,0,x,bottom,z,u,bottom,v,u,top,v,x,top,z);
     }
-    private static void patch(WaterMap map,boolean ice) {
+    private static void patch(WaterMap map,boolean ice,int offset) {
         float[] columns=new float[6*7*3];
         int i=0;
         for(int z=0;z<7;z++)for(int x=0;x<6;x++) {
@@ -30,7 +30,7 @@ final class CausticProbe {
         }
         var covers=new BitSet();
         if(ice)covers.set(0,columns.length/3);
-        map.add(new WaterMap.Tile(columns,covers),-3,0,-4);
+        map.add(new WaterMap.Tile(columns,covers),offset-3,0,-4);
         map.finish();
     }
     static Vec3 mesh(Frame frame,int index,WaterPass water,RenderSize size) {
@@ -39,13 +39,15 @@ final class CausticProbe {
         // Translate by an exact number of pixels across a four-block cache recenter.
         double eyeX=switch(shot){
             case BELOW -> 1.86;
+            case REPEAT -> 1.86+23.97/4;
             case SCROLL -> 1.86+2*.96*.74*(size.width()/5)/size.width();
             default -> 0;
         };
         var eye=below?new Vec3(eyeX,-.15,0):new Vec3(0,2.35,3.4);
         var b=frame.dynamicUpload.mapped.clear();
         if(below) {
-            floor(b,-3,3,-4,3,-.89f,-1,0);
+            int offset=shot==Shot.REPEAT?6:0;
+            floor(b,offset-3,offset+3,-4,3,-.89f,-1,0);
             if(shot==Shot.SHADE)floor(b,-8,8,-8,8,1,-1,0);
         } else {
             floor(b,-3,3,-4,3,-1.89f,SAND,0);
@@ -58,7 +60,8 @@ final class CausticProbe {
             floor(b,-3,3,-20,-4,.11f,SAND,0);
             floor(b,-3,3,3,20,.11f,SAND,0);
         }
-        floor(b,-3,3,-4,3,0,0xffe4763f,GLASS|WATER);
+        int waterX=shot==Shot.REPEAT?6:0;
+        floor(b,waterX-3,waterX+3,-4,3,0,0xffe4763f,GLASS|WATER);
         var view=frame.sceneUpload.mapped;
         float s=below?1:.68f,c=(float)Math.sqrt(1-s*s);
         float sunY=shot==Shot.LOW_SUN?.16f:shot==Shot.NIGHT?-.8f:.8f;
@@ -70,10 +73,11 @@ final class CausticProbe {
         view.position(Frame.HEADER);
         if(index==0 || below)water.map.invalidate();
         boolean changed=water.map.begin(eye.x,eye.y,eye.z);
-        if(changed)patch(water.map,shot==Shot.FROZEN);
+        if(changed)patch(water.map,shot==Shot.FROZEN,shot==Shot.REPEAT?6:0);
         if(shot==Shot.SCROLL)require(water.map.moveX==4,"Missing cache recenter");
         var cfg=switch(shot){
-            case PAUSED,SCROLL -> new Config.Water(true,100,100,0,1,100);
+            case LONG_WAVES -> new Config.Water(true,107,130,100,2,209);
+            case PAUSED,SCROLL,REPEAT -> new Config.Water(true,100,100,0,1,100);
             case STILL -> new Config.Water(false,100,100,100,1,100);
             case MONO -> new Config.Water(true,100,100,100,1,100,85,0);
             case OFF -> new Config.Water(true,100,100,100,1,100,0,100);
@@ -98,7 +102,7 @@ final class CausticProbe {
     // the water's own absorption must not count as evidence of dispersion.
     static void pixels(ByteBuffer src,ByteBuffer guides,RenderSize size,int f,Reconstruction mode) {
         Shot shot=Shot.values()[f];
-        if(shot.ordinal()<=Shot.LATER.ordinal() || shot==Shot.BELOW) {
+        if(shot.ordinal()<=Shot.LATER.ordinal() || shot==Shot.BELOW || shot==Shot.LONG_WAVES) {
             int[] data=new int[W*H];
             src.asIntBuffer().get(data);
             save("caustics",shot,data,mode);
@@ -134,6 +138,7 @@ final class CausticProbe {
             case MONO -> {
                 System.out.printf("  Opposed red and blue fringes: %d warm, %d cool%n",warm,cool);
                 require(Math.min(warm,cool)>count/30,"Missing spectral split");
+                require(warm+cool<count/5,"Dispersion spread across the quiet water");
             }
             case OFF -> {
                 System.out.printf("  Focused shallows: %d pixels, shadow: %d pixels%n",ridges,shade);
@@ -159,6 +164,20 @@ final class CausticProbe {
                 System.out.printf("  Cache recenter | mean absolute HDR error %.6f%n",error);
                 require(error<.005,"Caustic pattern moved with camera");
             }
+            case REPEAT -> {
+                // Compare two fully lit patches one old projection tile apart.
+                double x=0,y=0,xx=0,yy=0,xy=0;
+                int n=0;
+                for(int j=0;j<h;j++)for(int i=0;i<w/2;i++){
+                    int k=j*w+i;
+                    double a=submerged[k],b=floorLight(guides,k);
+                    x+=a;y+=b;xx+=a*a;yy+=b*b;xy+=a*b;n++;
+                }
+                double corr=(n*xy-x*y)/Math.sqrt((n*xx-x*x)*(n*yy-y*y));
+                System.out.printf("  Adjacent patches | correlation %.5f%n",corr);
+                require(Math.abs(corr)<.55,"Caustics repeat across neighboring tiles");
+            }
+            case LONG_WAVES -> require(sd>.24 && peak<6 && peak>1.20,"Poor long-wave focus");
             case STILL,FROZEN,NIGHT -> require(sd<.05,"Wave pattern on still water, under ice or at night");
             case SHADE -> require(peak<.02,"Light leaked under a roof");
             case LOW_SUN -> require(mean>.1 && peak<32,"Invalid low-angle caustics");

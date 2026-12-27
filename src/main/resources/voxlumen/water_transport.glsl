@@ -11,10 +11,9 @@ vec3 focusAt(vec2 q,int depth){
 }
 vec3 caustics(vec2 local,float top,float depth,vec3 beam,float distanceToEye,float fade){
     float weight=fade*smoothstep(.06,.84,depth)*(1.-smoothstep(3.,10.,depth));
-    // Four repetitions of the middle band keep the projected cells larger
-    // than the source ripples. Integer repetition preserves the world wrap.
-    vec3 band=sea.bands[1].xyz*4.;
-    float footprint=2.*scene.upY.w*distanceToEye*band.z*FOCUS/float(scene.dims.y);
+    // Integer turns keep the rotated projection continuous across band wraps.
+    vec3 band=sea.bands[1].xyz;
+    float footprint=2.*scene.upY.w*distanceToEye*band.z*4.8*FOCUS/float(scene.dims.y);
     weight*=1.-smoothstep(.7,2.5,footprint);
     if(weight<=0.)return vec3(1);
     int layer=openLayer(ivec2(floor(local)),top);
@@ -27,11 +26,19 @@ vec3 caustics(vec2 local,float top,float depth,vec3 beam,float distanceToEye,flo
     float span=min(depth,3.);
     vec2 shift=ray.xz*((span+wave.z)/max(.28,-ray.y))+beam.xz*(span/beam.y);
     vec2 warp=wave.xy*inversesqrt(1.+dot(wave.xy,wave.xy)/.012);
-    vec2 q=fract((local-scene.tide.xy-shift-1.65*warp)*band.z+band.xy)*FOCUS-.5;
+    vec2 entry=local-scene.tide.xy-shift;
+    // Fragments of the much broader wind band displace the capillary folds.
+    // Use integer wind periods here too, including at negative coordinates.
+    vec4 wind=windSample(fract(entry*band.z+band.xy)*WIND,4);
+    vec2 uv=(entry-1.92*warp+3.9*wind.xy)*band.z+band.xy;
+    vec3 swell=sea.bands[0].xyz;
+    vec2 drift=windSample(fract(entry*swell.z+swell.xy)*WIND,0).xy;
+    vec2 q=fract(mat2(4.,2.,-1.,3.)*uv+drift*1.55)*FOCUS-.5;
     float blend=smoothstep(.9,2.4,depth);
     vec3 focus=blend<1.?focusAt(q,0):vec3(0);
     if(blend>0.)focus=mix(focus,focusAt(q,1),blend);
-    return mix(vec3(1),focus,causticStrength()*weight);
+    float gust=smoothstep(-.013,.009,wind.z);
+    return mix(vec3(1),focus,causticStrength()*weight*(.53+.47*gust));
 }
 vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     float depth=top==DRY?5.:max(0.,top-scene.tide.z-p.y);

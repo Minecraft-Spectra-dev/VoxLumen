@@ -900,7 +900,7 @@ public final class GpuSmoke {
         Set<String> validCases = Set.of(
                 "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
-                "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "atmosphere", "dlss-atmosphere",
+                "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
                 "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
                 "heat", "dlss-heat", "rr-heat", "fsr-heat",
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
@@ -954,7 +954,7 @@ public final class GpuSmoke {
             case "rr-ultra-storm" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; }
             case "dlss-orbit", "dlss-heat", "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics", "dlss-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
             case "dlaa-exposure", "dlaa-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
-            case "fsr", "fsr-orbit", "fsr-heat", "fsr-exposure", "fsr-storm", "fsr-lightning", "fsr-volumetric" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "fsr", "fsr-caustics", "fsr-orbit", "fsr-heat", "fsr-exposure", "fsr-storm", "fsr-lightning", "fsr-volumetric" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
             case "native-dlss-fg", "native-fsr-fg" -> {
                 upscalerBackend = Upscaler.Backend.NATIVE;
                 mode = Reconstruction.NATIVE;
