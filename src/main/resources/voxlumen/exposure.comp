@@ -1,9 +1,13 @@
 #version 460
 #include "common.glsl"
 #include "reconstruct.glsl"
+#include "water.glsl"
+#include "optics.glsl"
+#include "water_resolve.glsl"
+#define WRITE_EXPOSURE
 #include "output.glsl"
 
-// One 8x8 workgroup meters the same resolved HDR source for native, NGX and spatial fallback.
+// Meter the HDR input used by the active reconstruction path in one 8x8 workgroup.
 layout(push_constant) uniform Adaptation { float seconds; } clockData;
 // Config.AutoExposure ordinals. OFF skips this pass entirely.
 const uint HISTOGRAM=1u, LOG_AVERAGE=2u, CENTER_WEIGHTED=3u, SPOT=4u, HIGHLIGHT_PRIORITY=5u;
@@ -41,12 +45,18 @@ void main() {
             // Resample the entire grid inside a circle of radius 8% of the shorter side.
             uv=.5+.08*d*float(min(scene.dims.x,scene.dims.y))/vec2(scene.dims.xy);
         }
-        uint index=addressOf(ivec2(uv*vec2(scene.dims.xy)));
-        Sample s=decodeSample(filtered.data[index]);
+        ivec2 pixel=ivec2(uv*vec2(scene.dims.xy));
+        uint index=addressOf(pixel);
+        bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+        Sample s=decodeSample(rr ? meterSource.data[index] : filtered.data[index]);
         uint flags=geometryOf(s.packed);
         if((flags&HAND_BIT)!=0u) continue;
         vec3 direct,response;
-        unpackGuide(guides.data[index],direct,response);
+        uvec4 guide=guides.data[index];
+        // RR fuses water scattering into its prepare pass instead of running resolve.
+        if(rr && (scene.water.x&WATER_SUN)!=0u && (guide.w&WET_GUIDE)!=0u &&
+           (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(pixel,guide);
+        unpackGuide(guide,direct,response);
         vec3 rgb=direct+response*s.rgb;
         // A saturated channel can clip while the luminance of the same pixel is still low.
         float y=mode==HIGHLIGHT_PRIORITY ? max(rgb.r,max(rgb.g,rgb.b)) : luma(rgb);
@@ -80,7 +90,7 @@ void main() {
     bool reset=clockData.seconds<0.;
     float total=sum.y;
     if(total==0.) {
-        if(reset) outputColor.rgba[exposureIndex()]=floatBitsToUint(1.);
+        if(reset) meterSource.data[exposureIndex()].x=floatBitsToUint(1.);
         return;
     }
     // Correct only part of the distance to middle gray so nights still look dark.
@@ -96,5 +106,5 @@ void main() {
         float halfLife=ev>old ? .5 : .15;
         ev=mix(ev,old,exp2(-clockData.seconds/halfLife));
     }
-    outputColor.rgba[exposureIndex()]=floatBitsToUint(exp2(ev));
+    meterSource.data[exposureIndex()].x=floatBitsToUint(exp2(ev));
 }

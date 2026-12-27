@@ -1,6 +1,6 @@
 # VoxLumen
 
-给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS 和 DLAA。
+给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS、DLAA、光线重构（RR）、AMD FSR 和帧生成。
 
 在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载对应游戏版本的 JAR。当前构建使用 `voxlumen-fabric-mc26.4-0.0.2.jar` 这样的文件名。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
 
@@ -12,13 +12,15 @@
 
 默认使用 DLSS 质量档和强降噪。想看清远处的树叶，可以试试 DLAA。想提高帧率，可以切到平衡或性能档。暗处还有噪点时，把每像素采样从 1 调到 2。
 
+DLSS-RR、DLSS 帧生成和 AMD FSR 的额外运行库可以在游戏内按需下载，或从本地导入到游戏实例的 `.fabric/voxlumen/libs/`。仅使用可信的厂商文件。DLSS 帧生成可在支持的显卡上选择 2×、3× 或 4×，FSR 帧生成支持 2×。倍数指每个真实帧加上插入帧的总数。插帧占用 GPU 时间，实际输出增幅还受显示刷新率、帧率上限和呈现方式影响。
+
 ## 设置
 
 在 **选项 → 视频设置 → VoxLumen 光线追踪** 中选择分类。二级页只有开关、数值滑杆和多选项。选择 **返回** 或按 Esc 暂存当前页的更改，可以接着调整其他分类。在一级菜单选择 **应用并返回** 保存，选择 **取消** 或按 Esc 放弃全部修改。
 
 | 一级菜单 | 二级设置 |
 | --- | --- |
-| 画质与性能 | 画面重建、降噪、每像素采样、光路深度、光追距离、每帧构建区块段上限、性能日志 |
+| 画质与性能 | 超分辨率算法、画面重建、帧生成、帧生成倍率、NVIDIA Reflex、降噪、每像素采样、光路深度、光追距离、每帧构建区块段上限、性能日志 |
 | 光照与材质 | 阴影过渡宽度、日月阴影边缘平滑度、日月倾角、手持光照、第一人称玩家实体、染色玻璃原版纹理、雨水坑、雨水坑距离上限 |
 | 水面波浪 | 动态水波、水波细节、风浪强度、交互强度、波长、波浪速度、水下焦散强度、水下色散强度 |
 | 体积云 | 开关、质量、覆盖率、浓度、噪声密度、噪声层数、云底高度、厚度、风速、地面云影强度 |
@@ -132,24 +134,31 @@
 | 单独运行离线测试 | `.\gradlew.bat test` | 运行 Mixin 字节码转换、菜单模型、版本命名、CPU 模拟记录器与着色器断言 |
 | 校验指定归档 | `.\gradlew.bat verifyArchive -PjarPath=<jar>` | 可附加 `-PrequireDlss=true` 强制核对 Windows DLSS 组件，或 `-PspirvVal=<路径>` 调用 `spirv-val` |
 
-### Windows 版 DLSS 原生桥构建
+### Windows 版 DLSS 与 FSR 原生桥构建
 
-构建含 Windows x64 DLSS 运行库与 JNI 桥的发布包需要 MSVC x64 工具链、Vulkan 头文件以及 [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689)。Gradle 会自动查找本地 `.gradle/sdk/DLSS` 与 `.gradle/sdk/Vulkan-Headers-1.4.341/include`（不提交到 Git），也可通过环境变量覆盖：
+构建含 Windows x64 DLSS 运行库与 JNI 桥的发布包需要 MSVC x64 工具链、Vulkan 头文件以及 [NVIDIA DLSS SDK 310.9.16](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689) 和 [AMD FidelityFX SDK v2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0)。Gradle 会自动查找本地 `.gradle/sdk/DLSS`、`.gradle/sdk/FidelityFX` 与 `.gradle/sdk/Vulkan-Headers-1.4.341/include`（不提交到 Git），也可通过环境变量覆盖：
 
 ```powershell
 $env:VOXLUMEN_DLSS_SDK = 'D:\SDK\DLSS'
+$env:VOXLUMEN_FFX_SDK = 'D:\SDK\FidelityFX'
 $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat clean build
 .\gradlew.bat verifyArchive -PrequireDlss=true
 ```
 
-未配置环境变量且不存在本地 SDK 目录时，`compileNgx` 会自动跳过；启用 SDK 后，缺失头文件、库文件或哈希不匹配将直接中止构建。变更 `gradle.properties` 中的版本后请执行 `clean build` 以同步重建原生桥。
+可选的 `python src/tools/python/fetch_sdks.py` 使用 Git 和 Git LFS 准备 SDK，不参与编译。未配置环境变量且不存在相应本地 SDK 目录时，`compileNgx` 和 `compileFsr` 各自跳过；启用 SDK 后，缺失头文件、库文件或哈希不匹配将直接中止构建。变更 `gradle.properties` 中的版本后请执行 `clean build` 以同步重建原生桥。
 
 ### GPU 回归与实机检查
 
-以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡。带 `dlss-`、`dlaa-` 或 `ultra-` 前缀的用例以及 `presets` 和 `quality` 需要兼容的 NVIDIA RTX 显卡。可加 `-Pvalidation=true` 启用本机 Vulkan 验证层。`storm` 和 `lightning` 系列会把对照图写入 `build/gpu-test/storm/`。`caustics` 和 `dlss-caustics` 会把同一浅水池开启焦散、关闭色散和关闭焦散的对照图写入 `build/gpu-test/caustics/`。
+以下用例为按需执行的离屏 Vulkan 回归（不随 `build` 自动运行）。原生用例需要支持硬件光追的独立显卡。带 `dlss-`、`dlaa-`、`rr-` 或 `ultra-` 前缀的用例以及 `presets` 和 `quality` 需要兼容的 NVIDIA RTX 显卡。可加 `-Pvalidation=true` 启用本机 Vulkan 验证层。`storm` 和 `lightning` 系列会把对照图写入 `build/gpu-test/storm/`。`caustics` 和 `dlss-caustics` 会把同一浅水池开启焦散、关闭色散和关闭焦散的对照图写入 `build/gpu-test/caustics/`。
 
 ```powershell
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-rr
+.\gradlew.bat gpuSmoke -PgpuCase=fsr
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-fg
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-mfg
+.\gradlew.bat gpuSmoke -PgpuCase=fsr-fg
+.\gradlew.bat gpuSmoke -PgpuCase=fg-bench
 .\gradlew.bat gpuSmoke -PgpuCase=water
 .\gradlew.bat gpuSmoke -PgpuCase=caustics
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-caustics
@@ -157,9 +166,14 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=storm
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-storm
 .\gradlew.bat gpuSmoke -PgpuCase=ultra-storm
+.\gradlew.bat gpuSmoke -PgpuCase=rr-storm
+.\gradlew.bat gpuSmoke -PgpuCase=rr-ultra-storm
+.\gradlew.bat gpuSmoke -PgpuCase=fsr-storm
 .\gradlew.bat gpuSmoke -PgpuCase=lightning
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-lightning
 .\gradlew.bat gpuSmoke -PgpuCase=ultra-lightning
+.\gradlew.bat gpuSmoke -PgpuCase=rr-lightning
+.\gradlew.bat gpuSmoke -PgpuCase=fsr-lightning
 .\gradlew.bat gpuSmoke -PgpuCase=ice
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-ice
 .\gradlew.bat gpuSmoke -PgpuCase=atmosphere
@@ -167,6 +181,8 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=exposure
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-exposure
 .\gradlew.bat gpuSmoke -PgpuCase=dlaa-exposure
+.\gradlew.bat gpuSmoke -PgpuCase=rr-exposure
+.\gradlew.bat gpuSmoke -PgpuCase=fsr-exposure
 .\gradlew.bat gpuSmoke -PgpuCase=lighting
 .\gradlew.bat gpuSmoke -PgpuCase=lamp
 .\gradlew.bat gpuSmoke -PgpuCase=grass
@@ -179,6 +195,6 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat runClient
 ```
 
-进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
+离屏测试默认从 `build/gpu-test/libs/` 查找额外运行库，可用 `-PlibDir=<目录>` 指定已有文件。帧生成基准使用模拟交换链，不能据此判断显示器的实际刷新率。进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
 
 NVIDIA 组件适用 SDK 中的许可条款，打包时 Gradle 会将相关许可文本写入 JAR。This software contains source code provided by NVIDIA Corporation.

@@ -13,51 +13,16 @@
 #include "cloud_density.glsl"
 layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
+layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
 #include "optics.glsl"
+#include "shadow.glsl"
+#include "local_light.glsl"
 #include "lightning.glsl"
-// A sphere through a jittered 3-D grid avoids poles and cube-face seams. Hash
-// only the cell, never screen coordinates or the path tracer's random state.
-vec3 stars(vec3 d) {
-    vec3 q=d*69.0+vec3(80.3,84.7,91.1);
-    uvec3 cell=uvec3(floor(q));
-    uint key=cell.x*1597334677u ^ cell.y*3812015801u ^ cell.z*2798796415u;
-    key=((key^(key>>16))*2246822519u);
-    key=((key^(key>>13))*3266489917u);
-    key^=key>>16;
-    vec3 delta=fract(q)-(.22+.56*vec3(uvec3(key,key>>8,key>>16)&255u)/255.0);
-    float dist2=dot(delta,delta);
-    if(dist2>=.0484) return vec3(0);
-    float magnitude=float(key>>24)/255.0;
-    float bright=magnitude*magnitude*magnitude;
-    float px=min(.14,69.0*scene.upY.w/float(scene.dims.y));
-    float size=.035+.048*bright;
-    float variance=px*px+size*size;
-    float falloff=exp2(-1.44*dist2/variance)*(1-smoothstep(.028,.0484,dist2));
-    vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
-    return tint*(.31+2.16*bright)*falloff*(size*size/variance);
-}
-vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
-    if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
-    vec3 color=skyRadiance(d);
-    if(!primary) return color;
-    float mu=dot(scene.sun.xyz,d);
-    float horizon=smoothstep(-.007,.007,d.y);
-    float clear=scene.sun.w*scene.sun.w*horizon;
-    vec3 disc=mix(vec3(10.0,2.35,.34),vec3(11,9.1,6.9),smoothstep(0,.31,scene.sun.y));
-    color+=disc*(clear*smoothstep(.99947,.99960,mu));
-    if(waterReflection && scene.sun.y>0.) {
-        float glint=12.*exp2(-1420.*max(0.,1.-mu))+.39*exp2(-104.*max(0.,1.-mu));
-        color+=sunEnergy()*glint*clear;
-    }
-    float moon=smoothstep(.99953,.99965,-mu);
-    color+=vec3(1.04,1.26,1.74)*(clear*moon);
-    float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
-    if(visibility>0) color+=stars(d)*visibility*(1-moon);
-    vec4 c=cloudAt(d);
-    return color*(1-c.a)+c.rgb+lightningSky(d);
-}
-vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
+#include "radiance.glsl"
+#include "path.glsl"
+#include "water_transport.glsl"
 vec3 distantFog(vec3 d) {
     vec3 fog=skyLight(d,false);
     if(scene.strikeCount>0u && scene.sky.w>.5)fog+=lightningSky(d);
@@ -79,41 +44,6 @@ float puddleFilm(vec2 position,float facing,float travel) {
                   +.17*edges*(1.-smoothstep(.08,.56,footprint));
     return smoothstep(.39,.64,field)*(.055+.56*pow(1.-facing,5.));
 }
-#include "shadow.glsl"
-#include "local_light.glsl"
-// Use the same area samples throughout the smoothing range. Resolve filters
-// visibility before applying irradiance and albedo, without varying the rays.
-float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,uint mask,out float intensity) {
-    intensity=0;
-    if (scene.sky.w<.5) return 0;
-    vec3 sun=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
-    vec3 l=normalize(sun);
-    float nl=max(dot(l,n),0);
-    if(nl<=0 || scene.sun.w<=0) return 0;
-    float visibility=sunDiskVisibilityMask(p,l,indirect,mask);
-    intensity=nl*scene.sun.w*scene.sun.w;
-    if(pcf || visibility>0)intensity*=cloudTransmission(p,l);
-    return visibility;
-}
-vec3 directSun(vec3 p,vec3 n,bool indirect,uint mask) {
-    float intensity;
-    float visibility=sunVisibility(p,n,indirect,false,mask,intensity);
-    return sunEnergy()*(intensity*visibility);
-}
-vec3 directSun(vec3 p,vec3 n,bool indirect) {
-    return directSun(p,n,indirect,SCENE_MASK);
-}
-#include "water_transport.glsl"
-bool directlySampled(uint owner,vec3 from) {
-    if(owner==NO_OWNER) return false;
-    for(int i=0;i<int(scene.lightCount);i++) {
-        if((scene.lights[i].tag>>6)!=owner) continue;
-        vec3 delta=scene.lights[i].centerPower.xyz-from;
-        return dot(delta,delta)<225;
-    }
-    return false;
-}
-
 bool outline(vec3 p) {
     if (scene.selected.w==0) return false;
     vec3 delta=abs(p-scene.selected.xyz-vec3(.5));
@@ -121,47 +51,6 @@ bool outline(vec3 p) {
     return dot(step(vec3(.486),delta),vec3(1))>=2;
 }
 
-vec3 emitted(Surface hit) {
-    float e=float((hit.flags>>8)&15u)/15;
-    return hit.base*(5.5*e*e);
-}
-
-// Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
-// progressively instead of re-rolling an unrelated direction every frame.
-vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify) {
-    vec2 u=vec2(random01(),random01());
-    if(stratify) {
-        // Each 2x2 footprint visits all quadrants, each 4x4 all sixteen
-        // strata. Keep per-pixel jitter within each cell and rotate over time.
-        uvec2 p=gl_GlobalInvocationID.xy;
-        uvec2 cell=((p&1u)<<1u)|(((p>>1u)^p.yx)&1u);
-        u=(vec2(cell)+u)*.25;
-    }
-    u=fract(u+float(ordinal)*vec2(.754877666,.569840296));
-    float z=1-2*u.x;
-    vec3 d=normal+vec3(vec2(cos(2*PI*u.y),sin(2*PI*u.y))*sqrt(max(0,1-z*z)),z);
-    return dot(d,d)<.00001 ? normal : normalize(d);
-}
-
-// Track one optical medium at a time. The tag on the EXIT face tells us
-// where the ray goes, even for a window with air on one side and water on
-// the other. Thin meshes (e.g. waterlogged panes) retain their host medium.
-const uint WET_PANE=4u;
-uint destination(Surface hit,uint medium) {
-    if((hit.flags&WATER)!=0u)return medium==IN_WATER?IN_AIR:IN_WATER;
-    uint outside=hit.waterline>=0.?IN_WATER:IN_AIR;
-    if((hit.flags&ICE)!=0u) {
-        if((hit.flags&ICE_GLASS)!=0u)return medium==IN_ICE?IN_GLASS:IN_ICE;
-        return medium==IN_ICE?outside:IN_ICE;
-    }
-    if((hit.flags&(DYNAMIC|FULL_GLASS))==FULL_GLASS)return medium==IN_GLASS?outside:IN_GLASS;
-    if(medium==WET_PANE)return IN_WATER;
-    if(medium==IN_GLASS)return IN_AIR;
-    return medium==IN_WATER?WET_PANE:IN_GLASS;
-}
-float ior(uint medium) {
-    return medium==IN_AIR?1.:medium==IN_WATER?1.333:medium==IN_ICE?1.31:1.49;
-}
 // A submerged block is not the surface of the lake. Recover the water
 // column at the exit instead of restarting absorption at every block.
 float waterTopAtExit(vec3 exitPoint,float fill,float previous) {
@@ -175,63 +64,12 @@ float waterTopAtExit(vec3 exitPoint,float fill,float previous) {
     }
     return max(level,previous);
 }
-const vec3 iceExtinction=vec3(.62,.46,.35);
+
 vec3 iceLight(vec3 p,uint mask) {
     vec3 ambient=mix(vec3(.003,.006,.013),vec3(.032,.05,.085),daylight()*scene.sky.w);
     vec3 l=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
     if(scene.sky.w<.5 || scene.sun.w<=0 || occludedMask(p,l,min(130.,scene.forwardFar.w),mask)) return ambient;
     return ambient+sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
-}
-
-vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask) {
-    vec3 light=vec3(0),weight=vec3(1);
-    for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
-        Surface hit;
-        if(!traceSurface(origin,direction,bounce==1u ? firstMask : SCENE_MASK,min(scene.forwardFar.w,72),hit)) {
-            if(medium==IN_ICE)break;
-            if(medium==IN_WATER){light+=weight*waterAmbient();break;}
-            vec3 ambient=skyLight(direction,false);
-            // Diffuse bounce integrates a broader, less saturated patch of daylight.
-            float clearDay=daylight()*scene.sky.w*scene.sun.w;
-            light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
-            break;
-        }
-        if (medium==IN_ICE)weight*=exp(-iceExtinction*hit.distance);
-        else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
-        vec3 p=origin+hit.distance*direction, n=hit.normal;
-        // Direct light from the same sampled emitter has already been integrated.
-        if (((hit.flags>>8)&15u)!=0u && (segment>0 || !directlySampled(hit.owner,origin)))
-            light+=weight*emitted(hit);
-        if ((hit.flags&GLASS)!=0u) {
-            bool water=(hit.flags&WATER)!=0u;
-            uint next=destination(hit,medium);
-            vec3 r=refract(direction,n,ior(medium)/ior(next));
-            if (dot(r,r)<.01) {
-                direction=reflect(direction,n);
-                origin=p+n*BIAS;
-            } else {
-                direction=normalize(r);
-                medium=next;
-                float tint=(hit.flags&ICE)!=0u?.26*hit.alpha:water?.05:clamp(hit.alpha*.68,.03,.65);
-                weight*=mix(vec3(1),sqrt(hit.base),tint);
-                origin=p-n*BIAS;
-            }
-            continue;
-        }
-        origin=p+BIAS*n;
-        bool metal=(hit.flags&METAL)!=0u;
-        light+=weight*hit.base*(metal?.26:1)*directSun(origin,n,true);
-        if (++bounce>=scene.mode.y) break;
-        if (metal) {
-            direction=reflect(direction,n);
-            weight*=mix(vec3(1),hit.base,.68)*.74;
-        } else {
-            direction=bounceDirection(n,ordinal+31u*bounce,false);
-            weight*=hit.base;
-        }
-        if (max(weight.r,max(weight.g,weight.b))<.005) break;
-    }
-    return light;
 }
 
 float fogVisibility(float distance) {
@@ -265,9 +103,11 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     }
     return exp(-scene.cloudLayer.w*(7.2+rain*2+scene.weather.y*3.)*density*dt/thickness);
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater) {
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater,out float hitDist) {
     vec3 accum=vec3(0),atten=vec3(1);
     nearWater=nearWater || medium==IN_WATER || top!=DRY;
+    float distAccum=0.;
+    hitDist=scene.forwardFar.w;
     for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
@@ -308,8 +148,10 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             }
             minT=eps*.25;
             travel+=s.distance;
+            distAccum+=s.distance;
             continue;
         }
+        hitDist=distAccum+s.distance;
         vec3 hit=hitPos+s.normal*BIAS;
         vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
         if(!wet)lit+=lightningLight(hit,s.normal,mask);
@@ -325,15 +167,12 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient() : skyLight(d,false);
     return accum+atten*fallback;
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask) {
-    return reflectedLight(p,d,travel,pixel,medium,top,waterReflection,mask,BIAS,false);
-}
 
 void main() {
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
-    uint spp=clamp((scene.mode.z>>8)&255u,1u,4u);
+    uvec4 pathOrigin=uvec4(0);
     vec3 origin=vec3(0),direction=rayDirection(pixel);
     vec3 direct=vec3(0),response=vec3(0),indirect=vec3(0),weight=vec3(1);
     float depth=scene.forwardFar.w;
@@ -353,6 +192,8 @@ void main() {
     float throughPane=0.;
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
+    bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
+    float specHitDist=0.,roughness=1.;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
     // a low-probability sky reflection from flashing on and off across an entire water plane.
     for (int segment=0;segment<10;segment++) {
@@ -448,23 +289,24 @@ void main() {
                 if(!foreground) reflected=true;
                 continue;
             }
+            float reflectedWeight=0.;
             if (segment==0) {
                 float f0=(before-after)/(before+after);
                 f0*=f0;
-                float f=water || iceFace?fresnel(direction,r,optical,before/after):f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
-                direct+=weight*f*reflectedLight(foreground?vec3(0):p+eps*n,reflect(direction,optical),
-                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK,
-                                               foreground?BIAS:eps*.25,nearWater);
-                weight*=1-f;
+                reflectedWeight=water || iceFace?fresnel(direction,r,optical,before/after):
+                    f0+(1-f0)*pow(1-clamp(dot(-direction,optical),0,1),5);
+                roughness=water?.04:(iceFace?.06:.05);
             } else if (!foreground && before>after) {
-                // Blend internal Fresnel smoothly into total internal reflection instead of jumping 0 -> 1 at Snell's window.
                 float f=fresnel(direction,r,optical,before/after);
-                if (f>.04) {
-                    float refl=f*smoothstep(.04,.12,f);
-                    direct+=weight*refl*reflectedLight(p+eps*n,reflect(direction,optical),travel,index,medium,top,water,
-                                                       SCENE_MASK,eps*.25,nearWater);
-                    weight*=1.-refl;
-                }
+                if (f>.04) reflectedWeight=f*smoothstep(.04,.12,f);
+            }
+            if (segment==0 || reflectedWeight>0.) {
+                float rDist;
+                direct+=weight*reflectedWeight*reflectedLight(foreground?vec3(0):p+eps*n,reflect(direction,optical),
+                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK,
+                                               foreground?BIAS:eps*.25,nearWater,rDist);
+                if(segment==0) specHitDist=rDist;
+                weight*=1.-reflectedWeight;
             }
             origin=p-n*eps;
             minT=foreground?BIAS:eps*.25;
@@ -490,9 +332,10 @@ void main() {
             wet=puddleExposure(p);
             if(wet>0.)film=wet*puddleFilm(p.xz,clamp(-dot(direction,n),0.,1.),travel);
         }
+        if(segment==0) roughness=metal>0?.12:.90;
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
-        if(!underwater && usePcf() && segment==0 && !foreground) {
+        if(!rrMode && !underwater && usePcf() && segment==0 && !foreground) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
         } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
@@ -502,37 +345,27 @@ void main() {
                 && axisAligned(packed);
         bool defer=planar && scene.denseLighting!=0u;
         if(defer) packed|=LOCAL_MASK;
-        vec3 nearby=defer ? vec3(0) : localLight(offset,n,index,!dynamicHit,rayMask);
-        if(planar && !defer && scene.mode.y>1u && scene.lightCount>0 && (scene.mode.z&255u)!=0u)
-            packed=withLight(packed,n,nearby);
+        vec3 nearby=(defer || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
+                localLight(offset,n,index,!dynamicHit,rayMask);
         if(metal>0. || film>.006) {
             vec3 specular=metal*mix(vec3(1),hit.base,.68)+vec3(film);
-            direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask);
+            float mDist=0.;
+            direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask,BIAS,false,mDist);
+            if(segment==0) specHitDist=mDist;
         }
-        if(scene.mode.y>1u) {
-            uint quality=scene.mode.z&255u;
-            uint paths=spp;
-            if(dynamicHit && quality!=0u) {
-                uint target=(hit.flags&PARTICLE)!=0u ? 2u : (quality==2u ? 4u : 2u);
-                paths=max(spp,target);
-            }
-            for(uint i=0;i<paths;i++) {
-                uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
-                seed=(index*9781u)^0xa3c59ac3u;
-                vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
-                vec3 path=indirectPath(offset,d,ordinal,1u,medium,rayMask);
-                // Soft outlier compression is applied only to stochastic secondary light.
-                float y=luma(path);
-                if (y>2.5 && quality!=0u) path*=(2.5+log(1+y-2.5))/y;
-                indirect+=path;
-            }
-            indirect/=float(paths);
+        if (scene.mode.y>1u) {
+            uint flags=PATH_ACTIVE|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
+                    |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
+                    |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
+            pathOrigin=uvec4(floatBitsToUint(offset),flags);
+            normals.data[index]=vec4(n,0);
         }
         if(dynamicHit) direct+=response*nearby;
         else indirect+=nearby;
         finished=true;
         break;
     }
+    if (scene.mode.y>1u) origins.data[index]=pathOrigin;
     if (!finished) {
         vec3 fallback=medium==IN_ICE?frost*iceFill:
                 medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient():
@@ -545,9 +378,11 @@ void main() {
     if (any(isnan(direct)) || any(isinf(direct))) direct=vec3(0);
     if (any(isnan(response)) || any(isinf(response))) response=vec3(0);
     uvec4 guide=guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
-    // The positive guide lane is unused by glass (no diffuse PCF). Keep
-    // wet guides intact and limit rain behind a pane to the opaque hit.
-    guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed):floatBitsToUint(max(irradiance,throughPane));
+    // RR needs guide.w for hit distance and roughness, so use its otherwise
+    // unused FP16 visibility lane for the depth behind a clear pane.
+    if(rrMode && scene.weather.w>0.) comparison=throughPane;
+    guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed)
+            : (rrMode ? packHalf2x16(vec2(clamp(specHitDist,0.,65000.),roughness)) : floatBitsToUint(max(irradiance,throughPane)));
     guides.data[index]=guide;
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));

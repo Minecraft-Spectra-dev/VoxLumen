@@ -35,7 +35,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "clouds", "trace", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "sr_finish",
+            "clouds", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "fg_flip",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
 
     private ArchiveVerifier() {}
@@ -180,6 +180,16 @@ public final class ArchiveVerifier {
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
+            for (String name : List.of("LibraryDownloadScreen", "LibraryPrompts", "RuntimeLibraries",
+                    "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
+                require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
+            }
+            for (String name : names) {
+                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".dll")) {
+                    require(Set.of("voxlumen/win64/voxlumen_ngx.dll", "voxlumen/win64/voxlumen_fsr.dll",
+                            "voxlumen/win64/nvngx_dlss.dll").contains(name), "Unexpected native library " + name);
+                }
+            }
             byte[] defaultsRaw = entries.get("voxlumen/default.properties");
             require(defaultsRaw != null, "Missing default.properties");
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
@@ -224,6 +234,12 @@ public final class ArchiveVerifier {
                 for (String mode : List.of("native", "dlaa", "quality", "balanced", "performance", "ultra_performance")) {
                     require(messages.has("voxlumen.mode." + mode), "Missing mode " + mode);
                 }
+                for (String key : List.of("upscaler.native", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr",
+                        "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
+                        "hint.reflex.off", "hint.reflex.on", "hint.reflex.on_boost",
+                        "lib.dlss", "lib.dlss_rr", "lib.dlss_fg", "lib.fsr", "lib.fsr_fg")) {
+                    require(nonEmptyString(messages, "voxlumen." + key), "Missing setting " + key);
+                }
             }
 
             require("client".equals(mod.get("environment").getAsString()) && (minecraft + ".x").equals(mcDepends),
@@ -251,7 +267,7 @@ public final class ArchiveVerifier {
                 classCount++;
             }
             byte[] content = combined.toByteArray();
-            for (String required : List.of("vkCmdBuildAccelerationStructuresKHR", "vkCmdDispatch", "vkCmdCopyBufferToImage")) {
+            for (String required : List.of("vkCmdBuildAccelerationStructuresKHR", "vkCmdDispatch", "vkCmdCopyBufferToImage", "vkCmdCopyImage")) {
                 require(containsBytes(content, required.getBytes(StandardCharsets.US_ASCII)), "Missing RT path: " + required);
             }
             for (String forbidden : List.of("vkCmdDraw", "vkCreateGraphicsPipelines", "vkQueueWaitIdle", "vkDeviceWaitIdle")) {
@@ -267,7 +283,7 @@ public final class ArchiveVerifier {
             if (hasBridge) {
                 byte[] signed = entries.get("voxlumen/win64/nvngx_dlss.dll");
                 byte[] bridge = entries.get("voxlumen/win64/voxlumen_ngx.dll");
-                byte[] hashFile = entries.get("voxlumen/win64/bridge.sha256");
+                byte[] hashFile = entries.get("voxlumen/win64/ngx.sha256");
                 require(signed != null && sha256(signed).equals(DLSS_DLL_SHA256), "DLSS release DLL");
                 require(hashFile != null && sha256(bridge).equals(new String(hashFile, StandardCharsets.US_ASCII).trim()),
                         "NGX bridge");
@@ -278,6 +294,17 @@ public final class ArchiveVerifier {
                 require(containsBytes(bridge, engine), "NGX bridge version mismatch, rebuild native components");
                 require(entries.containsKey("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt"), "NVIDIA notice");
                 System.out.println("NVIDIA DLSS SDK runtime and JNI bridge hashes OK");
+            }
+
+            byte[] fsr = entries.get("voxlumen/win64/voxlumen_fsr.dll");
+            if (requireDlss) require(fsr != null, "Missing native FSR bridge");
+            if (fsr != null) {
+                byte[] hash = entries.get("voxlumen/win64/fsr.sha256");
+                require(hash != null && sha256(fsr).equals(new String(hash, StandardCharsets.US_ASCII).trim()),
+                        "FSR bridge hash");
+                require(new String(entries.get("voxlumen/NOTICE.txt"), StandardCharsets.UTF_8)
+                        .contains("Copyright (C) 2026 Advanced Micro Devices, Inc."), "AMD notice");
+                System.out.println("AMD FidelityFX JNI bridge hash and notice OK");
             }
 
             Set<String> expectedShaders = new HashSet<>();

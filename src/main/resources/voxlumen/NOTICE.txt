@@ -1,9 +1,39 @@
-VoxLumen — NVIDIA DLSS Super Resolution integration
+VoxLumen — NVIDIA DLSS (SR / RR / FG) & AMD FidelityFX FSR (3.1 / 4 / FG) integration
 This software contains source code provided by NVIDIA Corporation.
-NVIDIA DLSS and NVIDIA NGX are provided by NVIDIA Corporation.
+NVIDIA DLSS, DLSS Ray Reconstruction, DLSS Frame Generation and NVIDIA NGX are provided by
+NVIDIA Corporation (SDK 310.9.16 headers and static loader linked into voxlumen_ngx.dll).
 NVIDIA components are subject to the NVIDIA RTX SDKs license included in Windows builds
 at voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt. Those terms apply to the NVIDIA portions only.
-This local build is not an NVIDIA or Mojang product.
+
+AMD FidelityFX SDK v2.4.0 API headers (MIT License, Copyright © Advanced Micro Devices, Inc.)
+are used by the voxlumen_fsr.dll JNI bridge.
+
+The Windows build includes the SDK's nvngx_dlss.dll for DLSS SR and DLAA.
+Additional runtimes for RR, FG and FSR are downloaded or imported separately in-game.
+
+This file is part of the FidelityFX SDK.
+
+Copyright (C) 2026 Advanced Micro Devices, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files(the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions :
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+This local build is not an NVIDIA, AMD or Mojang product.
 The mod does not include Minecraft, game assets, Fabric Renderer, or Fabric API.
 
 The AgX approximation uses the Rec.2020 transforms and sigmoid from

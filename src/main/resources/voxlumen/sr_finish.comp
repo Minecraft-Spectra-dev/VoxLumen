@@ -3,17 +3,17 @@
 #include "output.glsl"
 #include "display.glsl"
 layout(set=1,binding=3,rgba16f) uniform readonly image2D reconstructed;
+layout(set=0,binding=7,r32ui) uniform uimage2D outputColor;
 void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(p,scene.dims.zw))) return;
     vec3 linear=imageLoad(reconstructed,ivec2(p)).rgb;
-    uint index=p.y*scene.dims.z+p.x;
     vec3 rgb=displayColor(p,linear);
     // After reconstruction, sub-code changes can repeatedly cross an 8-bit
     // rounding boundary. Add 0.1 LSB of hysteresis to the existing output bin.
     if((scene.mode.z&255u)==2u && (scene.mode.y>1u || scene.dims.z>2u*scene.dims.x) && stationaryCamera()) {
-        vec3 old=unpackUnorm4x8(outputColor.rgba[index]).rgb;
+        vec3 old=unpackUnorm4x8(imageLoad(outputColor,ivec2(p)).x).rgb;
         rgb=mix(rgb,old,lessThan(abs(rgb-old),vec3(.6/255.)));
     }
-    outputColor.rgba[index]=packUnorm4x8(vec4(rgb,1));
+    imageStore(outputColor,ivec2(p),uvec4(packUnorm4x8(vec4(rgb,1))));
 }

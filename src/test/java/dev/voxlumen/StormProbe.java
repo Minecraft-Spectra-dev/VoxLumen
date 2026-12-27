@@ -209,8 +209,8 @@ final class StormProbe {
         check(change(Shot.BORDER,Shot.DRY,W/2-60,W/2+60,0,H,4)==0,"Precipitation in a dry strip");
         check(change(Shot.BORDER,Shot.SNOW,0,W/4,0,H,16)>1000 &&
               change(Shot.BORDER,Shot.RAIN,3*W/4,W,0,H,16)>1000,"Mixed biome populations");
-        // The meter must still lift the dark backdrop, and reusing the noisy
-        // buffer must leave moving drops visible in both presentation paths.
+        // The meter must lift the dark backdrop while the weather scratch
+        // buffer keeps moving drops visible on every reconstruction path.
         int moving=delta(Shot.METERED_RAIN,Shot.METERED_LATER);
         int center=H/2*W+W/2;
         check((captures.get(Shot.METERED_RAIN)[center]&255)>(captures.get(Shot.RAIN)[center]&255)+15 &&

@@ -19,6 +19,7 @@ public final class MockVk {
     private static final List<Long> programs=new ArrayList<>();
     private static int phase;
     private static long bound;
+    private static long expectedImageAllocation, weatherScratch;
     private static boolean computeBarrier, copyBarrier, clearReady, cleared, dropletsReady;
     private static void require(boolean condition,String message) {
         if (!condition) throw new AssertionError("Mock Vulkan: "+message);
@@ -27,7 +28,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==14 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
+        require(dispatches==16 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -44,17 +45,26 @@ public final class MockVk {
                 }
                 case "vkAllocateMemory" -> {
                     var m=(VkMemoryAllocateInfo)a[1];
-                    require(m.allocationSize()>0 && (m.pNext()==0 ? m.allocationSize()==64*64*64 :
+                    require(m.allocationSize()>0 && (m.pNext()==0 ? m.allocationSize()==expectedImageAllocation :
                             (VkMemoryAllocateFlagsInfo.create(m.pNext()).flags()&2)!=0),"Allocation type");
+                    expectedImageAllocation=0;
                 }
                 case "vkCreateImage" -> {
                     var info=(VkImageCreateInfo)a[1];
-                    require(info.imageType()==VK_IMAGE_TYPE_3D && info.extent().depth()==64 && info.format()==VK_FORMAT_R8_UNORM,"Noise volume");
-                    sizes.put(id,64L*64*64);
+                    if (info.imageType()==VK_IMAGE_TYPE_3D) {
+                        require(info.extent().depth()==64 && info.format()==VK_FORMAT_R8_UNORM,"Noise volume");
+                        sizes.put(id,64L*64*64);
+                    } else {
+                        require(info.imageType()==VK_IMAGE_TYPE_2D && info.extent().depth()==1
+                                && info.format()==VK_FORMAT_R32_UINT && info.tiling()==VK_IMAGE_TILING_OPTIMAL
+                                && info.usage()==(VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT),"Display image");
+                        sizes.put(id,4L*info.extent().width()*info.extent().height());
+                    }
                 }
                 case "vkCreateImageView" -> {
                     var info=(VkImageViewCreateInfo)a[1];
-                    require(handles.contains(info.image()) && info.viewType()==VK_IMAGE_VIEW_TYPE_3D,"Noise view");
+                    require(handles.contains(info.image()) && info.viewType()==
+                            (info.format()==VK_FORMAT_R32_UINT ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_3D),"Image view");
                 }
                 case "vkCreateAccelerationStructureKHR" -> {
                     var t=(VkAccelerationStructureCreateInfoKHR)a[1];
@@ -72,9 +82,9 @@ public final class MockVk {
                 }
                 case "vkCreateDescriptorSetLayout" -> {
                     var di=(VkDescriptorSetLayoutCreateInfo)a[1];
-                    require(di.bindingCount()==13 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
+                    require(di.bindingCount()==14 && di.pBindings().get(2).descriptorCount()==64,"Descriptor layout");
                 }
-                case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==4,"Descriptor pool");
+                case "vkCreateDescriptorPool" -> require(((VkDescriptorPoolCreateInfo)a[1]).poolSizeCount()==5,"Descriptor pool");
                 case "vkCreatePipelineLayout" -> require(((VkPipelineLayoutCreateInfo)a[1]).setLayoutCount()==1,"Pipeline layout");
                 case "vkCreateQueryPool", "vkCreateSampler" -> {}
                 default -> throw new AssertionError(name);
@@ -91,6 +101,7 @@ public final class MockVk {
             case "vkGetBufferMemoryRequirements","vkGetImageMemoryRequirements" -> {
                 var req=(VkMemoryRequirements)a[2];
                 var bytes=MemoryUtil.memByteBuffer(req.address(),req.sizeof());
+                if (name.equals("vkGetImageMemoryRequirements")) expectedImageAllocation=sizes.get((Long)a[1]);
                 bytes.putLong(VkMemoryRequirements.SIZE,sizes.get((Long)a[1]));
                 bytes.putLong(VkMemoryRequirements.ALIGNMENT,256);
                 bytes.putInt(VkMemoryRequirements.MEMORYTYPEBITS,1);
@@ -126,19 +137,29 @@ public final class MockVk {
             }
             case "vkUpdateDescriptorSets" -> {
                 var writes=(VkWriteDescriptorSet.Buffer)a[1];
-                require(writes.remaining()==13,"Set write count");
-                for (int i=0;i<13;i++) {
+                require(writes.remaining()==14,"Set write count");
+                for (int i=0;i<14;i++) {
                     var w=writes.get(i);
                     require(w.dstBinding()==i && w.dstSet()==700 && w.descriptorCount()==(i==2?64:1),"Descriptor count "+i);
                     if (i==0) require(handles.contains(VkWriteDescriptorSetAccelerationStructureKHR.create(w.pNext()).pAccelerationStructures().get(0)),"TLAS");
                     else if (i==2) require(w.pImageInfo().get(63).imageView()==701,"Texture array");
                     else if (i==3 || i==11) require(handles.contains(w.pImageInfo().get(0).sampler()),"Sampler");
+                    else if (i==7) require(w.descriptorType()==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE &&
+                            handles.contains(w.pImageInfo().get(0).imageView()) &&
+                            w.pImageInfo().get(0).imageLayout()==VK_IMAGE_LAYOUT_GENERAL,"Output image descriptor");
                     else if (i==10) require(handles.contains(w.pImageInfo().get(0).imageView()),"Noise texture");
                     else {
                         var bi=w.pBufferInfo().get(0);
                         require(bi.range()==sizes.get(bi.buffer()),"SSBO range");
                     }
                 }
+                long old=writes.get(5).pBufferInfo().get(0).buffer();
+                long current=writes.get(6).pBufferInfo().get(0).buffer();
+                long normals=writes.get(13).pBufferInfo().get(0).buffer();
+                long samples=writes.get(4).pBufferInfo().get(0).buffer();
+                require(samples!=normals && sizes.get(samples)==sizes.get(current)+16,"Exposure history outside the weather clear");
+                weatherScratch=normals;
+                require(old!=current && normals!=current && (copies==0)==(normals==old),"History and indirect scratch");
                 sets++;
             }
             case "vkCmdCopyBuffer" -> {
@@ -146,8 +167,8 @@ public final class MockVk {
                 require(r.srcOffset()+r.size()<=sizes.get((Long)a[1]) && r.dstOffset()+r.size()<=sizes.get((Long)a[2]),"Copy exceeds allocation");
             }
             case "vkCmdFillBuffer" -> {
-                require(copies==2 && phase==5 && clearReady && !cleared,"Early precipitation clear");
-                require((long)a[2]==0 && (long)a[3]==641L*399*4 && (long)a[3]<=sizes.get((Long)a[1]) &&
+                require(copies==2 && phase==6 && clearReady && !cleared,"Early precipitation clear");
+                require((long)a[1]==weatherScratch && (long)a[2]==0 && (long)a[3]==641L*399*4 && (long)a[3]<=sizes.get((Long)a[1]) &&
                         (int)a[4]==0,"Weather buffer range");
                 cleared=true;
             }
@@ -157,17 +178,18 @@ public final class MockVk {
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
                 int program=switch(copies) {
-                    case 0 -> new int[]{1,3,6}[phase]; // trace, resolve, display
-                    case 1 -> new int[]{0,1,3,6}[phase]; // add clouds
+                    case 0 -> new int[]{1,4,7}[phase]; // direct only, resolve, display
+                    case 1 -> new int[]{0,1,2,4,7}[phase]; // add clouds and indirect
                     default -> phase; // also run dense lighting, exposure and precipitation
                 };
                 require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
-                if (program==6) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
-                if (program==4) require((int)a[1]==1 && (int)a[2]==1,"Single exposure group");
-                if (program==2) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
+                if (program==2) require(copies>0,"One bounce should skip indirect");
+                if (program==7) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");
+                if (program==5) require((int)a[1]==1 && (int)a[2]==1,"Single exposure group");
+                if (program==3) require(copies==2 && (int)a[1]==41 && (int)a[2]==25,"Dense light group size");
                 if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
-                if (program==5) require(dropletsReady && (int)a[1]==46 && (int)a[2]==23,"Precipitation order or extent");
+                if (program==6) require(dropletsReady && (int)a[1]==46 && (int)a[2]==23,"Precipitation order or extent");
                 phase++;
                 computeBarrier=copyBarrier=false;
                 dispatches++;
@@ -179,11 +201,11 @@ public final class MockVk {
             case "vkCmdPipelineBarrier" -> {
                 if(a[4]==null) {
                     var barrier=((VkImageMemoryBarrier.Buffer)a[6]).get(0);
-                    require(handles.contains(barrier.image()),"Noise transition");
+                    require(handles.contains(barrier.image()),"Image transition");
                     break;
                 }
                 var barrier=((VkMemoryBarrier.Buffer)a[4]).get(0);
-                if(phase==5 && copies==2) {
+                if(phase==6 && copies==2) {
                     if((barrier.srcAccessMask()&VK_ACCESS_SHADER_READ_BIT)!=0 &&
                             (barrier.dstAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0) clearReady=true;
                     if(cleared && (barrier.srcAccessMask()&VK_ACCESS_TRANSFER_WRITE_BIT)!=0 &&
@@ -195,18 +217,18 @@ public final class MockVk {
                 }
             }
             case "vkCmdCopyBufferToImage" -> {
-                if((int)a[3]==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
-                    var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
-                    require(r.imageExtent().depth()==64 && sizes.get((Long)a[1])==262144,"Noise transfer");
-                    noiseUploads++;
-                    break;
-                }
-                require(phase==new int[]{3,4,7}[copies] && copyBarrier,"Copy before last dispatch or visibility barrier");
-                phase=0;
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
-                require((long)a[2]==702 && (int)a[3]==VK_IMAGE_LAYOUT_GENERAL && r.imageSubresource().layerCount()==1,"Destination image");
-                require(r.bufferOffset()==0 && 4L*r.imageExtent().width()*r.imageExtent().height()+Float.BYTES==sizes.get((Long)a[1]),
-                        "Exposure history must stay outside the output copy");
+                require((int)a[3]==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && r.imageExtent().depth()==64
+                        && sizes.get((Long)a[1])==262144,"Noise transfer");
+                noiseUploads++;
+            }
+            case "vkCmdCopyImage" -> {
+                require(phase==new int[]{3,5,8}[copies] && copyBarrier,"Copy before last dispatch or visibility barrier");
+                phase=0;
+                var r=((VkImageCopy.Buffer)a[5]).get(0);
+                require((long)a[3]==702 && (int)a[2]==VK_IMAGE_LAYOUT_GENERAL && (int)a[4]==VK_IMAGE_LAYOUT_GENERAL
+                        && r.srcSubresource().layerCount()==1 && r.dstSubresource().layerCount()==1,"Destination image");
+                require(4L*r.extent().width()*r.extent().height()==sizes.get((Long)a[1]),"Output bounds");
                 copies++;
             }
             case "vkGetQueryPoolResults" -> {

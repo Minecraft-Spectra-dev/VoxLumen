@@ -12,7 +12,12 @@ import java.util.Set;
 abstract class FeaturesMixin {
     @Inject(method="optionalFeatureSets", at=@At("RETURN"))
     private static void vl$enable(CallbackInfoReturnable<Set<FeatureSet>> cir) {
-        cir.getReturnValue().add(Features.rayQueries());
-        cir.getReturnValue().add(Features.dlss());
+        var sets = cir.getReturnValue();
+        sets.add(Features.rayQueries());
+        sets.add(Features.dlss());
+        sets.add(Features.dlssFg());
+        sets.add(Features.reflex());
+        sets.add(Features.fsr());
+        sets.add(Features.fsr4());
     }
 }

@@ -11,9 +11,10 @@ final class RayLayout {
     private static final int AS=VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     private static final int SSBO=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     private static final int IMAGES=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    private static final int OUTPUT=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     private static final int SAMPLER=VK_DESCRIPTOR_TYPE_SAMPLER;
-    private static final int[] TYPES={AS,SSBO,IMAGES,SAMPLER,SSBO,SSBO,SSBO,SSBO,SSBO,SSBO,IMAGES,SAMPLER,SSBO};
-    private static final int[] POOL_TYPES={AS,SSBO,IMAGES,SAMPLER};
+    private static final int[] TYPES={AS,SSBO,IMAGES,SAMPLER,SSBO,SSBO,SSBO,OUTPUT,SSBO,SSBO,IMAGES,SAMPLER,SSBO,SSBO};
+    private static final int[] POOL_TYPES={AS,SSBO,IMAGES,SAMPLER,OUTPUT};
 
     static int bindings() { return TYPES.length; }
     static int type(int binding) { return TYPES[binding]; }
@@ -49,12 +50,14 @@ final class RayLayout {
         require("maxDescriptorSetSampledImages",limits.maxDescriptorSetSampledImages(),images);
         require("maxPerStageDescriptorStorageBuffers",limits.maxPerStageDescriptorStorageBuffers(),buffers);
         require("maxDescriptorSetStorageBuffers",limits.maxDescriptorSetStorageBuffers(),buffers);
+        require("maxPerStageDescriptorStorageImages",limits.maxPerStageDescriptorStorageImages(),required(OUTPUT));
+        require("maxDescriptorSetStorageImages",limits.maxDescriptorSetStorageImages(),required(OUTPUT));
         require("maxPerStageDescriptorSamplers",limits.maxPerStageDescriptorSamplers(),samplers);
         require("maxDescriptorSetSamplers",limits.maxDescriptorSetSamplers(),samplers);
         require("maxPerStageDescriptorAccelerationStructures",accel.maxPerStageDescriptorAccelerationStructures(),structures);
         require("maxDescriptorSetAccelerationStructures",accel.maxDescriptorSetAccelerationStructures(),structures);
         // Use a conservative bound including every descriptor in the compute-only layout.
-        require("maxPerStageResources",limits.maxPerStageResources(),images+buffers+samplers+structures);
+        require("maxPerStageResources",limits.maxPerStageResources(),images+buffers+samplers+structures+required(OUTPUT));
         require("maxStorageBufferRange",limits.maxStorageBufferRange(),Frame.SCENE_BYTES);
     }
 }

@@ -79,8 +79,39 @@ tasks.register('compileSpirv', JavaExec) {
 def localSdk = file('.gradle/sdk')
 def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK').orElse(new File(localSdk, 'DLSS').absolutePath)
 def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').orElse(new File(localSdk, 'Vulkan-Headers-1.4.341/include').absolutePath)
+def ffxSdk = providers.environmentVariable('VOXLUMEN_FFX_SDK').orElse(new File(localSdk, 'FidelityFX').absolutePath)
+def withFfx = providers.environmentVariable('VOXLUMEN_FFX_SDK').isPresent() || file(ffxSdk.get()).isDirectory()
 def withNgx = providers.environmentVariable('VOXLUMEN_DLSS_SDK').isPresent() ||
-		providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').isPresent() || file(ngxSdk.get()).isDirectory()
+		file(ngxSdk.get()).isDirectory()
+
+def compileBridge = { String name, List clArgs, File objDir ->
+	// Both launch paths must pass literal quotes in the version macro to cl.
+	// A Unicode response file also keeps SDK and workspace paths out of cmd.
+	def arguments = clArgs.collect { '"' + it.toString().replace('"', '\\"') + '"' }
+	// /link consumes the rest of its line.
+	new File(objDir, 'bridge.rsp').setText('\uFEFF' + arguments.join(' '), 'UTF-16LE')
+	def pathDirs = (System.getenv('PATH') ?: '').split(java.util.regex.Pattern.quote(File.pathSeparator))
+	boolean hasCl = pathDirs.any { it && new File(it, 'cl.exe').isFile() }
+	def compiler = new ProcessBuilder('cl.exe', '@bridge.rsp')
+	if (!hasCl) {
+		def vswhere = new File('C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe')
+		if (!vswhere.isFile()) throw new GradleException('MSVC cl.exe not found on PATH and vswhere.exe is unavailable')
+		def findProc = new ProcessBuilder(
+				vswhere.absolutePath, '-latest', '-products', '*',
+				'-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+				'-property', 'installationPath').start()
+		def vsPath = findProc.inputStream.getText('UTF-8').trim()
+		if (findProc.waitFor() != 0 || !vsPath) throw new GradleException('Visual Studio C++ x64 build tools not found')
+		def vcvars = new File(vsPath, 'VC/Auxiliary/Build/vcvars64.bat')
+		if (!vcvars.isFile()) throw new GradleException("Missing ${vcvars}")
+		def cmdLine = "call \"${vcvars.absolutePath}\" >nul && cl.exe @bridge.rsp"
+		compiler = new ProcessBuilder('cmd.exe', '/c', cmdLine.toString())
+	}
+	def proc = compiler.directory(objDir).redirectErrorStream(true).start()
+	def output = proc.inputStream.getText(System.getProperty('native.encoding'))
+	if (proc.waitFor() != 0) throw new GradleException("$name bridge build failed\n${output}")
+	logger.info(output)
+}
 
 tasks.register('compileNgx') {
 	onlyIf { withNgx }
@@ -133,38 +164,46 @@ tasks.register('compileNgx') {
 			'advapi32.lib', 'user32.lib', 'shell32.lib', 'ole32.lib', 'version.lib', 'crypt32.lib', 'wintrust.lib'
 		]
 
-		// Both launch paths must pass literal quotes in the version macro to cl.
-		// A Unicode response file also keeps SDK and workspace paths out of cmd.
-		def arguments = clArgs.collect { '"' + it.toString().replace('"', '\\"') + '"' }
-		// /link consumes the rest of its line.
-		new File(objDir, 'ngx.rsp').setText('\uFEFF' + arguments.join(' '), 'UTF-16LE')
-		def pathDirs = (System.getenv('PATH') ?: '').split(java.util.regex.Pattern.quote(File.pathSeparator))
-		boolean hasCl = pathDirs.any { it && new File(it, 'cl.exe').isFile() }
-		def compiler = new ProcessBuilder('cl.exe', '@ngx.rsp')
-		if (!hasCl) {
-			def vswhere = new File('C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe')
-			if (!vswhere.isFile()) throw new GradleException('MSVC cl.exe not found on PATH and vswhere.exe is unavailable')
-			def findProc = new ProcessBuilder(
-					vswhere.absolutePath, '-latest', '-products', '*',
-					'-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-					'-property', 'installationPath').start()
-			def vsPath = findProc.inputStream.getText('UTF-8').trim()
-			if (findProc.waitFor() != 0 || !vsPath) throw new GradleException('Visual Studio C++ x64 build tools not found')
-			def vcvars = new File(vsPath, 'VC/Auxiliary/Build/vcvars64.bat')
-			if (!vcvars.isFile()) throw new GradleException("Missing ${vcvars}")
-			def cmdLine = "call \"${vcvars.absolutePath}\" >nul && cl.exe @ngx.rsp"
-			compiler = new ProcessBuilder('cmd.exe', '/c', cmdLine)
-		}
-		def proc = compiler.directory(objDir).redirectErrorStream(true).start()
-		def output = proc.inputStream.getText(System.getProperty('native.encoding'))
-		if (proc.waitFor() != 0) throw new GradleException("NGX bridge build failed\n${output}")
-		logger.info(output)
+		compileBridge('NGX', clArgs, objDir)
 
-		new File(outDir, 'bridge.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
+		new File(outDir, 'ngx.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
 		java.nio.file.Files.copy(runtimeDll.toPath(), new File(outDir, 'nvngx_dlss.dll').toPath(),
 				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 		java.nio.file.Files.copy(licenseFile.toPath(), new File(outDir, 'NVIDIA-RTX-SDK-LICENSE.txt').toPath(),
 				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+	}
+}
+
+tasks.register('compileFsr') {
+	onlyIf { withFfx }
+	inputs.file 'src/native/cpp/fsr.cpp'
+	def includes = ['api', 'upscalers', 'framegeneration'].collect { part ->
+		file("${ffxSdk.get()}/Kits/FidelityFX/${part}/include")
+	}
+	if (withFfx) {
+		inputs.dir vkInclude
+		includes.each { inputs.dir it }
+	}
+	outputs.dir 'build/generated/fsr'
+	doLast {
+		def jdkHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
+		def outDir = file('build/generated/fsr/voxlumen/win64')
+		def objDir = file('build/generated/obj/fsr')
+		outDir.mkdirs()
+		objDir.mkdirs()
+		def bridgeDll = new File(outDir, 'voxlumen_fsr.dll')
+		def clArgs = [
+			'/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/utf-8', '/guard:cf',
+			*includes.collect { "/I${it.absolutePath}" },
+			"/I${file(vkInclude.get()).absolutePath}",
+			"/I${new File(jdkHome, 'include').absolutePath}",
+			"/I${new File(jdkHome, 'include/win32').absolutePath}",
+			file('src/native/cpp/fsr.cpp').absolutePath,
+			'/link', '/DYNAMICBASE', '/NXCOMPAT', '/guard:cf', '/Brepro',
+			"/OUT:${bridgeDll.absolutePath}", '/IMPLIB:voxlumen_fsr.lib', 'comdlg32.lib'
+		]
+		compileBridge('FSR', clArgs, objDir)
+		new File(outDir, 'fsr.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
 	}
 }
 
@@ -175,7 +214,7 @@ processResources {
 		expand 'version': packagedVersion
 	}
 
-	dependsOn 'compileNgx'
+	dependsOn 'compileNgx', 'compileFsr'
 	dependsOn 'compileSpirv'
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
@@ -185,6 +224,7 @@ processResources {
 		}
 	}
 	if (withNgx) from 'build/generated/ngx'
+	if (withFfx) from 'build/generated/fsr'
 }
 
 tasks.register('offlineChecks', JavaExec) {
@@ -239,6 +279,9 @@ tasks.register('gpuSmoke', JavaExec) {
 	dependsOn 'jar', 'compileTestJava', 'processTestResources'
 	classpath = files(tasks.named('jar'), sourceSets.test.output, sourceSets.tools.output) + configurations.testRuntimeClasspath
 	mainClass = 'dev.voxlumen.GpuSmoke'
+	if (providers.gradleProperty('libDir').isPresent()) {
+		systemProperty 'voxlumen.libDir', file(providers.gradleProperty('libDir').get()).absolutePath
+	}
 	args providers.gradleProperty('gpuCase').getOrElse('small')
 	systemProperty 'voxlumen.validate', providers.gradleProperty('validation').getOrElse('false')
 	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx256m'

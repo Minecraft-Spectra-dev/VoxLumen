@@ -11,18 +11,18 @@ import java.util.*;
 /** CPU and native struct tests only. No game bootstrap, VkInstance, VkDevice, driver calls or presentation. */
 public final class Checks {
     private static int n;
-    private static void check(boolean condition,String message) {
+    private static void check(boolean condition, String message) {
         n++;
         if (!condition) throw new AssertionError(message);
     }
     static void expectFailure(Runnable op) {
         try { op.run(); throw new AssertionError("Expected input rejection"); }
-        catch (IllegalArgumentException|IllegalStateException ok) { n++; }
+        catch (IllegalArgumentException | IllegalStateException ok) { n++; }
     }
     public static void main(String[] args) throws Exception {
         System.out.println("Offline Mixin transform (class files only)");
-        int transformed=TransformChecks.run();
-        check(transformed>=18,"Missing client hooks");
+        int transformed = TransformChecks.run();
+        check(transformed >= 18, "Missing client hooks");
         testVersions();
         ArtifactChecks.run();
         testAtlas();
@@ -43,9 +43,12 @@ public final class Checks {
         testCloudHistory();
         testWeather();
         LightningChecks.run();
+        testRuntimeLibraries();
+        testFrameGenPacer();
+        testCameraMatrices();
         testShaders();
         MockRecorder.run();
-        System.out.println("PASS: "+transformed+" transformed client classes, "+n+" offline assertions.");
+        System.out.println("PASS: " + transformed + " transformed client classes, " + n + " offline assertions.");
     }
     private static void testCloudHistory() {
         var history=new CloudHistory();
@@ -59,9 +62,9 @@ public final class Checks {
             scene.putInt(160,i).putFloat(origin,.00038f*i);
             check(history.stride(scene,false)==2,"Slow wind invalidated the whole sky map");
         }
-        for(int i=9;i<=11;i++) {
-            scene.putInt(160,i);
-            check(history.stride(scene,false)==2,"Stopped wind left a stale quadrant");
+        for (int i = 9; i <= 11; i++) {
+            scene.putInt(160, i);
+            check(history.stride(scene, false) == 2, "Stopped wind left a stale quadrant");
         }
         check(history.stride(scene.putInt(160,12),false)==0,"Incomplete static convergence");
         check(history.stride(scene.putFloat(origin,.04f),false)==1,"Rapid motion");
@@ -154,29 +157,29 @@ public final class Checks {
                 packed.getShort(Frame.SCENE_BYTES-2)==173,"Height field limits and missing chunks");
     }
     private static void testVersions() throws Exception {
-        try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
-            var metadata=com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
+        try (var stream = Checks.class.getResourceAsStream("/fabric.mod.json")) {
+            var metadata = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
                     java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
-            var modVersion=metadata.get("version").getAsString();
-            String baseVersion=modVersion.endsWith("-dev") ? modVersion.substring(0,modVersion.length()-4) : modVersion;
+            var modVersion = metadata.get("version").getAsString();
+            String baseVersion = modVersion.endsWith("-dev") ? modVersion.substring(0, modVersion.length() - 4) : modVersion;
             check(!modVersion.contains("${") && ModArtifact.SOURCE_VERSION.matcher(baseVersion).matches(),
-                    "Invalid expanded mod version: "+modVersion);
-            var declared=metadata.getAsJsonObject("depends").get("minecraft").getAsString();
-            check("26.4.x".equals(declared),"Exact requested Minecraft dependency");
-            var predicate=net.fabricmc.loader.api.metadata.version.VersionPredicate.parse(declared);
-            for (var version:List.of("26.3","26.4","26.4.0","26.4.1","26.4.2","26.4.99","26.5","27.4")) {
-                boolean matches=predicate.test(net.fabricmc.loader.api.Version.parse(version));
-                check(matches==List.of("26.4","26.4.0","26.4.1","26.4.2","26.4.99").contains(version),"Fabric predicate "+version);
+                    "Invalid expanded mod version: " + modVersion);
+            var declared = metadata.getAsJsonObject("depends").get("minecraft").getAsString();
+            check("26.4.x".equals(declared), "Exact requested Minecraft dependency");
+            var predicate = net.fabricmc.loader.api.metadata.version.VersionPredicate.parse(declared);
+            for (var version : List.of("26.3", "26.4", "26.4.0", "26.4.1", "26.4.2", "26.4.99", "26.5", "27.4")) {
+                boolean matches = predicate.test(net.fabricmc.loader.api.Version.parse(version));
+                check(matches == List.of("26.4", "26.4.0", "26.4.1", "26.4.2", "26.4.99").contains(version), "Fabric predicate " + version);
             }
         }
     }
     private static void testDescriptorLimits() {
-        try (var s=MemoryStack.stackPush()) {
-            var limits=VkPhysicalDeviceProperties2.calloc(s).sType$Default().properties().limits();
-            var accel=VkPhysicalDeviceAccelerationStructurePropertiesKHR.calloc(s).sType$Default();
-            var core=org.lwjgl.system.MemoryUtil.memByteBuffer(limits.address(),limits.sizeof());
-            var ray=org.lwjgl.system.MemoryUtil.memByteBuffer(accel.address(),accel.sizeof());
-            int[] coreOffsets={
+        try (var s = MemoryStack.stackPush()) {
+            var limits = VkPhysicalDeviceProperties2.calloc(s).sType$Default().properties().limits();
+            var accel = VkPhysicalDeviceAccelerationStructurePropertiesKHR.calloc(s).sType$Default();
+            var core = org.lwjgl.system.MemoryUtil.memByteBuffer(limits.address(), limits.sizeof());
+            var ray = org.lwjgl.system.MemoryUtil.memByteBuffer(accel.address(), accel.sizeof());
+            int[] coreOffsets = {
                 VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSAMPLEDIMAGES,
                 VkPhysicalDeviceLimits.MAXDESCRIPTORSETSAMPLEDIMAGES,
                 VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSTORAGEBUFFERS,
@@ -184,206 +187,209 @@ public final class Checks {
                 VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSAMPLERS,
                 VkPhysicalDeviceLimits.MAXDESCRIPTORSETSAMPLERS,
                 VkPhysicalDeviceLimits.MAXPERSTAGERESOURCES,
-                VkPhysicalDeviceLimits.MAXSTORAGEBUFFERRANGE
+                VkPhysicalDeviceLimits.MAXSTORAGEBUFFERRANGE,
+                VkPhysicalDeviceLimits.MAXPERSTAGEDESCRIPTORSTORAGEIMAGES,
+                VkPhysicalDeviceLimits.MAXDESCRIPTORSETSTORAGEIMAGES
             };
-            int[] asOffsets={
+            int[] asOffsets = {
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXPERSTAGEDESCRIPTORACCELERATIONSTRUCTURES,
                 VkPhysicalDeviceAccelerationStructurePropertiesKHR.MAXDESCRIPTORSETACCELERATIONSTRUCTURES
             };
-            int[] min={65,65,8,8,2,2,76,Frame.SCENE_BYTES,1,1};
-            String[] names={"maxPerStageDescriptorSampledImages","maxDescriptorSetSampledImages",
-                "maxPerStageDescriptorStorageBuffers","maxDescriptorSetStorageBuffers","maxPerStageDescriptorSamplers",
-                "maxDescriptorSetSamplers","maxPerStageResources","maxStorageBufferRange",
-                "maxPerStageDescriptorAccelerationStructures","maxDescriptorSetAccelerationStructures"};
+            int[] min = {65, 65, 8, 8, 2, 2, 77, Frame.SCENE_BYTES, 1, 1, 1, 1};
+            String[] names = {"maxPerStageDescriptorSampledImages", "maxDescriptorSetSampledImages",
+                "maxPerStageDescriptorStorageBuffers", "maxDescriptorSetStorageBuffers", "maxPerStageDescriptorSamplers",
+                "maxDescriptorSetSamplers", "maxPerStageResources", "maxStorageBufferRange",
+                "maxPerStageDescriptorStorageImages", "maxDescriptorSetStorageImages",
+                "maxPerStageDescriptorAccelerationStructures", "maxDescriptorSetAccelerationStructures"};
             // Values reported by the RTX 5090 D, driver 621.47, in the failing case.
-            for(int offset:coreOffsets) core.putInt(offset,1<<20);
-            for(int offset:asOffsets) ray.putInt(offset,1<<20);
-            core.putInt(coreOffsets[6],0xffffffff).putInt(coreOffsets[7],0xffffffff);
-            check(limits.maxPerStageResources()<Dynamic.TEXTURES+8,"0.1.0 regression fixture");
-            RayLayout.validate(limits,accel);
-            check(RayLayout.hostRange(limits.maxStorageBufferRange())==Integer.MAX_VALUE,"unsigned range clamp");
-            check(RayLayout.hostRange(1<<27)==1<<27,"ordinary range");
-            for(int i=0;i<names.length;i++) {
-                ByteBuffer data=i<coreOffsets.length ? core:ray;
-                int offset=i<coreOffsets.length ? coreOffsets[i]:asOffsets[i-coreOffsets.length];
-                for(int good:new int[]{min[i],Integer.MAX_VALUE,Integer.MIN_VALUE,-1}) {
-                    data.putInt(offset,good);
-                    RayLayout.validate(limits,accel);
+            for (int offset : coreOffsets) core.putInt(offset, 1 << 20);
+            for (int offset : asOffsets) ray.putInt(offset, 1 << 20);
+            core.putInt(coreOffsets[6], 0xffffffff).putInt(coreOffsets[7], 0xffffffff);
+            check(limits.maxPerStageResources() < Dynamic.TEXTURES + 8, "0.1.0 regression fixture");
+            RayLayout.validate(limits, accel);
+            check(RayLayout.hostRange(limits.maxStorageBufferRange()) == Integer.MAX_VALUE, "unsigned range clamp");
+            check(RayLayout.hostRange(1 << 27) == 1 << 27, "ordinary range");
+            for (int i = 0; i < names.length; i++) {
+                ByteBuffer data = i < coreOffsets.length ? core : ray;
+                int offset = i < coreOffsets.length ? coreOffsets[i] : asOffsets[i - coreOffsets.length];
+                for (int good : new int[]{min[i], Integer.MAX_VALUE, Integer.MIN_VALUE, -1}) {
+                    data.putInt(offset, good);
+                    RayLayout.validate(limits, accel);
                 }
-                data.putInt(offset,min[i]-1);
+                data.putInt(offset, min[i] - 1);
                 try {
-                    RayLayout.validate(limits,accel);
-                    throw new AssertionError("Unreported limit "+names[i]);
+                    RayLayout.validate(limits, accel);
+                    throw new AssertionError("Unreported limit " + names[i]);
                 } catch (UnsupportedOperationException e) {
-                    check(e.getMessage().contains(names[i]+" = "+(min[i]-1)+"，"),"Limit diagnostic "+names[i]);
+                    check(e.getMessage().contains(names[i] + " = " + (min[i] - 1) + "，"), "Limit diagnostic " + names[i]);
                 }
-                data.putInt(offset,min[i]);
+                data.putInt(offset, min[i]);
             }
-            RayLayout.validate(limits,accel);
+            RayLayout.validate(limits, accel);
             System.out.println("  RT descriptor limits: 5090 D fixture and unsigned boundaries passed; low limits rejected");
         }
     }
     private static void testPacking() {
-        ByteBuffer b=ByteBuffer.allocate(160).order(ByteOrder.nativeOrder());
+        ByteBuffer b = ByteBuffer.allocate(160).order(ByteOrder.nativeOrder());
         b.position(8);
-        for (int i=0;i<2;i++) {
-            b.putInt(8+i*24,0x004a1826+i).putInt(13+i*24,0xcc345678).putInt(28+i*24,i);
+        for (int i = 0; i < 2; i++) {
+            b.putInt(8 + i * 24, 0x004a1826 + i).putInt(13 + i * 24, 0xcc345678).putInt(28 + i * 24, i);
         }
-        var faces=Geometry.readFaces(b,2,24,2);
-        check(Arrays.equals(faces,new int[]{0x004a1826,0x345678,0,0x004a1827,0x345678,1}),"Packed face tint or offset");
-        check(b.position()==8,"Changed vanilla buffer position");
-        expectFailure(()->Geometry.readFaces(b,2,24,1));
-        expectFailure(()->Geometry.readFaces(b,9,24,2));
-        expectFailure(()->Geometry.readFaces(b,2,16,2));
+        var faces = Geometry.readFaces(b, 2, 24, 2);
+        check(Arrays.equals(faces, new int[]{0x004a1826, 0x345678, 0, 0x004a1827, 0x345678, 1}), "Packed face tint or offset");
+        check(b.position() == 8, "Changed vanilla buffer position");
+        expectFailure(() -> Geometry.readFaces(b, 2, 24, 1));
+        expectFailure(() -> Geometry.readFaces(b, 9, 24, 2));
+        expectFailure(() -> Geometry.readFaces(b, 2, 16, 2));
         b.clear();
-        Geometry.indices(b,2);
+        Geometry.indices(b, 2);
         b.flip();
-        for (int k:new int[]{0,1,2,2,3,0,4,5,6,6,7,4}) check(b.getInt()==k,"Triangle winding");
-        check((Geometry.material(0,"block/water_still",0)&6)==6,"water");
-        check((Geometry.material(0,"block/redstone_lamp",0)>>8)==0,"unlit");
-        check((Geometry.material(0,"block/torch",0)>>8)>=13,"torch");
-        check((Geometry.material(0,"block/gold_block",0)&Geometry.METAL)!=0,"metal");
-        try (var s=MemoryStack.stackPush()) {
-            ByteBuffer data=s.calloc(64).order(ByteOrder.nativeOrder());
-            Accel.writeInstance(data,0x123456,2,0x1234567890L,-4.25f,64.125f,1.5f);
-            check(data.position()==VkAccelerationStructureInstanceKHR.SIZEOF,"TLAS instance bytes");
-            var instance=new VkAccelerationStructureInstanceKHR(data.flip());
-            check(instance.instanceCustomIndex()==0x123456 && instance.mask()==2,"mask or custom index");
-            check(instance.accelerationStructureReference()==0x1234567890L,"BLAS address");
-            check(instance.flags()==1 && instance.instanceShaderBindingTableRecordOffset()==0,"AS flags");
-            check(instance.transform().matrix(3)==-4.25f && instance.transform().matrix(7)==64.125f
-                    && instance.transform().matrix(11)==1.5f,"TLAS transform");
+        for (int k : new int[]{0, 1, 2, 2, 3, 0, 4, 5, 6, 6, 7, 4}) check(b.getInt() == k, "Triangle winding");
+        check((Geometry.material(0, "block/water_still", 0) & 6) == 6, "water");
+        check((Geometry.material(0, "block/redstone_lamp", 0) >> 8) == 0, "unlit");
+        check((Geometry.material(0, "block/torch", 0) >> 8) >= 13, "torch");
+        check((Geometry.material(0, "block/gold_block", 0) & Geometry.METAL) != 0, "metal");
+        try (var s = MemoryStack.stackPush()) {
+            ByteBuffer data = s.calloc(64).order(ByteOrder.nativeOrder());
+            Accel.writeInstance(data, 0x123456, 2, 0x1234567890L, -4.25f, 64.125f, 1.5f);
+            check(data.position() == VkAccelerationStructureInstanceKHR.SIZEOF, "TLAS instance bytes");
+            var instance = new VkAccelerationStructureInstanceKHR(data.flip());
+            check(instance.instanceCustomIndex() == 0x123456 && instance.mask() == 2, "mask or custom index");
+            check(instance.accelerationStructureReference() == 0x1234567890L, "BLAS address");
+            check(instance.flags() == 1 && instance.instanceShaderBindingTableRecordOffset() == 0, "AS flags");
+            check(instance.transform().matrix(3) == -4.25f && instance.transform().matrix(7) == 64.125f
+                    && instance.transform().matrix(11) == 1.5f, "TLAS transform");
         }
-        for (int k=0;k<128;k++) {
-            var v=View.halton(k+1,2);
-            check(v>=0 && v<1 && View.halton(k+1,3)<1,"Jitter range");
+        for (int k = 0; k < 128; k++) {
+            var v = View.halton(k + 1, 2);
+            check(v >= 0 && v < 1 && View.halton(k + 1, 3) < 1, "Jitter range");
         }
-        check(Accel.align(257,256)==512 && Accel.align(512,512)==512,"scratch alignment");
+        check(Accel.align(257, 256) == 512 && Accel.align(512, 512) == 512, "scratch alignment");
     }
     private static void testAtlas() {
-        var src=ByteBuffer.allocate(4*8).order(ByteOrder.nativeOrder());
-        var dst=ByteBuffer.allocate(4*36).order(ByteOrder.nativeOrder());
-        int[] colors={0xff123456,0xff112233,0xff654321,0xff0000ff,0xffffffff,0x00123456,0x00ffeedd,0xff998877};
-        for (int c:colors) src.putInt(c);
+        var src = ByteBuffer.allocate(4 * 8).order(ByteOrder.nativeOrder());
+        var dst = ByteBuffer.allocate(4 * 36).order(ByteOrder.nativeOrder());
+        int[] colors = {0xff123456, 0xff112233, 0xff654321, 0xff0000ff, 0xffffffff, 0x00123456, 0x00ffeedd, 0xff998877};
+        for (int c : colors) src.putInt(c);
         src.flip();
-        for (int alpha:new int[]{0,1,78,127,128,239,255,256}) {
-            AtlasTransfers.blit(src,4,0,2,alpha,2,2,dst,7,6,4,4);
-            for (int y=0;y<4;y++) for (int x=0;x<4;x++) {
-                int a=(y/2)*4+x/2, b=a+2;
-                int pixel=dst.getInt((7+x+y*6)*4);
-                for (int k=0;k<32;k+=8) {
-                    int ref=(((colors[a]>>>k)&255)*(256-alpha)+((colors[b]>>>k)&255)*alpha)/256;
-                    check(((pixel>>>k)&255)==ref,"Tint, alpha, stride or sprite padding");
+        for (int alpha : new int[]{0, 1, 78, 127, 128, 239, 255, 256}) {
+            AtlasTransfers.blit(src, 4, 0, 2, alpha, 2, 2, dst, 7, 6, 4, 4);
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+                int a = (y / 2) * 4 + x / 2, b = a + 2;
+                int pixel = dst.getInt((7 + x + y * 6) * 4);
+                for (int k = 0; k < 32; k += 8) {
+                    int ref = (((colors[a] >>> k) & 255) * (256 - alpha) + ((colors[b] >>> k) & 255) * alpha) / 256;
+                    check(((pixel >>> k) & 255) == ref, "Tint, alpha, stride or sprite padding");
                 }
             }
         }
-        AtlasTransfers.blit(src,4,2,0,0,2,2,dst,0,3,2,2);
-        check(dst.getInt(0)==colors[2] && dst.getInt(16)==colors[7],"Unpadded frame");
-        check(src.position()==0 && dst.position()==0,"Moved caller's buffer position");
+        AtlasTransfers.blit(src, 4, 2, 0, 0, 2, 2, dst, 0, 3, 2, 2);
+        check(dst.getInt(0) == colors[2] && dst.getInt(16) == colors[7], "Unpadded frame");
+        check(src.position() == 0 && dst.position() == 0, "Moved caller's buffer position");
     }
     private static void testAllocator() {
-        var pool=new FreeList(1<<20);
-        var random=new java.util.Random(264);
-        var active=new ArrayList<int[]>();
-        var used=new BitSet(4096);
-        for (int i=0;i<12000;i++) {
+        var pool = new FreeList(1 << 20);
+        var random = new java.util.Random(264);
+        var active = new ArrayList<int[]>();
+        var used = new BitSet(4096);
+        for (int i = 0; i < 12000; i++) {
             if (active.isEmpty() || random.nextBoolean()) {
-                int size=random.nextInt(60000)+1;
-                int start=pool.take(size);
-                if (start<0) continue;
-                int lo=start/256,hi=lo+FreeList.padded(size)/256;
-                check(start%256==0 && hi<=4096 && used.get(lo,hi).isEmpty(),"Arena overlap");
-                used.set(lo,hi);
-                active.add(new int[]{start,size,hi});
+                int size = random.nextInt(60000) + 1;
+                int start = pool.take(size);
+                if (start < 0) continue;
+                int lo = start / 256, hi = lo + FreeList.padded(size) / 256;
+                check(start % 256 == 0 && hi <= 4096 && used.get(lo, hi).isEmpty(), "Arena overlap");
+                used.set(lo, hi);
+                active.add(new int[]{start, size, hi});
             } else {
-                var a=active.remove(random.nextInt(active.size()));
-                used.clear(a[0]/256,a[2]);
-                pool.give(a[0],a[1]);
+                var a = active.remove(random.nextInt(active.size()));
+                used.clear(a[0] / 256, a[2]);
+                pool.give(a[0], a[1]);
             }
         }
-        for (var a:active) pool.give(a[0],a[1]);
-        check(pool.empty(),"Leaked arena region");
-        expectFailure(()->pool.give(0,512));
-        expectFailure(()->FreeList.padded(Long.MAX_VALUE));
+        for (var a : active) pool.give(a[0], a[1]);
+        check(pool.empty(), "Leaked arena region");
+        expectFailure(() -> pool.give(0, 512));
+        expectFailure(() -> FreeList.padded(Long.MAX_VALUE));
     }
     private static void testIndigoStream() {
         // 26.4.x: three 32-byte instances referencing two 128-byte quad records.
-        int offset=16, size=3*32+2*128;
-        var input=ByteBuffer.allocateDirect(offset+size).order(ByteOrder.nativeOrder());
+        int offset = 16, size = 3 * 32 + 2 * 128;
+        var input = ByteBuffer.allocateDirect(offset + size).order(ByteOrder.nativeOrder());
         input.position(offset);
-        int[] refs={0,1,0};
-        for (int i=0;i<3;i++) {
-            int h=offset+i*32;
-            input.putInt(h,(7+i*15)|(22<<8)|(37<<16));
-            input.putInt(h+4,Integer.rotateLeft(i==1?0x803366ff:0xffffffff,8));
-            input.putInt(h+20,refs[i]);
+        int[] refs = {0, 1, 0};
+        for (int i = 0; i < 3; i++) {
+            int h = offset + i * 32;
+            input.putInt(h, (7 + i * 15) | (22 << 8) | (37 << 16));
+            input.putInt(h + 4, Integer.rotateLeft(i == 1 ? 0x803366ff : 0xffffffff, 8));
+            input.putInt(h + 20, refs[i]);
         }
-        for(int m=0;m<2;m++) for(int i=0;i<4;i++) {
-            int ptr=offset+3*32+m*128+i*32;
-            float x=(i==1||i==2)?1:0, y=i>=2?1:0;
-            input.putFloat(ptr,x).putFloat(ptr+4,y).putFloat(ptr+8,.375f);
-            input.putFloat(ptr+12,m*.5f+x*.125f).putFloat(ptr+16,y*.125f);
-            input.putInt(ptr+20,m==1?0xff80ffff:0xffffffff);
+        for (int m = 0; m < 2; m++) for (int i = 0; i < 4; i++) {
+            int ptr = offset + 3 * 32 + m * 128 + i * 32;
+            float x = (i == 1 || i == 2) ? 1 : 0, y = i >= 2 ? 1 : 0;
+            input.putFloat(ptr, x).putFloat(ptr + 4, y).putFloat(ptr + 8, .375f);
+            input.putFloat(ptr + 12, m * .5f + x * .125f).putFloat(ptr + 16, y * .125f);
+            input.putInt(ptr + 20, m == 1 ? 0xff80ffff : 0xffffffff);
         }
-        var atlas=new BlockSpriteIndex();
-        atlas.add(0,0,.125f,.125f,"block/water_still");
-        atlas.add(.5f,0,.625f,.125f,"block/torch");
-        var layer=Geometry.decode(input.asReadOnlyBuffer(),3,32,128,0,List.of(),atlas);
-        check(layer instanceof PackedQuads && layer.count()==3,"Packed-only faces including baked face zero");
-        var states=new BlockLights.Emitter[4096];
-        states[0x211]=new BlockLights.Emitter("torch",14,false);
-        states[0x210]=new BlockLights.Emitter("sea_pickle",6,false);
-        BlockLights.bind(states,layer);
-        check(states[0x211].finish(0x211).intensity()>0,"Packed emitter recovery");
-        check(!states[0x210].any,"Waterlogged light should not bind to the water surface");
-        check(input.position()==offset,"Source position");
-        int at=offset+20;
-        input.putInt(at,2);
-        expectFailure(()->Geometry.decode(input,3,32,128,0,List.of(),atlas));
-        input.putInt(at,0); input.limit(input.limit()-1);
-        expectFailure(()->Geometry.decode(input,3,32,128,0,List.of(),atlas));
+        var atlas = new BlockSpriteIndex();
+        atlas.add(0, 0, .125f, .125f, "block/water_still");
+        atlas.add(.5f, 0, .625f, .125f, "block/torch");
+        var layer = Geometry.decode(input.asReadOnlyBuffer(), 3, 32, 128, 0, List.of(), atlas);
+        check(layer instanceof PackedQuads && layer.count() == 3, "Packed-only faces including baked face zero");
+        var states = new BlockLights.Emitter[4096];
+        states[0x211] = new BlockLights.Emitter("torch", 14, false);
+        states[0x210] = new BlockLights.Emitter("sea_pickle", 6, false);
+        BlockLights.bind(states, layer);
+        check(states[0x211].finish(0x211).intensity() > 0, "Packed emitter recovery");
+        check(!states[0x210].any, "Waterlogged light should not bind to the water surface");
+        check(input.position() == offset, "Source position");
+        int at = offset + 20;
+        input.putInt(at, 2);
+        expectFailure(() -> Geometry.decode(input, 3, 32, 128, 0, List.of(), atlas));
+        input.putInt(at, 0); input.limit(input.limit() - 1);
+        expectFailure(() -> Geometry.decode(input, 3, 32, 128, 0, List.of(), atlas));
         input.clear();
-        while(input.hasRemaining())input.put((byte)0);
-        var out=ByteBuffer.allocate(Geometry.QUAD*3).order(ByteOrder.nativeOrder());
+        while (input.hasRemaining()) input.put((byte) 0);
+        var out = ByteBuffer.allocate(Geometry.QUAD * 3).order(ByteOrder.nativeOrder());
         layer.write(out);
-        check(out.position()==3*Geometry.QUAD,"Output size");
-        check(out.getFloat(0)==0 && out.getFloat(4)==1 && out.getFloat(8)==2.375f,"Block offset and corner XYZ");
-        check((out.getInt(24)&Geometry.WATER)!=0 && out.getFloat(Geometry.QUAD+12)==.5f,"Water and texture UVs");
-        check((out.getInt(24)>>>8&15)==0,"Water surface emitted light");
-        check((out.getInt(Geometry.QUAD+24)>>>8&0xffff)==0x211e,"Packed owner and emission");
-        check(out.getInt(Geometry.QUAD+20)==0x801a66ff,"Instance tint times corner tint");
-        check(out.getFloat(2*Geometry.QUAD)==2 && out.getInt(2*Geometry.QUAD+20)==-1,"Duplicate model survives recycling");
+        check(out.position() == 3 * Geometry.QUAD, "Output size");
+        check(out.getFloat(0) == 0 && out.getFloat(4) == 1 && out.getFloat(8) == 2.375f, "Block offset and corner XYZ");
+        check((out.getInt(24) & Geometry.WATER) != 0 && out.getFloat(Geometry.QUAD + 12) == .5f, "Water and texture UVs");
+        check((out.getInt(24) >>> 8 & 15) == 0, "Water surface emitted light");
+        check((out.getInt(Geometry.QUAD + 24) >>> 8 & 0xffff) == 0x211e, "Packed owner and emission");
+        check(out.getInt(Geometry.QUAD + 20) == 0x801a66ff, "Instance tint times corner tint");
+        check(out.getFloat(2 * Geometry.QUAD) == 2 && out.getInt(2 * Geometry.QUAD + 20) == -1, "Duplicate model survives recycling");
         System.out.println("  Packed Indigo mesh: empty vanilla list, repeated indices, UVs, alpha, lights and recycled source passed");
     }
     private static void testFixedSizes() throws Exception {
-        var p=new Properties();
-        p.setProperty("bounces","99");
-        var bad=Config.parse(p);
-        check(bad.reconstruction()==Reconstruction.QUALITY && bad.bounces()==5,"Config clamping");
-        var cfg=Config.parse(new Properties());
-        check(cfg.celestialTilt()==0 && cfg.shadowWidth()==67 && cfg.sunShadowSmoothing()==100
-                && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(),"Lighting defaults");
-        var legacy=new Properties();
-        for(int i=0;i<=3;i++) for(boolean enabled:List.of(false,true)) {
-            legacy.setProperty("shadowBlur",Integer.toString(i));
-            legacy.setProperty("pcfShadows",Boolean.toString(enabled));
-            var migrated=Config.parse(legacy);
-            check(migrated.shadowWidth()==new int[]{0,33,67,100}[i] &&
-                    migrated.sunShadowSmoothing()==(enabled && i>0?100:0),"Legacy shadows "+i+" "+enabled);
+        var p = new Properties();
+        p.setProperty("bounces", "99");
+        var bad = Config.parse(p);
+        check(bad.reconstruction() == Reconstruction.QUALITY && bad.bounces() == 5, "Config clamping");
+        var cfg = Config.parse(new Properties());
+        check(cfg.celestialTilt() == 0 && cfg.shadowWidth() == 67 && cfg.sunShadowSmoothing() == 100
+                && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
+        var legacy = new Properties();
+        for (int i = 0; i <= 3; i++) for (boolean enabled : List.of(false, true)) {
+            legacy.setProperty("shadowBlur", Integer.toString(i));
+            legacy.setProperty("pcfShadows", Boolean.toString(enabled));
+            var migrated = Config.parse(legacy);
+            check(migrated.shadowWidth() == new int[]{0, 33, 67, 100}[i] &&
+                    migrated.sunShadowSmoothing() == (enabled && i > 0 ? 100 : 0), "Legacy shadows " + i + " " + enabled);
             check(!migrated.properties().containsKey("shadowBlur") && !migrated.properties().containsKey("pcfShadows"),
                     "Obsolete shadow settings");
         }
-        legacy.setProperty("shadowWidth","-4");
-        legacy.setProperty("sunShadowSmoothing","150");
-        check(Config.parse(legacy).shadowWidth()==0 && Config.parse(legacy).sunShadowSmoothing()==100,"Slider limits");
-        var shadows=ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
-        float[] previous={-1,-1,-1,-1};
-        for(int i=0;i<=100;i++) {
-            View.writeShadows(shadows.clear(),i,i);
-            for(int j=0;j<4;j++) {
-                float value=shadows.getFloat(4*j);
-                check(value>previous[j] && value<=1 && (i>0 || value==0),"Shadow slider "+i+" channel "+j);
-                previous[j]=value;
+        legacy.setProperty("shadowWidth", "-4");
+        legacy.setProperty("sunShadowSmoothing", "150");
+        check(Config.parse(legacy).shadowWidth() == 0 && Config.parse(legacy).sunShadowSmoothing() == 100, "Slider limits");
+        var shadows = ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
+        float[] previous = {-1, -1, -1, -1};
+        for (int i = 0; i <= 100; i++) {
+            View.writeShadows(shadows.clear(), i, i);
+            for (int j = 0; j < 4; j++) {
+                float value = shadows.getFloat(4 * j);
+                check(value > previous[j] && value <= 1 && (i > 0 || value == 0), "Shadow slider " + i + " channel " + j);
+                previous[j] = value;
             }
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
@@ -441,21 +447,23 @@ public final class Checks {
             check(Math.abs(View.sunDirection((float)(Math.PI/2),tilt).y)<1e-6,"Horizon");
             check(noon.dot(View.sunDirection((float)Math.PI,tilt))<-.99999,"Opposite moon");
         }
-        check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"4K Ultra Performance");
-        check(Reconstruction.QUALITY.estimate(3840,2160).equals(new RenderSize(2560,1440)),"4K quality");
-        check(Reconstruction.PERFORMANCE.estimate(1920,1080).equals(new RenderSize(960,540)),"1080p performance");
-        check(Reconstruction.NATIVE.estimate(3840,2160).equals(new RenderSize(3840,2160)),"4K native");
-        expectFailure(()->Reconstruction.DLAA.estimate(0,100));
-        p.setProperty("dlssUltraPerformance","true");
-        check(Config.parse(p).reconstruction()==Reconstruction.QUALITY,"Do not force legacy preset");
-        p.setProperty("dlssUltraPerformance","false");
-        check(Config.parse(p).reconstruction()==Reconstruction.NATIVE,"Retain native setting");
-        p.setProperty("waveStrength","0");
-        check(Config.parse(p).water().interactionStrength()==100,"Old config missing interaction setting");
-        p.setProperty("interactionStrength","321");
-        check(Config.parse(p).water().interactionStrength()==300 && Config.parse(p).water().strength()==0,"Wind independence");
-        p.setProperty("interactionStrength","-10");
-        check(Config.parse(p).water().interactionStrength()==0,"Interaction off");
+        check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840, 2160).equals(new RenderSize(1280, 720)), "4K Ultra Performance");
+        check(Reconstruction.QUALITY.estimate(3840, 2160).equals(new RenderSize(2560, 1440)), "4K quality");
+        check(Reconstruction.PERFORMANCE.estimate(1920, 1080).equals(new RenderSize(960, 540)), "1080p performance");
+        check(Reconstruction.NATIVE.estimate(3840, 2160).equals(new RenderSize(3840, 2160)), "4K native");
+        expectFailure(() -> Reconstruction.DLAA.estimate(0, 100));
+        p.setProperty("dlssUltraPerformance", "true");
+        check(Config.parse(p).reconstruction() == Reconstruction.QUALITY && Config.parse(p).upscaler() == Upscaler.Backend.DLSS,
+                "Do not force legacy preset");
+        p.setProperty("dlssUltraPerformance", "false");
+        check(Config.parse(p).reconstruction() == Reconstruction.NATIVE && Config.parse(p).upscaler() == Upscaler.Backend.NATIVE,
+                "Retain native setting");
+        p.setProperty("waveStrength", "0");
+        check(Config.parse(p).water().interactionStrength() == 100, "Old config missing interaction setting");
+        p.setProperty("interactionStrength", "321");
+        check(Config.parse(p).water().interactionStrength() == 300 && Config.parse(p).water().strength() == 0, "Wind independence");
+        p.setProperty("interactionStrength", "-10");
+        check(Config.parse(p).water().interactionStrength() == 0, "Interaction off");
         check(cfg.water().causticStrength()==85 && cfg.water().causticDispersion()==100,"Legacy caustic defaults");
         p.setProperty("causticStrength","-1");
         p.setProperty("causticDispersion","225");
@@ -465,244 +473,433 @@ public final class Checks {
         p.setProperty("causticDispersion","-1");
         check(Config.parse(p).water().causticStrength()==100 && Config.parse(p).water().causticDispersion()==0,
                 "Caustic maximum and dispersion minimum");
-        Path directory=Files.createTempDirectory("vlcheck");
-        Path path=directory.resolve("test.properties");
+        Path directory = Files.createTempDirectory("vlcheck");
+        Path path = directory.resolve("test.properties");
         try {
             var metering=Config.AutoExposure.values();
-            for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,false,7,
-                        new Config.Water(false,170,300,0,2,235,72,139),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
-                        new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],metering[type.ordinal()%metering.length],-7,113,141,
-                                16,-38,-42,17,164,47,82,121,99));
+            for (var type : Reconstruction.values()) {
+                var upscaler = Upscaler.Backend.values()[type.ordinal() % Upscaler.Backend.values().length];
+                var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
+                int mult = 2 + (type.ordinal() % 3);
+                var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
+                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true, true, false,
+                        (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
+                        new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
+                        new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42),
+                        new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
+                                16, -38, -42, 17, 164, 47, 82, 121, 99));
                 setting.write(path);
                 p.clear();
-                try (var r=Files.newBufferedReader(path)) {p.load(r);}
-                check(Config.parse(p).equals(setting),"Settings save and reload "+type);
-                check(!p.containsKey("strictHud")&&!p.containsKey("dlssUltraPerformance"),"No obsolete switches");
+                try (var r = Files.newBufferedReader(path)) { p.load(r); }
+                check(Config.parse(p).equals(setting), "Settings save and reload " + type);
+                check(!p.containsKey("strictHud") && !p.containsKey("dlssUltraPerformance"), "No obsolete switches");
             }
         } finally { Files.deleteIfExists(path); Files.deleteIfExists(directory); }
     }
-    static void testFeatures() {
-        var sr=Features.dlss();
-        check(sr.features().size()==3 && sr.extensions().size()==4,"DLSS Vulkan capabilities");
-        try (var stack=MemoryStack.stackPush()) {
-            var root=VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
-            for(var f:sr.features()) f.set(root,true,stack);
-            check(root.features().shaderStorageImageExtendedFormats() &&
-                    root.features().shaderStorageImageWriteWithoutFormat(),"NGX image features");
+    static void testRuntimeLibraries() throws Exception {
+        check(NgxLatestProvider.compareSemver("310.9.16", "310.7.0") > 0, "NGX semver major/minor");
+        check(NgxLatestProvider.compareSemver("3.8.10", "3.8.10") == 0, "NGX semver equal");
+        check(NgxLatestProvider.compareSemver("310.2", "310.10") < 0, "NGX semver numeric compare");
+        check(RuntimeLibraries.sourceNames(RuntimeLibraries.Vendor.NVIDIA).size() >= 3, "NVIDIA sources");
+        check(RuntimeLibraries.sourceNames(RuntimeLibraries.Vendor.AMD).size() >= 2, "AMD sources");
+        Path dir = Files.createTempDirectory("vllibs");
+        Path dropDir = Files.createTempDirectory("vldrop");
+        try {
+            Path bad = dir.resolve("nvngx_dlss.dll");
+            if (Ngx.hasBundledSr()) {
+                check(RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS, dir), "Packaged DLSS SR ready");
+                Ngx.installBundledSr(dir);
+                check(RuntimeLibraries.isValidBinary(bad), "Packaged DLSS SR extracted");
+            }
+            Files.writeString(bad, "<html>404</html>");
+            Ngx.installBundledSr(dir);
+            check(Files.readString(bad).equals("<html>404</html>"), "Keep existing manual runtime intact");
+            check(!RuntimeLibraries.isValidBinary(bad), "Reject HTML as DLL");
+            byte[] fakePe = new byte[32768];
+            fakePe[0] = 'M'; fakePe[1] = 'Z';
+            Files.write(bad, fakePe);
+            check(RuntimeLibraries.isValidBinary(bad), "Accept valid PE binary");
+            check(RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS, dir), "DLSS pack detected");
+            check(!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_RR, dir), "DLSS-RR pack missing");
+            check(!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR, dir), "FSR pack missing");
+
+            var p = Config.defaults().properties();
+            p.setProperty("upscaler", "DLSS_RR");
+            p.setProperty("reconstruction", "QUALITY");
+            p.setProperty("frameGen", "FSR_FG");
+            var cfg = Config.parse(p);
+            var req = RuntimeLibraries.requiredFor(cfg);
+            check(req.equals(List.of(RuntimeLibraries.Pack.DLSS_RR, RuntimeLibraries.Pack.FSR_FG)), "Required packs for DLSS-RR + FSR-FG");
+            var miss = RuntimeLibraries.missingFor(cfg, dir);
+            check(miss.equals(req), "Both DLSS-RR and FSR-FG missing");
+            check(RuntimeLibraries.vendorsFor(miss).equals(List.of(RuntimeLibraries.Vendor.NVIDIA, RuntimeLibraries.Vendor.AMD)), "Both vendors detected");
+
+            Path dropValid = dropDir.resolve("nvngx_dlssd.dll");
+            Path dropInvalid = dropDir.resolve("random.txt");
+            Files.write(dropValid, fakePe);
+            Files.writeString(dropInvalid, "not a dll");
+            long genBefore = RuntimeLibraries.generation();
+            var imported = RuntimeLibraries.importFiles(List.of(dropValid, dropInvalid), dir);
+            check(imported.importedCount() == 1 && imported.importedFiles().equals(List.of("nvngx_dlssd.dll")), "Imported valid DLSS-RR DLL");
+            check(imported.rejectedFiles().equals(List.of("random.txt")), "Rejected unrecognized dropped file");
+            check(RuntimeLibraries.generation() > genBefore, "Import bumped generation");
+            check(RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_RR, dir), "DLSS-RR installed after import");
+            check(RuntimeLibraries.missingFor(cfg, dir).equals(List.of(RuntimeLibraries.Pack.FSR_FG)), "Only FSR-FG remains missing");
+
+            Files.write(dropDir.resolve("amd_fidelityfx_loader_vk.dll"), fakePe);
+            Files.write(dropDir.resolve("amd_fidelityfx_framegeneration_vk.dll"), fakePe);
+            var folderImp = RuntimeLibraries.importFromPath("\"" + dropDir.toString() + "\"", List.of(RuntimeLibraries.Pack.FSR_FG), dir);
+            check(folderImp.importedCount() == 2 && RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR_FG, dir), "Folder import installed both FSR-FG DLLs");
+            Path renamed = dropDir.resolve("nvngx_dlssg_custom_310.dll");
+            Files.write(renamed, fakePe);
+            var renamedImp = RuntimeLibraries.importFromPath("\"" + renamed.toString() + "\"", List.of(RuntimeLibraries.Pack.DLSS_FG), dir);
+            check(renamedImp.importedCount() == 1 && RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_FG, dir), "Renamed PE imported for single missing DLSS-FG target");
+            var missingPathImp = RuntimeLibraries.importFromPath(dropDir.resolve("does_not_exist.dll").toString(), List.of(RuntimeLibraries.Pack.FSR), dir);
+            check(missingPathImp.importedCount() == 0 && !missingPathImp.rejectedFiles().isEmpty(), "Missing local path rejected");
+        } finally {
+            for (String f : List.of("nvngx_dlss.dll", "nvngx_dlssd.dll", "nvngx_dlssg.dll",
+                    "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_framegeneration_vk.dll")) Files.deleteIfExists(dir.resolve(f));
+            for (String f : List.of("nvngx_dlssd.dll", "random.txt", "amd_fidelityfx_loader_vk.dll",
+                    "amd_fidelityfx_framegeneration_vk.dll", "nvngx_dlssg_custom_310.dll")) Files.deleteIfExists(dropDir.resolve(f));
+            Files.deleteIfExists(dropDir);
+            Files.deleteIfExists(dir);
         }
-        var set=Features.rayQueries();
-        check(set.features().size()==4 && set.extensions().size()==3,"RT features");
-        try (var stack=MemoryStack.stackPush()) {
-            var root=VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
-            for (var f:set.features()) f.set(root,true,stack);
-            for (var f:set.features()) check(f.get(root),"Missing pNext feature "+f);
+    }
+    static void testFrameGenPacer() throws Exception {
+        FrameGen.takePresentedCount();
+        FrameGen.consumeDisplayedGeneratedFrames();
+        var timelineVal = new java.util.concurrent.atomic.AtomicLong(0L);
+        var presentTimes = java.util.Collections.synchronizedList(new ArrayList<Long>());
+        var presentImages = java.util.Collections.synchronizedList(new ArrayList<Integer>());
+        var presentIdsSeen = java.util.Collections.synchronizedList(new ArrayList<Long>());
+        var framesSeen = java.util.Collections.synchronizedList(new ArrayList<Long>());
+        FrameGenPacer.TimelineSync fakeTimeline = new FrameGenPacer.TimelineSync() {
+            @Override public void waitValue(long semaphore, long value, long timeoutNs) {
+                long deadline = System.nanoTime() + timeoutNs;
+                while (timelineVal.get() < value && System.nanoTime() < deadline) {
+                    java.util.concurrent.locks.LockSupport.parkNanos(200_000L);
+                }
+            }
+            @Override public boolean isSignaled(long semaphore, long value) {
+                return timelineVal.get() >= value;
+            }
+        };
+        // Verify Reflex monotonic present ID reservation and scaled frame-limit interval math
+        check(Reflex.presentationId(0L, 3) == 0L, "No WSI id without a claimed Reflex frame");
+        check(Reflex.presentationId(2L, 0) > Reflex.presentationId(1L, 3), "4x to 1x WSI ID order");
+        check(Reflex.presentationId(3L, 0) > Reflex.presentationId(2L, 0), "1x to 4x WSI ID order");
+        check(Reflex.computeMinimumIntervalUs(260, 4) == 0, "Unlimited FPS yields 0us Reflex cap");
+        check(Reflex.computeMinimumIntervalUs(120, 1) == 8334, "120 FPS 1x Reflex interval");
+        check(Reflex.computeMinimumIntervalUs(120, 4) == 33334, "120 FPS 4x FG Reflex interval");
+
+        try (var pacer = new FrameGenPacer(fakeTimeline, (sc, img, sem, pid, frameId) -> {
+            presentTimes.add(System.nanoTime());
+            presentIdsSeen.add(pid);
+            framesSeen.add(frameId);
+            presentImages.add(img);
+            return true;
+        })) {
+            // Simulate 2 real frames at ~12 ms cadence with 4x MFG and 1 future batch queued ahead (MAX_SUBMITS_IN_FLIGHT = 2).
+            int[] imgs = {0, 1, 2, 3};
+            long[] sems = {10, 11, 12, 13};
+            long t0 = System.nanoTime();
+            pacer.enqueue(1L, imgs, sems, 1L, new long[]{1, 2, 3, 4}, 1L, 4, false);
+            long enqueueUs = (System.nanoTime() - t0) / 1000L;
+            check(enqueueUs < 50_000L, "enqueue blocked render thread: " + enqueueUs + " us");
+            // Queue batch 2 immediately (unsignaled!) just like RenderPearl CPU 1 frame ahead of GPU.
+            pacer.enqueue(1L, new int[]{4, 5, 6, 7}, sems, 1L, new long[]{5, 6, 7, 8},
+                    2L, 4, false);
+            // GPU completes batch 1 -> batch 1 must pace across ~8-11 ms even though batch 2 is already queued!
+            check(pacer.ownedImages() == 8, "Both batches initially hold swapchain images");
+            timelineVal.set(4L);
+            check(pacer.awaitCapacity(4), "Four slots released by natural presentation");
+            check(presentImages.size() == 4, "Expected 4 paced presents from batch 1, got " + presentImages.size());
+            long batch1SpanMs = (presentTimes.get(3) - presentTimes.get(0)) / 1_000_000L;
+            check(batch1SpanMs >= 4L && batch1SpanMs <= 25L, "Batch 1 should be evenly paced, not burst: span=" + batch1SpanMs + "ms");
+            check(presentIdsSeen.equals(List.of(1L, 2L, 3L, 4L)), "Batch 1 WSI present IDs mismatch: " + presentIdsSeen);
+            check(framesSeen.equals(List.of(1L, 1L, 1L, 1L)), "All paced images share one Reflex frame");
+            // GPU completes batch 2 -> pacer finishes batch 2 cleanly
+            timelineVal.set(8L);
+            pacer.flushAndWait();
+            check(presentImages.size() == 8 && pacer.ownedImages() == 0, "Batch 2 did not drain cleanly");
+            check(framesSeen.subList(4, 8).equals(List.of(2L, 2L, 2L, 2L)), "Queued batch retains its own frame ID");
+            check(presentIdsSeen.subList(4, 8).equals(List.of(5L, 6L, 7L, 8L)), "WSI IDs increase across batches");
+            check(FrameGen.takePresentedCount() == 8L, "Presented total count mismatch");
+            check(FrameGen.consumeDisplayedGeneratedFrames() == 6, "Generated frame count mismatch (expected 3*2=6)");
+
+            // FIFO mode should bypass CPU sleep and present immediately
+            presentTimes.clear();
+            presentImages.clear();
+            long fifoStart = System.nanoTime();
+            pacer.enqueue(1L, imgs, sems, 1L, new long[]{9, 10, 11, 12},
+                    3L, 4, true);
+            pacer.flushAndWait();
+            long fifoMs = (System.nanoTime() - fifoStart) / 1_000_000L;
+            check(presentImages.size() == 4 && fifoMs < 50L, "FIFO mode delayed unexpectedly: " + fifoMs + "ms");
+            check(framesSeen.subList(8, 12).equals(List.of(3L, 3L, 3L, 3L)), "FIFO Reflex grouping");
+            check(FrameGen.takePresentedCount() == 4L && FrameGen.consumeDisplayedGeneratedFrames() == 3, "FIFO counters mismatch");
+        }
+        System.out.println("  FrameGenPacer & Reflex: non-blocking enqueue, trimmed-mean pacing, monotonic present IDs, FIFO & FPS counters passed");
+    }
+    static void testCameraMatrices() {
+        var view = new View(new net.minecraft.world.phys.Vec3(10, 64, -5),
+                new org.joml.Vector3f(1, 0, 0), new org.joml.Vector3f(0, 1, 0), new org.joml.Vector3f(0, 0, -1),
+                1.2f, .675f, 0, 0, new RenderSize(1280, 720), CameraMedium.AIR, 0f);
+        float[] w2v = new float[16], v2c = new float[16], fg = new float[64];
+        view.writeWorldToView(w2v, 0);
+        view.writeViewToClip(v2c, 0);
+        check(w2v[0] == 1 && w2v[5] == 1 && w2v[10] == 1 && w2v[15] == 1, "Identity world-to-view");
+        check(Math.abs(v2c[0] - 1f / 1.2f) < 1e-6 && Math.abs(v2c[5] - 1f / .675f) < 1e-6 && v2c[11] == -1f && v2c[14] == View.NEAR, "Reversed-Z projection");
+        view.writeFgMatrices(view, fg);
+        for (int off : new int[]{32, 48}) for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) {
+            float expected = r == c ? 1f : 0f;
+            check(Math.abs(fg[off + c * 4 + r] - expected) < 1e-5, "Stationary FG matrix at " + off + " (" + r + "," + c + ")");
+        }
+    }
+    static void testFeatures() {
+        int compute = org.lwjgl.vulkan.VK12.VK_QUEUE_COMPUTE_BIT;
+        int graphics = compute | org.lwjgl.vulkan.VK12.VK_QUEUE_GRAPHICS_BIT;
+        check(PresentQueue.score(compute, 1, 8) > PresentQueue.score(graphics, 1, 16), "Prefer spare compute queue");
+        check(PresentQueue.score(graphics, 2, 3) > 0, "Spare graphics queue");
+        check(PresentQueue.score(graphics, 1, 1) == 0 && PresentQueue.score(compute, 2, 1) == 0,
+                "No spare queue, preserve RenderPearl setup");
+        check(PresentQueue.score(org.lwjgl.vulkan.VK12.VK_QUEUE_TRANSFER_BIT, 1, 2) == 0
+                && PresentQueue.score(compute, 0, 2) == 0, "Only extend existing graphics or compute queues");
+        var sr = Features.dlss();
+        check(sr.features().size() == 3 && sr.extensions().size() == 4, "DLSS Vulkan capabilities");
+        var fg = Features.dlssFg();
+        check(fg.features().size() == 1 && fg.extensions().containsAll(
+                Set.of("VK_NV_optical_flow", "VK_KHR_format_feature_flags2")), "DLSS-FG capabilities");
+        var reflex = Features.reflex();
+        check(reflex.features().size() == 1 && reflex.extensions().contains("VK_NV_low_latency2")
+                && reflex.extensions().contains("VK_KHR_present_id"), "Reflex capabilities");
+        var fsr = Features.fsr();
+        check(fsr.features().size() == 5 && fsr.extensions().contains("VK_KHR_format_feature_flags2"),
+                "FSR Vulkan capabilities");
+        var fsr4 = Features.fsr4();
+        check(fsr4.features().size() == 3 && fsr4.extensions().size() == 2, "FSR4 Vulkan capabilities");
+        try (var stack = MemoryStack.stackPush()) {
+            var root = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+            for (var f : sr.features()) f.set(root, true, stack);
+            for (var f : fsr.features()) f.set(root, true, stack);
+            check(root.features().shaderStorageImageExtendedFormats() &&
+                    root.features().shaderStorageImageWriteWithoutFormat(), "NGX/FSR image features");
+        }
+        var set = Features.rayQueries();
+        check(set.features().size() == 4 && set.extensions().size() == 3, "RT features");
+        try (var stack = MemoryStack.stackPush()) {
+            var root = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default();
+            for (var f : set.features()) f.set(root, true, stack);
+            for (var f : set.features()) check(f.get(root), "Missing pNext feature " + f);
         }
     }
     private static void testBuildInfo() {
-        try (var stack=MemoryStack.stackPush()) {
-            long indices=0x124000L,vertices=0x288000L;
-            for (int i=0;i<32;i++) {
-                int quads=128+i,solid=switch(i%3) {case 0 -> 0; case 1 -> quads; default -> 16;};
-                var b=new Accel.Inputs(stack,false,quads,solid,false,indices);
+        try (var stack = MemoryStack.stackPush()) {
+            long indices = 0x124000L, vertices = 0x288000L;
+            for (int i = 0; i < 32; i++) {
+                int quads = 128 + i, solid = switch (i % 3) { case 0 -> 0; case 1 -> quads; default -> 16; };
+                var b = new Accel.Inputs(stack, false, quads, solid, false, indices);
                 b.input(vertices);
-                var desc=b.descriptors.get(0);
-                check(desc.geometryCount()==(solid==16 ? 2 : 1),"BLAS geometry count");
-                check(desc.pGeometries().remaining()==desc.geometryCount(),"pGeometries");
-                int triangles=0;
-                for (int j=0;j<desc.geometryCount();j++) {
-                    var g=desc.pGeometries().get(j);
-                    var tri=g.geometry().triangles();
-                    check((g.flags()&1)==(j==0 && solid>0 ? 1:0),"Alpha geometry was marked opaque");
-                    check(tri.indexData().deviceAddress()==indices+12L*triangles,"Group index base");
-                    check(tri.vertexData().deviceAddress()==vertices && tri.vertexStride()==28 && tri.maxVertex()==4*quads-1,"Vertex layout");
-                    check(b.counts.get(j)==b.ranges.get(j).primitiveCount(),"Khronos build range");
-                    triangles+=b.counts.get(j);
+                var desc = b.descriptors.get(0);
+                check(desc.geometryCount() == (solid == 16 ? 2 : 1), "BLAS geometry count");
+                check(desc.pGeometries().remaining() == desc.geometryCount(), "pGeometries");
+                int triangles = 0;
+                for (int j = 0; j < desc.geometryCount(); j++) {
+                    var g = desc.pGeometries().get(j);
+                    var tri = g.geometry().triangles();
+                    check((g.flags() & 1) == (j == 0 && solid > 0 ? 1 : 0), "Alpha geometry was marked opaque");
+                    check(tri.indexData().deviceAddress() == indices + 12L * triangles, "Group index base");
+                    check(tri.vertexData().deviceAddress() == vertices && tri.vertexStride() == 28 && tri.maxVertex() == 4 * quads - 1, "Vertex layout");
+                    check(b.counts.get(j) == b.ranges.get(j).primitiveCount(), "Khronos build range");
+                    triangles += b.counts.get(j);
                 }
-                check(triangles==2*quads,"Wrong primitive total");
+                check(triangles == 2 * quads, "Wrong primitive total");
             }
-            var top=new Accel.Inputs(stack,true,0,0,true,0);
+            var top = new Accel.Inputs(stack, true, 0, 0, true, 0);
             top.input(0x334000);
-            check(top.counts.get(0)==0 && top.descriptors.get(0).pGeometries().get(0).geometry()
-                    .instances().data().deviceAddress()==0x334000L,"Empty scene TLAS");
-            var desc=VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default()
+            check(top.counts.get(0) == 0 && top.descriptors.get(0).pGeometries().get(0).geometry()
+                    .instances().data().deviceAddress() == 0x334000L, "Empty scene TLAS");
+            var desc = VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack).sType$Default()
                     .pAccelerationStructures(stack.longs(0x1000));
-            check(desc.accelerationStructureCount()==1,"AS descriptor count");
-            expectFailure(()->new Accel.Inputs(stack,false,1,2,false,indices));
+            check(desc.accelerationStructureCount() == 1, "AS descriptor count");
+            expectFailure(() -> new Accel.Inputs(stack, false, 1, 2, false, indices));
         }
     }
     static void testStatistics() {
-        FrameStats stats=new FrameStats();
-        FrameStats.Snapshot out=null;
-        long now=1;
-        for (int i=0;i<=1000;i++,now+=5_000_000L) out=stats.sample(now,true);
-        check(out!=null && out.frames()==1000 && out.fps()==200 && out.p99Millis()==5,"Frame interval statistics");
-        stats.sample(now,false);
-        stats.sample(now,true);
-        for (int i=0;i<500;i++) out=stats.sample(now+=10_000_000L,true);
-        check(out!=null && out.fps()==100 && out.p99Millis()==10,"Slow intervals");
-        for (int i=0;i<72;i++) {
-            stats.observeGpu((i&1)==0 ? .1 : 250);
-            check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840,2160).equals(new RenderSize(1280,720)),"Fixed SR size");
-            check(Reconstruction.NATIVE.jitter(i,2)==0 && Reconstruction.NATIVE.jitter(i,3)==0,"Steady native camera");
+        FrameStats stats = new FrameStats();
+        FrameStats.Snapshot out = null;
+        long now = 1;
+        for (int i = 0; i <= 1000; i++, now += 5_000_000L) out = stats.sample(now, true);
+        check(out != null && out.frames() == 1000 && out.fps() == 200 && out.p99Millis() == 5, "Frame interval statistics");
+        stats.sample(now, false);
+        stats.sample(now, true);
+        for (int i = 0; i < 500; i++) out = stats.sample(now += 10_000_000L, true);
+        check(out != null && out.fps() == 100 && out.p99Millis() == 10, "Slow intervals");
+        for (int i = 0; i < 72; i++) {
+            stats.observeGpu((i & 1) == 0 ? .1 : 250);
+            check(Reconstruction.ULTRA_PERFORMANCE.estimate(3840, 2160).equals(new RenderSize(1280, 720)), "Fixed SR size");
+            check(Reconstruction.NATIVE.jitter(i, 2) == 0 && Reconstruction.NATIVE.jitter(i, 3) == 0, "Steady native camera");
         }
     }
     static void testLightSet() {
-        var lights=new LightSet();
-        var buffer=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
-        for (int i=Frame.LIGHTS+8;i>=1;i--) lights.add(new Geometry.Light(i*.25f,0,0,3,1,.5f,0,63),0,0,0);
+        var lights = new LightSet();
+        var buffer = ByteBuffer.allocate(Frame.HEADER + 16).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
+        for (int i = Frame.LIGHTS + 8; i >= 1; i--) lights.add(new Geometry.Light(i * .25f, 0, 0, 3, 1, .5f, 0, 63), 0, 0, 0);
         lights.write(buffer);
-        check(buffer.getFloat(Frame.VIEW_BYTES-4)==Frame.LIGHTS && buffer.position()==Frame.HEADER,"Light count or header");
-        for (int i=0;i<Frame.LIGHTS;i++) check(buffer.getFloat(Frame.VIEW_BYTES+i*32)<=Frame.LIGHTS*.25f,"Not nearest light");
+        check(buffer.getFloat(Frame.VIEW_BYTES - 4) == Frame.LIGHTS && buffer.position() == Frame.HEADER, "Light count or header");
+        for (int i = 0; i < Frame.LIGHTS; i++) check(buffer.getFloat(Frame.VIEW_BYTES + i * 32) <= Frame.LIGHTS * .25f, "Not nearest light");
         lights.reset(); lights.write(buffer);
-        check(buffer.getFloat(Frame.VIEW_BYTES-4)==0,"Stale light");
-        for(int quality=0;quality<=2;quality++) for(int n:new int[]{7,8,64})
-            for(float radius:new float[]{0,.029f,.03f,.15f}) {
-                buffer.putInt(168,quality|(4<<8)).putFloat(264,radius);
-                LightSet.writeCount(buffer,n);
-                check((buffer.getInt(Frame.VIEW_BYTES-8)!=0)==(quality==2 && n>=8 && radius>=.03f),
+        check(buffer.getFloat(Frame.VIEW_BYTES - 4) == 0, "Stale light");
+        for (int quality = 0; quality <= 2; quality++) for (int n : new int[]{7, 8, 64})
+            for (float radius : new float[]{0, .029f, .03f, .15f}) {
+                buffer.putInt(168, quality | (4 << 8)).putFloat(264, radius);
+                LightSet.writeCount(buffer, n);
+                check((buffer.getInt(Frame.VIEW_BYTES - 8) != 0) == (quality == 2 && n >= 8 && radius >= .03f),
                         "Dense light threshold");
             }
     }
     static void testView() {
-        var out=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
-        var data=ByteBuffer.allocate(3*Geometry.QUAD).order(ByteOrder.nativeOrder());
-        int start=Geometry.QUAD,addr=Frame.VIEW_BYTES-16;
-        var view=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(0,0,1),
-                new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(1,0,0),1,.8f,.49f,-.49f,
-                new RenderSize(641,399),CameraMedium.AIR,0);
-        for(var medium:CameraMedium.values()) for(float angle:new float[]{.001f,(float)Math.PI,(float)(2*Math.PI)}) {
-            var other=new View(view.eye(),view.right(),view.up(),view.forward(),1,.8f,0,0,view.size(),medium,angle);
-            check(view.accepts(other)==(medium==CameraMedium.AIR && angle!=(float)Math.PI),"Medium or time change");
+        var out = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
+        var data = ByteBuffer.allocate(3 * Geometry.QUAD).order(ByteOrder.nativeOrder());
+        int start = Geometry.QUAD, addr = Frame.VIEW_BYTES - 16;
+        var view = new View(net.minecraft.world.phys.Vec3.ZERO, new org.joml.Vector3f(0, 0, 1),
+                new org.joml.Vector3f(0, 1, 0), new org.joml.Vector3f(1, 0, 0), 1, .8f, .49f, -.49f,
+                new RenderSize(641, 399), CameraMedium.AIR, 0);
+        for (var medium : CameraMedium.values()) for (float angle : new float[]{.001f, (float) Math.PI, (float) (2 * Math.PI)}) {
+            var other = new View(view.eye(), view.right(), view.up(), view.forward(), 1, .8f, 0, 0, view.size(), medium, angle);
+            check(view.accepts(other) == (medium == CameraMedium.AIR && angle != (float) Math.PI), "Medium or time change");
         }
         data.position(start);
-        for(int i=0;i<8;i++) {
-            float d=1+(i&1);
-            data.putFloat(d).putFloat(-.4f*d).putFloat(i<4?.65f*d:-.65f*d);
-            data.position(data.position()+Geometry.STRIDE-12);
-            if(i==3) {
-                view.writeHandRange(out,data,1);
-                int x=out.getInt(addr),y=out.getInt(addr+4);
-                check((x&65535)>520 && (x&65535)<528 && (x>>>16)>529 && (x>>>16)<535,"Right item range");
-                check((y&65535)>95 && (y&65535)<99 && (y>>>16)>100 && (y>>>16)<105,"Vertical hand range");
+        for (int i = 0; i < 8; i++) {
+            float d = 1 + (i & 1);
+            data.putFloat(d).putFloat(-.4f * d).putFloat(i < 4 ? .65f * d : -.65f * d);
+            data.position(data.position() + Geometry.STRIDE - 12);
+            if (i == 3) {
+                view.writeHandRange(out, data, 1);
+                int x = out.getInt(addr), y = out.getInt(addr + 4);
+                check((x & 65535) > 520 && (x & 65535) < 528 && (x >>> 16) > 529 && (x >>> 16) < 535, "Right item range");
+                check((y & 65535) > 95 && (y & 65535) < 99 && (y >>> 16) > 100 && (y >>> 16) < 105, "Vertical hand range");
             }
         }
-        view.writeHandRange(out,data,1);
-        check((out.getInt(addr)&65535)<112 && (out.getInt(addr)>>>16)>529,"Both hands");
-        for(float depth:new float[]{-.5f,0,Float.NaN}) {
-            data.putFloat(start,depth);
-            view.writeHandRange(out,data,1);
-            check(out.getInt(addr)==641<<16 && out.getInt(addr+4)==399<<16,"Hand crossing the eye plane");
+        view.writeHandRange(out, data, 1);
+        check((out.getInt(addr) & 65535) < 112 && (out.getInt(addr) >>> 16) > 529, "Both hands");
+        for (float depth : new float[]{-.5f, 0, Float.NaN}) {
+            data.putFloat(start, depth);
+            view.writeHandRange(out, data, 1);
+            check(out.getInt(addr) == 641 << 16 && out.getInt(addr + 4) == 399 << 16, "Hand crossing the eye plane");
         }
-        view.writeHandRange(out,data.position(start),1);
-        check(out.getLong(addr)==0 && out.position()==Frame.HEADER && data.position()==start,"Stale hands");
+        view.writeHandRange(out, data.position(start), 1);
+        check(out.getLong(addr) == 0 && out.position() == Frame.HEADER && data.position() == start, "Stale hands");
     }
     static void testStateLights() {
-        var colors=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
-                "light_gray","cyan","purple","blue","brown","green","red","black");
-        for(int i=0;i<colors.size();i++) {
-            int flags=Geometry.GLASS|((i+1)<<Geometry.GLASS_COLOR);
-            for(String suffix:List.of("","_pane","_pane_top"))
-                check(Geometry.glass("block/"+colors.get(i)+"_stained_glass"+suffix)==flags,"Dye "+i+suffix);
+        var colors = List.of("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black");
+        for (int i = 0; i < colors.size(); i++) {
+            int flags = Geometry.GLASS | ((i + 1) << Geometry.GLASS_COLOR);
+            for (String suffix : List.of("", "_pane", "_pane_top"))
+                check(Geometry.glass("block/" + colors.get(i) + "_stained_glass" + suffix) == flags, "Dye " + i + suffix);
         }
-        check(Geometry.glass("glass")==Geometry.GLASS && Geometry.glass("spyglass")==0,"Clear glass");
-        check(Geometry.glass("tinted_glass")== (Geometry.GLASS|17<<24),"Tinted glass");
-        int[] corners=new int[24];
-        for(int i=0;i<4;i++) {
-            corners[6*i]=Float.floatToIntBits(i==0||i==3?.15f:.35f);
-            corners[6*i+1]=Float.floatToIntBits(i<2?.1f:.6f);
-            corners[6*i+2]=Float.floatToIntBits(.75f);
+        check(Geometry.glass("glass") == Geometry.GLASS && Geometry.glass("spyglass") == 0, "Clear glass");
+        check(Geometry.glass("tinted_glass") == (Geometry.GLASS | 17 << 24), "Tinted glass");
+        int[] corners = new int[24];
+        for (int i = 0; i < 4; i++) {
+            corners[6 * i] = Float.floatToIntBits(i == 0 || i == 3 ? .15f : .35f);
+            corners[6 * i + 1] = Float.floatToIntBits(i < 2 ? .1f : .6f);
+            corners[6 * i + 2] = Float.floatToIntBits(.75f);
         }
-        int model=Geometry.material(Geometry.CUTOUT,"block/torch",0);
-        var layer=new PackedQuads(new int[]{0x070707,-1,0,0xe8e8e8,-1,0},corners,new int[]{model});
-        for(var id:List.of("torch","soul_wall_torch","lantern","soul_lantern","candle","campfire","end_rod")) {
-            var states=new BlockLights.Emitter[4096];
-            states[4095]=new BlockLights.Emitter(id,10,false);
-            BlockLights.bind(states,layer);
-            var l=states[4095].finish(4095);
-            float y=switch(id) {
+        int model = Geometry.material(Geometry.CUTOUT, "block/torch", 0);
+        var layer = new PackedQuads(new int[]{0x070707, -1, 0, 0xe8e8e8, -1, 0}, corners, new int[]{model});
+        for (var id : List.of("torch", "soul_wall_torch", "lantern", "soul_lantern", "candle", "campfire", "end_rod")) {
+            var states = new BlockLights.Emitter[4096];
+            states[4095] = new BlockLights.Emitter(id, 10, false);
+            BlockLights.bind(states, layer);
+            var l = states[4095].finish(4095);
+            float y = switch (id) {
                 case "torch" -> .72f;
                 case "soul_wall_torch" -> .91f;
-                case "lantern","soul_lantern" -> .42f;
+                case "lantern", "soul_lantern" -> .42f;
                 case "candle" -> .645f;
                 case "campfire" -> .48f;
                 default -> .35f;
             };
-            check(l.mask()==0 && Math.abs(l.y()-15-y)<.00001f && l.x()==15.25f && l.z()==15.75f,"Partial source "+id);
-            check(Geometry.instanceMaterial(model,layer.faces()[0])==Geometry.CUTOUT,"Shared unlit face");
-            check(Geometry.instanceMaterial(model,layer.faces()[3])==(Geometry.CUTOUT|10<<8|4095<<12),"Shared lit face");
-            if(id.startsWith("soul")) check(l.b()>l.r(),"Soul color");
+            check(l.mask() == 0 && Math.abs(l.y() - 15 - y) < .00001f && l.x() == 15.25f && l.z() == 15.75f, "Partial source " + id);
+            check(Geometry.instanceMaterial(model, layer.faces()[0]) == Geometry.CUTOUT, "Shared unlit face");
+            check(Geometry.instanceMaterial(model, layer.faces()[3]) == (Geometry.CUTOUT | 10 << 8 | 4095 << 12), "Shared lit face");
+            if (id.startsWith("soul")) check(l.b() > l.r(), "Soul color");
         }
-        BlockLights.bind(null,layer);
-        check(Geometry.instanceMaterial(model,layer.faces()[3])==Geometry.CUTOUT,"Stale emission after off");
-        check(new BlockLights.Emitter("light",7,false).finish(0)!=null,"Invisible light");
-        check(new BlockLights.Emitter("glowstone",15,true).finish(0)==null,"Fully buried light");
-        var set=new LightSet();
-        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
-        var held=new HeldLights.Hand();
-        held.name="soul_torch"; held.level=10;
-        held.center.set(.4f,-.6f,-1);
+        BlockLights.bind(null, layer);
+        check(Geometry.instanceMaterial(model, layer.faces()[3]) == Geometry.CUTOUT, "Stale emission after off");
+        check(new BlockLights.Emitter("light", 7, false).finish(0) != null, "Invisible light");
+        check(new BlockLights.Emitter("glowstone", 15, true).finish(0) == null, "Fully buried light");
+        var set = new LightSet();
+        var scene = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        var held = new HeldLights.Hand();
+        held.name = "soul_torch"; held.level = 10;
+        held.center.set(.4f, -.6f, -1);
         held.clampToEye();
-        check(Math.abs(held.center.length()-.25f)<1e-5,"Held light went through wall");
+        check(Math.abs(held.center.length() - .25f) < 1e-5, "Held light went through wall");
         held.addTo(set);
-        set.add(BlockLights.source("torch",14,15.5f,15.5f,15.5f,0),-15,-15,-15,Frame.MAX_INSTANCES-3);
+        set.add(BlockLights.source("torch", 14, 15.5f, 15.5f, 15.5f, 0), -15, -15, -15, Frame.MAX_INSTANCES - 3);
         set.write(scene);
-        check(scene.getInt(Frame.VIEW_BYTES+28)>>>6==0x3ffffff,"Held owner sentinel");
-        check(scene.getInt(Frame.VIEW_BYTES+60)>>>6==((Frame.MAX_INSTANCES-3)<<12|4095),"Last terrain owner");
+        check(scene.getInt(Frame.VIEW_BYTES + 28) >>> 6 == 0x3ffffff, "Held owner sentinel");
+        check(scene.getInt(Frame.VIEW_BYTES + 60) >>> 6 == ((Frame.MAX_INSTANCES - 3) << 12 | 4095), "Last terrain owner");
         held.clear();
         set.reset(); held.addTo(set); set.write(scene);
-        check(scene.getFloat(Frame.VIEW_BYTES-4)==0 && held.center.lengthSquared()==0,"Empty hand retained light");
+        check(scene.getFloat(Frame.VIEW_BYTES - 4) == 0 && held.center.lengthSquared() == 0, "Empty hand retained light");
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name:List.of("clouds","trace","local","resolve","exposure","precipitation","upscale","sr_prepare","sr_finish",
-                "wind","water_contact","water_step","water_normals","water_light","water_focus","water_filter","water_volume")) {
+        for (String name : List.of("clouds", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish",
+                "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
-            try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
-                bytes=Objects.requireNonNull(stream,name).readAllBytes();
+            try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
+                bytes = Objects.requireNonNull(stream, name).readAllBytes();
             }
-            IntBuffer w=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-            check(bytes.length%4==0 && w.get(0)==0x07230203 && w.get(1)==0x10500,"Not SPIR-V 1.5");
-            boolean ray=false, compute=false, local=false, traceOp=false, stride=false;
-            Set<Integer> bindings=new HashSet<>(), offsets=new HashSet<>();
-            for(int i=5;i<w.limit();) {
-                int op=w.get(i)&65535, words=w.get(i)>>>16;
-                if (words<1 || words+i>w.limit()) throw new AssertionError("Bad SPIR-V instruction");
-                if (op==17 && w.get(i+1)==4472) ray=true;
-                if (op==4473) traceOp=true;
-                if (op==15 && w.get(i+1)==5) compute=true;
-                if (op==16 && w.get(i+2)==17 && w.get(i+3)==8 && w.get(i+4)==8 && w.get(i+5)==1) local=true;
-                if (op==71 && w.get(i+2)==33) bindings.add(w.get(i+3));
-                if (op==71 && w.get(i+2)==6 && w.get(i+3)==Geometry.STRIDE) stride=true;
-                if (op==72 && w.get(i+3)==35) offsets.add(w.get(i+4));
-                i+=words;
+            IntBuffer w = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            check(bytes.length % 4 == 0 && w.get(0) == 0x07230203 && w.get(1) == 0x10500, "Not SPIR-V 1.5");
+            boolean ray = false, compute = false, local = false, traceOp = false, stride = false;
+            Set<Integer> bindings = new HashSet<>(), offsets = new HashSet<>();
+            for (int i = 5; i < w.limit();) {
+                int op = w.get(i) & 65535, words = w.get(i) >>> 16;
+                if (words < 1 || words + i > w.limit()) throw new AssertionError("Bad SPIR-V instruction");
+                if (op == 17 && w.get(i + 1) == 4472) ray = true;
+                if (op == 4473) traceOp = true;
+                if (op == 15 && w.get(i + 1) == 5) compute = true;
+                if (op == 16 && w.get(i + 2) == 17 && w.get(i + 3) == 8 && w.get(i + 4) == 8 && w.get(i + 5) == 1) local = true;
+                if (op == 71 && w.get(i + 2) == 33) bindings.add(w.get(i + 3));
+                if (op == 71 && w.get(i + 2) == 6 && w.get(i + 3) == Geometry.STRIDE) stride = true;
+                if (op == 72 && w.get(i + 3) == 35) offsets.add(w.get(i + 4));
+                i += words;
             }
-            check(compute && local,name+" dispatch shape");
-            check(ray==Set.of("trace","local","water_light","water_contact").contains(name) && traceOp==ray,"Missing or misplaced hardware ray query");
-            var expected=switch (name) {
-                case "clouds" -> Set.of(1,9,10,11);
-                case "trace" -> Set.of(0,1,2,3,4,8,9,10,11,12);
-                case "local" -> Set.of(0,1,2,3,4);
-                case "resolve" -> Set.of(1,4,5,6,8,12);
-                case "water_light","water_contact" -> Set.of(0,1,2,3,12);
-                case "water_volume" -> Set.of(1,9,12);
-                case "wind","water_step","water_normals","water_focus","water_filter" -> Set.of(1,12);
-                case "sr_prepare" -> Set.of(0,1,2,6,8);
-                case "sr_finish" -> Set.of(1,3,4,7);
-                case "precipitation" -> Set.of(1,4,6,8);
-                case "exposure" -> Set.of(1,6,7,8);
-                case "upscale" -> Set.of(1,4,6,7,8);
-                default -> throw new AssertionError("Missing shader layout check for "+name);
+            check(compute && local, name + " dispatch shape");
+            check(ray == Set.of("trace", "indirect", "local", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            var expected = switch (name) {
+                case "clouds" -> Set.of(1, 9, 10, 11);
+                case "trace" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
+                case "local" -> Set.of(0, 1, 2, 3, 4);
+                case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
+                case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
+                case "water_volume" -> Set.of(1, 9, 12);
+                case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
+                case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
+                case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
+                case "sr_finish" -> Set.of(1, 3, 4, 7, 13);
+                case "fg_flip" -> Set.of(0, 1);
+                case "precipitation" -> Set.of(1, 4, 6, 8, 13);
+                case "exposure" -> Set.of(1, 4, 6, 8, 12);
+                case "upscale" -> Set.of(1, 4, 6, 7, 8, 13);
+                default -> throw new AssertionError("Missing shader layout check for " + name);
             };
-            check(bindings.equals(expected),name+" descriptor bindings "+bindings);
+            check(bindings.equals(expected), name + " descriptor bindings " + bindings);
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
             if(name.equals("trace"))check(offsets.contains(PuddleMap.META) &&
                     offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
-            if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
-                    WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
-                    WaterPass.PHOTON_OFFSET,WaterPass.FOCUS_OFFSET,WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
-            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER),"Vertex or scene ABI "+offsets);
+            if (bindings.contains(12)) check(offsets.containsAll(Set.of(WaterPass.COLUMNS, WaterPass.MASKS,
+                    WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
+                    WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
+            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER), "Vertex or scene ABI " + offsets);
         }
     }
 }

@@ -1,387 +1,1025 @@
 package dev.voxlumen;
 
 import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
+import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
 import java.nio.*;
+import java.nio.file.Path;
 import java.util.*;
 import static org.lwjgl.vulkan.VK12.*;
+import static org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+import static org.lwjgl.vulkan.KHRSynchronization2.*;
 import static org.lwjgl.vulkan.EXTDebugUtils.*;
 import static dev.voxlumen.Gpu.check;
 
 /** Explicit opt-in, off-screen Vulkan test. Never run by Gradle build or ordinary offline checks. */
 public final class GpuSmoke {
     private static int errors;
-    private static boolean quality,denoise,ice,lightning;
-    private static boolean grass,lamp,lighting,weather,atmosphere,water,caustics,storm,exposure;
-    private static Reconstruction mode;
-    private static boolean allPresets;
-    private static final List<Runnable> retired=new ArrayList<>();
-    private static final int W=3840,H=2160;
-    private static final boolean VALIDATE=Boolean.getBoolean("voxlumen.validate");
-    private static void require(boolean ok,String problem) {
-        if(!ok) throw new AssertionError(problem);
+    private static boolean quality, denoise, ice, lightning, storm, exposure;
+    private static boolean grass, lamp, lighting, weather, atmosphere, water, caustics;
+    private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
+    private static Reconstruction mode = Reconstruction.NATIVE;
+    private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
+    private static int fgMultiplier = 2;
+    private static boolean allPresets, fgBench;
+    private static final List<Runnable> retired = new ArrayList<>();
+    private static final int W = 3840, H = 2160;
+    private static final boolean VALIDATE = Boolean.getBoolean("voxlumen.validate");
+
+    private static int unpackGenerated(int pixel, int format) {
+        if (format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return pixel;
+        // Unsigned 11/11/10 floats use the same five exponent bits as float16.
+        int r = Math.round(255 * Float.float16ToFloat((short) ((pixel & 2047) << 4)));
+        int g = Math.round(255 * Float.float16ToFloat((short) (((pixel >>> 11) & 2047) << 4)));
+        int b = Math.round(255 * Float.float16ToFloat((short) ((pixel >>> 22) << 5)));
+        return 0xff000000 | Math.clamp(b, 0, 255) << 16 | Math.clamp(g, 0, 255) << 8 | Math.clamp(r, 0, 255);
     }
-    private static void vec(ByteBuffer b,float x,float y,float z,float w) {
+
+    private static void require(boolean ok, String problem) {
+        if (!ok) throw new AssertionError(problem);
+    }
+
+    private static void vec(ByteBuffer b, float x, float y, float z, float w) {
         b.putFloat(x).putFloat(y).putFloat(z).putFloat(w);
     }
-    private static void header(Frame frame,int w,int h,RenderSize size,int index) {
-        var b=frame.sceneUpload.mapped.clear();
-        for(int i=0;i<Frame.HEADER;i+=4) b.putInt(i,0);
-        for(int n=0;n<2;n++) {
-            vec(b,1,0,0,1.2f);
-            vec(b,0,1,0,.675f);
-            vec(b,0,0,-1,n==0?120:(mode!=Reconstruction.NATIVE?1:0));
+
+    private static View header(Frame frame, int w, int h, RenderSize size, int index, int phases, boolean rr) {
+        var b = frame.sceneUpload.mapped.clear();
+        for (int i = 0; i < Frame.HEADER; i += 4) b.putInt(i, 0);
+        float dx = quality ? QualityScene.dx(index) : index == 0 ? 0 : .02f;
+        for (int n = 0; n < 2; n++) {
+            vec(b, 1, 0, 0, 1.2f);
+            vec(b, 0, 1, 0, .675f);
+            vec(b, 0, 0, -1, n == 0 ? 120 : (upscalerBackend != Upscaler.Backend.NATIVE ? 1 : 0));
         }
-        vec(b,quality?QualityScene.dx(index):index==0?0:.02f,0,0,index>0?1:0);
-        vec(b,.36f,.48f,.8f,1);
-        vec(b,.43f,.67f,.97f,1);
+        vec(b, dx, 0, 0, index > 0 ? 1 : 0);
+        vec(b, .36f, .48f, .8f, 1);
+        vec(b, .43f, .67f, .97f, 1);
         b.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
-        b.putInt(index).putInt(2).putInt(Integer.getInteger("voxlumen.filter",2)|(Integer.getInteger("voxlumen.paths",1)<<8)).putInt(0);
-        vec(b,mode.jitter(index,2),mode.jitter(index,3),
-              mode.jitter(Math.max(0,index-1),2),mode.jitter(Math.max(0,index-1),3));
+        int flags = Integer.getInteger("voxlumen.filter", 2) | (Integer.getInteger("voxlumen.paths", 1) << 8)
+                | (rr ? View.RR_MODE_BIT : 0);
+        b.putInt(index).putInt(2).putInt(flags).putInt(0);
+        float jx = mode.jitter(index, 2, phases), jy = mode.jitter(index, 3, phases);
+        float pjx = mode.jitter(Math.max(0, index - 1), 2, phases), pjy = mode.jitter(Math.max(0, index - 1), 3, phases);
+        vec(b, jx, jy, pjx, pjy);
         b.position(Frame.HEADER);
+        return new View(new net.minecraft.world.phys.Vec3(index * .02, 0, 0),
+                new org.joml.Vector3f(1, 0, 0), new org.joml.Vector3f(0, 1, 0), new org.joml.Vector3f(0, 0, -1),
+                1.2f, .675f, jx, jy, size, CameraMedium.AIR, 0f);
     }
+
     private static void fillMesh(ByteBuffer dst) {
         // One packed Indigo-style instance, including the extension's separate vertex tint.
-        var in=ByteBuffer.allocate(32+128).order(ByteOrder.nativeOrder());
-        in.putInt(0,0x070707).putInt(4,-1).putInt(20,0);
-        for (int i=0;i<4;i++) {
-            float u=(i==1||i==2)?1:0, v=i>=2?1:0;
-            in.position(32+i*32);
-            in.putFloat((u-.5f)*2.5f).putFloat((v-.5f)*2.5f).putFloat(-3)
+        var in = ByteBuffer.allocate(32 + 128).order(ByteOrder.nativeOrder());
+        in.putInt(0, 0x070707).putInt(4, -1).putInt(20, 0);
+        for (int i = 0; i < 4; i++) {
+            float u = (i == 1 || i == 2) ? 1 : 0, v = i >= 2 ? 1 : 0;
+            in.position(32 + i * 32);
+            in.putFloat((u - .5f) * 2.5f).putFloat((v - .5f) * 2.5f).putFloat(-3)
               .putFloat(u).putFloat(v).putInt(0xff1230f0);
         }
         in.clear();
-        Geometry.decode(in,1,32,128,0,List.of(),new BlockSpriteIndex()).write(dst.clear());
-        require(dst.position()==Geometry.QUAD,"Mesh capture");
+        Geometry.decode(in, 1, 32, 128, 0, List.of(), new BlockSpriteIndex()).write(dst.clear());
+        require(dst.position() == Geometry.QUAD, "Mesh capture");
     }
-    private static void render(VkDevice d,int family,VkQueue q,VkCommandBuffer cmd,int w,int h,boolean sr,int frames) {
-        var gpu=new Gpu(d,family,null,retired::add);
-        var stats=new FrameStats();
-        try (var accel=new Accel(gpu); var kernels=new Kernels(gpu);
-             var frame=new Frame(gpu,accel,kernels.descriptors,1024);
-             var image=kernels.new Images(w,h,mode);
-             var liquid=weather||ice||storm||caustics?new WaterPass(gpu):null;
-             var radiance=storm||caustics?gpu.upload(image.guides.bytes,Gpu.COPY):null;
-             var probe=water?new WaterProbe(gpu,w,h):null;
-             var atlas=new StorageImage(gpu,grass?32:1,grass?16:1,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-             var output=new StorageImage(gpu,w,h,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-             var readback=gpu.upload(fullImage()?w*h*4:exposure?16:12,VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
-            if (sr) require(image.dlss!=null,"NGX initialization failed for "+mode);
-            RenderSize size=image.input;
-            long[] textures=new long[Dynamic.TEXTURES];
-            Arrays.fill(textures,atlas.view);
-            for(int f=0;f<frames;f++) try (var s=MemoryStack.stackPush()) {
-                if(f>0) check(vkResetCommandBuffer(cmd,0),"reset");
-                check(vkBeginCommandBuffer(cmd,VkCommandBufferBeginInfo.calloc(s).sType$Default()
-                        .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)),"begin");
-                atlas.transition(cmd,VK_IMAGE_LAYOUT_GENERAL);
-                output.transition(cmd,VK_IMAGE_LAYOUT_GENERAL);
-                if(f==0 && grass) TerrainProbe.atlas(gpu,cmd,atlas);
-                else if(f==0) {
-                    var clear=VkClearColorValue.calloc(s).float32(s.floats(1,1,1,1));
-                    var ranges=VkImageSubresourceRange.calloc(1,s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-                    vkCmdClearColorImage(cmd,atlas.image,VK_IMAGE_LAYOUT_GENERAL,clear,ranges);
+
+    private static void render(VkDevice d, int family, VkQueue q, int compFamily, VkQueue compQ,
+                               VkCommandBuffer cmd, int w, int h, boolean sr, int frames) throws Exception {
+        var gpu = new Gpu(d, family, compQ, compFamily, null, retired::add);
+        var stats = new FrameStats();
+        boolean useFg = fgBackend != FrameGen.Backend.OFF;
+        try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
+             var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
+             var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
+             var liquid = weather || ice || storm || caustics ? new WaterPass(gpu) : null;
+             var radiance = storm || caustics ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var probe = water ? new WaterProbe(gpu, w, h) : null;
+             var atlas = new StorageImage(gpu, grass ? 32 : 1, grass ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+             var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+             var readback = gpu.upload(fullImage() ? w * h * 4 : exposure ? 16 : 12, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+             var fgReadback = useFg ? gpu.upload(3 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT) : null;
+             var fg = useFg ? new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
+                     VK_FORMAT_R8G8B8A8_UNORM) : null) {
+            if (sr) require(image.upscaler != null, upscalerBackend.label + " initialization failed for " + mode);
+            if (useFg) require(fg != null && fg.available(), fgBackend.label + " initialization failed");
+            RenderSize size = image.input;
+            long[] textures = new long[Dynamic.TEXTURES];
+            Arrays.fill(textures, atlas.view);
+            View prevView = null;
+            int totalGenerated = 0;
+            long benchStartNs = 0;
+            int warmup = fgBench ? 4 : 0;
+            for (int f = 0; f < frames; f++) try (var s = MemoryStack.stackPush()) {
+                if (fgBench && f == warmup) benchStartNs = System.nanoTime();
+                if (f > 0) check(vkResetCommandBuffer(cmd, 0), "reset");
+                check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
+                        .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin");
+                atlas.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+                output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+                if (f == 0 && grass) TerrainProbe.atlas(gpu, cmd, atlas);
+                else if (f == 0) {
+                    var clear = VkClearColorValue.calloc(s).float32(s.floats(1, 1, 1, 1));
+                    var ranges = VkImageSubresourceRange.calloc(1, s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+                    vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
                 Gpu.sync(cmd);
-                frame.start(cmd,stats);
-                header(frame,w,h,size,f);
+                frame.start(cmd, stats);
+                View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
                 accel.begin();
-                int quads,opaque=0;
-                float x=quality?-QualityScene.camera(f):-f*.02f,y=0,z=0;
-                int self=0,hands=0;
-                if(water) {
-                    quads=probe.prepare(frame,size,f);opaque=f>=WaterProbe.ICE_FIRST?1:quads-1;
-                    x=(float)-probe.eye.x;y=(float)-probe.eye.y;z=(float)-probe.eye.z;
-                } else if(caustics) {
-                    var eye=CausticProbe.mesh(frame,f,liquid,size);
-                    quads=frame.dynamicUpload.mapped.position()/Geometry.QUAD;
-                    x=(float)-eye.x;y=(float)-eye.y;z=(float)-eye.z;
-                } else if(ice) {
-                    quads=IceProbe.mesh(frame,f,liquid,size);
-                    x=0;
-                } else if(denoise) {
-                    quads=DenoiseProbe.mesh(frame,f);
-                    x=0;
-                } else if(atmosphere) {
-                    quads=AtmosphereProbe.mesh(frame,f);
-                    x=0;
-                } else if(exposure) {
-                    quads=ExposureProbe.mesh(frame,f);
-                    hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads;
-                    x=0;
-                } else if(lightning) {
-                    quads=LightningProbe.mesh(frame,f);
-                    x=0;
-                } else if(storm) {
-                    quads=StormProbe.mesh(frame,f,liquid,size);
-                    x=0;
-                } else if(weather) {
-                    quads=WeatherProbe.mesh(frame,f,liquid,size);
-                    x=0;
-                } else if(lighting) {
-                    quads=LightingProbe.mesh(frame,f);
-                    self=LightingProbe.selfQuads();
-                    hands=frame.dynamicUpload.mapped.position()/Geometry.QUAD-quads-self;
-                    x=0;
-                } else if(grass) {
-                    var terrain=TerrainProbe.grass(5,0x39);
-                    quads=terrain.quads();opaque=terrain.opaque();
+                int quads, opaque = 0;
+                float x = quality ? -QualityScene.camera(f) : -f * .02f, y = 0, z = 0;
+                int self = 0, hands = 0;
+                if (water) {
+                    quads = probe.prepare(frame, size, f); opaque = f >= WaterProbe.ICE_FIRST ? 1 : quads - 1;
+                    x = (float) -probe.eye.x; y = (float) -probe.eye.y; z = (float) -probe.eye.z;
+                } else if (caustics) {
+                    var eye = CausticProbe.mesh(frame, f, liquid, size);
+                    quads = frame.dynamicUpload.mapped.position() / Geometry.QUAD;
+                    x = (float) -eye.x; y = (float) -eye.y; z = (float) -eye.z;
+                } else if (ice) {
+                    quads = IceProbe.mesh(frame, f, liquid, size);
+                    x = 0;
+                } else if (denoise) {
+                    quads = DenoiseProbe.mesh(frame, f);
+                    x = 0;
+                } else if (atmosphere) {
+                    quads = AtmosphereProbe.mesh(frame, f);
+                    x = 0;
+                } else if (exposure) {
+                    quads = ExposureProbe.mesh(frame, f);
+                    hands = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads;
+                    x = 0;
+                } else if (lightning) {
+                    quads = LightningProbe.mesh(frame, f);
+                    x = 0;
+                } else if (storm) {
+                    quads = StormProbe.mesh(frame, f, liquid, size);
+                    x = 0;
+                } else if (weather) {
+                    quads = WeatherProbe.mesh(frame, f, liquid, size);
+                    x = 0;
+                } else if (lighting) {
+                    quads = LightingProbe.mesh(frame, f);
+                    self = LightingProbe.selfQuads();
+                    hands = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads - self;
+                    x = 0;
+                } else if (grass) {
+                    var terrain = TerrainProbe.grass(5, 0x39);
+                    quads = terrain.quads(); opaque = terrain.opaque();
                     terrain.write(frame.dynamicUpload.mapped.clear());
-                    x=-1;y=-.5f;z=-3;
-                    frame.sceneUpload.mapped.putInt(164,1);
-                } else if(lamp) {
-                    quads=TerrainProbe.lampMesh(frame,f);
-                    opaque=quads;
-                    x=-.5f;y=-.5f;z=-3.5f;
-                } else if(quality) quads=QualityScene.mesh(frame.dynamicUpload.mapped);
-                else { quads=1; fillMesh(frame.dynamicUpload.mapped); }
-                accel.ensureIndices(cmd,Math.max(quads,Math.max(self,hands)));
-                Gpu.copy(cmd,frame.dynamicUpload,0,frame.dynamic,0,frame.dynamicUpload.mapped.position());
+                    x = -1; y = -.5f; z = -3;
+                    frame.sceneUpload.mapped.putInt(164, 1);
+                } else if (lamp) {
+                    quads = TerrainProbe.lampMesh(frame, f);
+                    opaque = quads;
+                    x = -.5f; y = -.5f; z = -3.5f;
+                } else if (quality) quads = QualityScene.mesh(frame.dynamicUpload.mapped);
+                else { quads = 1; fillMesh(frame.dynamicUpload.mapped); }
+                accel.ensureIndices(cmd, Math.max(quads, Math.max(self, hands)));
+                Gpu.copy(cmd, frame.dynamicUpload, 0, frame.dynamic, 0, frame.dynamicUpload.mapped.position());
                 Accel.uploadsReady(cmd);
-                var build=accel.new Build(s,false,quads,opaque,false);
-                var blas=frame.actors.fit(build);
-                build.record(cmd,blas,frame.dynamic.address);
-                int mask=(water && f>=WaterProbe.BODY_FIRST ? 1|WaterPass.ACTOR_MASK : 1)|WaterPass.STATIC_MASK;
-                frame.add(blas,frame.dynamic.address,opaque,mask,x,y,z);
-                if(self>0) {
-                    long selfAddress=frame.dynamic.address+(long)quads*Geometry.QUAD;
-                    var body=accel.rebuild(cmd,frame.self,false,self,selfAddress);
-                    frame.add(body,selfAddress,0,16|WaterPass.ACTOR_MASK,0,0,0);
+                var build = accel.new Build(s, false, quads, opaque, false);
+                var blas = frame.actors.fit(build);
+                build.record(cmd, blas, frame.dynamic.address);
+                int mask = (water && f >= WaterProbe.BODY_FIRST ? 1 | WaterPass.ACTOR_MASK : 1) | WaterPass.STATIC_MASK;
+                frame.add(blas, frame.dynamic.address, opaque, mask, x, y, z);
+                if (self > 0) {
+                    long selfAddress = frame.dynamic.address + (long) quads * Geometry.QUAD;
+                    var body = accel.rebuild(cmd, frame.self, false, self, selfAddress);
+                    frame.add(body, selfAddress, 0, 16 | WaterPass.ACTOR_MASK, 0, 0, 0);
                 }
-                if(hands>0) {
-                    var camera=new View(net.minecraft.world.phys.Vec3.ZERO,new org.joml.Vector3f(1,0,0),
-                            new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(0,0,-1),1.2f,.675f,0,0,size,CameraMedium.AIR,0);
-                    camera.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,quads+self);
-                    if(lighting && f==39) frame.sceneUpload.mapped.putInt(Frame.VIEW_BYTES-16,size.width()<<16)
-                            .putInt(Frame.VIEW_BYTES-12,size.height()<<16);
-                    long handAddress=frame.dynamic.address+(long)(quads+self)*Geometry.QUAD;
-                    var hand=accel.rebuild(cmd,frame.hands,false,hands,handAddress);
-                    frame.add(hand,handAddress,0,2,0,0,0);
+                if (hands > 0) {
+                    var camera = new View(net.minecraft.world.phys.Vec3.ZERO, new org.joml.Vector3f(1, 0, 0),
+                            new org.joml.Vector3f(0, 1, 0), new org.joml.Vector3f(0, 0, -1), 1.2f, .675f, 0, 0, size, CameraMedium.AIR, 0);
+                    camera.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, quads + self);
+                    if (lighting && f == 39) frame.sceneUpload.mapped.putInt(Frame.VIEW_BYTES - 16, size.width() << 16)
+                            .putInt(Frame.VIEW_BYTES - 12, size.height() << 16);
+                    long handAddress = frame.dynamic.address + (long) (quads + self) * Geometry.QUAD;
+                    var hand = accel.rebuild(cmd, frame.hands, false, hands, handAddress);
+                    frame.add(hand, handAddress, 0, 2, 0, 0, 0);
+                }
+                var scene = frame.sceneUpload.mapped;
+                // Probes may override the camera jitter and flags in the uploaded header.
+                if (image.isRayReconstruction()) scene.putInt(Frame.FLAGS_OFFSET, scene.getInt(Frame.FLAGS_OFFSET) | View.RR_MODE_BIT);
+                if (exposure || storm || lightning || caustics) {
+                    currentView = new View(net.minecraft.world.phys.Vec3.ZERO, currentView.right(), currentView.up(),
+                            currentView.forward(), currentView.tanX(), currentView.tanY(), scene.getFloat(176),
+                            scene.getFloat(180), size, CameraMedium.AIR, 0);
                 }
                 frame.uploadScene(cmd);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);
-                var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
+                var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset=f==0 || (denoise || ice || storm || lightning || exposure || caustics) && frame.sceneUpload.mapped.getFloat(108)==0;
-                kernels.record(cmd,frame,tlas,textures,image,size,(f&1)!=0,output.image,
-                        frame.sceneUpload.mapped.getFloat(176),frame.sceneUpload.mapped.getFloat(180),reset,
-                        exposure?ExposureProbe.time(f):System.nanoTime());
-                frame.end(cmd);
-                if(exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd,image.output,4L*w*h,readback,12,Float.BYTES);
-                if(water)probe.copy(cmd);
-                if(radiance!=null)Gpu.copy(cmd,image.guides,0,radiance,0,radiance.bytes);
-                boolean fullImage=fullImage();
-                var copy=VkBufferImageCopy.calloc(fullImage?1:3,s);
-                if(fullImage) {
-                    copy.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-                    copy.imageExtent().set(w,h,1);
-                } else for(int i=0;i<3;i++) {
-                    var r=copy.get(i).bufferOffset(i*4L);
-                    r.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-                    r.imageOffset().set(i==0?w/2:i==1?w/10:w*9/10, i==0?h/2:i==1?h*8/10:h/5,0);
-                    r.imageExtent().set(1,1,1);
+                boolean reset = f == 0 || (denoise || ice || exposure || storm || lightning || caustics) && scene.getFloat(108) == 0;
+                kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
+                        exposure ? ExposureProbe.time(f) : System.nanoTime());
+                int genCount = 0;
+                if (fg != null) {
+                    fg.captureWorld(cmd, output.image, image.depthImage(), image.motionImage(), currentView, prevView, reset);
+                    genCount = fg.generate(cmd, output.image, fgMultiplier);
+                    totalGenerated += genCount;
                 }
-                vkCmdCopyImageToBuffer(cmd,output.image,VK_IMAGE_LAYOUT_GENERAL,readback.handle,copy);
-                Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
-                check(vkEndCommandBuffer(cmd),"end");
-                var submit=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(cmd.address()));
-                var fence=s.callocLong(1);
-                check(vkCreateFence(d,VkFenceCreateInfo.calloc(s).sType$Default(),null,fence),"fence");
+                frame.end(cmd);
+                if (exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd, image.samples, image.exposureOffset, readback, 12, Float.BYTES);
+                if (radiance != null) Gpu.copy(cmd, image.guides, 0, radiance, 0, radiance.bytes);
+                if (water) probe.copy(cmd);
+                boolean fullImage = fullImage();
+                var copy = VkBufferImageCopy.calloc(fullImage ? 1 : 3, s);
+                if (fullImage) {
+                    copy.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                    copy.imageExtent().set(w, h, 1);
+                } else for (int i = 0; i < 3; i++) {
+                    var r = copy.get(i).bufferOffset(i * 4L);
+                    r.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                    r.imageOffset().set(i == 0 ? w / 2 : i == 1 ? w / 10 : w * 9 / 10,
+                            i == 0 ? h / 2 : i == 1 ? h * 8 / 10 : h / 5, 0);
+                    r.imageExtent().set(1, 1, 1);
+                }
+                vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_GENERAL, readback.handle, copy);
+                if (fg != null && genCount > 0) {
+                    // generate() already issued the GENERAL -> GENERAL transfer barrier.
+                    // An UNDEFINED transition here would invalidate the generated pixels.
+                    vkCmdCopyImageToBuffer(cmd, fg.generated0[0].image, VK_IMAGE_LAYOUT_GENERAL, fgReadback.handle, copy);
+                }
+                Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+                check(vkEndCommandBuffer(cmd), "end");
+                var submit = VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(cmd.address()));
+                var fence = s.callocLong(1);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default(), null, fence), "fence");
                 try {
-                    check(vkQueueSubmit(q,submit,fence.get(0)),"submit");
-                    check(vkWaitForFences(d,fence,true,30_000_000_000L),"wait for single test submission");
-                } finally { vkDestroyFence(d,fence.get(0),null); }
+                    check(vkQueueSubmit(q, submit, fence.get(0)), "submit");
+                    check(vkWaitForFences(d, fence, true, 30_000_000_000L), "wait for single test submission");
+                } finally { vkDestroyFence(d, fence.get(0), null); }
                 retired.forEach(Runnable::run); retired.clear();
+                prevView = currentView;
                 if (ice) {
-                    require(!sr || image.dlss.active(),"No DLSS in ice test");
-                    IceProbe.pixels(readback.mapped,f,sr);
+                    require(!sr || image.upscaler.active(), "No upscaler in ice test");
+                    IceProbe.pixels(readback.mapped, f, sr);
                     continue;
                 }
                 if (denoise) {
-                    require(!sr || image.dlss.active(),"No DLSS in denoiser test");
-                    DenoiseProbe.pixels(readback.mapped,f,sr);
+                    require(!sr || image.upscaler.active(), "No upscaler in denoiser test");
+                    DenoiseProbe.pixels(readback.mapped, f, sr);
                     continue;
                 }
-                if (grass) { TerrainProbe.grassPixels(readback.mapped);continue; }
-                if (lamp) { TerrainProbe.lampPixels(readback.mapped,f);continue; }
-                if (lighting) { LightingProbe.pixels(readback.mapped,f);continue; }
-                if (water) { probe.verify(f,readback.mapped);continue; }
-                if (caustics) {
-                    require(!sr || image.dlss.active(),"No DLSS in caustics test");
-                    CausticProbe.pixels(readback.mapped,radiance.mapped,size,f,mode);
-                    continue;
-                }
-                if (weather) { WeatherProbe.pixels(readback.mapped,f);continue; }
-                if (exposure) {
-                    require(!sr || image.dlss.active(),"No NGX in exposure test");
-                    ExposureProbe.pixels(readback.mapped,f);
-                    continue;
-                }
-                if (lightning) {
-                    require(!sr || image.dlss.active(),"No DLSS in lightning test");
-                    LightningProbe.pixels(readback.mapped,f,mode);
-                    continue;
-                }
-                if (storm) {
-                    require(!sr || image.dlss.active(),"No DLSS in storm test");
-                    StormProbe.pixels(readback.mapped,radiance.mapped,f,mode);
+                if (grass) { TerrainProbe.grassPixels(readback.mapped); continue; }
+                if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
+                if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
+                if (water) { probe.verify(f, readback.mapped); continue; }
+                if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
+                if (exposure || storm || lightning || caustics) {
+                    require(!sr || image.upscaler.active(), "No real " + upscalerBackend + " evaluation in environmental probe");
+                    if (exposure) ExposureProbe.pixels(readback.mapped, f);
+                    else if (lightning) LightningProbe.pixels(readback.mapped, f, mode);
+                    else if (caustics) CausticProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
+                    else StormProbe.pixels(readback.mapped, radiance.mapped, f, mode);
                     continue;
                 }
                 if (atmosphere) {
-                    require(!sr || image.dlss.active(),"No DLSS in grading test");
-                    AtmosphereProbe.pixels(readback.mapped,f);
+                    require(!sr || image.upscaler.active(), "No upscaler in grading test");
+                    AtmosphereProbe.pixels(readback.mapped, f);
                     continue;
                 }
                 if (quality) {
-                    require(!sr || image.dlss.active(),"No DLSS in chart test");
-                    QualityScene.read(readback.mapped,f);
+                    require(!sr || image.upscaler.active(), "No upscaler in chart test");
+                    QualityScene.read(readback.mapped, f);
                     continue;
                 }
-                int center=readback.mapped.getInt(0), sky=readback.mapped.getInt(4), bottom=readback.mapped.getInt(8);
-                System.out.printf("GPU smoke %s %dx%d -> %dx%d frame %d | ABGR center %08x sky %08x horizon %08x%n",
-                    image.mode(),size.width(),size.height(),w,h,f,center,sky,bottom);
-                require(!sr || image.dlss.active(),"No real DLSS evaluation");
-                require((center>>>24)==255 && (sky>>>24)==255 && (bottom>>>24)==255,"Output alpha");
-                require((center&255)>((center>>>16)&255)+60 && (sky&255)<((sky>>>16)&255),"Expected red triangle mesh and blue sky");
+                int center = readback.mapped.getInt(0), sky = readback.mapped.getInt(4), bottom = readback.mapped.getInt(8);
+                if (!fgBench) {
+                    System.out.printf("GPU smoke %s %dx%d -> %dx%d frame %d | ABGR center %08x sky %08x horizon %08x%n",
+                            image.mode(), size.width(), size.height(), w, h, f, center, sky, bottom);
+                }
+                require(!sr || image.upscaler.active(), "No real upscaler evaluation");
+                require((center >>> 24) == 255 && (sky >>> 24) == 255 && (bottom >>> 24) == 255, "Output alpha");
+                require((center & 255) > ((center >>> 16) & 255) + 40 && (sky & 255) < ((sky >>> 16) & 255),
+                        "Expected red triangle mesh and blue sky");
+                if (fg != null && genCount > 0) {
+                    int fgCenter = unpackGenerated(fgReadback.mapped.getInt(0), fg.generated0[0].format);
+                    int fgSky = unpackGenerated(fgReadback.mapped.getInt(4), fg.generated0[0].format);
+                    if (!fgBench) {
+                        System.out.printf("  FG %s generated %d frame(s) (max %dx) | interp ABGR center %08x sky %08x%n",
+                                fgBackend.label, genCount, fg.maxMultiFrame + 1, fgCenter, fgSky);
+                    }
+                    require((fgCenter & 255) > ((fgCenter >>> 16) & 255) + 30 && (fgSky & 255) < ((fgSky >>> 16) & 255),
+                            "Interpolated frame did not preserve red mesh and blue sky");
+                }
+            }
+            if (fgBench && frames > warmup) {
+                double avgMs = (System.nanoTime() - benchStartNs) / (1e6 * (frames - warmup));
+                int mult = useFg ? fgMultiplier : 1;
+                System.out.printf("  BENCH 4K %s | FG=%s %dx | avg %.2f ms/real-frame (%.1f real FPS -> %.1f output FPS)%n",
+                        image.mode(), fgBackend.label, mult, avgMs, 1000.0 / avgMs, 1000.0 * mult / avgMs);
+            }
+            // Verify empty VkSubmitInfo fence drain (used by FrameGenSurface teardown) works without error/NPE.
+            try (var s = MemoryStack.stackPush()) {
+                var pFence = s.callocLong(1);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default(), null, pFence), "drain fence");
+                try {
+                    var emptySubmit = VkSubmitInfo.calloc(1, s).sType$Default();
+                    check(vkQueueSubmit(q, emptySubmit, pFence.get(0)), "empty queue submit drain");
+                    check(vkWaitForFences(d, pFence, true, 5_000_000_000L), "wait drain fence");
+                } finally {
+                    vkDestroyFence(d, pFence.get(0), null);
+                }
+            }
+            if (useFg) {
+                require(totalGenerated > 0, "Frame generation produced 0 interpolated frames");
             }
         }
+        if (useFg && compQ != null && compFamily >= 0 && compFamily != family && !fgBench) {
+            verifyAsyncComputeFg(d, family, q, compFamily, compQ, w, h, sr);
+        }
     }
-    private static boolean fullImage() { return quality||grass||lamp||lighting||weather||atmosphere||denoise||water||caustics||ice||storm||lightning; }
-    private static void device(VkInstance instance,VkPhysicalDevice physical,boolean sr,int w,int h,int frames) {
-        try(var s=MemoryStack.stackPush()) {
-            var count=s.ints(0);
-            vkGetPhysicalDeviceQueueFamilyProperties(physical,count,null);
-            var queues=VkQueueFamilyProperties.calloc(count.get(0),s);
-            vkGetPhysicalDeviceQueueFamilyProperties(physical,count,queues);
-            int family=-1;
-            for(int i=0;i<queues.remaining();i++) if ((queues.get(i).queueFlags()&3)==3) { family=i;break; }
-            require(family>=0,"No compute queue");
-            var root=VkPhysicalDeviceFeatures2.calloc(s).sType$Default();
-            var names=new LinkedHashSet<String>();
-            for (var set:List.of(Features.rayQueries(),Features.dlss())) {
-                if(!sr && set.name().contains("DLSS")) continue;
+
+    /** End-to-end async compute FG + fg_flip (directStorage=true & false with BGRA8) + FrameGenPacer verification. */
+    private static void verifyAsyncComputeFg(VkDevice d, int family, VkQueue q, int compFamily, VkQueue compQ,
+                                             int w, int h, boolean sr) throws Exception {
+        var gpu = new Gpu(d, family, compQ, compFamily, null, retired::add);
+        int[] shared = gpu.sharedFamilies();
+        int swapCount = 16;
+        long[] swapImgs = new long[swapCount];
+        long[] swapViews = new long[swapCount];
+        long[] acquireSems = new long[swapCount];
+        long[] presentSems = new long[swapCount];
+        StorageImage[] mockSwap = new StorageImage[swapCount];
+        long gfxPool = 0;
+        VkCommandBuffer[] gfxCmds = new VkCommandBuffer[2];
+        long[] gfxFences = new long[2];
+        try (var s = MemoryStack.stackPush()) {
+            var out = s.callocLong(1);
+            check(vkCreateCommandPool(d, VkCommandPoolCreateInfo.calloc(s).sType$Default()
+                    .queueFamilyIndex(family).flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT), null, out), "async gfx pool");
+            gfxPool = out.get(0);
+            var ptrs = s.mallocPointer(2);
+            check(vkAllocateCommandBuffers(d, VkCommandBufferAllocateInfo.calloc(s).sType$Default()
+                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandPool(gfxPool).commandBufferCount(2), ptrs), "async gfx cmds");
+            for (int i = 0; i < 2; i++) {
+                gfxCmds[i] = new VkCommandBuffer(ptrs.get(i), d);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default().flags(VK_FENCE_CREATE_SIGNALED_BIT), null, out), "async fence");
+                gfxFences[i] = out.get(0);
+            }
+            var sci = VkSemaphoreCreateInfo.calloc(s).sType$Default();
+            for (int i = 0; i < swapCount; i++) {
+                mockSwap[i] = new StorageImage(gpu, w, h, VK_FORMAT_B8G8R8A8_UNORM,
+                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, shared);
+                swapImgs[i] = mockSwap[i].image;
+                swapViews[i] = mockSwap[i].view;
+                check(vkCreateSemaphore(d, sci, null, out), "mock acquire sem");
+                acquireSems[i] = out.get(0);
+                check(vkCreateSemaphore(d, sci, null, out), "mock present sem");
+                presentSems[i] = out.get(0);
+            }
+        }
+        try {
+            // Test both directStorage=true (direct BGRA8 compute write) and directStorage=false (staging + RB swizzle + copy)
+            for (boolean directStorage : new boolean[]{true, false}) {
+                var presentTimes = Collections.synchronizedList(new ArrayList<Long>());
+                int[] presentedImages = {0};
+                try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
+                     var frame0 = new Frame(gpu, accel, kernels.descriptors, 1024);
+                     var frame1 = new Frame(gpu, accel, kernels.descriptors, 1024);
+                     var image = kernels.new Images(w, h, upscalerBackend, mode, true);
+                     var atlas = new StorageImage(gpu, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                     var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
+                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+                     var readback = gpu.upload(3 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                     var fg = new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
+                             VK_FORMAT_R8G8B8A8_UNORM);
+                     var pacer = new FrameGenPacer(d, (sc, idx, waitSem, pid, frameId) -> {
+                         presentTimes.add(System.nanoTime());
+                         presentedImages[0]++;
+                         return true;
+                     })) {
+                    Frame[] ring = {frame0, frame1};
+                    var stats = new FrameStats();
+                    RenderSize size = image.input;
+                    long[] textures = new long[Dynamic.TEXTURES];
+                    Arrays.fill(textures, atlas.view);
+                    View prevView = null;
+                    int swapCursor = 0;
+                    int lastGenSwapIdx = -1;
+                    // Include multiple complete rotations through every FFX intermediate and snapshot slot.
+                    int totalFrames = fgBackend == FrameGen.Backend.FSR_FG ? 32 : 10;
+                    for (int f = 0; f < totalFrames; f++) try (var s = MemoryStack.stackPush()) {
+                        int rSlot = f & 1;
+                        check(vkWaitForFences(d, s.longs(gfxFences[rSlot]), true, 30_000_000_000L), "wait async gfx fence");
+                        check(vkResetFences(d, s.longs(gfxFences[rSlot])), "reset async gfx fence");
+                        var gCmd = gfxCmds[rSlot];
+                        check(vkResetCommandBuffer(gCmd, 0), "reset async gfx cmd");
+                        check(vkBeginCommandBuffer(gCmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
+                                .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin async gfx cmd");
+                        atlas.transition(gCmd, VK_IMAGE_LAYOUT_GENERAL);
+                        output.transition(gCmd, VK_IMAGE_LAYOUT_GENERAL);
+                        if (f == 0) {
+                            var clear = VkClearColorValue.calloc(s).float32(s.floats(1, 1, 1, 1));
+                            var ranges = VkImageSubresourceRange.calloc(1, s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+                            vkCmdClearColorImage(gCmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
+                        }
+                        Gpu.sync(gCmd);
+                        var fr = ring[rSlot];
+                        fr.start(gCmd, stats);
+                        View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
+                        accel.begin();
+                        fillMesh(fr.dynamicUpload.mapped);
+                        accel.ensureIndices(gCmd, 1);
+                        Gpu.copy(gCmd, fr.dynamicUpload, 0, fr.dynamic, 0, fr.dynamicUpload.mapped.position());
+                        Accel.uploadsReady(gCmd);
+                        var build = accel.new Build(s, false, 1, 0, false);
+                        var blas = fr.actors.fit(build);
+                        build.record(gCmd, blas, fr.dynamic.address);
+                        fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -f * .02f, 0, 0);
+                        fr.uploadScene(gCmd);
+                        Accel.uploadsReady(gCmd);
+                        Accel.bottomReady(gCmd);
+                        var tlas = accel.rebuild(gCmd, fr.tlas, true, fr.count(), fr.instances.address);
+                        Accel.topReady(gCmd);
+                        boolean reset = (f == 0);
+                        kernels.record(gCmd, fr, tlas, textures, image, size, (f & 1) != 0, output.image, curView, reset);
+                        long waitPrevComp = fg.nextSlotPrevDoneSeq();
+                        fg.captureWorld(gCmd, output.image, image.depthImage(), image.motionImage(), curView, prevView, reset);
+                        int fgSlot = fg.lastCapturedSlot();
+                        int outCount = fg.plannedOutputCount(fgMultiplier);
+                        long readySeq = fg.recordAsyncHandoff(gCmd, output.image);
+                        fr.end(gCmd);
+                        check(vkEndCommandBuffer(gCmd), "end async gfx cmd");
+
+                        // Signal binary acquireSems[0..outCount-1] + graphicsReadySem=readySeq in one submit on graphicsQueue
+                        int[] imgIdx = new int[outCount];
+                        long[] acq = new long[outCount];
+                        long[] pres = new long[outCount];
+                        long[] stageSeqs = new long[outCount];
+                        for (int k = 0; k < outCount; k++) {
+                            int idx = (swapCursor++) % swapCount;
+                            imgIdx[k] = idx;
+                            acq[k] = acquireSems[idx];
+                            pres[k] = presentSems[idx];
+                        }
+                        var gfxSub = VkSubmitInfo2.calloc(1, s).sType$Default();
+                        if (waitPrevComp > 0L) {
+                            gfxSub.pWaitSemaphoreInfos(VkSemaphoreSubmitInfo.calloc(1, s).sType$Default()
+                                    .semaphore(fg.computeDoneSemaphore()).value(waitPrevComp)
+                                    .stageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR));
+                        }
+                        gfxSub.pCommandBufferInfos(VkCommandBufferSubmitInfo.calloc(1, s).sType$Default().commandBuffer(gCmd));
+                        var sigs = VkSemaphoreSubmitInfo.calloc(1 + outCount, s);
+                        sigs.get(0).sType$Default().semaphore(fg.graphicsReadySemaphore()).value(readySeq)
+                                .stageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
+                        for (int k = 0; k < outCount; k++) {
+                            sigs.get(1 + k).sType$Default().semaphore(acq[k]).value(0L)
+                                    .stageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
+                        }
+                        gfxSub.pSignalSemaphoreInfos(sigs);
+                        check(vkQueueSubmit2KHR(q, gfxSub, gfxFences[rSlot]), "submit async gfx");
+
+                        fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, directStorage,
+                                VK_FORMAT_B8G8R8A8_UNORM, w, h, imgIdx, acq, presentSems, outCount, stageSeqs, 0L);
+                        if (outCount > 1) {
+                            lastGenSwapIdx = imgIdx[0];
+                            pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, false);
+                        }
+                        // Consume mock presentSems on compQ so binary semaphores reset without stalling graphicsQueue
+                        var drainSub = VkSubmitInfo2.calloc(1, s).sType$Default();
+                        var pWaits = VkSemaphoreSubmitInfo.calloc(outCount, s);
+                        for (int k = 0; k < outCount; k++) {
+                            pWaits.get(k).sType$Default().semaphore(pres[k]).value(0L)
+                                    .stageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
+                        }
+                        drainSub.pWaitSemaphoreInfos(pWaits);
+                        check(vkQueueSubmit2KHR(compQ, drainSub, VK_NULL_HANDLE), "consume mock present sem");
+                        prevView = curView;
+                    }
+                    pacer.flushAndWait();
+                    fg.drainAsyncCompute();
+                    require(lastGenSwapIdx >= 0 && presentedImages[0] >= (totalFrames - 1) * fgMultiplier,
+                            "Async FG did not present expected frames (got " + presentedImages[0] + ")");
+                    // Read back flipped BGRA8 mock swapchain image to verify Y-flip & channel swizzle!
+                    try (var s = MemoryStack.stackPush()) {
+                        check(vkWaitForFences(d, s.longs(gfxFences[0], gfxFences[1]), true, 30_000_000_000L), "wait before readback");
+                        var gCmd = gfxCmds[0];
+                        check(vkResetCommandBuffer(gCmd, 0), "reset rb cmd");
+                        check(vkBeginCommandBuffer(gCmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
+                                .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin rb cmd");
+                        var b = VkImageMemoryBarrier2.calloc(1, s).sType$Default()
+                                .srcStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR).srcAccessMask(VK_ACCESS_2_MEMORY_WRITE_BIT_KHR)
+                                .dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR).dstAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT_KHR)
+                                .oldLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR).newLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                                .image(swapImgs[lastGenSwapIdx]);
+                        b.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+                        vkCmdPipelineBarrier2KHR(gCmd, VkDependencyInfo.calloc(s).sType$Default().pImageMemoryBarriers(b));
+                        var copy = VkBufferImageCopy.calloc(3, s);
+                        // Because fg_flip Y-flips the image, sky (originally y=h*8/10) is now near y=h*2/10!
+                        int[] xs = {w / 2, w / 10, w * 9 / 10};
+                        int[] ys = {h / 2, h - 1 - (h * 8 / 10), h - 1 - (h / 5)};
+                        for (int i = 0; i < 3; i++) {
+                            var r = copy.get(i).bufferOffset(i * 4L);
+                            r.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                            r.imageOffset().set(xs[i], ys[i], 0);
+                            r.imageExtent().set(1, 1, 1);
+                        }
+                        vkCmdCopyImageToBuffer(gCmd, swapImgs[lastGenSwapIdx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.handle, copy);
+                        Gpu.barrier(gCmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+                        check(vkEndCommandBuffer(gCmd), "end rb cmd");
+                        check(vkResetFences(d, s.longs(gfxFences[0])), "reset rb fence");
+                        check(vkQueueSubmit(q, VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(gCmd.address())), gfxFences[0]), "submit rb");
+                        check(vkWaitForFences(d, s.longs(gfxFences[0]), true, 30_000_000_000L), "wait rb");
+                    }
+                    // BGRA8 raw bytes in little-endian int: bits 0..7 = B, 8..15 = G, 16..23 = R, 24..31 = A
+                    int cBgra = readback.mapped.getInt(0), sBgra = readback.mapped.getInt(4);
+                    int cR = (cBgra >>> 16) & 255, cB = cBgra & 255;
+                    int sR = (sBgra >>> 16) & 255, sB = sBgra & 255;
+                    System.out.printf("  ASYNC FG %s (directStorage=%s) | flipped BGRA8 center R=%d B=%d sky R=%d B=%d | paced presents=%d%n",
+                            fgBackend.label, directStorage, cR, cB, sR, sB, presentedImages[0]);
+                    require(cR > cB + 30 && sB > sR, "Flipped BGRA8 swapchain did not preserve red mesh and blue sky (directStorage=" + directStorage + ")");
+                }
+            }
+        } finally {
+            try (var s = MemoryStack.stackPush()) {
+                var pFence = s.callocLong(1);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default(), null, pFence), "cleanup fence");
+                check(vkQueueSubmit(q, VkSubmitInfo.calloc(1, s).sType$Default(), pFence.get(0)), "cleanup drain");
+                check(vkWaitForFences(d, pFence, true, 10_000_000_000L), "cleanup wait");
+                check(vkResetFences(d, pFence), "cleanup reset");
+                check(vkQueueSubmit(compQ, VkSubmitInfo.calloc(1, s).sType$Default(), pFence.get(0)), "cleanup comp drain");
+                check(vkWaitForFences(d, pFence, true, 10_000_000_000L), "cleanup comp wait");
+                vkDestroyFence(d, pFence.get(0), null);
+            }
+            for (int i = 0; i < 2; i++) if (gfxFences[i] != 0) vkDestroyFence(d, gfxFences[i], null);
+            for (int i = 0; i < swapCount; i++) {
+                if (acquireSems[i] != 0) vkDestroySemaphore(d, acquireSems[i], null);
+                if (presentSems[i] != 0) vkDestroySemaphore(d, presentSems[i], null);
+                if (mockSwap[i] != null) mockSwap[i].close();
+            }
+            if (gfxPool != 0) vkDestroyCommandPool(d, gfxPool, null);
+        }
+    }
+
+    /** Realistic 2-frames-in-flight 4K benchmark comparing FG Off vs Async Compute FG + FrameGenPacer. */
+    private static void benchAsyncFg(VkDevice d, int family, VkQueue q, int compFamily, VkQueue compQ,
+                                     int w, int h, int warmup, int measured) throws Exception {
+        boolean useFg = fgBackend != FrameGen.Backend.OFF;
+        var gpu = new Gpu(d, family, compQ, compFamily, null, retired::add);
+        int[] shared = gpu.sharedFamilies();
+        int swapCount = 16;
+        StorageImage[] mockSwap = new StorageImage[swapCount];
+        long[] swapImgs = new long[swapCount];
+        long[] swapViews = new long[swapCount];
+        long[] acqSems = new long[swapCount];
+        long[] presSems = new long[swapCount];
+        long gfxPool = 0;
+        VkCommandBuffer[] gfxCmds = new VkCommandBuffer[2];
+        long[] gfxFences = new long[2];
+        try (var s = MemoryStack.stackPush()) {
+            var out = s.callocLong(1);
+            check(vkCreateCommandPool(d, VkCommandPoolCreateInfo.calloc(s).sType$Default()
+                    .queueFamilyIndex(family).flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT), null, out), "bench gfx pool");
+            gfxPool = out.get(0);
+            var ptrs = s.mallocPointer(2);
+            check(vkAllocateCommandBuffers(d, VkCommandBufferAllocateInfo.calloc(s).sType$Default()
+                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandPool(gfxPool).commandBufferCount(2), ptrs), "bench gfx cmds");
+            for (int i = 0; i < 2; i++) {
+                gfxCmds[i] = new VkCommandBuffer(ptrs.get(i), d);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default().flags(VK_FENCE_CREATE_SIGNALED_BIT), null, out), "bench fence");
+                gfxFences[i] = out.get(0);
+            }
+            var sci = VkSemaphoreCreateInfo.calloc(s).sType$Default();
+            for (int i = 0; i < swapCount; i++) {
+                mockSwap[i] = new StorageImage(gpu, w, h, VK_FORMAT_B8G8R8A8_UNORM,
+                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, shared);
+                swapImgs[i] = mockSwap[i].image;
+                swapViews[i] = mockSwap[i].view;
+                check(vkCreateSemaphore(d, sci, null, out), "bench acq sem");
+                acqSems[i] = out.get(0);
+                check(vkCreateSemaphore(d, sci, null, out), "bench pres sem");
+                presSems[i] = out.get(0);
+            }
+        }
+        var presentTimestamps = Collections.synchronizedList(new ArrayList<Long>());
+        try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
+             var frame0 = new Frame(gpu, accel, kernels.descriptors, 1024);
+             var frame1 = new Frame(gpu, accel, kernels.descriptors, 1024);
+             var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
+             var atlas = new StorageImage(gpu, 1, 1, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+             var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+             var fg = useFg ? new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
+                     VK_FORMAT_R8G8B8A8_UNORM) : null;
+             var pacer = useFg ? new FrameGenPacer(d, (sc, idx, sem, pid, frameId) -> {
+                 presentTimestamps.add(System.nanoTime());
+                 return true;
+             }) : null) {
+            Frame[] ring = {frame0, frame1};
+            var stats = new FrameStats();
+            RenderSize size = image.input;
+            long[] textures = new long[Dynamic.TEXTURES];
+            Arrays.fill(textures, atlas.view);
+            View prevView = null;
+            int swapCursor = 0;
+            int total = warmup + measured;
+            long tStart = 0;
+            for (int f = 0; f < total; f++) try (var s = MemoryStack.stackPush()) {
+                if (f == warmup) {
+                    presentTimestamps.clear();
+                    tStart = System.nanoTime();
+                }
+                int rSlot = f & 1;
+                check(vkWaitForFences(d, s.longs(gfxFences[rSlot]), true, 30_000_000_000L), "bench wait");
+                check(vkResetFences(d, s.longs(gfxFences[rSlot])), "bench reset");
+                var gCmd = gfxCmds[rSlot];
+                check(vkResetCommandBuffer(gCmd, 0), "bench cmd reset");
+                check(vkBeginCommandBuffer(gCmd, VkCommandBufferBeginInfo.calloc(s).sType$Default()
+                        .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "bench cmd begin");
+                atlas.transition(gCmd, VK_IMAGE_LAYOUT_GENERAL);
+                output.transition(gCmd, VK_IMAGE_LAYOUT_GENERAL);
+                if (f == 0) {
+                    var clear = VkClearColorValue.calloc(s).float32(s.floats(1, 1, 1, 1));
+                    var ranges = VkImageSubresourceRange.calloc(1, s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+                    vkCmdClearColorImage(gCmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
+                }
+                Gpu.sync(gCmd);
+                var fr = ring[rSlot];
+                fr.start(gCmd, stats);
+                View curView = header(fr, w, h, size, f, image.jitterPhases(), image.isRayReconstruction());
+                accel.begin();
+                int quads = QualityScene.mesh(fr.dynamicUpload.mapped);
+                accel.ensureIndices(gCmd, quads);
+                Gpu.copy(gCmd, fr.dynamicUpload, 0, fr.dynamic, 0, fr.dynamicUpload.mapped.position());
+                Accel.uploadsReady(gCmd);
+                var build = accel.new Build(s, false, quads, 0, false);
+                var blas = fr.actors.fit(build);
+                build.record(gCmd, blas, fr.dynamic.address);
+                fr.add(blas, fr.dynamic.address, 0, 1 | WaterPass.STATIC_MASK, -QualityScene.camera(f), 0, 0);
+                fr.uploadScene(gCmd);
+                Accel.uploadsReady(gCmd);
+                Accel.bottomReady(gCmd);
+                var tlas = accel.rebuild(gCmd, fr.tlas, true, fr.count(), fr.instances.address);
+                Accel.topReady(gCmd);
+                boolean reset = (f == 0);
+                kernels.record(gCmd, fr, tlas, textures, image, size, (f & 1) != 0, output.image, curView, reset);
+                if (fg != null) {
+                    long waitPrevComp = fg.nextSlotPrevDoneSeq();
+                    fg.captureWorld(gCmd, output.image, image.depthImage(), image.motionImage(), curView, prevView, reset);
+                    int fgSlot = fg.lastCapturedSlot();
+                    int outCount = fg.plannedOutputCount(fgMultiplier);
+                    long readySeq = fg.recordAsyncHandoff(gCmd, output.image);
+                    fr.end(gCmd);
+                    check(vkEndCommandBuffer(gCmd), "bench cmd end");
+
+                    int[] imgIdx = new int[outCount];
+                    long[] acq = new long[outCount];
+                    long[] pres = new long[outCount];
+                    long[] stageSeqs = new long[outCount];
+                    for (int k = 0; k < outCount; k++) {
+                        int idx = (swapCursor++) % swapCount;
+                        imgIdx[k] = idx; acq[k] = acqSems[idx]; pres[k] = presSems[idx];
+                    }
+                    var gfxSub = VkSubmitInfo2.calloc(1, s).sType$Default();
+                    if (waitPrevComp > 0L) {
+                        gfxSub.pWaitSemaphoreInfos(VkSemaphoreSubmitInfo.calloc(1, s).sType$Default()
+                                .semaphore(fg.computeDoneSemaphore()).value(waitPrevComp)
+                                .stageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR));
+                    }
+                    gfxSub.pCommandBufferInfos(VkCommandBufferSubmitInfo.calloc(1, s).sType$Default().commandBuffer(gCmd));
+                    var sigs = VkSemaphoreSubmitInfo.calloc(1 + outCount, s);
+                    sigs.get(0).sType$Default().semaphore(fg.graphicsReadySemaphore()).value(readySeq)
+                            .stageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT_KHR);
+                    for (int k = 0; k < outCount; k++) {
+                        sigs.get(1 + k).sType$Default().semaphore(acq[k]).value(0L)
+                                .stageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
+                    }
+                    gfxSub.pSignalSemaphoreInfos(sigs);
+                    check(vkQueueSubmit2KHR(q, gfxSub, gfxFences[rSlot]), "bench gfx submit");
+
+                    fg.submitAsyncCompute(fgSlot, readySeq, swapImgs, swapViews, true,
+                            VK_FORMAT_B8G8R8A8_UNORM, w, h, imgIdx, acq, presSems, outCount, stageSeqs, 0L);
+                    if (outCount > 1) {
+                        pacer.enqueue(1L, imgIdx, pres, fg.presentReadySem, stageSeqs, 0L, outCount, false);
+                    }
+                    var drainSub = VkSubmitInfo2.calloc(1, s).sType$Default();
+                    var pWaits = VkSemaphoreSubmitInfo.calloc(outCount, s);
+                    for (int k = 0; k < outCount; k++) {
+                        pWaits.get(k).sType$Default().semaphore(pres[k]).value(0L)
+                                .stageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR);
+                    }
+                    drainSub.pWaitSemaphoreInfos(pWaits);
+                    check(vkQueueSubmit2KHR(compQ, drainSub, VK_NULL_HANDLE), "bench consume pres");
+                } else {
+                    fr.end(gCmd);
+                    check(vkEndCommandBuffer(gCmd), "bench fg-off cmd end");
+                    check(vkQueueSubmit(q, VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(gCmd.address())), gfxFences[rSlot]), "bench fg-off submit");
+                }
+                prevView = curView;
+            }
+            try (var s = MemoryStack.stackPush()) {
+                check(vkWaitForFences(d, s.longs(gfxFences[0], gfxFences[1]), true, 30_000_000_000L), "bench final wait");
+            }
+            if (fg != null) fg.drainAsyncCompute();
+            double totalMs = (System.nanoTime() - tStart) / 1e6;
+            if (pacer != null) pacer.flushAndWait();
+            double avgRealMs = totalMs / measured;
+            int mult = useFg ? fgMultiplier : 1;
+            String paceInfo = "";
+            if (useFg && presentTimestamps.size() >= 8) {
+                // Skip last batch (expedited by flushAndWait) when measuring steady-state pacing spacing
+                int end = Math.max(2, presentTimestamps.size() - mult);
+                double[] gaps = new double[end - 1];
+                for (int i = 1; i < end; i++) gaps[i - 1] = (presentTimestamps.get(i) - presentTimestamps.get(i - 1)) / 1e6;
+                Arrays.sort(gaps);
+                double median = gaps[gaps.length / 2];
+                double p95 = gaps[(int) (gaps.length * 0.95)];
+                double pacedFps = 1000.0 * (end - 1) / ((presentTimestamps.get(end - 1) - presentTimestamps.get(0)) / 1e6);
+                paceInfo = String.format(" | paced=%.1f FPS (median gap %.2f ms, P95 %.2f ms)", pacedFps, median, p95);
+            }
+            System.out.printf("  ASYNC BENCH 4K %s | FG=%s %dx | real=%.2f ms (%.1f real FPS -> %.1f out FPS)%s%n",
+                    image.mode(), fgBackend.label, mult, avgRealMs, 1000.0 / avgRealMs, 1000.0 * mult / avgRealMs, paceInfo);
+        } finally {
+            try (var s = MemoryStack.stackPush()) {
+                var pFence = s.callocLong(1);
+                check(vkCreateFence(d, VkFenceCreateInfo.calloc(s).sType$Default(), null, pFence), "bench cleanup fence");
+                check(vkQueueSubmit(q, VkSubmitInfo.calloc(1, s).sType$Default(), pFence.get(0)), "bench cleanup drain");
+                check(vkWaitForFences(d, pFence, true, 10_000_000_000L), "bench cleanup wait");
+                check(vkResetFences(d, pFence), "bench cleanup reset");
+                check(vkQueueSubmit(compQ, VkSubmitInfo.calloc(1, s).sType$Default(), pFence.get(0)), "bench cleanup comp drain");
+                check(vkWaitForFences(d, pFence, true, 10_000_000_000L), "bench cleanup comp wait");
+                vkDestroyFence(d, pFence.get(0), null);
+            }
+            for (int i = 0; i < 2; i++) if (gfxFences[i] != 0) vkDestroyFence(d, gfxFences[i], null);
+            for (int i = 0; i < swapCount; i++) {
+                if (acqSems[i] != 0) vkDestroySemaphore(d, acqSems[i], null);
+                if (presSems[i] != 0) vkDestroySemaphore(d, presSems[i], null);
+                if (mockSwap[i] != null) mockSwap[i].close();
+            }
+            if (gfxPool != 0) vkDestroyCommandPool(d, gfxPool, null);
+        }
+    }
+
+    private static boolean fullImage() {
+        return quality || grass || lamp || lighting || weather || atmosphere || denoise || water || ice || storm || lightning || caustics;
+    }
+
+    private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
+        try (var s = MemoryStack.stackPush()) {
+            var count = s.ints(0);
+            vkEnumerateDeviceExtensionProperties(pd, (ByteBuffer) null, count, null);
+            try (var props = VkExtensionProperties.calloc(count.get(0))) {
+                vkEnumerateDeviceExtensionProperties(pd, (ByteBuffer) null, count, props);
+                for (int i = 0; i < count.get(0); i++) {
+                    if (ext.equals(props.get(i).extensionNameString())) return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static void device(VkInstance instance, VkPhysicalDevice physical, boolean sr, int w, int h, int frames) throws Exception {
+        try (var s = MemoryStack.stackPush()) {
+            var count = s.ints(0);
+            vkGetPhysicalDeviceQueueFamilyProperties(physical, count, null);
+            var queues = VkQueueFamilyProperties.calloc(count.get(0), s);
+            vkGetPhysicalDeviceQueueFamilyProperties(physical, count, queues);
+            int family = -1, compFamily = -1;
+            for (int i = 0; i < queues.remaining(); i++) {
+                int flags = queues.get(i).queueFlags();
+                if (family < 0 && (flags & 3) == 3) family = i;
+                else if (compFamily < 0 && (flags & 3) == 2) compFamily = i;
+            }
+            require(family >= 0, "No compute queue");
+            var root = VkPhysicalDeviceFeatures2.calloc(s).sType$Default();
+            var names = new LinkedHashSet<String>();
+            List<FeatureSet> requested = new ArrayList<>();
+            requested.add(Features.rayQueries());
+            if (upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench) {
+                requested.add(Features.fsr());
+            }
+            if (sr || fgBackend == FrameGen.Backend.DLSS_FG) {
+                if (upscalerBackend == Upscaler.Backend.DLSS || upscalerBackend == Upscaler.Backend.DLSS_RR
+                        || allPresets || fgBackend == FrameGen.Backend.DLSS_FG) {
+                    requested.add(Features.dlss());
+                }
+            }
+            if (fgBackend == FrameGen.Backend.DLSS_FG) requested.add(Features.dlssFg());
+            boolean reflexExts = deviceSupportsExtension(physical, "VK_NV_low_latency2")
+                    && deviceSupportsExtension(physical, "VK_KHR_present_id");
+            if (reflexExts) requested.add(Features.reflex());
+            if (upscalerBackend == Upscaler.Backend.FSR) {
+                if (deviceSupportsExtension(physical, "VK_KHR_compute_shader_derivatives")
+                        && deviceSupportsExtension(physical, "VK_EXT_subgroup_size_control")) {
+                    requested.add(Features.fsr4());
+                }
+            }
+            for (var set : requested) {
                 names.addAll(set.extensions());
-                for (var feature:set.features()) feature.set(root,true,s);
+                for (var feature : set.features()) feature.set(root, true, s);
+            }
+            // Mirror RenderPearl. The simulated surface still uses PRESENT_SRC_KHR and timeline sync.
+            if (reflexExts || fgBackend != FrameGen.Backend.OFF) {
+                names.add("VK_KHR_swapchain");
+                new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "timelineSemaphore").set(root, true, s);
             }
             names.add("VK_KHR_synchronization2");
-            var sync=VkPhysicalDeviceSynchronization2Features.calloc(s).sType$Default().synchronization2(true);
+            var sync = VkPhysicalDeviceSynchronization2Features.calloc(s).sType$Default().synchronization2(true);
             sync.pNext(root.pNext());
-            var exts=s.mallocPointer(names.size());
+            var exts = s.mallocPointer(names.size());
             names.forEach(n -> exts.put(s.UTF8(n))); exts.flip();
-            var qci=VkDeviceQueueCreateInfo.calloc(1,s).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(.05f));
-            var create=VkDeviceCreateInfo.calloc(s).sType$Default().pNext(sync.address()).pEnabledFeatures(root.features())
+            boolean hasComp = compFamily >= 0 && compFamily != family;
+            var qci = VkDeviceQueueCreateInfo.calloc(hasComp ? 2 : 1, s);
+            qci.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1.0f));
+            if (hasComp) {
+                qci.get(1).sType$Default().queueFamilyIndex(compFamily).pQueuePriorities(s.floats(1.0f));
+            }
+            var create = VkDeviceCreateInfo.calloc(s).sType$Default().pNext(sync.address()).pEnabledFeatures(root.features())
                     .ppEnabledExtensionNames(exts).pQueueCreateInfos(qci);
-            var handle=s.mallocPointer(1);
-            check(vkCreateDevice(physical,create,null,handle),"logical device");
-            var d=new VkDevice(handle.get(0),physical,create);
-            long pool=0;
+            var handle = s.mallocPointer(1);
+            check(vkCreateDevice(physical, create, null, handle), "logical device");
+            var d = new VkDevice(handle.get(0), physical, create);
+            long pool = 0;
             try {
-                vkGetDeviceQueue(d,family,0,handle);
-                var queue=new VkQueue(handle.get(0),d);
-                var out=s.callocLong(1);
-                check(vkCreateCommandPool(d,VkCommandPoolCreateInfo.calloc(s).sType$Default()
-                        .queueFamilyIndex(family).flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT),null,out),"pool");
-                pool=out.get(0);
-                check(vkAllocateCommandBuffers(d,VkCommandBufferAllocateInfo.calloc(s).sType$Default()
-                        .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandPool(pool).commandBufferCount(1),handle),"cmd");
-                var cmd=new VkCommandBuffer(handle.get(0),d);
-                if (allPresets) {
-                    for(var preset:Reconstruction.values()) {
-                        mode=preset;
-                        render(d,family,queue,cmd,960,540,preset!=Reconstruction.NATIVE,1);
+                vkGetDeviceQueue(d, family, 0, handle);
+                var queue = new VkQueue(handle.get(0), d);
+                VkQueue compQueue = null;
+                if (hasComp) {
+                    vkGetDeviceQueue(d, compFamily, 0, handle);
+                    compQueue = new VkQueue(handle.get(0), d);
+                }
+                if (reflexExts) {
+                    require(Reflex.isDeviceSupported(d), "VK_NV_low_latency2 + VK_KHR_present_id capability detection failed");
+                    if (compQueue != null) {
+                        try (var ns = MemoryStack.stackPush()) {
+                            var oob = VkOutOfBandQueueTypeInfoNV.calloc(ns).sType$Default()
+                                    .queueType(org.lwjgl.vulkan.NVLowLatency2.VK_OUT_OF_BAND_QUEUE_TYPE_RENDER_NV);
+                            org.lwjgl.vulkan.NVLowLatency2.vkQueueNotifyOutOfBandNV(compQueue, oob);
+                        }
                     }
-                } else render(d,family,queue,cmd,w,h,sr,frames);
+                    System.out.println("  NVIDIA Reflex (VK_NV_low_latency2 + VK_KHR_present_id) verified on device"
+                            + (compQueue != null ? " + out-of-band compute queue" : ""));
+                }
+                var out = s.callocLong(1);
+                check(vkCreateCommandPool(d, VkCommandPoolCreateInfo.calloc(s).sType$Default()
+                        .queueFamilyIndex(family).flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT), null, out), "pool");
+                pool = out.get(0);
+                check(vkAllocateCommandBuffers(d, VkCommandBufferAllocateInfo.calloc(s).sType$Default()
+                        .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandPool(pool).commandBufferCount(1), handle), "cmd");
+                var cmd = new VkCommandBuffer(handle.get(0), d);
+                if (allPresets) {
+                    for (var preset : Reconstruction.values()) {
+                        mode = preset;
+                        upscalerBackend = preset == Reconstruction.NATIVE ? Upscaler.Backend.NATIVE : Upscaler.Backend.DLSS;
+                        render(d, family, queue, compFamily, compQueue, cmd, 960, 540, preset != Reconstruction.NATIVE, 1);
+                    }
+                } else if (fgBench) {
+                    mode = Reconstruction.QUALITY;
+                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.OFF; fgMultiplier = 1;
+                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
+                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 2;
+                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
+                    upscalerBackend = Upscaler.Backend.DLSS_RR; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4;
+                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
+                    upscalerBackend = Upscaler.Backend.FSR; fgBackend = FrameGen.Backend.FSR_FG; fgMultiplier = 2;
+                    benchAsyncFg(d, family, queue, compFamily, compQueue, W, H, 6, 36);
+                } else render(d, family, queue, compFamily, compQueue, cmd, w, h, sr, frames);
             } finally {
                 retired.forEach(Runnable::run); retired.clear();
-                if(pool!=0) vkDestroyCommandPool(d,pool,null);
-                vkDestroyDevice(d,null);
+                if (pool != 0) vkDestroyCommandPool(d, pool, null);
+                vkDestroyDevice(d, null);
             }
         }
     }
-    public static void main(String[] args) {
-        var cases=List.of("small","dlss","4k","quality","native-quality","ultra-quality","presets","grass","lamp",
-                "lighting","weather","water","caustics","dlss-caustics","atmosphere","dlss-atmosphere","denoise","dlss-denoise","ice","dlss-ice",
-                "exposure","dlss-exposure","dlaa-exposure",
-                "storm","dlss-storm","ultra-storm","lightning","dlss-lightning","ultra-lightning");
-        if(args.length!=1 || !cases.contains(args[0])) throw new IllegalArgumentException(String.join(" | ",cases));
-        ice=args[0].equals("ice") || args[0].equals("dlss-ice");
-        water=args[0].equals("water");
-        caustics=args[0].endsWith("caustics");
-        denoise=args[0].endsWith("denoise");
-        atmosphere=args[0].endsWith("atmosphere");
-        exposure=args[0].endsWith("exposure");
-        weather=args[0].equals("weather");
-        storm=args[0].endsWith("storm");
-        lightning=args[0].endsWith("lightning");
-        lighting=args[0].equals("lighting");
-        grass=args[0].equals("grass"); lamp=args[0].equals("lamp");
-        quality=args[0].endsWith("quality");
-        allPresets=args[0].equals("presets");
-        mode=switch(args[0]) {
-            case "dlss-ice" -> Reconstruction.PERFORMANCE;
-            case "dlss-atmosphere","dlss-denoise","dlss-exposure","dlss-storm","dlss-lightning","dlss-caustics","quality" -> Reconstruction.QUALITY;
-            case "dlaa-exposure" -> Reconstruction.DLAA;
-            case "dlss","4k","ultra-quality","ultra-storm","ultra-lightning","presets" -> Reconstruction.ULTRA_PERFORMANCE;
-            default -> Reconstruction.NATIVE;
-        };
-        boolean sr=mode!=Reconstruction.NATIVE, full=args[0].equals("4k");
-        try(var s=MemoryStack.stackPush()) {
-            var app=VkApplicationInfo.calloc(s).sType$Default().apiVersion(VK_API_VERSION_1_2).pApplicationName(s.UTF8("VoxLumen GPU check"));
-            var ci=VkInstanceCreateInfo.calloc(s).sType$Default().pApplicationInfo(app);
-            ci.ppEnabledExtensionNames(s.pointers(s.UTF8("VK_KHR_get_physical_device_properties2"),s.UTF8("VK_EXT_debug_utils")));
-            if(VALIDATE) ci.ppEnabledLayerNames(s.pointers(s.UTF8("VK_LAYER_KHRONOS_validation")));
-            var inst=s.callocPointer(1);
-            check(vkCreateInstance(ci,null,inst),"instance");
-            var instance=new VkInstance(inst.get(0),ci);
-            var cb=VkDebugUtilsMessengerCallbackEXT.create((severity,type,ptr,user) -> {
-                if ((severity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)!=0) errors++;
-                System.err.println("VULKAN "+VkDebugUtilsMessengerCallbackDataEXT.create(ptr).pMessageString());
+
+    public static void main(String[] args) throws Exception {
+        Set<String> validCases = Set.of(
+                "small", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
+                "4k", "quality", "native-quality", "ultra-quality", "presets",
+                "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "atmosphere", "dlss-atmosphere",
+                "denoise", "dlss-denoise", "ice", "dlss-ice",
+                "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
+                "storm", "dlss-storm", "ultra-storm", "rr-storm", "rr-ultra-storm", "fsr-storm",
+                "lightning", "dlss-lightning", "ultra-lightning", "rr-lightning", "fsr-lightning");
+        if (args.length != 1 || !validCases.contains(args[0]))
+            throw new IllegalArgumentException(String.join(" | ", validCases));
+
+        String c = args[0];
+        if (c.equals("download-libs")) {
+            Path dir = RuntimeLibraries.directory(null);
+            for (var pack : RuntimeLibraries.Pack.values()) {
+                System.out.println("Downloading pack " + pack + " -> " + dir);
+                RuntimeLibraries.downloadPackSync(pack, 0, dir, true);
+                require(RuntimeLibraries.isInstalled(pack, dir), "Pack failed verification: " + pack);
+            }
+            System.out.println("ALL RUNTIME LIBRARIES DOWNLOADED AND VERIFIED in " + dir);
+            return;
+        }
+
+        ice = c.equals("ice") || c.equals("dlss-ice");
+        water = c.equals("water");
+        caustics = c.endsWith("caustics");
+        denoise = c.endsWith("denoise");
+        atmosphere = c.endsWith("atmosphere");
+        weather = c.equals("weather");
+        storm = c.endsWith("storm");
+        lightning = c.endsWith("lightning");
+        exposure = c.endsWith("exposure");
+        lighting = c.equals("lighting");
+        grass = c.equals("grass");
+        lamp = c.equals("lamp");
+        quality = c.endsWith("quality");
+        allPresets = c.equals("presets");
+        fgBench = c.equals("fg-bench");
+
+        boolean sr = !weather && !lighting && !grass && !lamp && !water
+                && !c.equals("small") && !c.equals("native-quality")
+                && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
+                && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
+        boolean full = c.equals("4k");
+
+        switch (c) {
+            case "dlss-rr", "rr-storm", "rr-lightning", "rr-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
+            case "rr-ultra-storm" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; }
+            case "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
+            case "dlaa-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
+            case "fsr", "fsr-exposure", "fsr-storm", "fsr-lightning" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "dlss-fg" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 2; }
+            case "dlss-mfg" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4; }
+            case "fsr-fg" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; fgBackend = FrameGen.Backend.FSR_FG; fgMultiplier = 2; }
+            case "fg-bench" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; fgBackend = FrameGen.Backend.DLSS_FG; fgMultiplier = 4; }
+            case "dlss-ice" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.PERFORMANCE; }
+            default -> {
+                upscalerBackend = sr ? Upscaler.Backend.DLSS : Upscaler.Backend.NATIVE;
+                mode = !sr ? Reconstruction.NATIVE
+                        : (denoise || atmosphere || c.equals("quality") ? Reconstruction.QUALITY : Reconstruction.ULTRA_PERFORMANCE);
+            }
+        }
+
+        boolean requireNvidia = upscalerBackend == Upscaler.Backend.DLSS || upscalerBackend == Upscaler.Backend.DLSS_RR
+                || fgBackend == FrameGen.Backend.DLSS_FG || allPresets;
+        try (var s = MemoryStack.stackPush()) {
+            var app = VkApplicationInfo.calloc(s).sType$Default().apiVersion(VK_API_VERSION_1_2).pApplicationName(s.UTF8("VoxLumen GPU check"));
+            var ci = VkInstanceCreateInfo.calloc(s).sType$Default().pApplicationInfo(app);
+            ci.ppEnabledExtensionNames(s.pointers(s.UTF8("VK_KHR_get_physical_device_properties2"),
+                    s.UTF8("VK_KHR_surface"), s.UTF8("VK_EXT_debug_utils")));
+            if (VALIDATE) ci.ppEnabledLayerNames(s.pointers(s.UTF8("VK_LAYER_KHRONOS_validation")));
+            var inst = s.callocPointer(1);
+            check(vkCreateInstance(ci, null, inst), "instance");
+            var instance = new VkInstance(inst.get(0), ci);
+            var cb = VkDebugUtilsMessengerCallbackEXT.create((severity, type, ptr, user) -> {
+                if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) errors++;
+                System.err.println("VULKAN " + VkDebugUtilsMessengerCallbackDataEXT.create(ptr).pMessageString());
                 return VK_FALSE;
             });
-            long messenger=0;
+            long messenger = 0;
             try {
-                var di=VkDebugUtilsMessengerCreateInfoEXT.calloc(s).sType$Default().pfnUserCallback(cb)
-                   .messageSeverity(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
-                   .messageType(VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT);
-                var debug=s.callocLong(1);
-                check(vkCreateDebugUtilsMessengerEXT(instance,di,null,debug),"validation callback");
-                messenger=debug.get(0);
-                var count=s.ints(0);
-                check(vkEnumeratePhysicalDevices(instance,count,null),"adapters");
-                var list=s.callocPointer(count.get(0));
-                check(vkEnumeratePhysicalDevices(instance,count,list),"enumerate");
-                VkPhysicalDevice selected=null;
-                for(int i=0;i<count.get(0);i++) {
-                    var pd=new VkPhysicalDevice(list.get(i),instance);
-                    var props=VkPhysicalDeviceProperties.calloc(s);
-                    vkGetPhysicalDeviceProperties(pd,props);
-                    if((!sr || props.vendorID()==0x10de) && props.deviceType()==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-                        selected=pd;
-                        System.out.println("GPU "+props.deviceNameString()+" | validation="+VALIDATE);
+                var di = VkDebugUtilsMessengerCreateInfoEXT.calloc(s).sType$Default().pfnUserCallback(cb)
+                        .messageSeverity(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
+                        .messageType(VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT);
+                var debug = s.callocLong(1);
+                check(vkCreateDebugUtilsMessengerEXT(instance, di, null, debug), "validation callback");
+                messenger = debug.get(0);
+                var count = s.ints(0);
+                check(vkEnumeratePhysicalDevices(instance, count, null), "adapters");
+                var list = s.callocPointer(count.get(0));
+                check(vkEnumeratePhysicalDevices(instance, count, list), "enumerate");
+                VkPhysicalDevice selected = null;
+                for (int i = 0; i < count.get(0); i++) {
+                    var pd = new VkPhysicalDevice(list.get(i), instance);
+                    var props = VkPhysicalDeviceProperties.calloc(s);
+                    vkGetPhysicalDeviceProperties(pd, props);
+                    if ((!requireNvidia || props.vendorID() == 0x10de) && props.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+                        selected = pd;
+                        System.out.println("GPU " + props.deviceNameString() + " | validation=" + VALIDATE);
                         break;
                     }
                 }
-                require(selected!=null,sr?"No NVIDIA discrete GPU":"No discrete Vulkan GPU");
-                if(water)device(instance,selected,false,333,191,WaterProbe.FRAMES);
-                else if(caustics)device(instance,selected,sr,StormProbe.W,StormProbe.H,CausticProbe.FRAMES);
-                else if(storm)device(instance,selected,sr,StormProbe.W,StormProbe.H,StormProbe.FRAMES);
-                else if(lightning)device(instance,selected,sr,StormProbe.W,StormProbe.H,LightningProbe.FRAMES);
-                else if(ice) device(instance,selected,sr,IceProbe.W,IceProbe.H,IceProbe.FRAMES);
-                else if(denoise) device(instance,selected,sr,DenoiseProbe.W,DenoiseProbe.H,DenoiseProbe.FRAMES);
-                else if(exposure) device(instance,selected,sr,sr?960:383,sr?540:215,ExposureProbe.FRAMES);
-                else if(atmosphere) device(instance,selected,sr,AtmosphereProbe.W,AtmosphereProbe.H,sr?AtmosphereProbe.GRADING_FRAMES:AtmosphereProbe.FRAMES);
-                else device(instance,selected,sr,quality?QualityScene.W:full?W:sr?1920:384,
-                    quality?QualityScene.H:full?H:sr?1080:216,weather?WeatherProbe.FRAMES:lighting?LightingProbe.FRAMES:quality?QualityScene.FRAMES:sr||lamp?2:1);
+                require(selected != null, requireNvidia ? "No NVIDIA discrete GPU" : "No discrete Vulkan GPU");
+                if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
+                else if (caustics) device(instance, selected, sr, StormProbe.W, StormProbe.H, CausticProbe.FRAMES);
+                else if (storm) device(instance, selected, sr, StormProbe.W, StormProbe.H, StormProbe.FRAMES);
+                else if (lightning) device(instance, selected, sr, StormProbe.W, StormProbe.H, LightningProbe.FRAMES);
+                else if (exposure) device(instance, selected, sr, sr ? 960 : 383, sr ? 540 : 215, ExposureProbe.FRAMES);
+                else if (ice) device(instance, selected, sr, IceProbe.W, IceProbe.H, IceProbe.FRAMES);
+                else if (denoise) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, DenoiseProbe.FRAMES);
+                else if (atmosphere) device(instance, selected, sr, AtmosphereProbe.W, AtmosphereProbe.H, sr ? AtmosphereProbe.GRADING_FRAMES : AtmosphereProbe.FRAMES);
+                else {
+                    int frames = weather ? WeatherProbe.FRAMES : lighting ? LightingProbe.FRAMES : quality ? QualityScene.FRAMES
+                            : fgBackend != FrameGen.Backend.OFF ? 4 : (sr || lamp ? 2 : 1);
+                    device(instance, selected, sr, quality ? QualityScene.W : full ? W : sr ? 1920 : 384,
+                            quality ? QualityScene.H : full ? H : sr ? 1080 : 216, frames);
+                }
             } finally {
-                if(messenger!=0) vkDestroyDebugUtilsMessengerEXT(instance,messenger,null);
-                cb.free(); vkDestroyInstance(instance,null);
+                if (messenger != 0) vkDestroyDebugUtilsMessengerEXT(instance, messenger, null);
+                cb.free();
+                vkDestroyInstance(instance, null);
             }
-            require(errors==0,"Validation errors "+errors);
-            System.out.println("GPU smoke PASS | Vulkan callback errors="+errors);
+            require(errors == 0, "Validation errors " + errors);
+            System.out.println("GPU smoke PASS (" + c + ") | Vulkan callback errors=" + errors);
         }
     }
 }

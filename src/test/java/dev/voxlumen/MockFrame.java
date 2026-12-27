@@ -26,6 +26,7 @@ public final class MockFrame {
                     frame.sceneUpload.mapped.position(13*16);
                     View.writeAtmosphere(frame.sceneUpload.mapped,new net.minecraft.world.phys.Vec3(0,i==2?850:64,0),
                             1234.5,Config.defaults(),i>0);
+                    frame.sceneUpload.mapped.putInt(Frame.PATH_DEPTH_OFFSET,i==0?1:3);
                     frame.sceneUpload.mapped.putInt(Frame.FLAGS_OFFSET,2 | (i==2?Config.AutoExposure.HISTOGRAM.ordinal()<<Frame.EXPOSURE_SHIFT:0));
                     LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);
                     if(i==2)frame.sceneUpload.mapped.putFloat(Frame.WEATHER_OFFSET+12,10);

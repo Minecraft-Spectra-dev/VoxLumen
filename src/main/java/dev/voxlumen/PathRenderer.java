@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ViewArea;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import static org.lwjgl.vulkan.VK12.VK_FORMAT_R8G8B8A8_UNORM;
 import static org.lwjgl.vulkan.VK12.vkEndCommandBuffer;
 
 public final class PathRenderer implements AutoCloseable {
@@ -19,97 +20,177 @@ public final class PathRenderer implements AutoCloseable {
     private Scene scene;
     private ViewArea area;
     private Kernels.Images images;
+    private FrameGen.Session frameGen;
+    private FrameGen.Backend lastFgRequest = FrameGen.Backend.OFF;
+    private long lastFgLibGen = -1L;
     private View previous;
     private int number;
     private boolean closed;
     private final FrameStats stats = new FrameStats();
+    private long lastDiagNs = System.nanoTime();
 
-    public PathRenderer(VulkanDevice device,Config cfg) {
-        gpu=new Gpu(device);
-        config=cfg;
-        accel=new Accel(gpu);
-        kernels=new Kernels(gpu);
-        dynamic=new Dynamic(cfg.dynamicQuads());
+    public PathRenderer(VulkanDevice device, Config cfg) {
+        gpu = new Gpu(device);
+        config = cfg;
+        accel = new Accel(gpu);
+        kernels = new Kernels(gpu);
+        dynamic = new Dynamic(cfg.dynamicQuads());
     }
-    public void draw(Minecraft minecraft,boolean showOutline) {
-        var game=minecraft.gameRenderer;
-        var target=game.mainRenderTarget();
-        int width=target.width,height=target.height;
-        if (width<=0 || height<=0) return;
-        if (!(target.getColorTexture() instanceof VulkanGpuTexture color) || color.getFormat()!=GpuFormat.RGBA8_UNORM)
+
+    public void draw(Minecraft minecraft, boolean showOutline) {
+        var game = minecraft.gameRenderer;
+        var target = game.mainRenderTarget();
+        int width = target.width, height = target.height;
+        if (width <= 0 || height <= 0) return;
+        if (!(target.getColorTexture() instanceof VulkanGpuTexture color) || color.getFormat() != GpuFormat.RGBA8_UNORM)
             throw new IllegalStateException("VoxLumen requires a Vulkan RGBA8_UNORM main target");
-        var level=minecraft.levelRenderer;
-        var state=game.gameRenderState();
-        var updated=Config.current();
+        var level = minecraft.levelRenderer;
+        var state = game.gameRenderState();
+        var updated = Config.current();
         if (!config.equals(updated)) {
-            if (scene!=null) scene.settings(updated);
-            config=updated;
-            previous=null;
+            LibraryPrompts.onPreviewChange(minecraft, config, updated);
+            if (scene != null) scene.settings(updated);
+            config = updated;
+            previous = null;
         }
-        if (scene==null || level.viewArea()!=area || state.levelRenderState.shouldResetSkyRenderer) {
-            area=level.viewArea();
-            if (scene!=null) gpu.later(scene::close);
-            scene=new Scene(gpu,accel,config);
-            if (images!=null) images.resetExposure();
-            previous=null;
+        if (scene == null || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
+            area = level.viewArea();
+            if (scene != null) gpu.later(scene::close);
+            scene = new Scene(gpu, accel, config);
+            if (images != null) images.resetExposure();
+            previous = null;
         }
         if (available.isEmpty()) {
-            if (frames.size()>=8) throw new IllegalStateException("More than eight in-flight renders without retirement");
-            var frame=new Frame(gpu,accel,kernels.descriptors,config.dynamicQuads());
-            frames.add(frame); available.add(frame);
+            if (frames.size() >= 8) throw new IllegalStateException("More than eight in-flight renders without retirement");
+            var frame = new Frame(gpu, accel, kernels.descriptors, config.dynamicQuads());
+            frames.add(frame);
+            available.add(frame);
         }
-        var frame=available.removeFirst();
-        boolean visible=showOutline && !state.guiRenderState.isHudHidden && !state.levelRenderState.cameraRenderState.isPanoramicMode;
-        dynamic.collect(minecraft,frame.dynamicUpload.mapped,config.firstPersonPlayer());
-        var cmd=gpu.encoder.allocateAndBeginTransientCommandBuffer();
+        var frame = available.removeFirst();
+        boolean visible = showOutline && !state.guiRenderState.isHudHidden
+                && !state.levelRenderState.cameraRenderState.isPanoramicMode;
+        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config.firstPersonPlayer());
+
+        long libGen = RuntimeLibraries.generation();
+        boolean needGuides = config.frameGen() != FrameGen.Backend.OFF;
+        var previousImages = images;
+        if (images == null || images.width != width || images.height != height
+                || images.requestedBackend != config.upscaler()
+                || images.request != config.reconstruction()
+                || (images.upscaler == null && images.needGuideTextures != needGuides)
+                || (images.upscaler == null && config.upscaler() != Upscaler.Backend.NATIVE
+                    && config.reconstruction() != Reconstruction.NATIVE && images.libraryGeneration != libGen)) {
+            var replacement = kernels.new Images(width, height, config.upscaler(), config.reconstruction(), needGuides);
+            images = replacement;
+            previous = null;
+        }
+        var size = images.input;
+
+        // Async FG owns stable snapshots. A single-queue context references the upscaler's
+        // depth and motion directly and must release its views before those images retire.
+        boolean fgChanged = config.frameGen() != lastFgRequest
+                || (frameGen != null && !frameGen.asyncCompute && images != previousImages)
+                || (frameGen != null && (frameGen.width != width || frameGen.height != height
+                    || frameGen.renderW != size.width() || frameGen.renderH != size.height()))
+                || (frameGen == null && config.frameGen() != FrameGen.Backend.OFF && lastFgLibGen != libGen);
+        if (fgChanged) {
+            if (frameGen != null) {
+                var oldFg = frameGen;
+                FrameGen.detach(oldFg);
+                FrameGen.flushPacer();
+                gpu.later(oldFg::close);
+                frameGen = null;
+            }
+            FrameGen.takePresentedCount();
+            lastDiagNs = System.nanoTime();
+            lastFgRequest = config.frameGen();
+            lastFgLibGen = libGen;
+            if (config.frameGen() != FrameGen.Backend.OFF) {
+                try {
+                    frameGen = new FrameGen.Session(gpu, config.frameGen(), width, height,
+                            size.width(), size.height(), VK_FORMAT_R8G8B8A8_UNORM);
+                } catch (java.io.IOException | RuntimeException | LinkageError e) {
+                    Config.LOG.warn("{} unavailable: {}", config.frameGen().label, e.toString());
+                }
+            }
+        }
+        if (previousImages != null && previousImages != images) gpu.later(previousImages::close);
+        if (frameGen != null && frameGen.available()) {
+            FrameGen.attach(frameGen, config.frameGenMultiplier());
+            frameGen.waitSlotOnEncoder(gpu.encoder);
+        } else {
+            FrameGen.attach(null, 2);
+        }
+
+        var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
-        frame.start(cmd,stats);
-        if (images==null || images.width!=width || images.height!=height || images.request!=config.reconstruction()) {
-            var replacement=kernels.new Images(width,height,config.reconstruction());
-            if (images!=null) gpu.later(images::close);
-            images=replacement;
-            previous=null;
-        }
-        var size=images.input;
-        var view=View.of(state.levelRenderState,size,number,images.jitterMode());
-        boolean reset=view.write(frame.sceneUpload.mapped,previous,state.levelRenderState,width,height,number,config,visible,
-                images.dlss!=null && images.dlss.available());
-        view.writeHandRange(frame.sceneUpload.mapped,frame.dynamicUpload.mapped,dynamic.handStart());
-        var state3d=state.levelRenderState;
-        var weather=((Weather.Link)state3d.cameraRenderState).vl$weather();
-        frame.lightning=weather.lightning;
-        frame.puddles=config.rainPuddles()?weather.puddles:null;
-        var contacts=minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot():null;
-        var tlas=scene.build(cmd,frame,level,view,dynamic,(state3d.gameTime+(double)state3d.worldPartialTicks)/20,contacts);
-        kernels.record(cmd,frame,tlas,dynamic.views(),images,size,(number&1)!=0,color.vkImage(),view.jx(),view.jy(),reset,System.nanoTime());
+        frame.start(cmd, stats);
+
+        var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
+        boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,
+                config, visible, images.isUpscaling(), images.isRayReconstruction());
+        view.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, dynamic.handStart());
+        var state3d = state.levelRenderState;
+        var weather = ((Weather.Link) state3d.cameraRenderState).vl$weather();
+        frame.lightning = weather.lightning;
+        frame.puddles = config.rainPuddles() ? weather.puddles : null;
+        var contacts = minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot() : null;
+        var tlas = scene.build(cmd, frame, level, view, dynamic, (state3d.gameTime + (double) state3d.worldPartialTicks) / 20, contacts);
+        kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
+                color.vkImage(), view, reset, System.nanoTime());
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
-        if(view.underWater())state3d.playerRenderState.waterOverlay=null;
-        if (reset) Config.LOG.info("VoxLumen | {} | {}x{} -> {}x{} | {} spp | denoise {}",
-                images.mode(),size.width(),size.height(),width,height,config.samples(),config.denoise());
+        if (view.underWater()) state3d.playerRenderState.waterOverlay = null;
+        if (frameGen != null && frameGen.available()) {
+            frameGen.captureWorld(cmd, color.vkImage(), images.depthImage(), images.motionImage(), view, previous, reset);
+        }
+        if (reset) Config.LOG.info("VoxLumen | {} | FG: {} | {}x{} -> {}x{} | {} spp | denoise {}",
+                images.mode(), fgModeLabel(), size.width(), size.height(), width, height, config.samples(), config.denoise());
         frame.end(cmd);
-        Gpu.check(vkEndCommandBuffer(cmd),"finish path trace");
+        Gpu.check(vkEndCommandBuffer(cmd), "finish path trace");
         gpu.encoder.execute(cmd);
         gpu.later(() -> { if (!closed) available.addLast(frame); });
-        previous=view;
+        previous = view;
         number++;
-        if (config.diagnostics()) diagnostics(size,minecraft.gui.screen()==null && minecraft.gui.overlay()==null);
+        if (config.diagnostics()) diagnostics(size, minecraft.gui.screen() == null && minecraft.gui.overlay() == null);
     }
-    private void diagnostics(RenderSize size,boolean playing) {
-        var snapshot=stats.sample(System.nanoTime(),playing);
-        if (snapshot==null) return;
-        Config.LOG.info("VoxLumen | {} world FPS | P99 {} ms | RT GPU avg {} ms | {}x{} -> {}x{} | {} | {} sections | {} dynamic quads",
-                Math.round(snapshot.fps()*10)/10.0,Math.round(snapshot.p99Millis()*100)/100.0,
-                gpu.timeBits>0 ? Math.round(stats.gpuMs()*100)/100.0 : "N/A",
-                size.width(),size.height(),images.width,images.height,images.mode(),scene.size(),
-                dynamic.worldQuads()+dynamic.selfQuads()+dynamic.handQuads());
+
+    private String fgModeLabel() {
+        if (config.frameGen() == FrameGen.Backend.OFF) return "Off";
+        if (frameGen == null || !frameGen.available()) return config.frameGen().label + " (unavailable)";
+        int mult = Math.min(config.frameGenMultiplier(), frameGen.maxMultiFrame + 1);
+        return frameGen.backend.label + " " + mult + "x";
     }
-    @Override public void close() {
+
+    private void diagnostics(RenderSize size, boolean playing) {
+        var snapshot = stats.sample(System.nanoTime(), playing);
+        if (snapshot == null) return;
+        long now = System.nanoTime();
+        long presented = FrameGen.takePresentedCount();
+        double elapsedSec = Math.max(0.001, (now - lastDiagNs) * 1e-9);
+        lastDiagNs = now;
+        String presentedInfo = (frameGen != null && frameGen.active() && presented > 0)
+                ? " (" + (Math.round((presented / elapsedSec) * 10) / 10.0) + " presented FPS)"
+                : "";
+        Config.LOG.info("VoxLumen | {} world FPS{} | P99 {} ms | RT GPU avg {} ms | {}x{} -> {}x{} | {} | FG: {} | {} sections | {} dynamic quads",
+                Math.round(snapshot.fps() * 10) / 10.0, presentedInfo, Math.round(snapshot.p99Millis() * 100) / 100.0,
+                gpu.timeBits > 0 ? Math.round(stats.gpuMs() * 100) / 100.0 : "N/A",
+                size.width(), size.height(), images.width, images.height, images.mode(), fgModeLabel(), scene.size(),
+                dynamic.worldQuads() + dynamic.selfQuads() + dynamic.handQuads());
+    }
+
+    @Override
+    public void close() {
         if (closed) return;
-        closed=true;
+        closed = true;
+        var fg = frameGen;
+        frameGen = null;
+        FrameGen.detach(fg);
+        FrameGen.flushPacer();
         gpu.later(() -> {
             frames.forEach(Frame::close);
-            if (scene!=null) scene.close();
-            if (images!=null) images.close();
+            if (fg != null) fg.close();
+            if (scene != null) scene.close();
+            if (images != null) images.close();
             kernels.close();
             accel.close();
         });

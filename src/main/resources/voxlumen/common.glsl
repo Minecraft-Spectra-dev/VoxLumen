@@ -8,7 +8,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass / auto exposure, camera medium
+    uvec4 mode;    // frame, path length, filter / samples / glass / auto exposure / RR, camera medium
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
@@ -42,6 +42,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
 } scene;
 
 const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, SPEC_BIT=1u<<28;
+const uint RR_MODE_BIT=1u<<22;
 // Top three bits: 0 = regular normal, 1..6 = direction + local light.
 // 7 marks pending local shading in trace, or an unstable light in history.
 const uint LOCAL_MASK=7u<<29;

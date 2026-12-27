@@ -14,7 +14,7 @@ float sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     float visibility=0;
     if(blur==0u) {
         visibility=occludedMask(p,l,limit,mask)?0:1;
-    } else if (indirect && (scene.mode.z&255u)!=0u) {
+    } else if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
         // An indirect path already averages over pixels and frames in resolve.
         vec3 d=normalize(l+diskOffset(l,int(random01()*16),16,radius));
         visibility=occludedMask(p,d,limit,mask)?0:1;

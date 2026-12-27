@@ -9,15 +9,18 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
-public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
-                     int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
-                     boolean stainedGlassTexture,boolean handLighting,boolean firstPersonPlayer,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
-                     boolean rainPuddles,int puddleDistance,Water water, Clouds clouds, Grading grading) {
+public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
+                     FrameGen.Backend frameGen, int frameGenMultiplier, Reflex.Mode reflex,
+                     int denoise, int samples, int bounces,
+                     int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics,
+                     boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
+                     int shadowWidth, int sunShadowSmoothing, int celestialTilt,
+                     boolean rainPuddles, int puddleDistance, Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
             try { return valueOf(name.strip().toUpperCase(Locale.ROOT)); }
-            catch(IllegalArgumentException ex) { return ACES; }
+            catch (IllegalArgumentException ex) { return ACES; }
         }
     }
     // Ordinals are shared with exposure.comp.
@@ -55,36 +58,42 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
     private static volatile Config active;
     static Path path() { return FabricLoader.getInstance().getConfigDir().resolve("voxlumen.properties"); }
     public static Config current() {
-        Config c=active;
-        if (c!=null) return c;
-        synchronized(Config.class) {
-            if (active!=null) return active;
-            var p=new Properties();
+        Config c = active;
+        if (c != null) return c;
+        synchronized (Config.class) {
+            if (active != null) return active;
+            var p = new Properties();
             try {
-                var target=path();
+                var target = path();
                 if (Files.isRegularFile(target)) {
-                    try (var r=Files.newBufferedReader(target)) { p.load(r); }
+                    try (var r = Files.newBufferedReader(target)) { p.load(r); }
                 } else defaults().write(target);
-            } catch(IOException|IllegalArgumentException ex) {
-                LOG.warn("Could not load VoxLumen settings",ex);
+            } catch (IOException | IllegalArgumentException ex) {
+                LOG.warn("Could not load VoxLumen settings", ex);
             }
-            return active=parse(p);
+            return active = parse(p);
         }
     }
     public static Config defaults() { return parse(new Properties()); }
     public static synchronized void apply(Config value) throws IOException {
+        Config previous = active;
         value.write(path());
-        active=value;
+        active = value;
+        LibraryPrompts.onExternalApply(previous, value);
     }
     public static Config parse(Properties p) {
         // 0.1.2 forced Ultra Performance on by default. Preserve an explicit native choice.
-        var mode=Reconstruction.parse(p.getProperty("reconstruction",
-            "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance"))?"NATIVE":"QUALITY"));
-        int spp=number(p,"samples",1,1,4);
+        var mode = Reconstruction.parse(p.getProperty("reconstruction",
+            "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance")) ? "NATIVE" : "QUALITY"));
+        var upscaler = Upscaler.Backend.parse(p.getProperty("upscaler"), mode);
+        var fg = FrameGen.Backend.parse(p.getProperty("frameGen"));
+        int fgMult = number(p, "frameGenMultiplier", 2, 2, 4);
+        var reflex = Reflex.Mode.parse(p.getProperty("reflex"));
+        int spp = number(p, "samples", 1, 1, 4);
         // In 0.1.6 the PCF switch had no effect at the hard-shadow preset.
         int oldWidth=number(p,"shadowBlur",2,0,3);
         boolean oldPcf=oldWidth!=0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
-        return new Config(mode,number(p,"denoise",2,0,2),spp==3?2:spp,
+        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",2,0,2),spp==3?2:spp,
             number(p,"bounces",2,1,5),number(p,"sectionsPerFrame",6,1,32),
             number(p,"radius",10,3,32),number(p,"terrainMiB",1024,128,4096),
             number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
@@ -115,15 +124,22 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     number(p,"hue",0,-180,180),number(p,"vibrance",0,-100,100),
                     number(p,"redGain",100,0,200),number(p,"greenGain",100,0,200),number(p,"blueGain",100,0,200)));
     }
-    private static int number(Properties p,String key,int def,int lo,int hi) {
-        try {return Math.clamp(Integer.parseInt(p.getProperty(key,"").strip()),lo,hi);}
-        catch(NumberFormatException ex) {return def;}
+    private static int number(Properties p, String key, int def, int lo, int hi) {
+        try { return Math.clamp(Integer.parseInt(p.getProperty(key, "").strip()), lo, hi); }
+        catch (NumberFormatException ex) { return def; }
     }
     private String serialized() {
         return """
                     # VoxLumen. Editable under Video Settings. Minecraft draws the HUD.
+                    # NATIVE, DLSS, DLSS_RR, FSR
+                    upscaler=%s
                     # NATIVE, DLAA, QUALITY, BALANCED, PERFORMANCE, ULTRA_PERFORMANCE
                     reconstruction=%s
+                    # OFF, DLSS_FG, FSR_FG. Multiplier 2, 3 or 4 (3x/4x require RTX 50 DLSS-FG).
+                    frameGen=%s
+                    frameGenMultiplier=%d
+                    # OFF, ON, ON_BOOST (NVIDIA Reflex via VK_NV_low_latency2).
+                    reflex=%s
                     # 0 off, 1 standard, 2 strong. Samples per pixel 1, 2 or 4.
                     denoise=%d
                     samples=%d
@@ -178,7 +194,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     redGain=%d
                     greenGain=%d
                     blueGain=%d
-                    """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
+                    """.formatted(upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
+                            denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
@@ -190,18 +207,18 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);
     }
     Properties properties() {
-        var p=new Properties();
+        var p = new Properties();
         try { p.load(new StringReader(serialized())); }
         catch (IOException impossible) { throw new AssertionError(impossible); }
         return p;
     }
     void write(Path file) throws IOException {
         Files.createDirectories(file.getParent());
-        var temp=Files.createTempFile(file.getParent(),"voxlumen-",".tmp");
+        var temp = Files.createTempFile(file.getParent(), "voxlumen-", ".tmp");
         try {
-            Files.writeString(temp,serialized(),StandardCharsets.UTF_8);
-            try { Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING); }
-            catch(AtomicMoveNotSupportedException e) { Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING); }
+            Files.writeString(temp, serialized(), StandardCharsets.UTF_8);
+            try { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException e) { Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temp); }
     }
 }

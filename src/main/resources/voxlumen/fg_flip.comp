@@ -1,0 +1,17 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform texture2D srcImg;
+layout(set=0,binding=1) uniform writeonly image2D dstImg;
+layout(push_constant) uniform Push { uint swizzleRB; } pc;
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 sz=imageSize(dstImg);
+    if (any(greaterThanEqual(p,sz))) return;
+    ivec2 srcSz=textureSize(srcImg,0);
+    ivec2 sp=ivec2(min(p.x,srcSz.x-1),clamp(srcSz.y-1-p.y,0,srcSz.y-1));
+    vec4 c=texelFetch(srcImg,sp,0);
+    if (pc.swizzleRB!=0u) c=c.bgra;
+    c.a=1.0;
+    imageStore(dstImg,p,c);
+}

@@ -16,16 +16,29 @@ public final class Gpu {
     static final int UPLOAD = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, COPY = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     final VkDevice d;
     final VulkanCommandEncoder encoder;
+    final int graphicsFamily;
+    final VkQueue computeQueue;
+    final int computeFamily;
     final int scratchAlignment, maxStorage;
     final float nsPerTick;
     final int timeBits;
     private final int[] memory;
     private final java.util.function.Consumer<Runnable> retire;
     Gpu(VulkanDevice backend) {
-        this(backend.vkDevice(),backend.graphicsQueue().queueFamilyIndex(),backend.createCommandEncoder(),null);
+        this(backend.vkDevice(), backend.graphicsQueue().queueFamilyIndex(),
+                backend.computeQueue() != null ? backend.computeQueue().vkQueue() : null,
+                backend.computeQueue() != null ? backend.computeQueue().queueFamilyIndex() : -1,
+                backend.createCommandEncoder(), null);
     }
-    Gpu(VkDevice device,int queueFamily,VulkanCommandEncoder encoder,java.util.function.Consumer<Runnable> retire) {
+    Gpu(VkDevice device, int queueFamily, VulkanCommandEncoder encoder, java.util.function.Consumer<Runnable> retire) {
+        this(device, queueFamily, null, -1, encoder, retire);
+    }
+    Gpu(VkDevice device, int queueFamily, VkQueue computeQueue, int computeFamily,
+        VulkanCommandEncoder encoder, java.util.function.Consumer<Runnable> retire) {
         d = device;
+        this.graphicsFamily = queueFamily;
+        this.computeQueue = computeQueue;
+        this.computeFamily = computeFamily;
         this.encoder = encoder;
         this.retire = retire;
         try (var stack = MemoryStack.stackPush()) {
@@ -59,6 +72,12 @@ public final class Gpu {
             Config.LOG.info("VoxLumen Vulkan device {} / scratch alignment {} / timestamp bits {}",
                     properties.properties().deviceNameString(),scratchAlignment,timeBits);
         }
+    }
+    boolean hasAsyncCompute() {
+        return computeQueue != null && computeFamily >= 0 && computeFamily != graphicsFamily;
+    }
+    int[] sharedFamilies() {
+        return hasAsyncCompute() ? new int[]{graphicsFamily, computeFamily} : null;
     }
     static void check(int result,String operation) {
         if (result != VK_SUCCESS) throw new IllegalStateException("VoxLumen: "+operation+" failed, VkResult "+result);

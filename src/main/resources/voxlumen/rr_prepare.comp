@@ -1,0 +1,91 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+#include "optics.glsl"
+#include "water_resolve.glsl"
+layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+layout(set=1,binding=0,rgba16f) uniform writeonly image2D hdr;
+layout(set=1,binding=1,r32f) uniform writeonly image2D depth;
+layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
+layout(set=1,binding=4,rgba16f) uniform writeonly image2D diffuseAlbedo;
+layout(set=1,binding=5,rgba16f) uniform writeonly image2D specularAlbedo;
+layout(set=1,binding=6,rgba16f) uniform writeonly image2D normalRoughness;
+layout(set=1,binding=7,r16f) uniform writeonly image2D specHitDist;
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
+    uint idx=addressOf(p);
+    // RR consumes current radiance, depth and geometry. The temporal age field is unused.
+    Sample s=decodeSample(noisy.data[idx]);
+    uvec4 g=guides.data[idx];
+    if ((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u &&
+        (scene.mode.w==IN_WATER || (s.packed&SPEC_BIT)!=0u))
+        g=resolveWater(p,g);
+    bool sky=(s.packed&SKY_BIT)!=0u;
+    vec3 dir=rayDirection(p);
+    vec3 point=dir*s.depth;
+    float z=max(.05,dot(point,scene.forwardFar.xyz));
+    float reversed=(s.packed&HAND_BIT)!=0u ? 1.0 : (sky ? 0.0 : .05/z);
+    point.y-=verticalSpeed(g.w)*scene.waterDt;
+    if (!sky) point+=scene.eyeDeltaValid.xyz;
+    float oldZ=dot(point,scene.oldForward.xyz);
+    vec2 motionPx=vec2(0);
+    if (oldZ>.001 && scene.eyeDeltaValid.w>0 && (s.packed&HAND_BIT)==0u) {
+        vec2 ndc=vec2(dot(point,scene.oldRightX.xyz)/scene.oldRightX.w,
+                      dot(point,scene.oldUpY.xyz)/scene.oldUpY.w)/oldZ;
+        motionPx=(ndc*.5+.5)*vec2(scene.dims.xy)-(vec2(p)+.5+scene.jitter.xy);
+        motionPx=clamp(motionPx,-vec2(scene.dims.xy),vec2(scene.dims.xy));
+    }
+
+    vec2 pgb=unpackHalf2x16(g.y);
+    vec3 direct=vec3(unpackHalf2x16(g.x),pgb.x);
+    vec3 response=vec3(pgb.y,unpackHalf2x16(g.z));
+    float hitDist=0.0;
+    float rough=0.90;
+    if ((g.w&WET_GUIDE)!=0u) {
+        rough=(g.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
+        hitDist=0.0;
+    } else {
+        vec2 aux=unpackHalf2x16(g.w);
+        hitDist=aux.x;
+        rough=clamp(aux.y,.02,1.0);
+    }
+
+    vec3 diffAlb=vec3(0);
+    vec3 specAlb=vec3(0);
+    vec3 nrm=vec3(0);
+    if (!sky) {
+        nrm=normalOf(geometryOf(s.packed));
+        float nlen=length(nrm);
+        nrm=nlen>1e-4 ? nrm/nlen : -dir;
+        diffAlb=response;
+        if (rough<.07) {
+            // Water / ice / glass dielectric Fresnel reflectance
+            float f0=rough<.045 ? .02 : .04;
+            float ndv=clamp(dot(-dir,nrm),0.0,1.0);
+            float f=f0+(1.0-f0)*pow(1.0-ndv,5.0);
+            specAlb=vec3(f);
+        } else if (rough<.30) {
+            // Reflective metal block (metal=0.74, response=weight*base*0.26)
+            vec3 base=clamp(response*(1.0/0.26),vec3(0),vec3(1));
+            specAlb=mix(vec3(1.0),base,.68)*.74;
+        } else {
+            // Diffuse Minecraft surface
+            specAlb=vec3(.04);
+            hitDist=0.0;
+        }
+    } else {
+        rough=1.0;
+        hitDist=0.0;
+    }
+
+    imageStore(hdr,p,vec4(direct+response*s.rgb,1));
+    imageStore(depth,p,vec4(reversed,0,0,0));
+    imageStore(motion,p,vec4(motionPx,0,0));
+    imageStore(diffuseAlbedo,p,vec4(diffAlb,1));
+    imageStore(specularAlbedo,p,vec4(specAlb,1));
+    imageStore(normalRoughness,p,vec4(nrm,rough));
+    imageStore(specHitDist,p,vec4(hitDist,0,0,0));
+}

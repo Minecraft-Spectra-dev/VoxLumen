@@ -8,27 +8,7 @@ layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history
 layout(set=0,binding=6,std430) writeonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
 
-// Reconstruct only the single-scattering term. Keep it out of diffuse history.
-void resolveWater(uint idx,ivec2 p,uvec4 g){
-    float len=float(g.w&16383u)/512.;
-    float throughput=float((g.w>>14)&255u)/255.;
-    if(len<.01 || throughput<=0.)return;
-    vec2 q=(vec2(p)-float(REDUCTION/2))/float(REDUCTION);
-    ivec2 a=ivec2(floor(q));vec2 f=fract(q);
-    vec3 sum=vec3(0);float total=0;
-    for(int i=0;i<4;i++){
-        ivec2 offset=ivec2(i&1,i>>1);
-        ivec2 xy=clamp(a+offset,ivec2(0),volumeSize()-1);
-        vec4 light=uintBitsToFloat(sea.paths[pathIndex(xy)]);
-        vec2 w=mix(1.-f,f,vec2(offset));
-        float weight=w.x*w.y/(1.+21.*abs(light.w-len)/(.1+len));
-        sum+=weight*light.rgb;
-        total+=weight;
-    }
-    vec2 pair=unpackHalf2x16(g.y);
-    vec3 rgb=vec3(unpackHalf2x16(g.x),pair.x)+sum*throughput/max(.05,total);
-    guides.data[idx]=uvec4(packHalf2x16(rgb.rg),packHalf2x16(vec2(rgb.b,pair.y)),g.zw);
-}
+#include "water_resolve.glsl"
 
 // History keeps the age in seven bits and the local luminance deviation in
 // the exponent and three high mantissa bits of a positive half. Its spare
@@ -83,14 +63,14 @@ void main() {
             uvec4 g=guides.data[index];
             waveSpeed=verticalSpeed(g.w);
             if((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u)
-                resolveWater(index,p,g);
+                guides.data[index]=resolveWater(p,g);
         }
     }
     // A hard-shadow, direct-only path is deterministic. Reusing its history
     // would leave an outline after an occluder moves away.
     bool stochastic=scene.mode.y>=2u || (scene.lightCount>0 && scene.shadow.x>0);
     uint quality=scene.mode.z&255u;
-    if(!usePcf() && (quality==0u || !stochastic)) {
+    if((scene.mode.z&RR_MODE_BIT)!=0u || (!usePcf() && (quality==0u || !stochastic))) {
         if(all(lessThan(p,ivec2(scene.dims.xy)))) {
             uint idx=addressOf(p);
             uvec4 raw=noisy.data[idx];

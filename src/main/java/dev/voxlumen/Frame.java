@@ -13,6 +13,7 @@ final class Frame implements AutoCloseable {
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int HEADER=SPLASHES+444*4;
     static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+PuddleMap.MAX_BYTES;
+    static final int PATH_DEPTH_OFFSET = 10*16+4; // scene.mode.y
     WaterPass water; // Borrowed from the current scene for command recording.
     Lightning lightning;
     PuddleMap.Snapshot puddles;

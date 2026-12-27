@@ -102,8 +102,8 @@ final class TransformChecks {
                 Class<?> loaded=findLoadedClass(name);
                 if (loaded!=null) return loaded;
                 if (!name.startsWith("net.minecraft.") && !name.startsWith("com.mojang.renderpearl.")
-                        && !name.startsWith("com.mojang.blaze3d.") && !name.startsWith("dev.voxlumen.")
-                        && !name.startsWith("net.fabricmc.fabric."))
+                        && !name.startsWith("com.mojang.blaze3d.") && !name.startsWith("com.mojang.realmsclient.")
+                        && !name.startsWith("dev.voxlumen.") && !name.startsWith("net.fabricmc.fabric."))
                     return super.loadClass(name,resolve);
                 byte[] bytes=patched.get(name);
                 if (bytes==null) try (var in=getResourceAsStream(name.replace('.','/')+".class")) {

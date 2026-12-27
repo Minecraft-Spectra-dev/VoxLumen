@@ -3,7 +3,9 @@
 #include "atmosphere.glsl"
 #include "weather.glsl"
 
-layout(set=0,binding=4,std430) buffer Precipitation { uint pixels[]; } layer;
+// Path normals are dead after indirect lighting. Keep raw samples intact for RR.
+layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=13,std430) buffer Precipitation { uint pixels[]; } layer;
 layout(set=0,binding=6,std430) readonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
 
@@ -17,14 +19,16 @@ void splat(ivec2 p,float depth,float opacity,uint color) {
     if(opacity<.002 || any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,ivec2(scene.dims.zw))))return;
     vec2 q=(vec2(p)+.5)*vec2(scene.dims.xy)/vec2(scene.dims.zw)-scene.jitter.xy;
     uint index=addressOf(ivec2(floor(q)));
-    uvec4 sampleData=filtered.data[index];
+    bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+    uvec4 sampleData=rr ? noisy.data[index] : filtered.data[index];
     if((sampleData.w&HAND_BIT)!=0u)return;
     float front=uintBitsToFloat(sampleData.z);
     if(depth>front) {
         if((sampleData.w&SPEC_BIT)==0u)return;
         // A transmitted air segment behind a pane can still contain precipitation.
         uint guide=guides.data[index].w;
-        if((guide&WET_GUIDE)!=0u || depth>uintBitsToFloat(guide))return;
+        float throughPane=rr ? unpackHalf2x16(sampleData.y).y : uintBitsToFloat(guide);
+        if((guide&WET_GUIDE)!=0u || depth>throughPane)return;
         opacity*=.72;
     }
     uint alpha=uint(round(min(1.,opacity)*255.));

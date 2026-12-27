@@ -42,7 +42,7 @@ vec3 adjustChroma(vec3 t) {
 }
 // Rain and snow have their own shutter interval. Blend after reconstruction so
 // DLSS and diffuse history never accumulate today's drops at yesterday's depth.
-layout(set=0,binding=4,std430) readonly buffer Precipitation { uint pixels[]; } weatherLayer;
+layout(set=0,binding=13,std430) readonly buffer Precipitation { uint pixels[]; } weatherLayer;
 // Both native and reconstructed HDR enter here. Minecraft draws the GUI afterwards.
 vec3 displayColor(uvec2 p,vec3 linear) {
     if(scene.weather.w>0.) {
