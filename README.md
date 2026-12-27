@@ -12,7 +12,9 @@ VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径
 2. 打开 **选项 → 视频设置**，确认渲染后端为 **Vulkan**。如果切换了后端，请重启游戏。
 3. 在 **视频设置 → VoxLumen 光线追踪** 中调整画质，选择 **应用并返回** 保存。
 
-已在 Windows x64 上使用 NVIDIA RTX 显卡测试。AMD 显卡可尝试原生模式，尚未实测。其他替换地形渲染的模组可能与 VoxLumen 冲突。
+已在 Windows x64 上使用 NVIDIA RTX 显卡测试。AMD 显卡可尝试原生模式，尚未实测。
+
+**VoxLumen 与钠（Sodium）不兼容。** 同时安装时，游戏主菜单会显示提示，地形由钠渲染，VoxLumen 光追停用。要启用光追，请移除钠并重启游戏。其他替换地形渲染的模组也可能与 VoxLumen 冲突。
 
 ## 画质与性能
 

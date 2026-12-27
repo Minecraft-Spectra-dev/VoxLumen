@@ -159,6 +159,10 @@ public final class ArchiveVerifier {
             String modVersion = mod.get("version").getAsString();
             String mcDepends = mod.getAsJsonObject("depends").get("minecraft").getAsString();
             ModArtifact.checkIdentity(jar.getFileName().toString(), modId, modVersion, mcDepends, sourceVersion, minecraft);
+            for (String relation : List.of("depends", "breaks", "conflicts")) {
+                require(!mod.has(relation) || !mod.getAsJsonObject(relation).has("sodium"),
+                        "Sodium must not block game startup");
+            }
 
             JsonArray authors = mod.getAsJsonArray("authors");
             require(authors != null && authors.size() == 1 && "Spectra".equals(authors.get(0).getAsString()),
@@ -269,6 +273,8 @@ public final class ArchiveVerifier {
                 byte[] langRaw = entries.get("assets/voxlumen/lang/" + language + ".json");
                 require(langRaw != null, "Missing language " + language);
                 JsonObject messages = JsonParser.parseString(new String(langRaw, StandardCharsets.UTF_8)).getAsJsonObject();
+                require(nonEmptyString(messages, "voxlumen.sodium.incompatible")
+                        && nonEmptyString(messages, "voxlumen.sodium.action"), "Missing Sodium warning in " + language);
                 for (String title : schemaKeys) {
                     require(nonEmptyString(messages, title), "Missing Hyperion translation " + title);
                 }
@@ -327,6 +333,10 @@ public final class ArchiveVerifier {
             JsonObject cfg = JsonParser.parseString(new String(entries.get(mixinConfig), StandardCharsets.UTF_8)).getAsJsonObject();
             String pkg = cfg.get("package").getAsString().replace('.', '/');
             JsonArray clientMixins = cfg.getAsJsonArray("client");
+            require(cfg.has("plugin") && "dev.voxlumen.RendererPlugin".equals(cfg.get("plugin").getAsString())
+                    && names.contains("dev/voxlumen/RendererPlugin.class")
+                    && clientMixins.asList().stream().anyMatch(el -> "SodiumNoticeMixin".equals(el.getAsString())),
+                    "Missing Sodium fallback or title warning");
             for (JsonElement el : clientMixins) {
                 String name = el.getAsString();
                 require(names.contains(pkg + "/" + name + ".class"), "Missing mixin " + name);

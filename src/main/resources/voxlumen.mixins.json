@@ -2,8 +2,10 @@
   "required": true,
   "minVersion": "0.8.7",
   "package": "dev.voxlumen.mixin",
+  "plugin": "dev.voxlumen.RendererPlugin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "SodiumNoticeMixin",
     "FeaturesMixin", "InstanceMixin", "DeviceAccess", "GameMixin", "LevelMixin",
     "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
     "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin", "ClientLevelMixin", "LightningBoltMixin",
