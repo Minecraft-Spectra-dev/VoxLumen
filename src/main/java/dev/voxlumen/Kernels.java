@@ -15,7 +15,7 @@ final class Kernels implements AutoCloseable {
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private long orbitalTrace;
+    private final long orbitalTrace;
     private boolean noiseReady;
     static final int MAX_SKY = 704;
 
@@ -49,6 +49,7 @@ final class Kernels implements AutoCloseable {
         atmosphere = gpu.pipeline(layout, "atmosphere");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
+        orbitalTrace = gpu.pipeline(layout, "trace_orbit");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -411,7 +412,6 @@ final class Kernels implements AutoCloseable {
         }
         frame.mark(cmd, FrameStats.Stage.VOLUME);
         boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
-        if (orbital && orbitalTrace == 0) orbitalTrace = gpu.pipeline(layout, "trace_orbit");
         dispatch(cmd, orbital ? orbitalTrace : trace, size.width(), size.height());
         next(cmd);
         frame.mark(cmd, FrameStats.Stage.TRACE);
@@ -499,7 +499,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, resolve, null);
         vkDestroyPipeline(gpu.d, local, null);
         vkDestroyPipeline(gpu.d, indirect, null);
-        if (orbitalTrace != 0) vkDestroyPipeline(gpu.d, orbitalTrace, null);
+        vkDestroyPipeline(gpu.d, orbitalTrace, null);
         vkDestroyPipeline(gpu.d, trace, null);
         vkDestroySampler(gpu.d, sampler, null);
         vkDestroyPipelineLayout(gpu.d, layout, null);
