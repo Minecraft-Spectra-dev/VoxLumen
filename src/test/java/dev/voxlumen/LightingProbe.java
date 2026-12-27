@@ -207,7 +207,7 @@ final class LightingProbe {
                     check(Math.abs((row.get(x)&255)-(row.get(x+1)&255))<4,"Skylight discontinuity");
             }
             case 50,51,52,53,54 -> check(r<3 && g<3 && blue<3,"Unexpected daylight in control "+f);
-            case 55 -> check(r>5 && r>blue,"Missing daylight reflected from nearby surfaces");
+            case 55 -> check(r>20 && r<240 && r>blue,"Missing or excessive daylight reflected from nearby surfaces");
             case 46,47,48 -> {
                 int outside=b.getInt(4*(108*384+60))&255;
                 System.out.printf("  Foot contact | center=%d outside=%d%n",r,outside);

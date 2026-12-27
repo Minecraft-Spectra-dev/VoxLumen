@@ -47,7 +47,7 @@ vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify) {
     return dot(d,d)<.00001 ? normal : normalize(d);
 }
 
-vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask) {
+vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill) {
     vec3 light=vec3(0),weight=vec3(1);
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
@@ -94,7 +94,12 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         if(medium==IN_AIR && scene.sky.w>.5) {
             float day=daylight()*scene.sun.w;
             exitant*=mix(vec3(1),vec3(2.12,1.81,1.66),day);
-            if(bounce+1u==scene.mode.y) exitant+=.32*diffuseDaylight(hit.skyAccess,n.y);
+            // Sample the first visible reflector even when the path is
+            // allowed to continue. More bounces should not erase this light.
+            if(bounce==1u) {
+                float occlusion=smoothstep(.18,2.25,hit.distance);
+                exitant+=min(vec3(.92),fill*occlusion*diffuseDaylight(hit.skyAccess,n.y));
+            }
         }
         light+=weight*hit.base*(metal?.26:1)*exitant;
         if (++bounce>=scene.mode.y) break;
@@ -135,6 +140,10 @@ void main() {
     bool underfoot=!dynamicHit && n.y>.5 && offset.y<0. && offset.y>-2.25
                    && dot(offset.xz,offset.xz)<1.;
     uint diffuseMask=underfoot ? WORLD_MASK : rayMask;
+    float access=normals.data[index].w;
+    // Occluded receivers rely on their view of the opening. Use the existing
+    // cosine rays to pick up that light, keeping the underside of ledges dark.
+    float fill=dynamicHit ? .32 : mix(5.1,.42,smoothstep(0.,.27,access))*(1.+.7*min(n.y,0.));
     vec3 indirect=vec3(0);
     uint quality=scene.mode.z&255u;
     uint paths=spp;
@@ -146,7 +155,7 @@ void main() {
         uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
         seed=(index*9781u)^0xa3c59ac3u;
         vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
-        vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask);
+        vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask,fill);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;

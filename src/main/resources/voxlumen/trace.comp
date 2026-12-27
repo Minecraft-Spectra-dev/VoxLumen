@@ -387,7 +387,7 @@ void main() {
         if(segment==0) roughness=metal>0?.12:.90;
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
         if(scene.mode.y>1u && medium==IN_AIR)
-            direct+=response*.20*diffuseDaylight(hit.skyAccess,n.y);
+            direct+=response*.13*diffuseDaylight(hit.skyAccess,n.y);
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
         if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
@@ -412,7 +412,7 @@ void main() {
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
                     |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
             pathOrigin=uvec4(floatBitsToUint(offset),flags);
-            normals.data[index]=vec4(n,0);
+            normals.data[index]=vec4(n,hit.skyAccess);
         }
         if(dynamicHit) direct+=response*nearby;
         else indirect+=nearby;
