@@ -106,14 +106,13 @@ vec3 lightningLight(vec3 p,vec3 n,uint mask) {
         vec3 toCloud=target-p;
         float height=max(.01,length(toCloud));
         vec3 l=toCloud/height;
-        float low=0.,high=max(0.,dot(n,l))*1.6/(1.+.00020*dist*dist);
-        if(high>0. && occludedMask(p,l,min(height,scene.forwardFar.w),mask))high=0.;
+        float high=max(0.,dot(n,l))*1.6/(1.+.00020*dist*dist);
+        if(high>0.)light+=bolt.foot.w*vec3(.46,.63,1.)*high*beamFilter(p,l,min(height,scene.forwardFar.w),mask);
         if(dist<52. && dist>.01) {
             l=toBolt/dist;
-            low=max(0.,dot(n,l))*145./(9.+dist*dist)*(1.-smoothstep(28.,52.,dist));
-            if(low>0. && occludedMask(p,l,dist,mask))low=0.;
+            float low=max(0.,dot(n,l))*145./(9.+dist*dist)*(1.-smoothstep(28.,52.,dist));
+            if(low>0.)light+=bolt.foot.w*vec3(.73,.84,1.)*low*beamFilter(p,l,dist,mask);
         }
-        light+=bolt.foot.w*(vec3(.46,.63,1.)*high+vec3(.73,.84,1.)*low);
     }
     return light;
 }

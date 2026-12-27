@@ -1,33 +1,3 @@
-// Visibility at a point in the medium. Keep the same cutout, particle and
-// emitter-owner rules as a surface ray. Transparent panes can filter a beam
-// before it reaches the viewer, including when the pane itself is off screen.
-vec3 beamFilter(vec3 p,vec3 dir,float limit,uint owner,uint mask) {
-    if(limit<=2.*BIAS)return vec3(1);
-    rayQueryEXT q;
-    uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
-    if(owner!=NO_OWNER)flags|=gl_RayFlagsNoOpaqueEXT;
-    rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,dir,limit);
-    vec3 tint=vec3(1);
-    while(rayQueryProceedEXT(q)) {
-        if(rayQueryGetIntersectionTypeEXT(q,false)!=gl_RayQueryCandidateIntersectionTriangleEXT)continue;
-        uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
-        uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
-        uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
-        uint material=candidateMaterial(id,group,prim);
-        if(owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
-        if((material&GLASS)!=0u) {
-            if((material&(DYNAMIC|ICE|WATER|SEALED))==0u) {
-                uint dye=material>>24;
-                if(dye>=1u && dye<=17u)tint*=glassDye[dye-1u];
-            }
-            continue;
-        }
-        if(acceptMaterial(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
-            rayQueryConfirmIntersectionEXT(q);
-    }
-    return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT?tint:vec3(0);
-}
-
 // Henyey-Greenstein relative to isotropic scattering, with a broad component
 // for side illumination. The stored surface irradiance already includes 1/pi.
 float scatterPhase(float mu,float g) {

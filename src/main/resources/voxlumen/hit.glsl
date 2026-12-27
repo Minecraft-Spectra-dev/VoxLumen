@@ -7,7 +7,7 @@ const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SEL
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
 const uint SIGN_MASK=29u<<12, SIGN_COLOR=30u<<12;
-const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
+const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, GLASS_JOIN=1u<<20, ICE=1u<<29, SEALED=1u<<30;
 const uint LAVA=1u<<31;
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
@@ -210,27 +210,74 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,v
     return acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,bary,shadow,primary,point);
 }
 
-bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
-    if (limit<2*BIAS) return false;
+uint shadowDye(uint material) {
+    if((material&(GLASS|DYNAMIC|ICE|WATER|SEALED))!=GLASS)return 0u;
+    uint dye=material>>24;
+    return dye<=17u?dye:0u;
+}
+// Unlike exposed faces, a glass-to-glass join has no change of IOR.
+// One quad represents both half layers, independent of ray direction.
+bool glassJoin(uint material) {
+    return (material&(DYNAMIC|GLASS|GLASS_JOIN))==(GLASS|GLASS_JOIN);
+}
+vec3 layerTint(uint material,uint dye) {
+    vec3 filterColor=glassDye[dye-1u];
+    uint other=(material>>12)&31u;
+    if(glassJoin(material) && other!=0u)filterColor*=glassDye[other-1u];
+    return filterColor;
+}
+vec3 cameraDye(uint dye) {
+    if(dye==0u)return vec3(1);
+    return mix(vec3(1),glassDye[dye-1u],.68*(dye==17u?.93:.67));
+}
+vec3 glassTransmission(vec3 tint) {
+    float strength=glassTintStrength();
+    if(strength<=0.)return vec3(1);
+    return strength==1.?tint:pow(tint,vec3(strength));
+}
+
+// One unordered shadow query, shared by surface lights and participating
+// media. Glass is not a committed hit: a wall or cutout behind it must still
+// be able to block the entire beam. Geometry-only probes skip the tint.
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color) {
+    if(limit<2*BIAS)return vec3(1);
     rayQueryEXT q;
     uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
     if(owner!=NO_OWNER) flags|=gl_RayFlagsNoOpaqueEXT;
     rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
+    vec3 tint=vec3(1);
     while (rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
         uint material=candidateMaterial(id,group,prim);
         if((owner>>12)==id && owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
+        if((material&GLASS)!=0u) {
+            if(color) {
+                uint dye=shadowDye(material);
+                if(dye==17u)return vec3(0); // Tinted glass blocks light but is see-through.
+                // Palette values are sqrt(linear). Entry and exit each carry
+                // half the optical depth, so a pane applies its linear RGB once.
+                if(dye!=0u)tint*=layerTint(material,dye);
+            }
+            continue;
+        }
         if(acceptMaterial(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
             rayQueryConfirmIntersectionEXT(q);
     }
-    return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT)return vec3(0);
+    if(!color || all(equal(tint,vec3(1))))return tint;
+    return glassTransmission(tint);
 }
-bool occludedExcept(vec3 p,vec3 d,float limit,uint owner) { return occludedExcept(p,d,limit,owner,SCENE_MASK); }
-bool occludedMask(vec3 p,vec3 d,float limit,uint mask) { return occludedExcept(p,d,limit,NO_OWNER,mask); }
-bool occluded(vec3 p,vec3 d,float limit,uint mask) { return occludedExcept(p,d,limit,NO_OWNER,mask); }
-bool occluded(vec3 p,vec3 d,float limit) { return occludedExcept(p,d,limit,NO_OWNER,SCENE_MASK); }
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask) {
+    return beamFilter(p,d,limit,owner,mask,true);
+}
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint mask) {
+    return beamFilter(p,d,limit,NO_OWNER,mask,true);
+}
+bool occludedMask(vec3 p,vec3 d,float limit,uint mask) {
+    return beamFilter(p,d,limit,NO_OWNER,mask,false).r==0.;
+}
 
 float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
     if (limit<2*BIAS) return limit;
@@ -351,6 +398,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         hit.flags&=~(31u<<24);
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;
+    if(glassJoin(hit.flags)) {
+        hit.base=cameraDye(hit.flags>>24)*cameraDye((hit.flags>>12)&31u);
+        hit.alpha=0.;
+        return true;
+    }
 #ifdef TRACE_FIRE
     // Only dynamic particle sprites are still cutouts.
     if(heat>0. && (hit.flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) {

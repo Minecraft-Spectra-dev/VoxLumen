@@ -1082,6 +1082,9 @@ public final class Checks {
                     var g = desc.pGeometries().get(j);
                     var tri = g.geometry().triangles();
                     check((g.flags() & 1) == (j == 0 && solid > 0 ? 1 : 0), "Alpha geometry was marked opaque");
+                    if ((g.flags() & 1) == 0)
+                        check((g.flags() & KHRAccelerationStructure.VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR) != 0,
+                                "Repeated glass hits would apply the same tint twice");
                     check(tri.indexData().deviceAddress() == indices + 12L * triangles, "Group index base");
                     check(tri.vertexData().deviceAddress() == vertices && tri.vertexStride() == 28 && tri.maxVertex() == 4 * quads - 1, "Vertex layout");
                     check(b.counts.get(j) == b.ranges.get(j).primitiveCount(), "Khronos build range");

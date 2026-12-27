@@ -53,19 +53,27 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     vec3 entry=p+beam*t;
     vec2 local=entry.xz+scene.tide.xy;
     float w=apron(local);
-    float intensity=w>0.?sunAccess(local,top,t,n/nl):0.;
-    if(w<1.) {
-        bool blocked=occludedMask(p,beam,t,mask) || occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.),mask);
-        intensity=mix(blocked?0.:1.,intensity,w);
+    vec4 cached=w>0.?sunAccess(local,top,t,n/nl):vec4(0);
+    vec3 intensity=cached.rgb;
+    if(any(greaterThan(intensity,vec3(.001)))) {
+        // Reuse the live actor test to include static submerged panes only
+        // where the cached ray could have crossed one. Sky tint is cached.
+        uint liveMask=(mask&SELF_MASK)!=0u ? 4u : WORLD_MASK;
+        uint belowMask=cached.a>0.?(liveMask|8u):liveMask;
+        intensity*=beamFilter(p,beam,t,belowMask);
+        if(any(greaterThan(intensity,vec3(.001))) &&
+           occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),liveMask))
+            intensity=vec3(0);
     }
-    // Live actor shadow against only the small dynamic BLAS avoids 0.2s cached shadow lag.
-    uint liveMask=(mask&SELF_MASK)!=0u ? 4u : WORLD_MASK;
-    if(intensity>.001 && (occludedMask(p,beam,t,liveMask) ||
-            occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),liveMask)))
-        intensity=0.;
+    if(w<1.) {
+        vec3 visible=beamFilter(p,beam,t,mask);
+        if(any(greaterThan(visible,vec3(0))))
+            visible*=beamFilter(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.),mask);
+        intensity=mix(visible,intensity,w);
+    }
     float trans=cloudTransmission(entry,scene.sun.xyz);
     vec3 light=sunEnergy()*extinctionOver(t)*(nl*intensity*sunStrength()*trans);
-    if(intensity>.001 && w>0. && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u)
+    if(any(greaterThan(intensity,vec3(.001))) && w>0. && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u)
         light*=caustics(local,top,depth,beam,length(p),w);
     return light;
 }
@@ -78,7 +86,7 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
 // A sealed pool can still receive local lights through water_volume.comp.
 vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
     if(scene.sky.w<.5 || top==DRY)return vec3(0);
-    float visible=skyReach(surfaceAccess);
+    vec3 visible=vec3(skyReach(surfaceAccess));
     if((scene.water.x&LOCAL_WATER)!=0u) {
         vec2 local=origin.xz+scene.tide.xy;
         float w=apron(local);
@@ -166,7 +174,7 @@ void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     if(amount<.002)return;
     vec3 foamN=normalize(mix(vec3(0,1,0),n,.48));
     vec3 samplePos=p+vec3(0,.006,0);
-    float sky=surfaceSky(local,y);
+    vec3 sky=surfaceSky(local,y);
     vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
     if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;

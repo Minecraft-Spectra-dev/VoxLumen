@@ -84,16 +84,24 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             light+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
             bool water=(hit.flags&WATER)!=0u;
-            uint next=destination(hit,medium);
-            vec3 r=refract(direction,n,ior(medium)/ior(next));
+            bool joined=glassJoin(hit.flags);
+            uint next=joined?medium:destination(hit,medium);
+            vec3 r=joined?direction:refract(direction,n,ior(medium)/ior(next));
             if (dot(r,r)<.01) {
                 direction=reflect(direction,n);
                 origin=p+n*BIAS;
             } else {
                 direction=normalize(r);
                 medium=next;
-                float tint=(hit.flags&ICE)!=0u?.26*hit.alpha:water?.05:clamp(hit.alpha*.68,.03,.65);
-                weight*=mix(vec3(1),sqrt(hit.base),tint);
+                // A diffuse path carries light. Use the dye even when the
+                // optional camera texture has a fully transparent texel.
+                uint dye=shadowDye(hit.flags);
+                if(dye==17u)break;
+                if(dye!=0u)weight*=glassTransmission(layerTint(hit.flags,dye));
+                else {
+                    float tint=(hit.flags&ICE)!=0u?.26*hit.alpha:water?.05:clamp(hit.alpha*.68,.03,.65);
+                    weight*=mix(vec3(1),sqrt(hit.base),tint);
+                }
                 origin=p-n*BIAS;
             }
             continue;

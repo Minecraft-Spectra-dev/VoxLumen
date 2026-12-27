@@ -22,7 +22,7 @@ public final class WaterBoundary {
     private WaterBoundary() {}
     static final int JOIN=1<<30;
     static final int GLASS_BLOCK=16, OPAQUE=1<<28;
-    private static final int SHARED=10, INTERNAL=11;
+    private static final int SHARED=10, INTERNAL=11, FILTER=32;
     private static final Direction[] SIDE={Direction.WEST,Direction.EAST,Direction.DOWN,
             Direction.UP,Direction.NORTH,Direction.SOUTH};
     // Four horizontal edges of a sealed top face: dx, dz, x0, z0, x1, z1, cornerA, cornerB.
@@ -52,12 +52,20 @@ public final class WaterBoundary {
         return tag(pos,Math.clamp(Math.round(waterHeight*9),0,9));
     }
     // The high byte belongs to this instance, not to the shared baked model.
-    // 0..9 are water heights in ninths. Special codes join two solid media.
+    // 0..9 are water heights in ninths. A filter stores a neighboring
+    // dye in the five bits otherwise used by the glass flag and height.
     private static int tag(int pos,int code) {
         return 0x80000000|JOIN|(pos&0xffffff)|(code<<24);
     }
     static int material(int model,int pos) {
         if((model&WATER)!=0)return model|SEALED;
+        if((pos&(FILTER<<24))!=0) {
+            // The larger dye ID is always in the regular slot, so tinted
+            // glass (17) also blocks light at a colored internal interface.
+            int other=(pos>>>24)&31;
+            int own=(model>>>GLASS_COLOR)&31;
+            return GLASS|GLASS_JOIN|(other<<GLASS_COLOR)|((own<other?own:0)<<12);
+        }
         int code=(pos>>>24)&15;
         if(code==INTERNAL)return GLASS|SEALED;
         if(code==SHARED)return GLASS|ICE|ICE_GLASS;
@@ -68,6 +76,10 @@ public final class WaterBoundary {
         // Panes have a real fluid volume in their own cell when waterlogged.
         return block instanceof TransparentBlock || block instanceof SlimeBlock;
     }
+    static int glassCell(String id) {
+        return GLASS_BLOCK|((glass(id)>>>GLASS_COLOR)<<5);
+    }
+    private static boolean dielectric(int cell) {return cell==ICE || (cell&GLASS_BLOCK)!=0;}
 
     public static void bind(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
         var at=new BlockPos.MutableBlockPos();
@@ -75,7 +87,7 @@ public final class WaterBoundary {
         Cells cells=(x,y,z)->{
             var state=region.getBlockState(at.setWithOffset(origin,x,y,z));
             if(state.getBlock() instanceof IceBlock)return ICE;
-            if(glassBlock(state.getBlock()))return GLASS_BLOCK;
+            if(glassBlock(state.getBlock()))return glassCell(BlockLights.name(state));
             var water=state.getFluidState();
             if(water.is(FluidIds.WATER))return Math.round(9*water.getHeight(region,at));
             return state.isSolidRender()?OPAQUE:0;
@@ -93,7 +105,7 @@ public final class WaterBoundary {
     }
 
     // Section-local coordinates include a one-block halo. Values are ICE,
-    // GLASS_BLOCK, OPAQUE, zero for air/non-solid, or the water height in ninths.
+    // GLASS_BLOCK | dye<<5, OPAQUE, zero for air/non-solid, or water in ninths.
     @FunctionalInterface interface Cells { int get(int x,int y,int z); }
 
     static Layer bind(Layer layer,Cells cells) {
@@ -114,10 +126,10 @@ public final class WaterBoundary {
                 solid=cells.get(x,y,z);
                 last=cell;
             }
-            if(!liquid && solid!=ICE && solid!=GLASS_BLOCK)continue;
+            if(!liquid && !dielectric(solid))continue;
             var side=SIDE[planeOf(layer,model)];
             int neighbor=cells.get(x+side.getStepX(),y+side.getStepY(),z+side.getStepZ());
-            boolean block=neighbor==ICE || neighbor==GLASS_BLOCK;
+            boolean block=dielectric(neighbor);
             if(liquid){
                 // Keep the free surface in a real gap above a shallow stream.
                 if(block && (side!=Direction.UP || waterHeight(cells.get(x,y,z))>=8)){
@@ -142,10 +154,10 @@ public final class WaterBoundary {
                                 if(ha>=.9999f && hb>=.9999f)continue;
                                 int nx=x+e[0],nz=z+e[1];
                                 int adj=cells.get(nx,y,nz);
-                                boolean closed=adj==ICE || adj==GLASS_BLOCK || adj==OPAQUE || waterHeight(adj)>=9;
+                                boolean closed=dielectric(adj) || adj==OPAQUE || waterHeight(adj)>=9;
                                 if(!closed && waterHeight(adj)>=8) {
                                     int above=cells.get(nx,y+1,nz);
-                                    closed=above==ICE || above==GLASS_BLOCK;
+                                    closed=dielectric(above);
                                 }
                                 if(closed)continue;
                                 if(lipTints==null) {
@@ -169,6 +181,13 @@ public final class WaterBoundary {
             } else {
                 int w=waterHeight(neighbor);
                 int code;
+                if((solid&neighbor&GLASS_BLOCK)!=0) {
+                    // The two colors can live in different render layers or
+                    // sections. Only the lower ID owns the coincident filter.
+                    // Equal colors remain a single continuous medium.
+                    faces[i]=tag(position,solid<neighbor?FILTER|(neighbor>>>5):INTERNAL);
+                    continue;
+                }
                 if(block)code=neighbor==solid?INTERNAL:SHARED;
                 else if(neighbor==OPAQUE)code=INTERNAL;
                 else if(side==Direction.DOWN)code=w>=8?9:0;

@@ -23,7 +23,7 @@ public final class Geometry {
     static final int BANNER_LAYERS=31<<OVERLAY; // Vanilla overlay codes end at 16.
     static final int SIGN_MASK=29<<OVERLAY, SIGN_COLOR=30<<OVERLAY;
     // On a non-emissive solid interface bits 12..17 hold the waterline.
-    static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
+    static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19, GLASS_JOIN=1<<20;
     static final int ICE=1<<29, SEALED=1<<30, LAVA=1<<31;
     static final int FIRE_VOLUME=1<<30; // SEALED is only meaningful on glass.
     // Only non-glass faces can reuse the five dye bits. The light level and

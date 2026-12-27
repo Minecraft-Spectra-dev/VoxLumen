@@ -10,7 +10,7 @@ float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
     vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
     return .5*abs(dot(n,integral));
 }
-float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask) {
+vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask) {
     int axis=face>>1;
     vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
     facing[axis]=(face&1)==0 ? -1:1;
@@ -18,18 +18,18 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint 
     v[(axis+2)%3]=.5;
     vec3 center=delta+.5*facing;
     float normalDistance=dot(n,center);
-    if (normalDistance<=0) return 0;
+    if (normalDistance<=0) return vec3(0);
     float d2=dot(center,center);
     float power=normalDistance*max(-dot(center,facing),0)/(d2*d2);
     if(d2<9) power=mix(projectedSquare(center,u,v,n),power,smoothstep(4,9,d2));
-    if(power<.00002) return 0;
+    if(power<.00002) return vec3(0);
     // Stratify the face rather than choosing a new point emitter each frame. Only the
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
     bool filtering=temporal && (scene.mode.z&255u)!=0u;
     uint blur=shadowBudget();
     if(blur==0u) {
         float dist=sqrt(d2);
-        return occluded(p,center/dist,dist-BIAS,rayMask)?0:power;
+        return power*beamFilter(p,center/dist,dist-BIAS,rayMask);
     }
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
             : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
@@ -42,7 +42,8 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint 
         phase=fract(vec2(h&65535u,h>>16)/65536.0+
                     vec2(.754877666,.569840296)*float(scene.mode.x&1023u));
     }
-    float total=0,visible=0;
+    float total=0;
+    vec3 visible=vec3(0);
     for(int k=0;k<taps;k++) {
         vec2 xy;
         if (!filtering) xy=taps==9 ? (vec2(k%3,k/3)+.5)/3 : taps==4 ? (vec2(k&1,k>>1)+.5)*.5 : vec2(.5);
@@ -55,7 +56,7 @@ float faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint 
         float len=sqrt(len2);
         float w=max(dot(n,toFace),0)/(len2*len2);
         total+=w;
-        if(w>0 && !occluded(p,toFace/len,len-BIAS,rayMask)) visible+=w;
+        if(w>0)visible+=w*beamFilter(p,toFace/len,len-BIAS,rayMask);
     }
     return power*visible/max(total,1e-9);
 }
@@ -87,20 +88,20 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
             int sampleId=int(((h>>16u)+cycle*11u)&31u);
             vec3 ray=delta+diskOffset(dir,sampleId,32,radius);
             float len=length(ray);
-            if(occludedExcept(p,ray/len,len-BIAS,owner,lightMask)) return vec3(0);
-            return color*energy*max(dot(n,dir),0)/(d2+.65);
+            vec3 visible=beamFilter(p,ray/len,len-BIAS,owner,lightMask);
+            return color*energy*max(dot(n,dir),0)*visible/(d2+.65);
         }
         if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) taps=min(taps,3);
-        float visible=0;
+        vec3 visible=vec3(0);
         for(int k=0;k<taps;k++) {
             vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
             float dist=max(.0001,length(ray));
-            if(!occludedExcept(p,ray/dist,dist-BIAS,owner,lightMask)) visible+=1;
+            visible+=beamFilter(p,ray/dist,dist-BIAS,owner,lightMask);
         }
         return color.rgb*energy*max(dot(n,dir),0)*visible/(float(taps)*(d2+.65));
     }
     int faces=visibleFaces(-delta,mask);
-    float sum=0;
+    vec3 sum=vec3(0);
     while(faces!=0) {
         int face=findLSB(faces);
         faces&=faces-1;

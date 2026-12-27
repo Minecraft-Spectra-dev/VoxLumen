@@ -6,31 +6,29 @@ vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
 
 // Shared by ordinary surfaces and the sunlight samples above the water.
 // Trace the outer ring first and fill the disk only on mixed visibility.
-float sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
+vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     uint blur=shadowBudget();
     float radius=scene.shadow.x;
     int taps=int[](1,3,5,9)[blur];
     float limit=min(130,scene.forwardFar.w);
-    float visibility=0;
-    if(blur==0u) {
-        visibility=occludedMask(p,l,limit,mask)?0:1;
-    } else if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
+    if(blur==0u)return beamFilter(p,l,limit,mask);
+    if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
         // An indirect path already averages over pixels and frames in resolve.
         vec3 d=normalize(l+diskOffset(l,int(random01()*16),16,radius));
-        visibility=occludedMask(p,d,limit,mask)?0:1;
-    } else {
-        // Probe the outer ring first so the early exit keeps the full penumbra.
-        // Fill in the inner disk only where some probes were occluded.
-        for(int k=0;k<taps;k++) {
-            int j=k<3?taps-3+k:k-3;
-            vec3 d=normalize(l+diskOffset(l,j,taps,radius));
-            if(!occludedMask(p,d,limit,mask)) visibility+=1;
-            if(k==2 && (visibility==0 || visibility==3)) {taps=3;break;}
-        }
-        visibility/=float(taps);
+        return beamFilter(p,d,limit,mask);
     }
-    return visibility;
-}
-float sunDiskVisibility(vec3 p,vec3 l,bool indirect) {
-    return sunDiskVisibilityMask(p,l,indirect,SCENE_MASK);
+    // Test the outer ring first. A boundary between two colors is a
+    // penumbra too, even if all three paths are geometrically unblocked.
+    vec3 visibility=vec3(0),first=vec3(0);
+    bool same=true;
+    for(int k=0;k<taps;k++) {
+        int j=k<3?taps-3+k:k-3;
+        vec3 d=normalize(l+diskOffset(l,j,taps,radius));
+        vec3 v=beamFilter(p,d,limit,mask);
+        if(k==0)first=v;
+        else if(k<3)same=same && all(equal(v,first));
+        if(k==2 && same)return first;
+        visibility+=v;
+    }
+    return visibility/float(taps);
 }

@@ -65,6 +65,7 @@ float airDensity() { return 1.+scene.airGain; }
 float sunHalo() { return 1.+scene.opticsGain.x; }
 float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
+float glassTintStrength() { return 1.+scene.materialGain.w; }
 float fillLightStrength() { return 1.+scene.environmentGain.z; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }
 float endDragonDarkening() { return scene.environmentGain.y; }
@@ -155,6 +156,21 @@ float verticalSpeed(uint tag){
         ? unpackSnorm4x8(tag>>22).x*2.5:0.;
 }
 bool usePcf() { return scene.shadow.w>0; }
+// PCF taps and the water cache each have one FP16 visibility word. Leave
+// neutral shadows exactly as before, including the negative non-PCF tags.
+// For colored transmission the 16,383 finite half values above 1 fit a
+// 25x25x25 RGB grid. Quantize in sqrt space to preserve dark stained panes.
+float shadowCode(vec3 v) {
+    if(all(equal(v,v.xxx)))return v.x;
+    uvec3 c=uvec3(round(sqrt(clamp(v,0.,1.))*24.));
+    return unpackHalf2x16(0x3c01u+c.x*625u+c.y*25u+c.z).x;
+}
+vec3 shadowRGB(float code) {
+    if(code<=1.)return vec3(code);
+    uint k=packHalf2x16(vec2(code,0.))-0x3c01u;
+    vec3 c=vec3(k/625u,k/25u%25u,k%25u)*(1./24.);
+    return c*c;
+}
 // Radius is continuous. Only the number of rays is discrete.
 uint shadowBudget() {
     return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;

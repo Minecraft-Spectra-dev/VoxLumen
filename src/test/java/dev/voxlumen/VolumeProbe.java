@@ -15,7 +15,8 @@ final class VolumeProbe {
         DISTANT, SHORT,
         MOON, NO_MOON, RED_GLASS, WINDOW, CLOUD, NO_CLOUD_SHADOW,
         LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS,
-        WET_OFF, WET_SUN, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
+        WET_OFF, WET_SUN, WET_FILTER, WET_SUBMERGED, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
+        WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL,
         FLASH_OFF, FLASH, MUTED_OFF, MUTED, BACKLIT, BACKLIT_HIGH
     }
     static final int FRAMES=Shot.values().length;
@@ -25,6 +26,8 @@ final class VolumeProbe {
     private static final LightningPath BOLT=new LightningPath(817767L,164);
     private static int[] reference;
     private static double sunlight,water,flash,night,muted,center,backlit;
+    private static double waterRed,sunRed,sunGreen;
+    private static double poolRed,poolGreen,poolBlue;
     private static void check(boolean ok,String message) {
         if(!ok)throw new AssertionError("Volumetrics: "+message);
     }
@@ -34,6 +37,7 @@ final class VolumeProbe {
     static int mesh(Frame frame,int index,WaterPass pass,RenderSize size) {
         Shot shot=Shot.values()[index];
         boolean wet=shot.name().startsWith("WET_");
+        boolean pool=shot.name().endsWith("_POOL");
         boolean distant=shot==Shot.DISTANT || shot==Shot.SHORT;
         boolean moon=shot==Shot.MOON || shot==Shot.NO_MOON || shot==Shot.WET_MOON || shot==Shot.WET_MOON_ZERO;
         boolean lamp=switch(shot) {
@@ -52,7 +56,8 @@ final class VolumeProbe {
         props.setProperty("exposureTenths","20");
         if(lamp || bolt)props.setProperty("volumeSun","0");
         switch(shot) {
-            case OFF, WET_OFF -> props.setProperty("volumetricLighting","false");
+            case OFF, WET_OFF, WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL ->
+                    props.setProperty("volumetricLighting","false");
             case STRONG -> props.setProperty("volumeSun","200");
             case DENSE -> props.setProperty("volumeDensity","200");
             case ISOTROPIC -> props.setProperty("volumeAnisotropy","0");
@@ -92,7 +97,18 @@ final class VolumeProbe {
         float top=2.27f;
         float back=distant?-16:-9;
         quad(b,0xff000000,0,-24,-4,back,24,-4,back,24,top,back,-24,top,back);
-        if(!bolt) {
+        if(pool) {
+            // Suppress shafts and look at a black underwater receiver. The
+            // cached upward and oblique sky probes are the only illumination.
+            int roof=switch(shot) {
+                case WET_SOLID_POOL -> 0;
+                case WET_RED_POOL -> Geometry.glass("red_stained_glass")|FULL_GLASS;
+                case WET_TINTED_POOL -> Geometry.glass("tinted_glass")|FULL_GLASS;
+                default -> GLASS|FULL_GLASS;
+            };
+            plane(b,3,-48,48,48,-48,-1,roof);
+            if(roof!=0)plane(b,4,-48,48,48,-48,-1,roof);
+        } else if(!bolt) {
             float near=distant?-10:-4.25f,far=distant?-14:-5.75f;
             plane(b,top,-20,4,20,near,0xff383838,1<<EMISSION);
             plane(b,top,-20,far,20,-20,0xff383838,1<<EMISSION);
@@ -118,11 +134,19 @@ final class VolumeProbe {
         }
         if(wet) {
             plane(b,2.2f,-20,8,20,-15,-1,GLASS|WATER);
+            if(shot==Shot.WET_FILTER || shot==Shot.WET_SUBMERGED) {
+                // The camera rays under test are always below the two interfaces.
+                float level=shot==Shot.WET_FILTER?top+.02f:1.65f;
+                int glass=Geometry.glass("block/red_stained_glass");
+                plane(b,level,-20,8,20,-15,-1,glass);
+                plane(b,level+.125f,-20,8,20,-15,-1,glass);
+            }
             pass.map.invalidate();
             if(pass.map.begin(EYE.x,EYE.y,EYE.z))WaterChecks.patch(pass.map,false,false);
             pass.prepare(frame,EYE,size,index,cfg.water(),true,true,true,null);
             check(pass.sun()!=moon,"Daylight cache "+shot);
-            check(pass.scatter()==(shot==Shot.WET_SUN || shot==Shot.WET_MOON || shot==Shot.WET_LAMP),
+            check(pass.scatter()==(shot==Shot.WET_SUN || shot==Shot.WET_FILTER || shot==Shot.WET_SUBMERGED ||
+                    shot==Shot.WET_MOON || shot==Shot.WET_LAMP),
                     "Water scatter state "+shot);
         }
         int quads=b.position()/QUAD;
@@ -176,13 +200,27 @@ final class VolumeProbe {
             case CLOUD -> check(green<sunlight*.85,"Clouds did not shadow the medium");
             case NO_CLOUD_SHADOW -> check(Math.abs(green/sunlight-1)<.01,"Cloud shadow slider");
             case LAMP, HELD, SKYLESS -> check(red>blue*2 && green>.0002,"Missing warm local light "+shot);
-            case WET_OFF -> water=green;
-            case WET_SUN -> check(green>water+.001,"Sunlight missing in water");
+            case WET_OFF -> {water=green;waterRed=red;}
+            case WET_SUN -> {
+                sunGreen=green-water;
+                sunRed=red-waterRed;
+                check(sunGreen>.001 && sunRed>.0001,"Sunlight missing in water");
+            }
+            case WET_FILTER, WET_SUBMERGED -> check(Math.abs((red-waterRed)/sunRed-.72)<.12 &&
+                    Math.abs((green-water)/sunGreen-.032)<.06,"Water beam dye "+shot);
             case WET_ZERO -> check(green==water,"Water slider did not disable shafts");
             case WET_MOON -> night=green;
             case WET_MOON_ZERO -> check(night>green+.00004,"Underwater moonlight");
             case WET_LAMP -> check(green>water+.001,"Underwater lamp");
             case WET_LAMP_ZERO -> check(green<=water+.00005,"Underwater local slider");
+            case WET_CLEAR_POOL -> {
+                poolRed=red;poolGreen=green;poolBlue=blue;
+                check(red>.001 && green>.01 && blue>.01,"Missing sky through clear glass");
+            }
+            case WET_RED_POOL -> check(Math.abs(red/poolRed-.72)<.08 && green/poolGreen<.06 &&
+                    blue/poolBlue<.06,"Water sky did not retain dye");
+            case WET_SOLID_POOL, WET_TINTED_POOL -> check(Math.max(red,Math.max(peak,blue))<.00001,
+                    "Sky entered a covered pool "+shot);
             case FLASH_OFF -> flash=blue;
             case FLASH -> check(blue>flash+.0002,"Lightning did not illuminate the air");
             // Hidden flashes retain the dim discharge itself.

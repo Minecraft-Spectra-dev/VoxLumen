@@ -82,8 +82,9 @@ vec3 iceLight(vec3 p,uint mask) {
     float gain=scene.sky.w>.5?nightBrightness():1.;
     vec3 ambient=mix(vec3(.003,.006,.013)*gain,vec3(.032,.05,.085),daylight()*scene.sky.w);
     vec3 l=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
-    if((scene.sky.w<.5 && !inEnd()) || scene.sun.w<=0 || occludedMask(p,l,min(130.,scene.forwardFar.w),mask)) return ambient;
-    return ambient+sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
+    if((scene.sky.w<.5 && !inEnd()) || scene.sun.w<=0) return ambient;
+    vec3 visible=beamFilter(p,l,min(130.,scene.forwardFar.w),mask);
+    return ambient+visible*sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
 }
 
 // Only integrate the cloud volume between the ray origin and the nearest surface.
@@ -159,6 +160,14 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         if ((s.flags&GLASS)!=0u) {
             // Never shade a transparent dielectric as an opaque diffuse block on the final hop.
             if (hop==4) break;
+            if(glassJoin(s.flags)) {
+                atten*=s.base;
+                p=hitPos-s.normal*BIAS;
+                minT=BIAS;
+                travel+=s.distance;
+                distAccum+=s.distance;
+                continue;
+            }
             uint next=destination(s,medium);
             bool water=(s.flags&WATER)!=0u, iceFace=(s.flags&ICE)!=0u;
             if (water || s.waterline>=0. || next==IN_WATER) nearWater=true;
@@ -340,6 +349,12 @@ void main() {
         }
         direct+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
+            if(glassJoin(hit.flags)) {
+                weight*=hit.base;
+                origin=p-n*BIAS;
+                minT=BIAS;
+                continue;
+            }
             uint next=destination(hit,medium);
             if(water || hit.waterline>=0. || next==IN_WATER) nearWater=true;
             float before=ior(medium),after=ior(next);
@@ -418,7 +433,7 @@ void main() {
         direct+=response*fill;
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
         if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
-            comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
+            comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
         } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
         // exactly from packed normals in the dense light pass.

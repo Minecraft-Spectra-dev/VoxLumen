@@ -8,7 +8,7 @@ final class LightingProbe {
     private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
     static int opaqueQuads(int f) { return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0; }
     private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
-    static final int FRAMES=FILL_FIRST+FillProbe.FRAMES;
+    static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, FRAMES=GLASS_FIRST+GlassProbe.FRAMES;
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -45,6 +45,7 @@ final class LightingProbe {
     }
     static int mesh(Frame frame,int index) {
         selfCount=0;
+        if(index>=GLASS_FIRST)return GlassProbe.mesh(frame,index-GLASS_FIRST);
         if(index>=FILL_FIRST)return FillProbe.mesh(frame,index-FILL_FIRST);
         ByteBuffer scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
@@ -215,6 +216,10 @@ final class LightingProbe {
     }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static void pixels(ByteBuffer b,int f) {
+        if(f>=GLASS_FIRST) {
+            GlassProbe.pixels(b,f-GLASS_FIRST);
+            return;
+        }
         if(f>=FILL_FIRST){FillProbe.pixels(b,f-FILL_FIRST);return;}
         int center=b.getInt(4*(108*384+192));
         int r=center&255,g=center>>8&255,blue=center>>16&255;

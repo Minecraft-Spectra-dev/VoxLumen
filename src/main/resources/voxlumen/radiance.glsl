@@ -93,21 +93,21 @@ vec3 diffuseDaylight(float access,float up) {
 
 // Use the same area samples throughout the smoothing range. Resolve filters
 // visibility before applying irradiance and albedo, without varying the rays.
-float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,uint mask,out float intensity) {
+vec3 sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,uint mask,out float intensity) {
     intensity=0;
-    if (scene.sky.w<.5 && !inEnd()) return 0;
+    if (scene.sky.w<.5 && !inEnd()) return vec3(0);
     vec3 sun=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
     vec3 l=normalize(sun);
     float nl=max(dot(l,n),0);
-    if(nl<=0 || scene.sun.w<=0) return 0;
-    float visibility=sunDiskVisibilityMask(p,l,indirect,mask);
+    if(nl<=0 || scene.sun.w<=0) return vec3(0);
+    vec3 visibility=sunDiskVisibilityMask(p,l,indirect,mask);
     intensity=nl*scene.sun.w*scene.sun.w;
-    if(pcf || visibility>0)intensity*=cloudTransmission(p,l);
+    if(pcf || any(greaterThan(visibility,vec3(0))))intensity*=cloudTransmission(p,l);
     return visibility;
 }
 vec3 directSun(vec3 p,vec3 n,bool indirect,uint mask) {
     float intensity;
-    float visibility=sunVisibility(p,n,indirect,false,mask,intensity);
+    vec3 visibility=sunVisibility(p,n,indirect,false,mask,intensity);
     return sunEnergy()*(intensity*visibility);
 }
 vec3 directSun(vec3 p,vec3 n,bool indirect) {

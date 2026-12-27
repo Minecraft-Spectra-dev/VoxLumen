@@ -393,5 +393,7 @@
   "voxlumen.nightBrightness": "夜间亮度",
   "voxlumen.hint.nightBrightness": "调整主世界的月光和夜空亮度。发光方块和手动曝光补偿保持不变。",
   "voxlumen.fillLightStrength": "间接补光强度",
-  "voxlumen.hint.fillLightStrength": "调节天光反射补光和洞穴暗部亮度。洞内按方块四角的遮挡保留明暗层次。0% 关闭补光，保留路径追踪的反射。"
+  "voxlumen.hint.fillLightStrength": "调节天光反射补光和洞穴暗部亮度。洞内按方块四角的遮挡保留明暗层次。0% 关闭补光，保留路径追踪的反射。",
+  "voxlumen.glassTintStrength": "彩色玻璃透光染色",
+  "voxlumen.hint.glassTintStrength": "调节光线穿过染色玻璃和玻璃板后的颜色。0% 关闭投影染色，遮光玻璃仍遮光。"
 }

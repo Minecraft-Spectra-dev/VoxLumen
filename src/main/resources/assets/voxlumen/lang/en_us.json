@@ -393,5 +393,7 @@
   "voxlumen.nightBrightness": "Night brightness",
   "voxlumen.hint.nightBrightness": "Adjust moonlight and night skies in the Overworld without changing emitters or exposure compensation.",
   "voxlumen.fillLightStrength": "Indirect fill light",
-  "voxlumen.hint.fillLightStrength": "Adjust reflected daylight and cave fill. Corner shading keeps recesses darker than open surfaces. Set to zero to disable fill while retaining traced bounces."
+  "voxlumen.hint.fillLightStrength": "Adjust reflected daylight and cave fill. Corner shading keeps recesses darker than open surfaces. Set to zero to disable fill while retaining traced bounces.",
+  "voxlumen.glassTintStrength": "Stained glass transmission",
+  "voxlumen.hint.glassTintStrength": "Tint sunlight and local light passing through stained glass and panes. Zero removes the tint. Tinted glass still blocks light."
 }

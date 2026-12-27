@@ -131,7 +131,10 @@ final class Accel implements AutoCloseable {
                     int n=classified ? quads : groups==2 && i==0 ? solid : quads-first;
                     count=n*2;
                     g.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR);
-                    g.flags(i==0 && (classified || solid>0) ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+                    // Each transparent terrain triangle contributes its optical
+                    // depth once, even when the driver spatially splits a BLAS.
+                    if(i==0 && (classified || solid>0)) g.flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
+                    else if(!fastBuild && !classified) g.flags(VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
                     var tri=g.geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
                             .vertexStride(Geometry.STRIDE).maxVertex(quads*4-1).indexType(VK_INDEX_TYPE_UINT32);
                     tri.indexData().deviceAddress(indices+first*24L);

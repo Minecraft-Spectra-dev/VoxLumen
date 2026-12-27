@@ -39,7 +39,7 @@ final class WaterPass implements AutoCloseable {
     private double lastTime=Double.NaN,simTime,waveTime,lastLightTime;
     private int count,read,steps,passes,flags,hullBytes;
     private double lastX,lastZ;
-    private float lightX,lightY,lightZ,lastRain,lastWidth;
+    private float lightX,lightY,lightZ,lastRain,lastWidth,lastGlassTint;
     private boolean rebuild,remap,reset,cache,wind,surface,originChanged,bodies,discardDraft;
 
     WaterPass(Gpu gpu){this.gpu=gpu;}
@@ -112,6 +112,7 @@ final class WaterPass implements AutoCloseable {
         float sx=scene.getFloat(Frame.SUN_OFFSET),sy=scene.getFloat(Frame.SUN_OFFSET+4),sz=scene.getFloat(Frame.SUN_OFFSET+8);
         float sky=scene.getFloat(Frame.SUN_OFFSET+12);
         float width=scene.getFloat(Frame.SHADOW_OFFSET);
+        float glassTint=scene.getFloat(Frame.EFFECTS+44);
         boolean hasSky=scene.getFloat(Frame.SKY_OFFSET+12)>.5f;
         boolean day=local && hasSky && sy>.012f && sky>.015f;
         // Surface sunlight and caustics keep their own cache even when shafts
@@ -160,10 +161,10 @@ final class WaterPass implements AutoCloseable {
         passes=active?Math.max(steps,count>0||changed?1:0):0;
         remap=changed;
 
-        cache=local && (rebuild || restart || ((flags^before)&SUN)!=0 ||
+        cache=local && (rebuild || restart || ((flags^before)&SUN)!=0 || lastGlassTint!=glassTint ||
               day && (simTime-lastLightTime>=.2 || lastWidth!=width ||
                      Math.abs(sx-lightX)+Math.abs(sy-lightY)+Math.abs(sz-lightZ)>.004f));
-        if(cache){lastLightTime=simTime;lastWidth=width;lightX=sx;lightY=sy;lightZ=sz;}
+        if(cache){lastLightTime=simTime;lastWidth=width;lastGlassTint=glassTint;lightX=sx;lightY=sy;lightZ=sz;}
         float rain=hasSky?1-sky:0;
         wind=waves && (fresh || restart || (before&WIND)==0 || !cfg.equals(previous) || rain!=lastRain || moving && dt>0);
         surface=local && (wind || cache || passes>0 || ((flags^before)&(WIND|RIPPLES))!=0 || !cfg.equals(previous));

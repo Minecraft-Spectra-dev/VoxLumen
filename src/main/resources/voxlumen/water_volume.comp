@@ -55,8 +55,10 @@ void main(){
         // A volume sample has no receiver plane.
         vec3 point=eye+d*(ds*(float(i)+.5));
         if(sky && day) {
-            float visible=sunAccess(start,top,max(0.,depth),vec3(0));
-            sum+=trans*(visible*apron(start));
+            float t=max(0.,depth);
+            vec4 visible=sunAccess(start,top,t,vec3(0));
+            if(visible.a>0.)visible.rgb*=beamFilter(point,l,t,8u);
+            sum+=trans*(visible.rgb*apron(start));
         } else if(sky) {
             // Moonlight follows the refracted segment and the sky segment.
             // No daylight cache is touched at night.

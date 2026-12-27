@@ -124,11 +124,11 @@ float exposureAt(ivec2 c,float y){
     int j=layerAt(c,y);
     return j<0?0.:unpackHalf2x16(floatBitsToUint(sea.shore[columnIndex(c)+AREA*j].y)).x;
 }
-float skyAt(ivec2 c,float y) {
+vec3 skyAt(ivec2 c,float y) {
     int j=layerAt(c,y);
-    return j<0?0.:unpackHalf2x16(floatBitsToUint(sea.shore[columnIndex(c)+AREA*j].y)).y;
+    return j<0?vec3(0):shadowRGB(unpackHalf2x16(floatBitsToUint(sea.shore[columnIndex(c)+AREA*j].y)).y);
 }
-float surfaceSky(vec2 local,float y){
+vec3 surfaceSky(vec2 local,float y){
     ivec2 p=ivec2(floor(local-.5));vec2 f=fract(local-.5);
     return mix(mix(skyAt(p,y),skyAt(p+ivec2(1,0),y),f.x),
                mix(skyAt(p+ivec2(0,1),y),skyAt(p+1,y),f.x),f.y);

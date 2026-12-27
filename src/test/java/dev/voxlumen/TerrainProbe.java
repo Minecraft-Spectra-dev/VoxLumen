@@ -74,6 +74,7 @@ final class TerrainProbe {
     static void checkCpu() {
         checkReplacement();
         checkIceBoundaries();
+        checkGlassStack();
         checkFlames();
         checkLeafCulling();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
@@ -298,6 +299,42 @@ final class TerrainProbe {
         require(particleLight(light,"smoke")== (light|PARTICLE_TAG|SMOKE),"Smoke tag");
         require(particleLight(light,"generic_7")==light && particleLight(light|256,"smoke")== (light|256),
                 "Other particles or occupied light bits");
+    }
+    // Encode both faces of each block separately. The stack starts at
+    // local Z=14, so the second pair of neighbors straddles a section seam.
+    static int[] glassStack(boolean vanilla,String... ids) {
+        var out=ByteBuffer.allocate(2*QUAD).order(ByteOrder.nativeOrder());
+        int[] result=new int[2*ids.length];
+        for(int i=0;i<ids.length;i++) {
+            int local=(14+i)&15,base=i-local,p=position(2,3,local);
+            var l=layer(new int[]{4,5},new int[]{p,p},new int[]{-1,-1},
+                    "block/"+ids[i],IDENTITY,ids[i].equals("glass")?CUTOUT:GLASS);
+            if(vanilla)l=vanilla(l);
+            BlockLights.bind(null,l);
+            WaterBoundary.bind(l,(x,y,z)->x==2 && y==3 && z+base>=0 && z+base<ids.length
+                    ? WaterBoundary.glassCell(ids[z+base]) : 0).write(out.clear());
+            for(int q=0;q<2;q++) {
+                int material=out.getInt(q*QUAD+24);
+                for(int k=1;k<4;k++)require(out.getInt(q*QUAD+k*STRIDE+24)==material,"Mismatched filter vertices");
+                result[2*i+q]=material;
+            }
+        }
+        return result;
+    }
+    private static void checkGlassStack() {
+        String clear="glass",red="red_stained_glass",blue="blue_stained_glass",dark="tinted_glass";
+        int edge=GLASS|FULL_GLASS,hidden=GLASS|SEALED,join=GLASS|GLASS_JOIN;
+        int r=15<<GLASS_COLOR,b=12<<GLASS_COLOR,t=17<<GLASS_COLOR;
+        for(boolean vanilla:new boolean[]{false,true}) {
+            require(Arrays.equals(glassStack(vanilla,clear,red,clear),
+                    new int[]{edge,join|r,hidden,hidden,join|r,edge}),"Lost inner red pane");
+            require(Arrays.equals(glassStack(vanilla,clear,dark,clear),
+                    new int[]{edge,join|t,hidden,hidden,join|t,edge}),"Lost inner tinted glass");
+            require(Arrays.equals(glassStack(vanilla,red,red,red),
+                    new int[]{edge|r,hidden,hidden,hidden,hidden,edge|r}),"Duplicate internal dye");
+            require(Arrays.equals(glassStack(vanilla,blue,red),
+                    new int[]{edge|b,join|r|(12<<12),hidden,edge|r}),"Joined colors must share one filter");
+        }
     }
     private static void checkIceBoundaries() {
         require(material(GLASS,"block/water_overlay",0)==(WATER|GLASS),"Ice edge water overlay");
