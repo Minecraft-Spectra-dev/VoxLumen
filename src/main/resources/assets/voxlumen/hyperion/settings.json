@@ -74,7 +74,8 @@
         {"id": "volumes.cloudShadows", "property": "volumeCloudShadows", "type": "slider", "label": "voxlumen.volumeCloudShadows", "hint": "voxlumen.hint.volumeCloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
         {"id": "volumetricFire", "property": "volumetricFire", "type": "toggle", "label": "voxlumen.volumetricFire", "hint": "voxlumen.hint.volumetricFire", "preview": true},
         {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "hint": "voxlumen.hint.enhancedLava", "preview": true},
-        {"id": "effects.lightning", "property": "lightning", "type": "toggle", "label": "voxlumen.lightning", "hint": "voxlumen.hint.lightning", "preview": true}
+        {"id": "effects.lightning", "property": "lightning", "type": "toggle", "label": "voxlumen.lightning", "hint": "voxlumen.hint.lightning", "preview": true},
+        {"id": "effects.endDragonDarkening", "property": "endDragonDarkening", "type": "slider", "label": "voxlumen.endDragonDarkening", "hint": "voxlumen.hint.endDragonDarkening", "preview": true, "min": 0, "max": 80, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [
@@ -125,7 +126,8 @@
         {"id": "clouds.highGap", "property": "highCloudGap", "type": "slider", "label": "voxlumen.highCloudGap", "hint": "voxlumen.hint.highCloudGap", "preview": true, "min": 240, "max": 3600, "step": 20, "unit": ""},
         {"id": "clouds.highSpeed", "property": "highCloudSpeed", "type": "slider", "label": "voxlumen.highCloudSpeed", "hint": "voxlumen.hint.highCloudSpeed", "preview": true, "min": 0, "max": 400, "step": 1, "unit": "%"},
         {"id": "effects.precipitation", "property": "precipitation", "type": "toggle", "label": "voxlumen.precipitation", "hint": "voxlumen.hint.precipitation", "preview": true},
-        {"id": "effects.cloudResolution", "property": "cloudResolution", "type": "slider", "label": "voxlumen.cloudResolution", "hint": "voxlumen.hint.cloudResolution", "preview": true, "min": 50, "max": 150, "step": 5, "unit": "%"}
+        {"id": "effects.cloudResolution", "property": "cloudResolution", "type": "slider", "label": "voxlumen.cloudResolution", "hint": "voxlumen.hint.cloudResolution", "preview": true, "min": 50, "max": 150, "step": 5, "unit": "%"},
+        {"id": "effects.endSkyDetail", "property": "endSkyDetail", "type": "slider", "label": "voxlumen.endSkyDetail", "hint": "voxlumen.hint.endSkyDetail", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "grading", "label": "voxlumen.page.grading", "groups": [

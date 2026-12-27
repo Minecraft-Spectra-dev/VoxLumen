@@ -88,6 +88,9 @@ vec3 orbitalSky(vec3 d,bool endSky) {
         color=mix(c,haze,exp2(s*7.4));
         color=mix(color,scatter,exp2(s*82.))*illumination;
     }
-    if(endSky && s>0.) color=mix(color,ringSky(d,color),smoothstep(0.,.035,s));
+    if(endSky) {
+        if(s>0.) color=mix(color,ringSky(d,color),smoothstep(0.,.035,s));
+        color*=endSkyFilter();
+    }
     return color;
 }

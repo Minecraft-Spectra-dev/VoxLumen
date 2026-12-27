@@ -214,6 +214,12 @@ public final class Checks {
         return scene;
     }
     private static void testOrbit() {
+        check(EndSky.islandWeight(0,0)==1 && EndSky.islandWeight(0,128)==1,"Main island darkening");
+        float rim=EndSky.islandWeight(160,0);
+        check(rim>0 && rim<1 && rim==EndSky.islandWeight(96,-128),"Main island falloff");
+        check(EndSky.islandWeight(0,-224)==0 && EndSky.islandWeight(900,0)==0,"Outer island darkening");
+        check(EndSky.deathWeight(0,.9f)==1 && EndSky.deathWeight(100,0)==.5f &&
+                EndSky.deathWeight(100,.5f)<.5f && EndSky.deathWeight(200,.8f)==0,"Dragon death transition");
         int o=Frame.ORBIT, side=Frame.VIEW_BYTES-24;
         var cfg=Config.defaults();
         var c=cfg.clouds();

@@ -18,11 +18,13 @@ public final class Weather {
     static final int RAIN=1, SNOW=2;
     private float thunder;
     private boolean enabled;
+    float endFight;
     final Lightning lightning=new Lightning();
     final PuddleMap.Snapshot puddles=new PuddleMap.Snapshot();
     private final int[] impacts=new int[SIDE*SIDE];
 
     public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash,int viewDistance) {
+        endFight=EndSky.extract(level,eye,partial);
         enabled=level.canHaveWeather();
         thunder=enabled ? level.getThunderLevel(partial) : 0;
         Config cfg=Config.current();

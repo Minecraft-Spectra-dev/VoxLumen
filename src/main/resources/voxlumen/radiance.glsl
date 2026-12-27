@@ -67,7 +67,7 @@ vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
     }
 #endif
     // Fog and diffuse bounces sample a broad lobe, without tracing individual rocks.
-    if(inEnd()) return mix(vec3(.053,.036,.105),vec3(.146,.119,.238),.5-.5*d.y);
+    if(inEnd()) return mix(vec3(.053,.036,.105),vec3(.146,.119,.238),.5-.5*d.y)*endLightScale();
     return normalSky(d,primary,waterReflection);
 }
 vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}

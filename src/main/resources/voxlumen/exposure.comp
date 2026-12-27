@@ -58,6 +58,13 @@ void main() {
            (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(pixel,guide);
         unpackGuide(guide,direct,response);
         vec3 rgb=direct+response*s.rgb;
+        // Meter the same reference island before and after the fight.
+        // Undo only the deliberate lighting change for these meter samples,
+        // never for the displayed pixels. Keep unlit emitters at their own level.
+        if(inEnd() && endDragonDarkening()>0.) {
+            if((flags&SKY_BIT)!=0u)rgb/=endSkyFilter();
+            else if(any(greaterThan(response,vec3(0))))rgb/=endStarlight();
+        }
         // A saturated channel can clip while the luminance of the same pixel is still low.
         float y=mode==HIGHLIGHT_PRIORITY ? max(rgb.r,max(rgb.g,rgb.b)) : luma(rgb);
         if(isnan(y) || isinf(y)) continue;

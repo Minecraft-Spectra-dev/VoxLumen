@@ -190,7 +190,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putInt(flags).putFloat(0).putFloat(0).putFloat(0);
         out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
         out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
-        out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
+        out.putFloat((e.endSkyDetail()-100)*.01f).putFloat(0).putFloat(0).putFloat(0);
     }
 
     boolean underWater() { return medium == CameraMedium.WATER; }
@@ -238,6 +238,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
                .putFloat((float) (pos.getZ() - eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
         writeAtmosphere(out, eye, (state.gameTime + (double) state.worldPartialTicks) / 20, cfg, sun, end);
+        if (end) out.putFloat(Frame.EFFECTS + 52, EndSky.fight(state) * cfg.effects().endDragonDarkening() * .01f);
         out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         ((Weather.Link)state.cameraRenderState).vl$weather().write(out,state.weatherRenderState,eye,

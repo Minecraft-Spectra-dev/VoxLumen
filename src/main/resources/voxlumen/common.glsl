@@ -56,6 +56,9 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
 const ivec2 SKY_RES=ivec2(128,80);
 const int SKY_BASE=0, CLOUD_BASE=SKY_RES.x*SKY_RES.y;
 
+float endSkyDetail() { return 1.+scene.environmentGain.x; }
+float endDragonDarkening() { return scene.environmentGain.y; }
+
 float cloudCeiling() {
     return scene.highCloud.w>0. ? scene.cloudProfile.x+scene.cloudProfile.y : scene.cloudLayer.x+scene.cloudLayer.y;
 }
@@ -147,6 +150,17 @@ uint shadowBudget() {
     return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;
 }
 bool inEnd() { return scene.orbit.w<0.; }
+// Interpret the fight control as perceived dimming. A linear multiplier
+// in HDR nearly disappears under the display curve. Keep a little starlight
+// at the strongest setting, and leave crystals and block emitters alone.
+float endStarlight() {
+    float f=1.-endDragonDarkening();
+    return .04+.96*f*f*f;
+}
+float endLightScale() { return 1.15*endStarlight(); }
+vec3 endSkyFilter() {
+    return endStarlight()*(vec3(1)+vec3(.12,-1.12,.90)*endDragonDarkening());
+}
 // Optical depth of a clear vertical column. The curvature correction keeps
 // the slant path finite near the horizon; include refraction at the limb.
 vec3 solarBeam(float elevation) {
@@ -155,7 +169,7 @@ vec3 solarBeam(float elevation) {
     return exp(-vec3(.059,.137,.267)*max(0.,mass-1.));
 }
 vec3 sunEnergy() {
-    if(inEnd()) return vec3(.56,.45,.84);
+    if(inEnd()) return vec3(.56,.45,.84)*endLightScale();
     float h=scene.sun.y;
     // Ground illumination changes sides at the horizon. Fade out before the switch.
     if(h<=0) return vec3(.093,.146,.248)*smoothstep(0,.21,-h);

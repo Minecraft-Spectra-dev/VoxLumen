@@ -377,5 +377,9 @@
   "voxlumen.lightning": "Lightning",
   "voxlumen.hint.lightning": "Draw bolts and light the scene. The game’s reduced-flash accessibility setting still applies.",
   "voxlumen.cloudResolution": "Cloud resolution",
-  "voxlumen.hint.cloudResolution": "Scale the maps for both cloud decks. View size and GPU limits also affect the result. Higher values smooth edges and cost more to update."
+  "voxlumen.hint.cloudResolution": "Scale the maps for both cloud decks. View size and GPU limits also affect the result. Higher values smooth edges and cost more to update.",
+  "voxlumen.endSkyDetail": "End ring detail",
+  "voxlumen.hint.endSkyDetail": "Control the detail on asteroids and the visibility of small fragments. Zero hides the ring, leaving the stars and clouds.",
+  "voxlumen.endDragonDarkening": "Dragon fight dimming",
+  "voxlumen.hint.endDragonDarkening": "Dim the main island and sky while the dragon lives. Starlight returns as the dragon dies. Zero disables dimming. Crystals and other light sources keep their emission."
 }

@@ -377,5 +377,9 @@
   "voxlumen.lightning": "闪电与电光",
   "voxlumen.hint.lightning": "绘制闪电并让它照亮场景。保留原版减弱闪光的辅助功能。",
   "voxlumen.cloudResolution": "云层分辨率",
-  "voxlumen.hint.cloudResolution": "单独调整两层云图的边长。实际分辨率随视口和显存上限变化，提高后云边更平滑，更新开销也更大。"
+  "voxlumen.hint.cloudResolution": "单独调整两层云图的边长。实际分辨率随视口和显存上限变化，提高后云边更平滑，更新开销也更大。",
+  "voxlumen.endSkyDetail": "末地星环细节",
+  "voxlumen.hint.endSkyDetail": "调整星环碎片的可见尺寸和陨石表面细节。0% 隐藏星环，保留星空和云海。",
+  "voxlumen.endDragonDarkening": "龙战时主岛变暗",
+  "voxlumen.hint.endDragonDarkening": "末影龙存活时调暗主岛和天空。龙死亡时星光逐渐恢复。0% 关闭，水晶和其他光源保留原有发光强度。"
 }
