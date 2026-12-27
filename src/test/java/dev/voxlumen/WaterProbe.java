@@ -351,6 +351,14 @@ final class WaterProbe implements AutoCloseable {
                 if(f.getInt(focusStart+4*i)>1150)concentrated++;
             }
             WaterChecks.require(blocked>100 && lit>100 && concentrated>80,"Light cache or caustics missing");
+            // Periodic projection conserves each wavelength before filtering and highlight roll-off.
+            for(int plane=0;plane<2;plane++) {
+                long[] sum=new long[3];
+                int start=PHOTON_OFFSET+plane*FOCUS*FOCUS*12;
+                for(int i=0;i<FOCUS*FOCUS;i++)for(int c=0;c<3;c++)sum[c]+=f.getInt(start+12*i+4*c);
+                long expected=4096L*FOCUS*FOCUS;
+                for(long channel:sum)WaterChecks.require(Math.abs(channel-expected)<expected/500,"Lost spectral flux");
+            }
             float maxLight=0;
             for(int i=0;i<lights.bytes;i+=16) {
                 float g=lights.mapped.getFloat(i+4);

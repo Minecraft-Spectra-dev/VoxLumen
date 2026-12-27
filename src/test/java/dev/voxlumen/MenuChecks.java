@@ -217,7 +217,7 @@ public final class MenuChecks {
             var original=saved;
             for(int page=0;page<5;page++) {
                 var child=page(root,page);
-                int count=new int[]{7,8,6,10,14}[page];
+                int count=new int[]{7,8,8,10,14}[page];
                 require(child.list.controls.size()==count && child.layout.footer.buttons.size()==1,"page "+page);
                 for(var widget:child.list.controls) {
                     if(widget instanceof CycleButton choice) {
@@ -242,6 +242,8 @@ public final class MenuChecks {
                     "Puddle toggle and distance");
             require(saved.water().enabled()!=original.water().enabled() && saved.water().strength()==40*i,"waves");
             require(saved.water().interactionStrength()==60*i,"interaction range");
+            require(saved.water().causticStrength()==20*i && saved.water().causticDispersion()==40*i,
+                    "caustic and dispersion ranges");
             require(saved.clouds().enabled()!=original.clouds().enabled() && saved.clouds().noiseDensity()==25+i*75,"noise");
             require(saved.clouds().coverage()==20*i && saved.clouds().shadows()==20*i,"cloud controls");
             var grading=saved.grading();
@@ -267,6 +269,10 @@ public final class MenuChecks {
             var waves=page(second,2).list.controls;
             require(waves.get(2).text.endsWith(saved.water().strength()+"%") &&
                     waves.get(3).text.endsWith(saved.water().interactionStrength()+"%"),"reopen wave sliders");
+            require(waves.get(6) instanceof AbstractSliderButton caustics &&
+                    caustics.text.endsWith(saved.water().causticStrength()+"%") &&
+                    waves.get(7) instanceof AbstractSliderButton dispersion &&
+                    dispersion.text.endsWith(saved.water().causticDispersion()+"%"),"reopen caustic sliders");
             var color=page(second,4).list.controls;
             require(((CycleButton)color.get(0)).value==grading.toneMap(),"reopen tone mapper");
             require(((CycleButton)color.get(1)).value.equals(grading.autoExposure()),"reopen auto exposure");
@@ -281,6 +287,9 @@ public final class MenuChecks {
             require(((CycleButton)page(second,1).list.controls.get(6)).value.equals(true) &&
                     ((AbstractSliderButton)page(second,1).list.controls.get(7)).value==1,"reset puddles");
             require(page(second,2).list.controls.get(3).text.endsWith("100%"),"reset interaction");
+            var defaultsWater=page(second,2).list.controls;
+            require(((AbstractSliderButton)defaultsWater.get(6)).value==.85 &&
+                    ((AbstractSliderButton)defaultsWater.get(7)).value==.5,"reset caustics and dispersion");
             require(((CycleButton)page(second,3).list.controls.get(0)).value.equals(true),"reset clouds");
             var defaults=page(second,4).list.controls;
             require(((CycleButton)defaults.get(0)).value==Config.ToneMap.ACES,"reset tone mapper");
@@ -295,7 +304,7 @@ public final class MenuChecks {
         reset.layout.footer.buttons.getFirst().press();
         reset.layout.footer.buttons.getLast().press();
         require(saved.equals(Config.parse(props)),"restore without changing external budgets");
-        System.out.println("  Settings PASS: 5 categories, 45 controls, six reconstruction and six exposure modes, four tone mappers, save, cancel and reset");
+        System.out.println("  Settings PASS: 5 categories, 47 controls, six reconstruction and six exposure modes, four tone mappers, save, cancel and reset");
     }
     private static OptionsSubScreen page(OptionsSubScreen root,int index) {
         ((Button)root.list.controls.get(index)).press();

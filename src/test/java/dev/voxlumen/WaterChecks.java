@@ -91,6 +91,8 @@ final class WaterChecks {
     }
     static void run() {
         contacts();
+        require(WaterPass.LIGHT==WindSpectrum.RES && WaterPass.FOCUS<=WaterPass.GRID && WaterPass.FOCUS%8==0,
+                "Wind, caustic scatter, clear and filter dispatch extents");
         WaterMap m=new WaterMap();
         require(m.begin(.3,1,0),"Initial grid");patch(m,true,true);
         int center=16*SIDE+16;

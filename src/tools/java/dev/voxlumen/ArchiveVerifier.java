@@ -36,7 +36,7 @@ public final class ArchiveVerifier {
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
             "clouds", "trace", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "sr_finish",
-            "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_volume");
+            "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
 
     private ArchiveVerifier() {}
 
@@ -186,6 +186,8 @@ public final class ArchiveVerifier {
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("waveStrength=100") && defaultSet.contains("interactionStrength=100"),
                     "Missing independent wave controls");
+            require(defaultSet.contains("causticStrength=85") && defaultSet.contains("causticDispersion=100"),
+                    "Missing caustic and dispersion defaults");
             require(defaultSet.contains("autoExposure=OFF") && defaultSet.contains("exposureTenths=0"),
                     "Missing neutral exposure defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),

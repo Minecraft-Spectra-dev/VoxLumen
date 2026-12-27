@@ -1,6 +1,7 @@
 // World anchored surface caches. Keep extents in sync with WaterMap, WaterPass and WindSpectrum.
 const int SIDE=32, AREA=1024, GRID=320, CELLS=102400, SUB=10;
 const int WIND=192, LIGHT=192, LIGHT_CELLS=36864, LIGHT_SUB=6;
+const int FOCUS=3*WIND/2;
 const float DRY=-65536., STEP_HEIGHT=.43, ETA=1./1.333;
 const uint WIND_ENABLED=1u, RIPPLES=2u, WATER_SUN=4u, LOCAL_WATER=8u;
 const uint WATER_ENABLED=WIND_ENABLED|RIPPLES;
@@ -25,8 +26,18 @@ layout(set=0,binding=12,std430) buffer WaterField {
     uint beam[73728];       // clear distance under the surface, sun visibility above it
     uint flux[73728];       // fixed point caustic irradiance
     vec2 shore[2048];       // depth and packed (wind exposure, sky visibility)
+    uint photons[2*FOCUS*FOCUS*3]; // RGB counters at two depths, shared across sheets
+    uint focus[2*FOCUS*FOCUS]; // filtered RGB irradiance
     uvec4 paths[];          // one water segment / scattering result per 4x4 group
 } sea;
+
+float causticStrength(){return float((scene.water.x>>8)&255u)*.01;}
+float causticDispersion(){return float((scene.water.x>>16)&255u)*.01;}
+int focusIndex(ivec2 p,int depth){
+    // Even a grazing refracted ray on the deeper plane travels less than two periods.
+    p=(p+2*FOCUS)%FOCUS;
+    return (depth*FOCUS+p.y)*FOCUS+p.x;
+}
 
 bool inside(ivec2 p,int n){return all(greaterThanEqual(p,ivec2(0))) && all(lessThan(p,ivec2(n)));}
 int columnIndex(ivec2 p){return p.y*SIDE+p.x;}

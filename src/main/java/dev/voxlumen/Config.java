@@ -43,7 +43,12 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
         }
     }
-    public record Water(boolean enabled, int strength, int scale, int speed, int detail, int interactionStrength) {}
+    public record Water(boolean enabled, int strength, int scale, int speed, int detail, int interactionStrength,
+                        int causticStrength, int causticDispersion) {
+        public Water(boolean enabled,int strength,int scale,int speed,int detail,int interactionStrength) {
+            this(enabled,strength,scale,speed,detail,interactionStrength,85,100);
+        }
+    }
     public record Clouds(boolean enabled, int quality, int coverage, int density, int noiseDensity,
                          int height, int thickness, int speed, int detail, int shadows) {}
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
@@ -93,7 +98,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
                     number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
                     number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2),
-                    number(p,"interactionStrength",100,0,300)),
+                    number(p,"interactionStrength",100,0,300),number(p,"causticStrength",85,0,100),
+                    number(p,"causticDispersion",100,0,200)),
             new Clouds(Boolean.parseBoolean(p.getProperty("volumetricClouds","true")),
                     number(p,"cloudQuality",1,0,2),number(p,"cloudCoverage",55,0,100),
                     number(p,"cloudDensity",100,0,300),number(p,"cloudNoiseDensity",100,25,400),
@@ -142,6 +148,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     waveScale=%d
                     waveSpeed=%d
                     waveDetail=%d
+                    causticStrength=%d
+                    causticDispersion=%d
                     volumetricClouds=%s
                     cloudQuality=%d
                     cloudCoverage=%d
@@ -174,6 +182,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                             diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
+                            water.causticStrength,water.causticDispersion,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,

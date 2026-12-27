@@ -13,6 +13,8 @@ import static org.lwjgl.vulkan.VK12.*;
 final class WaterPass implements AutoCloseable {
     static final int GRID=320, LIGHT=192, SCALE=4;
     static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16;
+    // Bits 8..15 and 16..23 of scene.water.x carry percentages above the simulation flags.
+    private static final int CAUSTIC_SHIFT=8, DISPERSION_SHIFT=16;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
     static final int ACTOR_MASK=4, STATIC_MASK=8, KICK_BYTES=64;
     static final int HULLS=IMPULSES+WaterContacts.LIMIT*KICK_BYTES;
@@ -22,7 +24,11 @@ final class WaterPass implements AutoCloseable {
     static final int STATE_BYTES=8, LEVEL_BYTES=LAYERS*GRID*GRID*STATE_BYTES;
     static final int SURFACE_OFFSET=STATE_OFFSET+2*LEVEL_BYTES;
     static final int BEAM_OFFSET=SURFACE_OFFSET+LAYERS*GRID*GRID*8;
-    static final int PATH_OFFSET=BEAM_OFFSET+LAYERS*(LIGHT*LIGHT*8+AREA*8);
+    // Two receiver depths in the fine wind domain. Each stores three counters and one filtered RGB word.
+    static final int FOCUS=WindSpectrum.RES*3/2;
+    static final int PHOTON_OFFSET=BEAM_OFFSET+LAYERS*(LIGHT*LIGHT*8+AREA*8);
+    static final int FOCUS_OFFSET=PHOTON_OFFSET+2*FOCUS*FOCUS*12;
+    static final int PATH_OFFSET=FOCUS_OFFSET+2*FOCUS*FOCUS*4;
     final WaterMap map=new WaterMap();
     private final Gpu gpu;
     private final ByteBuffer input=ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.nativeOrder());
@@ -138,6 +144,8 @@ final class WaterPass implements AutoCloseable {
         if(count>0)quietAt=now+360;
         boolean active=interactions && local && (count>0 || !reset && now<quietAt);
         if(active)flags|=RIPPLES;
+        if(day && (waves || active) && cfg.causticStrength()>0)
+            flags|=(cfg.causticStrength()<<CAUSTIC_SHIFT)|(cfg.causticDispersion()<<DISPERSION_SHIFT);
         // Bound catch-up on a hitch. Zero speed freezes both the spectrum and the solver.
         steps=active && moving && !restart ? (int)Math.clamp(now-clock,0L,8L):0;
         clock=now;
@@ -217,7 +225,10 @@ final class WaterPass implements AutoCloseable {
         }
         if(surface && (flags&(WIND|RIPPLES))!=0) {
             programs.run(cmd,programs.normals,GRID,map.layers);
-            if(sun())programs.run(cmd,programs.focus,LIGHT,map.layers);
+            if((flags&(255<<CAUSTIC_SHIFT))!=0) {
+                programs.run(cmd,programs.focus,LIGHT,map.layers);
+                if((flags&WIND)!=0)programs.run(cmd,programs.filter,FOCUS,2);
+            }
         }
     }
     @Override public void close(){
@@ -228,7 +239,7 @@ final class WaterPass implements AutoCloseable {
     /** The device owns the programs, the world owns its data. */
     static final class Programs implements AutoCloseable {
         private final Gpu gpu;
-        final long wind,light,contact,step,normals,focus,volume;
+        final long wind,light,contact,step,normals,focus,filter,volume;
         Programs(Gpu gpu,long layout) {
             this.gpu=gpu;
             wind=gpu.pipeline(layout,"wind");
@@ -237,6 +248,7 @@ final class WaterPass implements AutoCloseable {
             step=gpu.pipeline(layout,"water_step");
             normals=gpu.pipeline(layout,"water_normals");
             focus=gpu.pipeline(layout,"water_focus");
+            filter=gpu.pipeline(layout,"water_filter");
             volume=gpu.pipeline(layout,"water_volume");
         }
         void run(VkCommandBuffer cmd,long pipeline,int extent,int layers) {
@@ -245,7 +257,7 @@ final class WaterPass implements AutoCloseable {
             Kernels.next(cmd);
         }
         @Override public void close(){
-            for(long shader:new long[]{wind,light,contact,step,normals,focus,volume})vkDestroyPipeline(gpu.d,shader,null);
+            for(long shader:new long[]{wind,light,contact,step,normals,focus,filter,volume})vkDestroyPipeline(gpu.d,shader,null);
         }
     }
 }

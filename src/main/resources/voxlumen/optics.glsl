@@ -30,9 +30,9 @@ float lightTap(ivec2 p,float top,float t,vec2 q,vec3 plane) {
     float receiver=t+dot(offset,plane.xz)+(sea.columns[columnIndex(p/LIGHT_SUB)][j]-top)*plane.y;
     vec2 beam=unpackHalf2x16(sea.beam[id]);
     float vis=beam.y*smoothstep(-.018,.006,beam.x-max(0.,receiver));
-    if((scene.water.x&WATER_ENABLED)==0u || frozen(p/LIGHT_SUB,j))return vis;
+    if(causticStrength()==0. || frozen(p/LIGHT_SUB,j))return vis;
     float caustic=clamp(float(sea.flux[id])/1024.,.18,4.25);
-    return vis*mix(1.,caustic,.83*smoothstep(.18,2.9,t)*(1.-smoothstep(10.,25.,t)));
+    return vis*mix(1.,caustic,causticStrength()*smoothstep(.18,2.9,t)*(1.-smoothstep(10.,25.,t)));
 }
 float sunAccess(vec2 local,float top,float t,vec3 plane) {
     vec2 q=local*LIGHT_SUB-.5;

@@ -456,13 +456,22 @@ public final class Checks {
         check(Config.parse(p).water().interactionStrength()==300 && Config.parse(p).water().strength()==0,"Wind independence");
         p.setProperty("interactionStrength","-10");
         check(Config.parse(p).water().interactionStrength()==0,"Interaction off");
+        check(cfg.water().causticStrength()==85 && cfg.water().causticDispersion()==100,"Legacy caustic defaults");
+        p.setProperty("causticStrength","-1");
+        p.setProperty("causticDispersion","225");
+        check(Config.parse(p).water().causticStrength()==0 && Config.parse(p).water().causticDispersion()==200,
+                "Caustic minimum and dispersion maximum");
+        p.setProperty("causticStrength","110");
+        p.setProperty("causticDispersion","-1");
+        check(Config.parse(p).water().causticStrength()==100 && Config.parse(p).water().causticDispersion()==0,
+                "Caustic maximum and dispersion minimum");
         Path directory=Files.createTempDirectory("vlcheck");
         Path path=directory.resolve("test.properties");
         try {
             var metering=Config.AutoExposure.values();
             for(var type:Reconstruction.values()) {
                 var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,false,7,
-                        new Config.Water(false,170,300,0,2,235),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
+                        new Config.Water(false,170,300,0,2,235,72,139),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],metering[type.ordinal()%metering.length],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
                 setting.write(path);
@@ -647,7 +656,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name:List.of("clouds","trace","local","resolve","exposure","precipitation","upscale","sr_prepare","sr_finish",
-                "wind","water_contact","water_step","water_normals","water_light","water_focus","water_volume")) {
+                "wind","water_contact","water_step","water_normals","water_light","water_focus","water_filter","water_volume")) {
             byte[] bytes;
             try(var stream=Checks.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
                 bytes=Objects.requireNonNull(stream,name).readAllBytes();
@@ -677,7 +686,7 @@ public final class Checks {
                 case "resolve" -> Set.of(1,4,5,6,8,12);
                 case "water_light","water_contact" -> Set.of(0,1,2,3,12);
                 case "water_volume" -> Set.of(1,9,12);
-                case "wind","water_step","water_normals","water_focus" -> Set.of(1,12);
+                case "wind","water_step","water_normals","water_focus","water_filter" -> Set.of(1,12);
                 case "sr_prepare" -> Set.of(0,1,2,6,8);
                 case "sr_finish" -> Set.of(1,3,4,7);
                 case "precipitation" -> Set.of(1,4,6,8);
@@ -692,7 +701,7 @@ public final class Checks {
                     offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
             if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
                     WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
-                    WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
+                    WaterPass.PHOTON_OFFSET,WaterPass.FOCUS_OFFSET,WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER),"Vertex or scene ABI "+offsets);
         }
     }

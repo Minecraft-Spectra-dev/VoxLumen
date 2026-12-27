@@ -114,13 +114,16 @@ final class StormProbe {
     }
     private static int delta(Shot a,Shot b) {return change(a,b,0,W,0,H,4);}
     static void save(Enum<?> shot,int[] data,Reconstruction mode) {
+        save("storm",shot,data,mode);
+    }
+    static void save(String folder,Enum<?> shot,int[] data,Reconstruction mode) {
         var image=new BufferedImage(W,H,BufferedImage.TYPE_INT_RGB);
         for(int y=0;y<H;y++)for(int x=0;x<W;x++) {
             int c=data[y*W+x];
             image.setRGB(x,H-1-y,((c&255)<<16)|(c&0xff00)|((c>>>16)&255));
         }
         try {
-            var dir=Files.createDirectories(Path.of("build/gpu-test/storm",mode.name()));
+            var dir=Files.createDirectories(Path.of("build/gpu-test",folder,mode.name()));
             ImageIO.write(image,"png",dir.resolve(shot.name()+".png").toFile());
         } catch(IOException e) { throw new UncheckedIOException(e); }
     }

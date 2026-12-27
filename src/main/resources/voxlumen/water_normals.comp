@@ -13,9 +13,12 @@ void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     int j=int(gl_GlobalInvocationID.z);
     int k=gridIndex(p,j);
-    // The normal grid covers the whole (smaller) light grid. Clear irradiance here
-    // so the next dispatch can accumulate it without a separate full-grid pass.
-    if((scene.water.x&WATER_SUN)!=0u && inside(p,LIGHT))sea.flux[sunIndex(p,j)]=0u;
+    // The normal grid covers both light grids. Clear the shared fine grid
+    // only once, even when two water sheets occupy the same column.
+    if(causticStrength()>0. && inside(p,LIGHT))sea.flux[sunIndex(p,j)]=0u;
+    if(j==0 && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u && inside(p,FOCUS)){
+        for(int i=0;i<6;i++)sea.photons[p.y*FOCUS+p.x+i*FOCUS*FOCUS]=0u;
+    }
     float top=sea.columns[columnIndex(p/SUB)][j];
     if(top==DRY || frozen(p/SUB,j)){sea.surface[k]=uvec2(0);return;}
     vec2 local=(vec2(p)+.5)/SUB;

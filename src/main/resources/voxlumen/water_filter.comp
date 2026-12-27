@@ -1,0 +1,26 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+
+// Integrate a small solar footprint before shading. Filtering in light space
+// suppresses gaps between diverging rays without blurring textures or shadows.
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    int depth=int(gl_GlobalInvocationID.z);
+    uvec3 sum=uvec3(0);
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+        int i=3*focusIndex(p+ivec2(x,y),depth);
+        uint weight=uint((3-2*abs(x))*(3-2*abs(y)));
+        sum+=weight*uvec3(sea.photons[i],sea.photons[i+1],sea.photons[i+2]);
+    }
+    // Four rays at 1024 units per texel, filter weight 25. With dispersion off
+    // only the central wavelength was projected.
+    vec3 density=vec3(causticDispersion()==0.?sum.ggg:sum)/(4096.*25.);
+    // Recover thin folds lost to filtering. Roll off the brightest crossings
+    // before they reach the tone mapper and fade the correction on calm water.
+    vec3 focused=density*(.26+.40*density);
+    focused/=1.+.22*max(vec3(0),focused-2.);
+    vec3 result=mix(density,focused,smoothstep(.05,.85,scene.waveStrength));
+    uvec3 flux=uvec3(round(min(result,vec3(5.))*128.));
+    sea.focus[focusIndex(p,depth)]=flux.r|(flux.g<<10)|(flux.b<<20);
+}

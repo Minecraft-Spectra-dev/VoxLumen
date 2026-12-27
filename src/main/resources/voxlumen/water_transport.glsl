@@ -1,5 +1,38 @@
 // Inline optics for primary water interfaces. The first event evaluates both
 // dielectric branches. Subsequent segments reuse the scene's normal path budget.
+vec3 irradianceTap(ivec2 p,int depth){
+    uint rgb=sea.focus[focusIndex(p,depth)];
+    return vec3((uvec3(rgb)>>uvec3(0,10,20))&1023u)/128.;
+}
+vec3 focusAt(vec2 q,int depth){
+    ivec2 p=ivec2(floor(q));vec2 f=fract(q);
+    return mix(mix(irradianceTap(p,depth),irradianceTap(p+ivec2(1,0),depth),f.x),
+               mix(irradianceTap(p+ivec2(0,1),depth),irradianceTap(p+1,depth),f.x),f.y);
+}
+vec3 caustics(vec2 local,float top,float depth,vec3 beam,float distanceToEye,float fade){
+    float weight=fade*smoothstep(.06,.84,depth)*(1.-smoothstep(3.,10.,depth));
+    // Four repetitions of the middle band keep the projected cells larger
+    // than the source ripples. Integer repetition preserves the world wrap.
+    vec3 band=sea.bands[1].xyz*4.;
+    float footprint=2.*scene.upY.w*distanceToEye*band.z*FOCUS/float(scene.dims.y);
+    weight*=1.-smoothstep(.7,2.5,footprint);
+    if(weight<=0.)return vec3(1);
+    int layer=openLayer(ivec2(floor(local)),top);
+    if(layer<0)return vec3(1);
+    // Undo the large-wave deflection before looking up the fine-wave field.
+    // This is the submerged hit projected towards the sun, independent of view direction.
+    vec4 wave=wake(local,layer);
+    vec3 n=normalize(vec3(-wave.x,1.,-wave.y));
+    vec3 ray=refract(-scene.waterSun,n,ETA);
+    float span=min(depth,3.);
+    vec2 shift=ray.xz*((span+wave.z)/max(.28,-ray.y))+beam.xz*(span/beam.y);
+    vec2 warp=wave.xy*inversesqrt(1.+dot(wave.xy,wave.xy)/.012);
+    vec2 q=fract((local-scene.tide.xy-shift-1.65*warp)*band.z+band.xy)*FOCUS-.5;
+    float blend=smoothstep(.9,2.4,depth);
+    vec3 focus=blend<1.?focusAt(q,0):vec3(0);
+    if(blend>0.)focus=mix(focus,focusAt(q,1),blend);
+    return mix(vec3(1),focus,causticStrength()*weight);
+}
 vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     float depth=top==DRY?5.:max(0.,top-scene.tide.z-p.y);
     if(!wet || (scene.water.x&WATER_SUN)==0u || top==DRY) {
@@ -24,7 +57,10 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
             occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),liveMask)))
         intensity=0.;
     float trans=cloudTransmission(entry,scene.sun.xyz);
-    return sunEnergy()*extinctionOver(t)*(nl*intensity*sunStrength()*trans);
+    vec3 light=sunEnergy()*extinctionOver(t)*(nl*intensity*sunStrength()*trans);
+    if(intensity>.001 && w>0. && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u)
+        light*=caustics(local,top,depth,beam,length(p),w);
+    return light;
 }
 vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     return surfaceSun(p,n,wet,top,SCENE_MASK);

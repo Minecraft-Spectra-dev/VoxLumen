@@ -1,6 +1,67 @@
 #version 460
 #include "common.glsl"
 #include "water.glsl"
+
+// The shadow grid is too coarse to resolve capillary waves. Project the fine
+// wind band in its own periodic coordinates, once for the entire water window.
+const float FINE_SPAN=4.381; // WindSpectrum.PERIOD[2] at 100% wavelength
+void splat(vec2 target,int depth,int channel){
+    ivec2 p=ivec2(floor(target));
+    vec2 f=fract(target);
+    vec4 weights=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y);
+    uvec4 energy=uvec4(round(weights*1024.));
+    atomicAdd(sea.photons[3*focusIndex(p,depth)+channel],energy.x);
+    atomicAdd(sea.photons[3*focusIndex(p+ivec2(1,0),depth)+channel],energy.y);
+    atomicAdd(sea.photons[3*focusIndex(p+ivec2(0,1),depth)+channel],energy.z);
+    atomicAdd(sea.photons[3*focusIndex(p+1,depth)+channel],energy.w);
+}
+vec2 refractedSlope(vec3 n,float eta) {
+    vec3 ray=refract(-scene.waterSun,n,eta);
+    return ray.xz/max(.28,-ray.y);
+}
+vec2 capillary(ivec2 p){
+    // Cross the filtered ripples at four headings. Integer coordinates and
+    // independent phase offsets avoid seams and a mirror axis at world zero.
+    // Retain a little of the shortest waves to break up regular crests.
+    ivec2 crossUV=ivec2(WIND-p.y+37,p.x+79)%WIND;
+    vec2 along=mix(windTexel(p,5).xy,windTexel(p,2).xy,.13);
+    vec2 across=mix(windTexel(crossUV,5).xy,windTexel(crossUV,2).xy,.08);
+    ivec2 uv=ivec2(p.x+p.y+83,p.y-p.x+WIND+23)%WIND;
+    vec2 right=windTexel(uv,5).xy;
+    vec2 left=windTexel(ivec2(WIND-uv.y,uv.x),5).xy;
+    return along+.92*vec2(across.y,-across.x)+
+           .47*vec2(right.x-right.y,right.x+right.y)+.36*vec2(left.x+left.y,left.y-left.x);
+}
+void fineFocus(ivec2 p){
+    vec2 a=capillary(p),b=capillary(p+ivec2(1,0));
+    vec2 c=capillary(p+ivec2(0,1)),d=capillary(p+1);
+    vec3 sun=sunlightDirection();
+    // Compensate for wavelength and the greater angular spread at low sun.
+    // Compress high wind and storm gains so each fold remains resolved.
+    float stretch=1./(FINE_SPAN*sea.bands[2].z);
+    float strength=scene.waveStrength*sea.bands[2].w;
+    float gain=1.88*sqrt(stretch)*scene.waveStrength/
+            ((1.-ETA*scene.waterSun.y/sun.y)*max(1.,.78*strength));
+    // Three samples per axis of the wind grid give two per axis at FOCUS.
+    for(int i=0;i<9;i++){
+        vec2 uv=(vec2(i%3,i/3)+.5)/3.;
+        vec2 slope=mix(mix(a,b,uv.x),mix(c,d,uv.x),uv.y)*gain;
+        vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
+        vec2 ray=refractedSlope(n,ETA);
+        vec2 shift=(ray+sun.xz/sun.y)*(FOCUS/FINE_SPAN);
+        vec2 origin=(vec2(p)+uv)*(float(FOCUS)/WIND)-.5;
+        for(int k=0;k<3;k++){
+            if(k!=1 && causticDispersion()==0.)continue;
+            // Slightly exaggerate the wavelength split at display resolution.
+            float eta=k==0?1./1.330:1./1.340;
+            vec2 delta=k==1?vec2(0):(refractedSlope(n,eta)-ray)*(5.*FOCUS/FINE_SPAN);
+            delta*=causticDispersion()*inversesqrt(1.+dot(delta,delta)/1.2);
+            splat(origin+shift+delta,0,k);
+            // Limit the spread of the deeper lobe to keep its fringes connected.
+            splat(origin+1.48*shift+1.25*delta,1,k);
+        }
+    }
+}
 void deposit(ivec2 p,float top,float w){
     if(!inside(p,LIGHT))return;
     int j=openLayer(p/LIGHT_SUB,top);
@@ -9,6 +70,7 @@ void deposit(ivec2 p,float top,float w){
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     int j=int(gl_GlobalInvocationID.z);
+    if(j==0 && (scene.water.x&WIND_ENABLED)!=0u)fineFocus(p);
     if(sea.beam[sunIndex(p,j)]==0u || frozen(p/LIGHT_SUB,j))return;
     float top=sea.columns[columnIndex(p/LIGHT_SUB)][j];
     vec2 local=(vec2(p)+.5)/LIGHT_SUB;

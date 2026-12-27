@@ -118,6 +118,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("interactionStrength",0,300,1,"%");
                 slider("waveScale",25,400,1,"%");
                 slider("waveSpeed",0,300,1,"%");
+                slider("causticStrength",0,100,1,"%");
+                slider("causticDispersion",0,200,1,"%");
             }
             case "clouds" -> {
                 toggle("volumetricClouds");
