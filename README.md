@@ -2,7 +2,7 @@
 
 给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS、DLAA、光线重构（RR）、AMD FSR 和帧生成。
 
-在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载对应游戏版本的 JAR。当前构建使用 `voxlumen-fabric-mc26.4-0.0.2.jar` 这样的文件名。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
+在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载对应游戏版本的 JAR。当前构建使用 `voxlumen-fabric-mc26.4-0.0.3.jar` 这样的文件名。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
 
 ## 怎么用
 
@@ -184,7 +184,7 @@ DLSS 光线重构、DLSS 帧生成和 AMD FSR 需要额外的运行库。画质�
 | 任务 | 命令 | 说明 |
 | --- | --- | --- |
 | 普通构建与完整校验 | `.\gradlew.bat build` | 编译着色器与 Java 25、打包 JAR，并自动运行 `offlineChecks`、`verifyArchive` 与 `checkJar`（已有缓存时可加 `--offline`） |
-| 开发快照构建 | `.\gradlew.bat build -Pdev` | 不修改 `gradle.properties`，生成追加 `-dev` 的快照包（如 `voxlumen-fabric-mc26.4-0.0.2-dev.jar`） |
+| 开发快照构建 | `.\gradlew.bat build -Pdev` | 不修改 `gradle.properties`，生成追加 `-dev` 的快照包（如 `voxlumen-fabric-mc26.4-0.0.3-dev.jar`） |
 | 单独运行离线测试 | `.\gradlew.bat test` | 运行 Mixin 字节码转换、菜单模型、版本命名、CPU 模拟记录器与着色器断言 |
 | 校验指定归档 | `.\gradlew.bat verifyArchive -PjarPath=<jar>` | 可附加 `-PrequireDlss=true` 强制核对 Windows DLSS 组件，或 `-PspirvVal=<路径>` 调用 `spirv-val` |
 

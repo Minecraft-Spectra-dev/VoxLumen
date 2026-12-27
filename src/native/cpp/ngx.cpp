@@ -19,7 +19,7 @@
 #include <string>
 
 #ifndef VOXLUMEN_VERSION
-#define VOXLUMEN_VERSION "0.0.2"
+#define VOXLUMEN_VERSION "0.0.3"
 #endif
 
 namespace {
