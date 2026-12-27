@@ -7,6 +7,7 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.commons.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.lang.invoke.MethodHandles;
 
 /**
@@ -24,7 +25,17 @@ public final class MenuChecks {
         return simulated == null ? RuntimeLibraries.snapshot(pack) : simulated;
     }
 
-    public static void startDownload(RuntimeLibraries.Pack pack) {
+    private static final Map<RuntimeLibraries.Pack, Integer> sources = new EnumMap<>(RuntimeLibraries.Pack.class);
+    private static CompletableFuture<Optional<Path>> picker;
+
+    public static CompletableFuture<Optional<Path>> pickLocalDllFileAsync(String title, String filter, String initial) {
+        return picker = new CompletableFuture<>();
+    }
+
+    public static boolean openDirectory() { return false; }
+
+    public static void startDownload(RuntimeLibraries.Pack pack, int preferred) {
+        sources.put(pack,preferred);
         downloads.put(pack, new RuntimeLibraries.Status(RuntimeLibraries.State.DOWNLOADING, 2048, 8192,
                 pack.resources.getFirst().fileName(), ""));
     }
@@ -184,6 +195,7 @@ public final class MenuChecks {
         public void setMessage(Component message) { this.message = message; text = message.toString(); }
         public Component getMessage() { return message; }
         public void setTooltip(Tooltip tooltip) {}
+        protected void extractTooltipForNextRenderPass(GuiGraphicsExtractor g) {}
         public boolean isFocused() { return focused; }
         public void setFocused(boolean f) { focused = f; }
     }
@@ -426,6 +438,8 @@ public final class MenuChecks {
             Minecraft.INSTANCE.keyboardHandler.value = "\"" + rrDll + "\"";
             require(rrPopup.keyPressed(new KeyEvent(25)), "Explicit paste imports a DLL");
             awaitImport(rrPopup, RuntimeLibraries.Pack.DLSS_RR, tempLibDir);
+            require(((Component)field(rrPopup,"feedback")).translationKey().equals("voxlumen.lib.dialog.importedOne"),
+                    "A single file uses its singular title");
             find(rrPopup, "lib.dialog.done").press();
             require(Minecraft.INSTANCE.gui.current == mockHyperionPanel, "Closing popup returned to Hyperion panel");
 
@@ -448,6 +462,8 @@ public final class MenuChecks {
             checkDialog(postPopup);
             postPopup.onFilesDrop(List.of(dropDir));
             awaitImport(postPopup, RuntimeLibraries.Pack.FSR_FG, tempLibDir);
+            require(((Component)field(postPopup,"feedback")).translationKey().equals("voxlumen.lib.dialog.imported"),
+                    "A directory import reports the number of files");
             find(postPopup, "lib.dialog.done").press();
             require(Minecraft.INSTANCE.gui.current == titleAfterClose, "Post-apply popup returned cleanly");
 
@@ -491,6 +507,7 @@ public final class MenuChecks {
             library.onClose();
             require(library.minecraft.gui.current == root1, "Manager retained parent");
 
+            testSourceSelection(downloadScreenClass,root1);
             testTransfers(downloadScreenClass,root1);
             var insights = page(root1,0);
             var headerButton = insights.layout.header.buttons.getFirst();
@@ -500,7 +517,7 @@ public final class MenuChecks {
             require(downloadScreenClass.isInstance(picker), "Runtime utility opens without saving");
             picker.init(); checkDialog(picker);
             find(picker,"lib.dialog.btn.startDownload");
-            picker.onClose();
+            testLocalActions(picker);
             require(Minecraft.INSTANCE.gui.current==insights && !insights.closed, "Utility returns to same draft");
             // 4. Populate all 6 vendor DLLs so full 6-mode sweep runs cleanly across all 5 categories
             for (var pack : RuntimeLibraries.Pack.values()) {
@@ -740,10 +757,81 @@ public final class MenuChecks {
         panel.onClose();
         var again=page(root,0);
         require(((CycleButton)again.list.controls.get(3)).value.equals(4),"Reopen shared draft");
+        ((CycleButton)again.list.controls.get(2)).next(); // FSR FG hides the DLSS multiplier
+        ((CycleButton)again.list.controls.get(0)).next(); // RR
+        var mode=(CycleButton)again.list.controls.get(1);
+        for (int i=0; i<5; i++) mode.next(); // Native hides the active algorithm
+        require(mode.value==Reconstruction.NATIVE,"Switch to Native before leaving");
+        again.onClose();
+        page(root,1).onClose();
+        var returned=page(root,0);
+        var gen=(CycleButton)returned.list.controls.get(2);
+        gen.next(); gen.next();
+        require(((CycleButton)returned.list.controls.get(3)).value.equals(4),"Keep hidden DLSS multiplier across pages");
+        ((CycleButton)returned.list.controls.get(1)).next();
+        require(((CycleButton)returned.list.controls.get(0)).value==Upscaler.Backend.DLSS_RR,"Keep hidden algorithm across pages");
+        gen.next();
+        returned.onClose();
+        root.layout.footer.buttons.getFirst().press();
+        var reset=page(root,0);
+        ((CycleButton)reset.list.controls.get(2)).next();
+        require(((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset clears hidden DLSS multiplier");
+        require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.DLSS,"Reset clears hidden algorithm");
+        reset.onClose();
         root.onClose();
         require(saved==original,"Closing root discards all linked edits");
         var choices=new QualityDraft(Upscaler.Backend.FSR, Reconstruction.BALANCED,FrameGen.Backend.OFF,2);
         require(choices.estimate(3840,2160).equals(new RenderSize(2259,1271)), "FSR Balanced estimate");
+    }
+
+    private static void testLocalActions(Screen dialog) throws Exception {
+        find(dialog,"lib.dialog.openFolder").press();
+        require(((Component)field(dialog,"feedback")).translationKey().equals("voxlumen.lib.dialog.folderFailed"),
+                "Opening a missing directory shows feedback");
+        find(dialog,"lib.dialog.browse").press();
+        require(!findImportButton(dialog).active, "Block duplicate file pickers");
+        picker.completeExceptionally(new java.io.IOException("Missing native picker"));
+        dialog.tick();
+        require(((Component)field(dialog,"feedback")).translationKey().equals("voxlumen.lib.dialog.pickerFailed"),
+                "A failed native picker should suggest drag and drop");
+        find(dialog,"lib.dialog.browse").press();
+        picker.complete(Optional.empty());
+        dialog.tick();
+        require(field(dialog,"feedback")==null && findImportButton(dialog).active,"Cancelling the file picker is not an error");
+        find(dialog,"lib.dialog.browse").press();
+        dialog.onClose();
+        picker.complete(Optional.of(Path.of("test.dll")));
+        dialog.tick();
+        require(field(dialog,"importing")==null && field(dialog,"feedback")==null,"Discard file picker results after leaving");
+        picker = null;
+    }
+
+    private static void testSourceSelection(Class<?> type, Screen parent) throws Exception {
+        var factory=type.getDeclaredMethod("forSelection",Screen.class,List.class);
+        factory.setAccessible(true);
+        var nvidia=RuntimeLibraries.Vendor.NVIDIA;
+        var selected=List.of(RuntimeLibraries.Pack.DLSS,RuntimeLibraries.Pack.DLSS_FG);
+        int previous=RuntimeLibraries.sourceIndex(nvidia);
+        try {
+            RuntimeLibraries.setSourceIndex(nvidia,3); // CNB works only with SR
+            for (var pack : selected) downloads.put(pack, new RuntimeLibraries.Status(RuntimeLibraries.State.MISSING,0,0,"",""));
+            Screen dialog=(Screen)factory.invoke(null,parent,selected);
+            Minecraft.INSTANCE.gui.setScreen(dialog);
+            dialog.init(320,240);
+            find(dialog,"lib.dialog.downloadAll").press();
+            require(sources.size()==2 && sources.values().stream().allMatch(index -> index==0),
+                    "SR and FG must both use the displayed common source");
+            find(dialog,"lib.dialog.cancelAll").press();
+            require(RuntimeLibraries.sourceIndex(nvidia)==3,"Opening a different dialog preserves SR preference");
+            find(dialog,"lib.dialog.source").press();
+            find(dialog,"lib.dialog.downloadAll").press();
+            require(sources.values().stream().allMatch(index -> index==1),"Source cycle matches the displayed list");
+            dialog.onClose();
+        } finally {
+            RuntimeLibraries.setSourceIndex(nvidia,previous);
+            downloads.clear();
+            sources.clear();
+        }
     }
 
     private static void testTransfers(Class<?> type, Screen parent) throws Exception {
@@ -789,16 +877,21 @@ public final class MenuChecks {
             for (var p : packs) downloads.put(p,finished);
             dialog.tick();
             require(applied[0]==1,"Background completion must never commit an abandoned draft");
-        } finally { downloads.clear(); }
+        } finally { downloads.clear(); sources.clear(); }
 
         for (int n=1;n<=5;n++) for (int guiScale : List.of(1,2,3,4,6,9)) {
             for (boolean skin : new boolean[]{false,true}) for (boolean toolbar : new boolean[]{false,true}) {
                 for (int[] size : List.of(new int[]{320,240},new int[]{427,240},new int[]{800,450},new int[]{1920,1080})) {
-                    LibraryLayout b=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,toolbar);
+                    LibraryLayout b=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,toolbar,false);
                     require(b.px(b.x())>=0 && b.px(b.y())>=0 && b.px(b.x()+b.width())<=size[0] &&
                             b.px(b.y()+b.height())<=size[1], "Popup fits at all GUI scales");
                     require(b.row(n-1)+20<=b.toolsY() && b.toolsY()+(toolbar?20:0)<=b.noticeY() &&
                             b.noticeY()+9<=b.footerY() && b.footerY()+20<=b.y()+b.height(),"Popup rows never collide");
+                    if (!toolbar) {
+                        var done=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,false,true);
+                        require(done.height()<b.height() && done.row(n-1)+20<=done.footerY() &&
+                                done.footerY()+20<=done.y()+done.height(),"Compact completion footer");
+                    }
                 }
             }
         }
@@ -854,7 +947,8 @@ public final class MenuChecks {
                     return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, n, descriptor, sig, exceptions)) {
                         @Override public void visitMethodInsn(int op, String owner, String m, String desc, boolean itf) {
                             if (owner.equals("dev/voxlumen/RuntimeLibraries") &&
-                                    (m.equals("startDownload") || m.equals("cancelDownload") || m.equals("snapshot"))) {
+                                    (m.equals("startDownload") || m.equals("cancelDownload") || m.equals("snapshot")
+                                            || m.equals("pickLocalDllFileAsync") || m.equals("openDirectory"))) {
                                 owner = "dev/voxlumen/MenuChecks";
                             }
                             if (owner.equals("dev/voxlumen/Config") && (m.equals("current") || m.equals("apply") || m.equals("isApplied")))

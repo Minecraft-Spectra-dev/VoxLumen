@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -364,10 +365,9 @@ public final class RuntimeLibraries {
 
     static CompletableFuture<Optional<Path>> pickLocalDllFileAsync(String title, String filterLabel, String initialPath) {
         if (!PICKER_OPEN.compareAndSet(false, true)) {
-            return CompletableFuture.completedFuture(Optional.empty());
+            return CompletableFuture.failedFuture(new IllegalStateException("The file picker is already open"));
         }
-        var future = new CompletableFuture<Optional<Path>>();
-        Thread thread = new Thread(() -> {
+        return CompletableFuture.supplyAsync(() -> {
             try {
                 String startDir = "";
                 if (initialPath != null && !initialPath.isBlank()) {
@@ -378,17 +378,14 @@ public final class RuntimeLibraries {
                     } catch (InvalidPathException ignored) {}
                 }
                 String picked = Ffx.pickDllFile(title, filterLabel, startDir);
-                future.complete(picked != null && !picked.isBlank() ? Optional.of(Path.of(picked)) : Optional.empty());
-            } catch (Throwable err) {
+                return picked != null && !picked.isBlank() ? Optional.of(Path.of(picked)) : Optional.empty();
+            } catch (IOException | RuntimeException | LinkageError err) {
                 Config.LOG.warn("Native DLL file picker unavailable: {}", err.toString());
-                future.complete(Optional.empty());
+                throw new CompletionException(err);
             } finally {
                 PICKER_OPEN.set(false);
             }
-        }, "VoxLumen-FilePicker");
-        thread.setDaemon(true);
-        thread.start();
-        return future;
+        }, task -> Thread.ofPlatform().daemon().name("VoxLumen-FilePicker").start(task));
     }
 
     static Status status(Pack pack) {
@@ -455,13 +452,10 @@ public final class RuntimeLibraries {
         return names.get(Math.floorMod(sourceIndex(vendor), names.size()));
     }
 
-    static void startDownload(Pack pack) {
-        startDownload(pack, directory());
-    }
-
-    static void startDownload(Pack pack, Path dir) {
+    /** Capture the preference displayed for this particular set of libraries. */
+    static void startDownload(Pack pack, int preferredSource) {
         if (ACTIVE.containsKey(pack)) return;
-        int preferredSource = sourceIndex(pack.vendor);
+        Path dir = directory();
         Thread thread = new Thread(() -> {
             Thread self = Thread.currentThread();
             try {
@@ -669,7 +663,7 @@ public final class RuntimeLibraries {
         return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
-    static void openDirectory() {
+    static boolean openDirectory() {
         try {
             Path dir = Files.createDirectories(directory());
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -680,8 +674,10 @@ public final class RuntimeLibraries {
             } else {
                 new ProcessBuilder("xdg-open", dir.toString()).start();
             }
-        } catch (IOException e) {
+            return true;
+        } catch (IOException | SecurityException e) {
             Config.LOG.warn("Could not open VoxLumen libraries directory", e);
+            return false;
         }
     }
 

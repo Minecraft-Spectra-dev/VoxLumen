@@ -295,6 +295,7 @@ public final class ArchiveVerifier {
                         "lib.dialog.browse", "lib.dialog.paste", "lib.dialog.openFolder", "lib.dialog.dropHint",
                         "lib.dialog.downloadApply", "lib.dialog.skipApply", "lib.dialog.background", "lib.dialog.retryApply",
                         "lib.dialog.partial", "lib.dialog.importRejected", "lib.dialog.applyReady", "lib.dialog.waitApply",
+                        "lib.dialog.pickerFailed", "lib.dialog.folderFailed", "lib.dialog.importedOne", "lib.dialog.imported",
                         "lib.dlss", "lib.dlss_rr", "lib.dlss_fg", "lib.fsr", "lib.fsr_fg")) {
                     require(nonEmptyString(messages, "voxlumen." + key), "Missing setting " + key);
                 }

@@ -4,6 +4,7 @@ import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
@@ -44,7 +45,7 @@ final class HyperionSkin {
     private static final class Api {
         final Constructor<?> create;
         final Field preferences, rgb, fill;
-        final Method hue, percent, enabled, slice, icon, text, center, right, line, rail, flush;
+        final Method hue, percent, enabled, slice, icon, text, center, right, line, rail, width, wrap, flush;
 
         Api() throws ReflectiveOperationException {
             var loader = HyperionSkin.class.getClassLoader();
@@ -66,6 +67,8 @@ final class HyperionSkin {
             right = access(canvas.getDeclaredMethod("right", s, f, f, f, boolean.class, i));
             line = access(canvas.getDeclaredMethod("line", f, f, f, f, i, f));
             rail = access(canvas.getDeclaredMethod("rail", f, f, f, f, i, f));
+            width = access(canvas.getDeclaredMethod("width", s, f, boolean.class));
+            wrap = access(canvas.getDeclaredMethod("wrap", s, i, i, i));
             flush = access(Class.forName(PREFIX + "ModernText", false, loader).getDeclaredMethod("flush"));
         }
     }
@@ -111,9 +114,9 @@ final class HyperionSkin {
         return out;
     }
 
-    private void draw(Method method, Object... args) {
+    private Object draw(Method method, Object... args) {
         try {
-            method.invoke(canvas, args);
+            return method.invoke(canvas, args);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Hyperion canvas call failed", e);
         }
@@ -158,6 +161,28 @@ final class HyperionSkin {
                 !active ? .035f : primary ? 1f : .075f + .1f * hot);
         if (focused) slice("hudRim", x - 1, y - 1, w + 2, h + 2, light, 1f);
         centered(label, x + w * .5f, y + h * .5f, h * .45f, true, active ? TEXT : 0x9A9A9E, w - 8);
+    }
+
+    record Help(List<String> lines, float width) {}
+
+    /** Use the host's line breaking and glyph metrics, including its fallback font. */
+    @SuppressWarnings("unchecked")
+    Help measure(String value) {
+        var lines = (List<String>)draw(api.wrap, value, 210, 6, 9);
+        float widest = 40;
+        for (String line : lines) widest = Math.max(widest, (float)draw(api.width, line, 9f, false));
+        return new Help(lines, Math.min(210, widest) + 16);
+    }
+
+    void tooltip(Help tip, float center, float top, float bottom, float screenWidth, float screenHeight) {
+        float w = tip.width(), h = 10 + tip.lines().size() * 12;
+        float x = Math.clamp(center - w / 2, 4f, Math.max(4f, screenWidth - w - 4));
+        float y = bottom + h + 10 <= screenHeight ? bottom + 5 : Math.max(4, top - h - 5);
+        slice("hudBg", x, y, w, h, 0x373738, 1);
+        slice("hudRim", x, y, w, h, 0xFFFFFF, .25f);
+        for (int i = 0; i < tip.lines().size(); i++) {
+            centered(tip.lines().get(i), x + w / 2, y + 11 + i * 12, 9, false, TEXT, w - 12);
+        }
     }
 
     void finish() { draw(api.flush); }

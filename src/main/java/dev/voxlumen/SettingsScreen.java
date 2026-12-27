@@ -27,7 +27,10 @@ public final class SettingsScreen extends OptionsSubScreen {
     private final String page;
     private final Properties draft;
     private Button save;
-    private QualityDraft quality;
+    private final QualityDraft quality;
+    // A page can be recreated while its shared draft is still open. Native and fixed
+    // modes hide previous choices that are not represented in the saved properties.
+    private QualityDraft rememberedQuality;
     private CycleButton<Upscaler.Backend> algorithm;
     private CycleButton<Reconstruction> preset;
     private CycleButton<FrameGen.Backend> generation;
@@ -68,7 +71,16 @@ public final class SettingsScreen extends OptionsSubScreen {
         super(parent, options, page.isEmpty() ? titleText() : text("page." + page));
         this.page = page;
         this.draft = draft;
-        if (page.equals("quality")) quality = new QualityDraft(Config.parse(draft));
+        if (page.equals("quality")) {
+            if (parent instanceof SettingsScreen root && root.draft == draft) {
+                if (root.rememberedQuality == null) root.rememberedQuality = new QualityDraft(Config.parse(draft));
+                quality = root.rememberedQuality;
+            } else {
+                quality = new QualityDraft(Config.parse(draft));
+            }
+        } else {
+            quality = null;
+        }
     }
 
     @Override protected void addTitle() {
@@ -312,6 +324,7 @@ public final class SettingsScreen extends OptionsSubScreen {
             defaults.remove("terrainMiB");
             defaults.remove("dynamicQuads");
             draft.putAll(defaults);
+            rememberedQuality = null;
             b.setMessage(text("resetDone"));
         }).width(95).build());
         row.addChild(Button.builder(text("cancel"), b -> onClose()).width(85).build());

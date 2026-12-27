@@ -5,7 +5,8 @@ record LibraryLayout(int x, int y, int width, int height, int padding, int gap, 
                      int rowsY, int toolsY, int noticeY, int footerY, float scale) {
     static final int BUTTON = 20;
 
-    static LibraryLayout fit(int viewWidth, int viewHeight, int count, int guiScale, boolean themed, boolean toolbar) {
+    static LibraryLayout fit(int viewWidth, int viewHeight, int count, int guiScale,
+                             boolean themed, boolean toolbar, boolean done) {
         if (count < 1 || count > RuntimeLibraries.Pack.values().length) throw new IllegalArgumentException("Pack count");
         // Hyperion works in physical units even at very large GUI scales.
         float scale = themed ? Math.min(2.5f / Math.max(1, guiScale),
@@ -20,7 +21,7 @@ record LibraryLayout(int x, int y, int width, int height, int padding, int gap, 
         int body = header + row * count;
         int tools = body + gap;
         int notice = tools + (toolbar ? BUTTON + gap : 0);
-        int footer = notice + 10 + gap;
+        int footer = done ? notice : notice + 10 + gap;
         int desired = footer + BUTTON + pad * 2;
         int width = Math.min(count == 1 ? 326 : 354, w - 14);
         // Minecraft normally guarantees at least 320x240. Also fit smaller embedded windows.

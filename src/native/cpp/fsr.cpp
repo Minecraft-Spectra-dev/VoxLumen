@@ -581,6 +581,13 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_voxlumen_Ffx_nativePickDllFile(
     ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
 
     if (!GetOpenFileNameW(&ofn)) {
+        // A zero extended error means the user cancelled the dialog.
+        DWORD error = CommDlgExtendedError();
+        if (error != 0) {
+            char msg[96];
+            std::snprintf(msg, sizeof(msg), "GetOpenFileNameW failed (0x%08lX)", error);
+            env->ThrowNew(env->FindClass("java/io/IOException"), msg);
+        }
         return nullptr;
     }
     return env->NewString(reinterpret_cast<const jchar*>(fileBuf), static_cast<jsize>(std::wcslen(fileBuf)));
