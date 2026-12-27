@@ -25,17 +25,25 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "path.glsl"
 #include "primary.glsl"
 
-// NativeTiles.airPrimary excludes dense lighting, rain, lightning and
+// NativeTiles.clearAir excludes dense lighting, rain, lightning and
 // intersections with the cloud layer. A static first hit with bounces
 // evaluates its sparse local lights in indirect.comp, as in trace.comp.
 // Keep the optical stack out of this shader to save registers.
-bool shadeAir(ivec2 pixel,uint index) {
-    if(handPixel(pixel))return false;
+uint shadeAir(ivec2 pixel,uint index) {
+    if(handPixel(pixel))return RETRY_PRIMARY;
     vec3 ray=rayDirection(pixel);
     Surface hit;
     bool found=traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit);
-    if(needsFullTrace || (found && ((hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
-                                  (hit.flags&PORTAL_KIND)==NETHER_PORTAL)))return false;
+    if(needsFullTrace)return RETRY_PRIMARY;
+    if(found && (scene.mode.z&SHORE)!=0u && openSurface(hit)) {
+        // The continuation slots are unused until the bed is shaded.
+        // Pass all eight FP32 attributes to shore.comp without tracing twice.
+        origins.data[index]=floatBitsToUint(vec4(hit.base,hit.skyAccess));
+        normals.data[index]=vec4(hit.normal,hit.distance);
+        return WATER_HIT;
+    }
+    if(found && ((hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
+                 (hit.flags&PORTAL_KIND)==NETHER_PORTAL))return RETRY_PRIMARY;
 
     float distanceToHit=found?hit.distance:scene.forwardFar.w;
     float visibility=found?segmentVisibility(0.,distanceToHit,hit.skyAccess):0.;
@@ -71,7 +79,7 @@ bool shadeAir(ivec2 pixel,uint index) {
     noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
     if((scene.water.x&WATER_SCATTER)!=0u && representative(pixel))
         sea.paths[pathIndex(pixel/REDUCTION)]=uvec4(0);
-    return true;
+    return 0u;
 }
 
 shared uint retryTile;
@@ -81,8 +89,9 @@ void main() {
     ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
     if(all(lessThan(pixel,ivec2(scene.dims.xy)))) {
         uint index=addressOf(pixel);
-        if(!shadeAir(pixel,index)) {
-            noisy.data[index].w=RETRY_PRIMARY;
+        uint retry=shadeAir(pixel,index);
+        if(retry!=0u) {
+            noisy.data[index].w=retry;
             atomicOr(retryTile,1u);
         }
     }

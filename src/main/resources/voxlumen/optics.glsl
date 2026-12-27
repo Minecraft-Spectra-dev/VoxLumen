@@ -11,6 +11,20 @@ uvec4 encodeWaterPath(vec3 o,vec3 d,float len,float top){
     return uvec4(packHalf2x16(o.xy),packHalf2x16(vec2(o.z,top)),packHalf2x16(d.xy),packHalf2x16(vec2(d.z,len)));
 }
 vec3 extinctionOver(float distanceM){return exp(-extinction*max(0.,distanceM));}
+// Submerged cameras never set CACHE_TILES. Match the native adaptive
+// sampling contract here, including Frame.NO_ADAPTIVE and camera cuts.
+bool adaptiveWater() {
+    return (scene.effects&2u)==0u && !progressiveRendering() && scene.eyeDeltaValid.w>0. &&
+           scene.oldForward.w==0. && all(equal(scene.dims.xy,scene.dims.zw)) &&
+           scene.mode.y>1u && (scene.mode.z&(RR_MODE_BIT|255u))==2u;
+}
+// Distance where the least-attenuated water channel drops below the visibility floor.
+float waterHorizon(vec3 throughput){
+    if(!adaptiveWater())return scene.forwardFar.w;
+    float peak=max(throughput.r,max(throughput.g,throughput.b));
+    if(peak<=.003)return 0.;
+    return min(scene.forwardFar.w,log(peak*(1./.003))/extinction.b);
+}
 float sunStrength(){
     return scene.sun.w*scene.sun.w;
 }

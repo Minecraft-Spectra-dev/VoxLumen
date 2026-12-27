@@ -194,11 +194,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             vec3 hit=hitPos+s.normal*BIAS;
             vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
             if(!wet)lit+=lightningLight(hit,s.normal,mask);
-            // A reflected cave ceiling cannot illuminate a dark pool merely
-            // because its normal points into the sky environment.
-            float access=scene.sky.w>.5 ? skyReach(s.skyAccess) : 1.;
-            if(access>0.)lit+=skyLight(s.normal,false)*(access*(.06+.18*max(s.normal.y,0)));
-            color=emitted(s)+s.base*(lit+shadowFill(s,travel+s.distance));
+            color=reflectedDiffuse(s,lit,travel+s.distance);
         }
         if(!wet) {
             float visible=cloudVisibility(p,d,s.distance);
@@ -212,7 +208,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
 }
 
 void main() {
-    bool retry=(scene.mode.z&AIR_PRIMARY)!=0u;
+    bool retry=(scene.mode.z&(AIR_PRIMARY|SHORE))!=0u;
     ivec2 pixel=ivec2(retry?queuedPixel():scheduledPixel());
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
@@ -259,7 +255,11 @@ void main() {
             }
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
-        if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
+        if(!found) {
+            float maxDist=underwater ? waterHorizon(weight*(direction.y>0.?4.:1.)) : scene.forwardFar.w;
+            if(maxDist>minT)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,maxDist,true,hit);
+            else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
+        }
         if(segment==0 && fireGuide==0u)fireGuide=hit.fireGuide;
         reactive=reactive || hit.glow.a>0. || hit.smoke>0. || (found && hit.animated);
         if(hit.smoke>0.) {
@@ -374,8 +374,7 @@ void main() {
                 weight*=1.-scatter;
             }
             float eps=foreground?BIAS:max(1.5e-4,travel*2e-5);
-            vec3 r=refract(direction,optical,before/after);
-            if(dot(r,n)>0) {optical=n;r=refract(direction,n,before/after);}
+            vec3 r=transmittedRay(direction,n,optical,before/after);
             if (dot(r,r)<.01) {
                 direction=reflect(direction,optical);
                 origin=p+n*eps;
@@ -457,7 +456,8 @@ void main() {
             direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,waterSky,false,rayMask,BIAS,false,mDist);
             if(segment==0) specHitDist=mDist;
         }
-        if (scene.mode.y>1u) {
+        if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
+                max(response.r,max(response.g,response.b))>=.0025)) {
             uint flags=PATH_ACTIVE|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
                     |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);

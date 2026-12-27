@@ -12,7 +12,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One persistent simulation per scene. Only the four view vectors travel with every frame. */
 final class WaterPass implements AutoCloseable {
     static final int GRID=320, LIGHT=192, SCALE=4;
-    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16, SCATTER=32;
+    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16, SCATTER=32, NO_WORLD_ACTORS=64;
     // Bits 8..15 and 16..23 of scene.water.x carry percentages above the simulation flags.
     private static final int CAUSTIC_SHIFT=8, DISPERSION_SHIFT=16;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;

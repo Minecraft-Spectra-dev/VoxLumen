@@ -59,10 +59,14 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
         // Reuse the live actor test to include static submerged panes only
         // where the cached ray could have crossed one. Sky tint is cached.
         uint liveMask=(mask&SELF_MASK)!=0u ? 4u : WORLD_MASK;
-        uint belowMask=cached.a>0.?(liveMask|8u):liveMask;
-        intensity*=beamFilter(p,beam,t,belowMask);
-        if(any(greaterThan(intensity,vec3(.001))) &&
-           occludedMask(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,64.),liveMask))
+        float aboveLimit=min(scene.forwardFar.w,64.);
+        // Equipment and scaled player models can extend beyond a fixed
+        // eye-centered sphere. Only skip a genuinely empty actor mask.
+        bool skipActors=liveMask==4u && (scene.water.x&NO_WORLD_ACTORS)!=0u;
+        uint belowMask=(skipActors?0u:liveMask)|(cached.a>0.?8u:0u);
+        if(belowMask!=0u) intensity*=beamFilter(p,beam,t,belowMask);
+        if(!skipActors && any(greaterThan(intensity,vec3(.001))) &&
+           occludedMask(entry+beam*.004,scene.sun.xyz,aboveLimit,liveMask))
             intensity=vec3(0);
     }
     if(w<1.) {
@@ -177,7 +181,9 @@ void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     vec3 sky=surfaceSky(local,y);
     vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
+#ifndef SHORE_PASS
     if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;
+#endif
     float surfaceRatio=whiteFoam/max(.001,whiteFoam+subsurface);
     vec3 tint=mix(vec3(.58,.86,.92),vec3(.96,.99,1.),surfaceRatio);
     direct+=weight*amount*tint*light;

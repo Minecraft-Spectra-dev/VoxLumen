@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere, coverage, refresh, airPrimary, glareSource, glare;
+    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
     private final Gpu.Buffer emptyWater;
@@ -55,6 +55,7 @@ final class Kernels implements AutoCloseable {
         refresh = gpu.pipeline(layout, "refresh");
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
         airPrimary = gpu.pipeline(layout, "air_primary");
+        shore = gpu.pipeline(layout, "shore");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -550,6 +551,10 @@ final class Kernels implements AutoCloseable {
         // Only the complex primary rays consume this queue. After a split,
         // indirect lighting still runs on every pixel, including fast hits.
         boolean reuse = (flags & NativeTiles.REUSE) != 0;
+        if ((flags & NativeTiles.SHORE) != 0) {
+            paths(cmd, shore, images, true);
+            next(cmd);
+        }
         paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
         next(cmd);
         frame.mark(cmd, FrameStats.Stage.TRACE);
@@ -644,6 +649,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, coverage, null);
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);
+        vkDestroyPipeline(gpu.d, shore, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
         vkDestroyPipeline(gpu.d, clouds, null);

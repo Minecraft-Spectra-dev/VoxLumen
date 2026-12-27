@@ -153,6 +153,19 @@ public final class Checks {
         plan.plan(view.putInt(Frame.FLAGS_OFFSET,source).putFloat(Frame.VIEW_BYTES-4,7),Integer.MAX_VALUE);
         check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.AIR_PRIMARY)!=0,"Sparse illumination is handled by indirect");
         view.putFloat(Frame.VIEW_BYTES-4,0);
+        view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL|WaterPass.SUN|WaterPass.SCATTER);
+        plan.reset();
+        for(int i=0;i<5;i++) {
+            plan.plan(view,Integer.MAX_VALUE);
+            int flags=view.getInt(Frame.FLAGS_OFFSET);
+            check(((flags&NativeTiles.SHORE)!=0)==(i!=2),"Shore primary routing "+i);
+            if(i!=2)check((flags&(NativeTiles.AIR_PRIMARY|NativeTiles.REUSE))!=0,"Shore work list unavailable");
+        }
+        plan.plan(view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL|WaterPass.BOATS),Integer.MAX_VALUE);
+        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)==0,"Boat clipping requires full water trace");
+        plan.plan(view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL).putFloat(Frame.VIEW_BYTES-4,1),Integer.MAX_VALUE);
+        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)==0,"Local lighting requires full reflection");
+        view.putFloat(Frame.VIEW_BYTES-4,0);
         for(int[] diff:new int[][] {
                 {172,CameraMedium.ICE.ordinal()}, {Frame.EFFECTS,2}, {Frame.EFFECTS,4}, {Frame.EFFECTS,8},
                 {Frame.SKY_OFFSET+12,0}, {Frame.VIEW_BYTES-4,Float.floatToIntBits(8)}, {Frame.VIEW_BYTES-8,1},
@@ -164,7 +177,7 @@ public final class Checks {
             view.putInt(Frame.FLAGS_OFFSET,source).putInt(diff[0],diff[1]);
             plan.reset();
             plan.plan(view,Integer.MAX_VALUE);
-            check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.AIR_PRIMARY)==0,
+            check((view.getInt(Frame.FLAGS_OFFSET)&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==0,
                     "Full optical path required for "+Arrays.toString(diff));
             view.putInt(diff[0],old);
         }
@@ -1367,7 +1380,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
                 "glare_source", "glare", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
@@ -1391,13 +1404,13 @@ public final class Checks {
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
-            check(ray == Set.of("trace", "trace_orbit", "air_primary", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
-                case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "trace", "trace_orbit", "shore" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
@@ -1420,7 +1433,7 @@ public final class Checks {
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
-            if (Set.of("trace", "trace_orbit", "air_primary", "volumetric", "water_volume").contains(name))
+            if (Set.of("trace", "trace_orbit", "air_primary", "shore", "volumetric", "water_volume").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);

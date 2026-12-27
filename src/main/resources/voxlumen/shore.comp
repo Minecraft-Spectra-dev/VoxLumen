@@ -1,0 +1,136 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "atmosphere.glsl"
+#include "weather.glsl"
+#include "water.glsl"
+#include "cloud_density.glsl"
+#define AIR_PRIMARY_PASS
+#define SHORE_PASS
+bool needsFullTrace=false;
+#include "hit.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=6,std430) buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
+layout(set=0,binding=13,std430) buffer PathNormal { vec4 data[]; } normals;
+#include "cache.glsl"
+#include "cloud_map.glsl"
+#include "air.glsl"
+#include "optics.glsl"
+#include "shadow.glsl"
+#include "lightning.glsl"
+#include "radiance.glsl"
+#include "path.glsl"
+#include "primary.glsl"
+#include "water_transport.glsl"
+
+// One free surface, a first-order reflection and a refracted diffuse hit.
+// Keep tracer loops, animated materials and multi-interface paths in trace.
+bool ordinary(Surface s) {
+    return !s.animated && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
+}
+
+bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
+    Surface s;
+    bool found=traceSurface(origin,d,SCENE_MASK,minT,max(.01,scene.forwardFar.w-travel),false,false,s);
+    if(needsFullTrace)return false;
+    if(!found) {
+        color=skyLight(d,true,true);
+        return true;
+    }
+    if(!ordinary(s))return false;
+    vec3 offset=origin+d*s.distance+s.normal*BIAS;
+    color=reflectedDiffuse(s,directSun(offset,s.normal,false),travel+s.distance);
+    float visibility=segmentVisibility(travel,s.distance,s.skyAccess);
+    if(visibility<1.)color=mix(skyLight(d,false),color,visibility);
+    return true;
+}
+
+bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
+    vec3 n=face.xyz,p=ray*face.w;
+    float depth=face.w,speed;
+    vec3 optical=waveHit(p,ray,n,depth,speed);
+    float visibility=segmentVisibility(0.,depth,material.w);
+    if(visibility<=0.)return false;
+    vec3 direct=vec3(0),weight=vec3(1);
+    throughAir(pixel,0.,depth,visibility,direct,weight);
+    if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
+    weight*=visibility;
+    uint packed=encodeNormal(optical)|SPEC_BIT;
+    if(outline(p))packed|=EDGE_BIT;
+    if((scene.water.x&RIPPLES)!=0u)aeration(p,optical,index,direct,weight);
+
+    float eps=max(1.5e-4,depth*2e-5);
+    vec3 transmitted=transmittedRay(ray,n,optical,ETA);
+    if(dot(transmitted,transmitted)<.01)return false;
+    vec3 reflected;
+    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,reflected))return false;
+    float f=fresnel(ray,transmitted,optical,ETA);
+    direct+=weight*f*reflected;
+    weight*=1.-f;
+    weight*=mix(vec3(1),sqrt(material.rgb),.09);
+
+    vec3 origin=p-n*eps,d=normalize(transmitted);
+    float maxBed=waterHorizon(weight);
+    Surface bed;
+    bool found=maxBed>eps*.25 && traceSurface(origin,d,WORLD_MASK,eps*.25,maxBed,true,false,bed);
+    if(needsFullTrace || (found && !ordinary(bed)))return false;
+    float top=scene.tide.z+p.y;
+    bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
+    vec2 wet=vec2(0);
+    uvec4 path=uvec4(0);
+    throughWater(origin,d,found?bed.distance:scene.forwardFar.w,top,material.w,
+                 recordPath,direct,weight,wet,path);
+    if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=path;
+    vec3 response=vec3(0);
+    uvec4 continuation=uvec4(0);
+    if(found) {
+        vec3 offset=origin+bed.distance*d+BIAS*bed.normal;
+        direct+=weight*emitted(bed);
+        response=weight*bed.base;
+        // Only shade a real bed hit, after traversing the wet segment.
+        direct+=response*(surfaceSun(offset,bed.normal,true,top)+shadowFill(bed,depth+bed.distance));
+        if(!adaptiveWater() || scene.lightCount>0. || max(response.r,max(response.g,response.b))>=.0025) {
+            continuation=uvec4(floatBitsToUint(offset),PATH_ACTIVE|IN_WATER|
+                    ((bed.flags&PARTICLE)!=0u?PATH_PARTICLE:0u));
+            normals.data[index]=vec4(bed.normal,-1.);
+        }
+    }
+    origins.data[index]=continuation;
+    uvec4 guide=primaryGuide(direct,response,packed);
+    guide.w=waterGuide(wet,true,speed);
+    guides.data[index]=guide;
+    noisy.data[index]=encodeSample(Sample(vec3(0),-1.,depth,packed));
+    // refresh.comp only uses depth on fully diffuse tiles. Water always
+    // refreshes, so the low bits need no per-pixel distance reduction.
+    if((scene.mode.z&CACHE_REUSE)!=0u)
+        atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,0x40000000u);
+    return true;
+}
+
+void main() {
+    ivec2 pixel=ivec2(queuedPixel());
+    if(any(greaterThanEqual(pixel,ivec2(scene.dims.xy))))return;
+    uint index=addressOf(pixel);
+    vec3 ray=rayDirection(pixel);
+    vec4 face,material;
+    if((scene.mode.z&AIR_PRIMARY)!=0u) {
+        if(noisy.data[index].w!=WATER_HIT)return;
+        face=normals.data[index];
+        material=uintBitsToFloat(origins.data[index]);
+    } else {
+        // Last frame's guide is only a routing hint. Query the surface again
+        // to respect moving entities, animation, hands and water edits.
+        noisy.data[index].w=RETRY_PRIMARY;
+        if(handPixel(pixel) || (guides.data[index].w&(WET_GUIDE|WATER_SURFACE))!=(WET_GUIDE|WATER_SURFACE))return;
+        Surface hit;
+        if(!traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit)
+                || needsFullTrace || !openSurface(hit))return;
+        face=vec4(hit.normal,hit.distance);
+        material=vec4(hit.base,hit.skyAccess);
+    }
+    if(!shadeWater(pixel,index,ray,face,material))noisy.data[index].w=RETRY_PRIMARY;
+}

@@ -5,7 +5,7 @@ const int FOCUS=3*WIND/2;
 const float DRY=-65536., STEP_HEIGHT=.43, ETA=1./1.333;
 const uint WIND_ENABLED=1u, RIPPLES=2u, WATER_SUN=4u, LOCAL_WATER=8u;
 const uint WATER_ENABLED=WIND_ENABLED|RIPPLES;
-const uint BOATS=16u, WATER_SCATTER=32u;
+const uint BOATS=16u, WATER_SCATTER=32u, NO_WORLD_ACTORS=64u;
 struct Contact {
     vec4 site;      // grid XZ, waterline Y, kernel radius (body search radius for a hull)
     vec4 impulse;   // signed strength, direction XZ, immersion (0 for a spot)

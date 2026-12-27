@@ -1,6 +1,6 @@
-// The simple pass writes complete primary results or tags the pixel for
-// trace.comp. No continuation or partially shaded ray crosses this boundary.
-const uint AIR_PRIMARY=1u<<20, RETRY_PRIMARY=0xffffffffu;
+// Both sentinels are outside the encoding of a normal and its surface flags.
+const uint AIR_PRIMARY=1u<<20, SHORE=1u<<21;
+const uint RETRY_PRIMARY=0xffffffffu, WATER_HIT=0xfffffffeu;
 // Local, non-directional fill uses the baked corner occlusion of the
 // visible receiver. Optical paths attenuate the receiver's contribution
 // with the same Fresnel, absorption and tint as any other surface light.
@@ -13,6 +13,24 @@ vec3 shadowFill(Surface hit,float travel) {
     float depth=1./(1.+.00042*travel*travel);
     float diffuse=shade*(.35+.65*shade)*(.92+.13*hit.normal.y);
     return vec3(.058,.066,.079)*(depth*diffuse*fillLightStrength());
+}
+bool openSurface(Surface hit) {
+    // A single air-to-water interface. Leave joins, ice and lit materials
+    // to the original path, including unusual geometry from resource packs.
+    return (hit.flags&(GLASS|WATER|DYNAMIC|METAL|ICE|SEALED|GLASS_JOIN|(15u<<8)))==(GLASS|WATER)
+        && hit.normal.y>.72 && !hit.animated;
+}
+vec3 reflectedDiffuse(Surface hit,vec3 lit,float travel) {
+    // A reflected cave ceiling cannot illuminate a dark pool merely
+    // because its normal points into the sky environment.
+    float access=scene.sky.w>.5 ? skyReach(hit.skyAccess) : 1.;
+    if(access>0.)lit+=skyLight(hit.normal,false)*(access*(.06+.18*max(hit.normal.y,0)));
+    return emitted(hit)+hit.base*(lit+shadowFill(hit,travel));
+}
+vec3 transmittedRay(vec3 d,vec3 n,inout vec3 optical,float eta) {
+    vec3 r=refract(d,optical,eta);
+    if(dot(r,n)>0) {optical=n;r=refract(d,n,eta);}
+    return r;
 }
 bool handPixel(ivec2 pixel) {
     return all(greaterThanEqual(uvec2(pixel),scene.handRange&65535u))

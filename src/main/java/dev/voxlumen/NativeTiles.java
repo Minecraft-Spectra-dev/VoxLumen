@@ -5,7 +5,7 @@ import java.nio.ByteBuffer;
 /** Validity of the native, unjittered per-pixel radiance cache.
  * The GPU records which tiles include moving geometry or animated materials. */
 final class NativeTiles {
-    static final int TRACK=1<<11, REUSE=1<<12, SEED=1<<13, AIR_PRIMARY=1<<20;
+    static final int TRACK=1<<11, REUSE=1<<12, SEED=1<<13, AIR_PRIMARY=1<<20, SHORE=1<<21;
     private static final int OLD_UPSCALING=92, EYE=96, VALID=108, DIMENSIONS=144;
     private static final int MEDIUM=172;
     private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
@@ -38,18 +38,17 @@ final class NativeTiles {
         return Math.max(Math.abs(base+.5f*thickness-y),.25f*thickness);
     }
 
-    // Before a cache seed the work list is idle. Reuse it for the pixels
-    // that need the full dielectric / volume shader on a moving camera.
-    private static boolean airPrimary(ByteBuffer view,int flags) {
+    private static boolean clearAir(ByteBuffer view) {
         // The End, spectator cutaway and progressive rendering use the full shader.
-        if ((flags&(SEED|REUSE))!=0 || view.getInt(MEDIUM)!=CameraMedium.AIR.ordinal()
+        if (view.getInt(MEDIUM)!=CameraMedium.AIR.ordinal()
                 || view.getFloat(Frame.SKY_OFFSET+12)<.5f || view.getFloat(Frame.ORBIT+12)!=0
                 || (view.getInt(Frame.EFFECTS)&(Frame.NO_ADAPTIVE|Frame.SPECTATOR|Frame.PROGRESSIVE))!=0
                 || view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0
                 || view.getFloat(Frame.WEATHER_OFFSET+12)!=0 || view.getInt(PuddleMap.META)!=0
                 || view.getFloat(Frame.SHADOW_OFFSET+12)<=0) return false;
         if(view.getFloat(Frame.VIEW_BYTES-24)==0)return true;
-        float altitude=view.getFloat(Frame.VIEW_BYTES-56), far=view.getFloat(44);
+        // Include the displacement allowed by waveHit at the far end.
+        float altitude=view.getFloat(Frame.VIEW_BYTES-56), far=view.getFloat(44)+1;
         float bottom=view.getFloat(Frame.VIEW_BYTES-48);
         float top=view.getFloat(Frame.HIGH_CLOUD+12)>0
                 ? view.getFloat(Frame.HIGH_CLOUD+16)+view.getFloat(Frame.HIGH_CLOUD+20)
@@ -58,7 +57,7 @@ final class NativeTiles {
     }
 
     void plan(ByteBuffer view,int maxStorage) {
-        int flags=view.getInt(Frame.FLAGS_OFFSET)&~(TRACK|REUSE|SEED|AIR_PRIMARY);
+        int flags=view.getInt(Frame.FLAGS_OFFSET)&~(TRACK|REUSE|SEED|AIR_PRIMARY|SHORE);
         // Accumulation needs a fresh path at every pixel on every frame.
         // Keep the revision set by Scene on mesh addition, eviction or replacement.
         if ((view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0) {
@@ -138,7 +137,14 @@ final class NativeTiles {
         if(age>=3)flags|=REUSE;
         else if(age==2)flags|=SEED;
         if(age<3)age++;
-        if(airPrimary(view,flags))flags|=AIR_PRIMARY;
+        if((flags&SEED)==0 && clearAir(view)) {
+            // Moving views build a work list in air_primary. At rest the
+            // refresh pass already lists every visible free water surface.
+            if((flags&REUSE)==0)flags|=AIR_PRIMARY;
+            if(view.getFloat(Frame.VIEW_BYTES-4)==0 &&
+                    (view.getInt(Frame.WATER_OFFSET)&(WaterPass.LOCAL|WaterPass.BOATS))==WaterPass.LOCAL)
+                flags|=SHORE;
+        }
         view.putInt(Frame.FLAGS_OFFSET,flags|TRACK);
     }
 

@@ -228,6 +228,10 @@ final class Scene implements AutoCloseable {
             frame.add(blas,address,0,2,0,0,0);
         }
         frame.worldQuads=actors;
+        if (actors==0 && self==0 && water.sun()) {
+            int wf=frame.sceneUpload.mapped.getInt(Frame.WATER_OFFSET)|WaterPass.NO_WORLD_ACTORS;
+            frame.sceneUpload.mapped.putInt(Frame.WATER_OFFSET,wf);
+        }
         frame.uploadScene(cmd,tiles);
         Accel.uploadsReady(cmd);
         Accel.bottomReady(cmd);
