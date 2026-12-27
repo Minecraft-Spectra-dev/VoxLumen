@@ -114,6 +114,7 @@ public final class Dynamic implements VertexConsumer {
             if (data.position() >= limit * QUAD) { reportLimit(); return; }
             if (submit instanceof ModelFeatureRenderer.Submit<?> model) model(model);
             else if (submit instanceof FlameFeatureRenderer.Submit flame) flame(flame);
+            else if (submit instanceof LeashFeatureRenderer.Submit leash) leash(leash);
             else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
             else if (submit instanceof BlockModelFeatureRenderer.Submit block) block(block);
             else if (submit instanceof MovingBlockFeatureRenderer.Submit moving && moving.outlineColor()==0) moving(moving);
@@ -169,6 +170,38 @@ public final class Dynamic implements VertexConsumer {
         // Slot zero is the animated block atlas. Billboards must not cast solid shadows.
         begin(0,CUTOUT | PARTICLE | (15<<EMISSION),false);
         ((FlameAccess)flames).vl$flame(s,this,sprites.get(ModelBakery.FIRE_0),sprites.get(ModelBakery.FIRE_1));
+    }
+    private void leash(LeashFeatureRenderer.Submit s) {
+        final int steps=24, dark=0xff594735, light=0xff7f664c;
+        final float radius=.025f;
+        var leash=s.leashState();
+        var delta=leash.end.subtract(leash.start);
+        if (!(delta.lengthSqr()>1e-10)) return;
+        var transform=s.pose().translate((float)leash.offset.x,(float)leash.offset.y,(float)leash.offset.z);
+        float x=(float)delta.x, y=(float)delta.y, z=(float)delta.z;
+        float horizontal=(float)Math.hypot(x,z);
+        boolean vertical=horizontal<1e-5f;
+        begin(WHITE,0,false);
+        // Expand vanilla's two crossing triangle strips into independent quads.
+        // For vertical leads use two horizontal width axes instead of dividing by zero.
+        for(int side=-1;side<=1;side+=2) {
+            float dx=vertical ? radius : radius*z/horizontal;
+            float dy=vertical ? 0 : radius*side;
+            float dz=vertical ? radius*side : -radius*x/horizontal;
+            float px=0,py=radius,pz=0;
+            int color=side<0 ? dark : light;
+            for(int step=1;step<=steps;step++) {
+                float t=(float)step/steps;
+                float rise=!leash.slack?t:y>0?t*t:t*(2-t);
+                float qx=x*t,qy=radius+y*rise,qz=z*t;
+                int next=color==dark ? light : dark;
+                addVertex(transform,px-dx,py-dy,pz-dz).setColor(color);
+                addVertex(transform,px+dx,py+dy,pz+dz).setColor(color);
+                addVertex(transform,qx+dx,qy+dy,qz+dz).setColor(next);
+                addVertex(transform,qx-dx,qy-dy,qz-dz).setColor(next);
+                px=qx;py=qy;pz=qz;color=next;
+            }
+        }
     }
     private <S> void model(ModelFeatureRenderer.Submit<S> s) {
         if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;

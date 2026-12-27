@@ -6,6 +6,7 @@ import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -17,6 +18,7 @@ import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import java.nio.*;
@@ -84,6 +86,38 @@ public final class EntityFixture {
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
         flames(capture,data);
+        leashes(capture,data);
+    }
+    private static void leashes(Dynamic capture,ByteBuffer data) {
+        var storage=new SubmitNodeStorage();
+        var pose=new PoseStack();
+        pose.translate(2,1,-3);
+        var leash=new EntityRenderState.LeashState();
+        leash.offset=new Vec3(.5,1,0);
+        leash.start=new Vec3(100,65,100);
+        for(int height:new int[]{2,-2,0}) for(boolean slack:new boolean[]{false,true}) {
+            leash.slack=slack;
+            leash.end=leash.start.add(height==0?4:0,height,0);
+            storage.submitLeash(pose,leash);
+            capture.consume(storage);
+            check(data.position()==48*QUAD,"Incomplete leash strips");
+            for(int i=0;i<data.position();i+=STRIDE) {
+                for(int c=0;c<3;c++) check(Float.isFinite(data.getFloat(i+c*4)),"Invalid leash position");
+                check(data.getInt(i+24)==(DYNAMIC|(Dynamic.WHITE<<TEXTURE)),"Unexpected leash material");
+            }
+            int mid=12*QUAD;
+            float x=(data.getFloat(mid)+data.getFloat(mid+STRIDE))*.5f;
+            float y=(data.getFloat(mid+4)+data.getFloat(mid+STRIDE+4))*.5f;
+            check(Math.abs(x-(height==0?4.5f:2.5f))<.0001f,"Leash attachment");
+            check(Math.abs(y-(2.025f+height*.5f-(slack?Math.abs(height)*.25f:0)))<.0001f,"Leash slack");
+            check(data.getInt(20)!=data.getInt(QUAD+20),"Missing alternating leash color");
+            data.clear();
+        }
+        leash.end=leash.start;
+        storage.submitLeash(pose,leash);
+        capture.consume(storage);
+        check(data.position()==0,"Coincident leash anchors");
+        System.out.println("  Leash attachment, slack, vertical and coincident ends PASS");
     }
     private static TextureAtlasSprite sprite(int x) {
         var id=Identifier.withDefaultNamespace("fire_test");
