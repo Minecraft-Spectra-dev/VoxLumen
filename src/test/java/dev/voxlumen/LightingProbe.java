@@ -5,7 +5,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
-    static final int FRAMES=45;
+    static final int FRAMES=46;
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -58,6 +58,16 @@ final class LightingProbe {
                 lights.add(new Light(1.5f,.5f,.5f,1,1,0,0,0),-.5f,-.5f,-1.5f,0);
                 quad(dst,.82f,1.2f,-1.15f,-1,(15<<EMISSION)|(1<<12));
             }
+        } else if(index==45) {
+            // Equally lit swatches. Overlay RGB is applied after tint, before linearization.
+            int base=CUTOUT|(6<<EMISSION), model=base|DYNAMIC|WATER_BODY|(63<<TEXTURE);
+            quad(dst,-3,-1.6f,-2,0xff606060,model);
+            quad(dst,-1.6f,-.8f,-2,0xff606060,model|RED_OVERLAY);
+            quad(dst,-.8f,0,-2,0xff606060,model|(6<<OVERLAY));
+            quad(dst,0,.8f,-2,0xff606060,model|(15<<OVERLAY));
+            quad(dst,.8f,1.6f,-2,0xff606060,base|RED_OVERLAY); // terrain light cell
+            quad(dst,1.6f,3,-2,0x00606060,model|RED_OVERLAY);
+            quad(dst,-5,5,-3,0xff000000,0);
         } else if(index==41) {
             // Self-player head around eye: invisible to primary camera ray on the left,
             // reflected in the metal mirror on the right.
@@ -162,6 +172,20 @@ final class LightingProbe {
         int r=center&255,g=center>>8&255,blue=center>>16&255;
         System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);
         switch(f) {
+            case 45 -> {
+                var row=b.slice(108*384*4,384*4).order(b.order()).asIntBuffer();
+                int normal=row.get(32), hurt=row.get(96), partial=row.get(160), white=row.get(224);
+                System.out.printf("  Entity overlay ABGR normal=%08x hurt=%08x partial=%08x white=%08x terrain=%08x%n",
+                        normal,hurt,partial,white,row.get(288));
+                check((hurt&255)>(normal&255)+25 && (hurt>>8&255)<(normal>>8&255)-15,"Hurt overlay");
+                for(int shift=0;shift<24;shift+=8) {
+                    int before=normal>>shift&255, mid=partial>>shift&255, after=white>>shift&255;
+                    check(mid>before+25 && after>mid+25,"White flash progress");
+                    // Display dithering may round identical inputs to adjacent levels.
+                    check(Math.abs((row.get(288)>>shift&255)-before)<=1,"Terrain light cell interpreted as an overlay");
+                }
+                check((row.get(352)&0xffffff)==0,"Overlay filled a transparent texel");
+            }
             case 41 -> {
                 int left=b.getInt(4*(108*384+96)), mirror=b.getInt(4*(108*384+196)), edge=b.getInt(4*(108*384+288));
                 int lr=left&255, lg=left>>8&255, lb=left>>16&255;

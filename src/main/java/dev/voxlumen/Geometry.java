@@ -14,9 +14,11 @@ public final class Geometry {
     public static final int CUTOUT = 1, GLASS = 2, WATER = 4, METAL = 8, DYNAMIC = 16, HAND = 32;
     public static final int GRASS_BASE=64, GRASS_OVERLAY=128;
     static final int IDENTITY=0xe4; // Two bits per corner, in order 0, 1, 2, 3.
-    public static final int EMISSION = 8, TEXTURE = 16;
-    // Bits 12 and 13 have these meanings only on dynamic geometry.
-    public static final int PARTICLE=1<<12, WATER_BODY=1<<13, GLASS_COLOR=24;
+    public static final int EMISSION = 8, GLASS_COLOR = 24;
+    // Dynamic faces reuse terrain's grass bits and light owner. Bits 12..16 store
+    // the overlay (0 = none, 1..15 = white, 16 = red), 17..23 the texture slot.
+    public static final int PARTICLE=1<<6, WATER_BODY=1<<7, OVERLAY=12, TEXTURE=17;
+    static final int RED_OVERLAY=16<<OVERLAY;
     // On a non-emissive solid interface bits 12..17 hold the waterline.
     static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
     static final int ICE=1<<29, SEALED=1<<30;

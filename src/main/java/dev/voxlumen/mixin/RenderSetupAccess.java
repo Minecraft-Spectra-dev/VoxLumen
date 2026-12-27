@@ -8,4 +8,5 @@ import java.util.Map;
 @Mixin(RenderSetup.class)
 public interface RenderSetupAccess {
     @Accessor("textures") Map<String, ?> vl$textures();
+    @Accessor("useOverlay") boolean vl$useOverlay();
 }

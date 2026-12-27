@@ -119,6 +119,7 @@ final class TransformChecks {
             Class.forName(target,false,verifyLoader).getDeclaredMethods();
         }
         System.out.println("  JVM verification (initialization disabled): "+patched.size());
+        Class.forName("dev.voxlumen.EntityFixture",true,verifyLoader).getMethod("run").invoke(null);
         if (indigo) Class.forName("dev.voxlumen.IndigoFixture",true,verifyLoader).getMethod("run").invoke(null);
         return total;
     }

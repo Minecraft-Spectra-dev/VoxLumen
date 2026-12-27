@@ -24,7 +24,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** CPU extraction only. All supported feature types feed a camera-relative, dynamic BLAS. */
 public final class Dynamic implements VertexConsumer {
-    public static final int TEXTURES = 64, WHITE = 255;
+    public static final int TEXTURES = 64, WHITE = TEXTURES;
     private static final Direction[] SIDES = Direction.values();
     private final long[] views = new long[TEXTURES];
     private final Map<Identifier,Integer> slots = new HashMap<>();
@@ -35,7 +35,7 @@ public final class Dynamic implements VertexConsumer {
     private ByteBuffer data;
     private TextureManager textures;
     private int mode, vertex = -1;
-    private boolean warned, hands;
+    private boolean warned, hands, useOverlay;
     private int worldQuads, selfQuads, handStart;
     final BoatMasks boats=new BoatMasks();
     private final HeldLights held=new HeldLights();
@@ -47,12 +47,15 @@ public final class Dynamic implements VertexConsumer {
     public int selfQuads() { return selfQuads; }
     public int handStart() { return handStart; }
     public int handQuads() { return data.position()/QUAD - handStart; }
-    public void collect(Minecraft client, ByteBuffer target, boolean firstPersonPlayer) {
+    void reset(ByteBuffer target) {
         data = target.clear();
         boats.clear();
         vertex = -1;
         slots.clear();
         typeSlots.clear();
+    }
+    public void collect(Minecraft client, ByteBuffer target, boolean firstPersonPlayer) {
+        reset(target);
         textures = client.getTextureManager();
         int block = texture(client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).location());
         if (block != 0) throw new IllegalStateException("VoxLumen needs the 26.4 block texture atlas");
@@ -101,7 +104,7 @@ public final class Dynamic implements VertexConsumer {
         }
         hands=false;
     }
-    private void consume(SubmitNodeStorage storage) {
+    void consume(SubmitNodeStorage storage) {
         storage.drainPhases(phase -> phase.sortInto((submit, ordered) -> {
             if (data.position() >= limit * QUAD) { reportLimit(); return; }
             if (submit instanceof ModelFeatureRenderer.Submit<?> model) model(model);
@@ -111,7 +114,7 @@ public final class Dynamic implements VertexConsumer {
             else if (submit instanceof QuadParticleFeatureRenderer.Submit particles) particles(particles);
             else if (submit instanceof CustomFeatureRenderer.Submit custom && !custom.renderType().isOutline()
                     && custom.renderType().primitiveTopology()==PrimitiveTopology.QUADS) {
-                begin(texture(custom.renderType()),CUTOUT);
+                begin(texture(custom.renderType()),CUTOUT,setup(custom.renderType()).vl$useOverlay());
                 custom.customGeometryRenderer().render(custom.pose(),this);
             }
             data.position(data.position() / QUAD * QUAD);
@@ -139,21 +142,24 @@ public final class Dynamic implements VertexConsumer {
     private int texture(RenderType type) {
         Integer value = typeSlots.get(type);
         if (value != null) return value;
-        var setup = ((RenderTypeAccess)type).vl$state();
-        var binding = ((RenderSetupAccess)(Object)setup).vl$textures().get("Sampler0");
+        var binding = setup(type).vl$textures().get("Sampler0");
         int result = binding instanceof BindingAccess access ? texture(access.vl$location()) : WHITE;
         typeSlots.put(type,result);
         return result;
     }
-    private void begin(int texture, int flags) {
+    private static RenderSetupAccess setup(RenderType type) {
+        return (RenderSetupAccess)(Object)((RenderTypeAccess)type).vl$state();
+    }
+    private void begin(int texture, int flags, boolean overlay) {
         mode = flags | DYNAMIC | (hands ? HAND : 0) | (texture << TEXTURE);
+        useOverlay = overlay;
     }
     private <S> void model(ModelFeatureRenderer.Submit<S> s) {
         if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;
         boolean patch=s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask();
         int start=data.position();
         boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
-        begin(patch?WHITE:texture(s.renderType()), CUTOUT | (body?WATER_BODY:0));
+        begin(patch?WHITE:texture(s.renderType()), CUTOUT | (body?WATER_BODY:0),setup(s.renderType()).vl$useOverlay());
         pose.last().set(s.pose());
         s.model().setupAnim(s.state());
         var consumer = s.uvMapping() == null ? this : s.uvMapping().wrap(this);
@@ -166,6 +172,7 @@ public final class Dynamic implements VertexConsumer {
     }
     private void item(ItemFeatureRenderer.Submit s) {
         int start=data.position();
+        instance.setOverlayCoords(s.overlayCoords());
         heldItem=hands && s.displayContext().firstPerson() ? held.get(s.displayContext().leftHand()) : null;
         for (var quad:s.quads()) baked(quad,s.pose(),s.tintLayers(),-1);
         if(heldItem!=null) heldItem.locate(data,start);
@@ -181,7 +188,7 @@ public final class Dynamic implements VertexConsumer {
         renderer.tesselateBlock((x,y,z,q,inst) -> {
             pose.pushPose();
             pose.translate(x,y,z);
-            begin(0,CUTOUT);
+            begin(0,CUTOUT,false);
             inst.setBrightness((short)255);
             putBakedQuad(pose.last(),q,inst);
             pose.popPose();
@@ -190,6 +197,7 @@ public final class Dynamic implements VertexConsumer {
     }
     private void block(BlockModelFeatureRenderer.Submit s) {
         if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;
+        instance.setOverlayCoords(setup(s.renderType()).vl$useOverlay() ? s.overlayCoords() : OverlayTexture.NO_OVERLAY);
         for (var part:s.modelParts()) {
             for (var side:SIDES) for (var q:part.getQuads(side)) baked(q,s.pose(),s.tintLayers(),s.tintColor());
             for (var q:part.getQuads(null)) baked(q,s.pose(),s.tintLayers(),s.tintColor());
@@ -198,16 +206,16 @@ public final class Dynamic implements VertexConsumer {
     private void baked(BakedQuad quad, PoseStack.Pose p, int[] colors, int tint) {
         var m = quad.materialInfo();
         int i = m==null ? -1 : m.tintIndex();
-        int flags=material(CUTOUT,quad,BlockSpriteIndex.current());
+        int flags=material(CUTOUT,quad,BlockSpriteIndex.current())&~(GRASS_BASE|GRASS_OVERLAY);
         if(heldItem!=null && !heldItem.name.isEmpty())
             flags=(flags&~(15<<EMISSION)) | (heldItem.level<<EMISSION) | heldItem.glass;
-        begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags);
+        begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags,true);
         instance.setColor(i >= 0 && i < colors.length ? ARGB.multiply(tint,colors[i]) : tint);
         putBakedQuad(p,quad,instance);
     }
     private void particles(QuadParticleFeatureRenderer.Submit s) {
         for (var layer:s.particles().layers()) if (layer.translucent() == s.translucent()) {
-            begin(texture(layer.textureAtlasLocation()), CUTOUT | PARTICLE);
+            begin(texture(layer.textureAtlasLocation()), CUTOUT | PARTICLE,false);
             s.particles().buildLayer(layer,this);
         }
     }
@@ -227,7 +235,14 @@ public final class Dynamic implements VertexConsumer {
     @Override public VertexConsumer setUv(float u,float v) {
         if (vertex>=0) data.putFloat(vertex+12,u).putFloat(vertex+16,v); return this;
     }
-    @Override public VertexConsumer setUv1(int u,int v) { return this; }
+    @Override public VertexConsumer setUv1(int u,int v) {
+        if (vertex>=0 && useOverlay) {
+            // OverlayTexture's lower eight rows are solid red, independent of white progress.
+            int effect = v<8 ? RED_OVERLAY : Math.clamp(u,0,15)<<OVERLAY;
+            if (effect!=0) data.putInt(vertex+24,mode|effect);
+        }
+        return this;
+    }
     @Override public VertexConsumer setUv2(int u,int v) { return this; }
     @Override public VertexConsumer setUv3(float u,float v) { return this; }
     @Override public VertexConsumer setNormal(float x,float y,float z) { return this; }
