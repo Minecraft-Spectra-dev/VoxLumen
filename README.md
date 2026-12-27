@@ -1,7 +1,8 @@
 # VoxLumen
+<img width="3840" height="1302" alt="voxlumen-06-Landscape" src="https://github.com/user-attachments/assets/12d3d7ed-fcec-4cdb-bd4e-c6756222fd55" />
 
-给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS、DLAA、光线重构（RR）、AMD FSR 和帧生成。
-
+# DLSS DLAA FSR
+##给 Minecraft Java 版 26.4.x 用的客户端光追模组。它用 Vulkan 路径追踪绘制世界，保留原版界面，支持 NVIDIA DLSS、DLAA、光线重构（RR）、AMD FSR 和帧生成。
 在 [GitHub Releases](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) 的 **Assets** 中下载对应游戏版本的 JAR。当前构建使用 `voxlumen-fabric-mc26.4-0.0.3.jar` 这样的文件名。Windows x64 版已包含 DLSS 运行库和 JNI 桥接组件，无需单独安装 SDK。
 
 ## 怎么用
