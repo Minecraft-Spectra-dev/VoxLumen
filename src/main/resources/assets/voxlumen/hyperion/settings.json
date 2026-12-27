@@ -67,7 +67,9 @@
         {"id": "volumes.moon", "property": "volumeMoon", "type": "slider", "label": "voxlumen.volumeMoon", "hint": "voxlumen.hint.volumeMoon", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "volumes.local", "property": "volumeLocal", "type": "slider", "label": "voxlumen.volumeLocal", "hint": "voxlumen.hint.volumeLocal", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "volumes.lightning", "property": "volumeLightning", "type": "slider", "label": "voxlumen.volumeLightning", "hint": "voxlumen.hint.volumeLightning", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
-        {"id": "volumes.cloudShadows", "property": "volumeCloudShadows", "type": "slider", "label": "voxlumen.volumeCloudShadows", "hint": "voxlumen.hint.volumeCloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"}
+        {"id": "volumes.cloudShadows", "property": "volumeCloudShadows", "type": "slider", "label": "voxlumen.volumeCloudShadows", "hint": "voxlumen.hint.volumeCloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "volumetricFire", "property": "volumetricFire", "type": "toggle", "label": "voxlumen.volumetricFire", "hint": "voxlumen.hint.volumetricFire", "preview": true},
+        {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "hint": "voxlumen.hint.enhancedLava", "preview": true}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [

@@ -1,6 +1,7 @@
 package dev.voxlumen;
 
 import com.mojang.blaze3d.vertex.*;
+import net.minecraft.client.model.geom.builders.UVPair;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxlumen.mixin.*;
 import net.minecraft.client.Minecraft;
@@ -33,12 +34,13 @@ public final class Dynamic implements VertexConsumer {
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
     private final QuadInstance instance = new QuadInstance();
-    private final FlameFeatureRenderer flames = new FlameFeatureRenderer();
+    private final FlameFeatureRenderer flames=new FlameFeatureRenderer();
     private final PoseStack pose = new PoseStack();
     private final int limit;
     private ByteBuffer data;
     private TextureManager textures;
     private SpriteGetter sprites;
+    private boolean volumetricFire,enhancedLava;
     private int mode, vertex = -1;
     private boolean warned, hands, useOverlay;
     private int worldQuads, selfQuads, handStart;
@@ -52,16 +54,18 @@ public final class Dynamic implements VertexConsumer {
     public int selfQuads() { return selfQuads; }
     public int handStart() { return handStart; }
     public int handQuads() { return data.position()/QUAD - handStart; }
-    void reset(ByteBuffer target, SpriteGetter sprites) {
+    void reset(ByteBuffer target,SpriteGetter sprites,Config config) {
         data = target.clear();
-        this.sprites = sprites;
+        this.sprites=sprites;
+        volumetricFire=config.volumetricFire();
+        enhancedLava=config.enhancedLava();
         boats.clear();
         vertex = -1;
         slots.clear();
         typeSlots.clear();
     }
-    public void collect(Minecraft client, ByteBuffer target, boolean firstPersonPlayer) {
-        reset(target,client.getAtlasManager());
+    public void collect(Minecraft client, ByteBuffer target, Config config) {
+        reset(target,client.getAtlasManager(),config);
         textures = client.getTextureManager();
         int block = texture(client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).location());
         if (block != 0) throw new IllegalStateException("VoxLumen needs the 26.4 block texture atlas");
@@ -78,7 +82,7 @@ public final class Dynamic implements VertexConsumer {
         var storage = new SubmitNodeStorage();
         storage.setUseImprovedTransparency(true);
         var avatar = player.avatarRenderState;
-        boolean includeSelf = firstPersonPlayer && playing && player.hasPlayer && avatar != null
+        boolean includeSelf = config.firstPersonPlayer() && playing && player.hasPlayer && avatar != null
                 && !avatar.isSpectator && camera.isFirstPerson && !camera.isPanoramicMode
                 && !camera.entityRenderState.isSleeping
                 && client.player != null && client.getCameraEntity() == client.player;
@@ -163,14 +167,25 @@ public final class Dynamic implements VertexConsumer {
         useOverlay = overlay;
     }
     private void flame(FlameFeatureRenderer.Submit s) {
-        // Vanilla stacks camera-facing layers in units of the entity width.
-        // Reject degenerate bounds before entering its height / width loop.
         var state=s.entityRenderState();
         float w=state.boundingBoxWidth, h=state.boundingBoxHeight;
-        if (!(w>0 && h>0 && Float.isFinite(w) && h/w<=limit)) return;
-        // Slot zero is the animated block atlas. Billboards must not cast solid shadows.
-        begin(0,CUTOUT | PARTICLE | (15<<EMISSION),false);
-        ((FlameAccess)flames).vl$flame(s,this,sprites.get(ModelBakery.FIRE_0),sprites.get(ModelBakery.FIRE_1));
+        if (!(w>0 && h>0 && Float.isFinite(w+h) && h/w<=limit)) return;
+        if(!volumetricFire) {
+            begin(0,CUTOUT|PARTICLE|(15<<EMISSION),false);
+            ((FlameAccess)flames).vl$flame(s,this,sprites.get(ModelBakery.FIRE_0),sprites.get(ModelBakery.FIRE_1));
+            return;
+        }
+        var p=s.pose().pose();
+        float radius=w*.82f,halfHeight=h*.57f+w*.18f;
+        volume(new FireVolume(p.m30(),p.m31()+halfHeight,p.m32(),radius,halfHeight,radius,
+                DYNAMIC|PARTICLE|FLAME|15<<EMISSION));
+    }
+    private void volume(FireVolume fire) {
+        if(data.position()+FireVolume.FACES*QUAD>limit*QUAD || data.remaining()<FireVolume.FACES*QUAD) {
+            reportLimit();
+            return;
+        }
+        fire.write(data);
     }
     private void leash(LeashFeatureRenderer.Submit s) {
         final int steps=24, dark=0xff594735, light=0xff7f664c;
@@ -267,6 +282,20 @@ public final class Dynamic implements VertexConsumer {
         begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags,true);
         instance.setColor(i >= 0 && i < colors.length ? ARGB.multiply(tint,colors[i]) : tint);
         putBakedQuad(p,quad,instance);
+        // Both faces of a generated item share a single tilted flame.
+        if(volumetricFire && (flags&FIRE_KIND)==TORCH && quad.direction()==Direction.SOUTH && m!=null && m.sprite()!=null) {
+            var sprite=m.sprite();
+            long a=quad.packedUV(0),c=quad.packedUV(2);
+            if(Math.abs(UVPair.unpackU(a)-UVPair.unpackU(c))>.9f*(sprite.getU1()-sprite.getU0()) &&
+               Math.abs(UVPair.unpackV(a)-UVPair.unpackV(c))>.9f*(sprite.getV1()-sprite.getV0())) {
+                var center=p.pose().transformPosition(.5f,.625f,.5f,new org.joml.Vector3f());
+                var axis=p.pose().transformDirection(0,.155f,0,new org.joml.Vector3f());
+                center.fma(.93f,axis);
+                if(axis.lengthSquared()>1e-10f)
+                    volume(new FireVolume(center.x,center.y,center.z,axis.x,axis.y,axis.z,
+                            (flags&~FIRE_KIND)|ITEM_TORCH|DYNAMIC|(hands?HAND:0)));
+            }
+        }
     }
     private void particles(QuadParticleFeatureRenderer.Submit s) {
         for (var layer:s.particles().layers()) if (layer.translucent() == s.translucent()) {
@@ -299,6 +328,14 @@ public final class Dynamic implements VertexConsumer {
         return this;
     }
     @Override public VertexConsumer setUv2(int u,int v) { return this; }
+    @Override public VertexConsumer setLight(int light) {
+        if(vertex>=0 && (mode&PARTICLE)!=0 && (light&0xff00)==PARTICLE_TAG) {
+            int flags=light&(31<<24);
+            if(flags==SPARK?enhancedLava:volumetricFire)
+                data.putInt(vertex+24,mode|flags|(flags==SMOKE?0:15<<EMISSION));
+        }
+        return this;
+    }
     @Override public VertexConsumer setUv3(float u,float v) { return this; }
     @Override public VertexConsumer setNormal(float x,float y,float z) { return this; }
     @Override public VertexConsumer setLineWidth(float width) { return this; }

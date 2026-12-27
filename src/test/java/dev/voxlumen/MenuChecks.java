@@ -400,8 +400,8 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==62, "Every editable setting is bound once in Hyperion");
-        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer")) {
+        require(bound.size()==64, "Every editable setting is bound once in Hyperion");
+        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
 
@@ -531,12 +531,13 @@ public final class MenuChecks {
 
             testQuality(ctor,options);
             testExposureDraft(ctor,options,props);
+            testHeatDraft(ctor,options);
             for (int i = 0; i < 6; i++) {
                 var root = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {11, 18, 9, 10, 14};
+                int[] expectedCounts = {11, 20, 9, 10, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -566,6 +567,8 @@ public final class MenuChecks {
                         && saved.stainedGlassTexture() != original.stainedGlassTexture(), "toggles");
                 require(saved.shadowWidth() == 20 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadows");
                 require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
+                require(saved.volumetricFire()!=original.volumetricFire() && saved.enhancedLava()!=original.enhancedLava(),
+                        "Toggle both heat settings");
                 require(saved.rainPuddles() != original.rainPuddles() && saved.puddleDistance() == 1 + Math.round(31 * i / 5.0),
                         "Puddle toggle and distance");
                 require(saved.water().enabled() != original.water().enabled() && saved.water().strength() == 40 * i, "waves");
@@ -629,6 +632,9 @@ public final class MenuChecks {
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == .5, "reset tilt");
                 require(((CycleButton) page(second, 1).list.controls.get(6)).value.equals(true)
                         && ((AbstractSliderButton) page(second, 1).list.controls.get(7)).value == 1, "reset puddles");
+                var heat = page(second, 1).list.controls;
+                require(((CycleButton)heat.get(18)).value.equals(true) && ((CycleButton)heat.get(19)).value.equals(true),
+                        "Reset fire and lava");
                 require(page(second, 2).list.controls.get(3).text.endsWith("100%"), "reset interaction");
                 var defaultsWater = page(second, 2).list.controls;
                 require(((AbstractSliderButton) defaultsWater.get(6)).value == .85 &&
@@ -648,7 +654,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.parse(props)), "restore without changing external budgets");
-            System.out.println("  Settings PASS: 5 categories, 62 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 64 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -717,6 +723,30 @@ public final class MenuChecks {
             }
         }
         require(index==controls.size(),"Hyperion options differ from the native page " + id);
+    }
+
+    private static void testHeatDraft(java.lang.reflect.Constructor<?> ctor, Options options) throws Exception {
+        for(int mask:new int[]{1,3,2,0}) {
+            var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
+            root.addOptions();root.addFooter();
+            var before=saved;
+            var page=page(root,1);
+            var fire=(CycleButton)page.list.controls.get(18);
+            var lava=(CycleButton)page.list.controls.get(19);
+            require(fire.value.equals(before.volumetricFire()) && lava.value.equals(before.enhancedLava()),
+                    "Reopen fire and lava toggles");
+            boolean wantFire=(mask&1)==0,wantLava=(mask&2)==0;
+            if(wantFire!=before.volumetricFire())fire.next();
+            if(wantLava!=before.enhancedLava())lava.next();
+            page.onClose();
+            require(saved==before,"Back applied heat settings");
+            var pending=page(root,1);
+            require(((CycleButton)pending.list.controls.get(18)).value.equals(wantFire) &&
+                    ((CycleButton)pending.list.controls.get(19)).value.equals(wantLava),"Lost heat draft");
+            pending.onClose();
+            root.layout.footer.buttons.getLast().press();
+            require(saved.volumetricFire()==wantFire && saved.enhancedLava()==wantLava,"Apply heat combination "+mask);
+        }
     }
 
     private static void testExposureDraft(java.lang.reflect.Constructor<?> ctor, Options options, Properties props) throws Exception {

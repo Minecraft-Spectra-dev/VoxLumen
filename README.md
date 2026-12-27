@@ -47,7 +47,7 @@ DLSS 光线重构、DLSS 帧生成和 AMD FSR 需要额外的运行库。画质�
 | 一级菜单 | 二级设置 |
 | --- | --- |
 | 画质与性能 | 超分辨率与光线重构、画质档位、帧生成、生成倍率、NVIDIA Reflex、降噪、每像素采样、光路深度、光追距离、每帧构建区块段上限、性能日志 |
-| 光照与材质 | 阴影过渡宽度、日月阴影边缘平滑度、日月倾角、手持光照、第一人称玩家实体、染色玻璃原版纹理、雨水坑及距离上限、体积光及各项散射参数 |
+| 光照与材质 | 阴影过渡宽度、日月阴影边缘平滑度、日月倾角、手持光照、第一人称玩家实体、染色玻璃原版纹理、雨水坑及距离上限、体积光及各项散射参数、体积火焰、熔岩特效 |
 | 水面波浪 | 动态水波、水波细节、风浪强度、交互强度、波长、波浪速度、水下焦散强度、水下色散强度、水下体积光强度 |
 | 体积云 | 开关、质量、覆盖率、浓度、噪声密度、噪声层数、云底高度、厚度、风速、地面云影强度 |
 | 调色 | 色调映射、自动曝光、曝光补偿、对比度、阴影亮度、高光亮度、色温、色调、色相偏移、饱和度、自然饱和度、红绿蓝通道增益 |
@@ -96,6 +96,16 @@ DLSS 光线重构、DLSS 帧生成和 AMD FSR 需要额外的运行库。画质�
 闪电沿原版落雷的位置生成。远处可以看到主干、被照亮的云层和水面的倒影，靠近后能看到逐渐变细的分枝与落点向上的电弧。连续回击会改变形状，地形会挡住电弧和照向方块的直射光。打开原版辅助功能里的隐藏闪电闪光选项后，只保留较暗的电弧，关闭云层、地面和雨雪的瞬时闪光。
 
 渲染器最多同时绘制客户端收到的四道近处闪电。服务器没有发给客户端的落雷不会凭空出现。雷声、雷击伤害、起火以及避雷针等机制由原版控制。
+
+## 熔岩与火焰
+
+在 **光照与材质** 中可以分别开关 **体积火焰** 和 **熔岩特效**。两项默认开启，旧配置缺少对应字段时也会开启。选择 **应用并返回** 后生效，关闭特效仍保留光源。也可以在 `config/voxlumen.properties` 中将 `volumetricFire` 或 `enhancedLava` 设为 `false`，下次启动时使用原版火焰或熔岩动画。
+
+熔岩表面会缓慢翻动，冷却的暗红色表层之间露出橙色亮缝，垂直熔岩流的纹理向下流动。远处的细纹逐渐淡出，大片熔岩的表面亮度单独控制。原版液面高度、方块边界和选框保持不变，附近方块仍会受到熔岩照明。
+
+方块火、营火、火把、点燃的蜡烛和生物身上的火焰都有体积。绕到侧面或从上往下看，能看到火舌在不同深度交叠，木柴、墙体和生物会挡住后面的火焰。灵魂火保留蓝色，铜火把保留绿色。手持火把的火苗随物品倾斜，木柄不再整根发光。
+
+渲染器只在视线穿过火焰时采样。每条视线最多混合前后两团火，远处和倒影降低采样次数。烟雾只混合最前面的一层，避免多团烟遮住视线。
 
 ## 体积光
 
@@ -209,6 +219,10 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=native-fsr-fg
 .\gradlew.bat gpuSmoke -PgpuCase=fg-bench
 .\gradlew.bat gpuSmoke -PgpuCase=water
+.\gradlew.bat gpuSmoke -PgpuCase=heat
+.\gradlew.bat gpuSmoke -PgpuCase=dlss-heat
+.\gradlew.bat gpuSmoke -PgpuCase=rr-heat
+.\gradlew.bat gpuSmoke -PgpuCase=fsr-heat
 .\gradlew.bat gpuSmoke -PgpuCase=caustics
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-caustics
 .\gradlew.bat gpuSmoke -PgpuCase=volumetric
@@ -248,6 +262,8 @@ $env:VOXLUMEN_VULKAN_INCLUDE = 'D:\SDK\Vulkan\Include'
 .\gradlew.bat gpuSmoke -PgpuCase=dlss-denoise
 .\gradlew.bat runClient
 ```
+
+`heat`、`dlss-heat`、`rr-heat` 和 `fsr-heat` 会把熔岩湖、火焰与烟雾的对照图写入 `build/gpu-test/heat/`。
 
 离屏测试默认从 `build/gpu-test/libs/` 查找额外运行库，可用 `-PlibDir=<目录>` 指定已有文件。帧生成用例会在单队列下逐张检查移动物体。支持异步计算时，还会回读模拟交换链的最后一批图像，核对直接写入与暂存复制两条路径的位移、次序、颜色和上下方向。`fg-bench` 以 4K 输出比较 RR 性能档 1× 至 4×、DLSS 性能档、FSR 性能档关／开插帧和原生模式。每组预热 24 帧，测量 144 个真实帧。模拟交换链的回调间隔无法反映显示器实际刷新率。进入世界后，在日志中搜索 `NGX evaluate OK` 可确认 DLSS 已运行。
 

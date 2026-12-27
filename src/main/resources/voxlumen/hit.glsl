@@ -7,6 +7,18 @@ const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SEL
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
+const uint LAVA=1u<<31;
+const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
+           CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
+const uint SOUL=1u<<27, COPPER=1u<<28;
+const uint SMOKE=DYNAMIC|PARTICLE|(1u<<27), SPARK=DYNAMIC|PARTICLE|(1u<<28);
+const uint PARTICLE_KIND=DYNAMIC|PARTICLE|(31u<<24);
+// Bounds carry their center and half-size in the unused UV / tint words.
+struct Flame { vec3 center; vec3 radius; uint flags; float entry; };
+#ifdef TRACE_FIRE
+vec3 flameColor(float heat,bool soul,bool copper);
+vec4 integrateFire(Flame fire,vec3 origin,vec3 ray,float nearT,float farT,bool primary);
+#endif
 const vec3 glassDye[17]=vec3[](
     vec3(.96,.98,1),vec3(1,.51,.11),vec3(.83,.30,.79),vec3(.31,.74,.98),
     vec3(1,.86,.20),vec3(.53,.84,.19),vec3(.99,.58,.72),vec3(.36,.40,.43),
@@ -24,7 +36,10 @@ int visibleFaces(vec3 fromLight,uint exposed) {
 }
 struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
-struct Surface { vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline; };
+struct Surface {
+    vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
+    float smoke; vec4 glow; float fireDepth; uint fireGuide;
+};
 const uint NO_OWNER=0x3ffffffu;
 uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
@@ -93,7 +108,31 @@ uint candidateMaterial(uint id,uint group,uint prim) {
     uint base=quadBase(entry,group,prim);
     return Vertices(entry.xy).v[base+((prim&1u)!=0u?2u:0u)].material;
 }
-bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
+bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point,
+                    vec3 ray,float t,out float density,out Flame fire) {
+    density=0.;
+    fire.flags=0u;
+    if((material&(GLASS|SEALED))==SEALED && !pairedGrass(material)) {
+#ifdef TRACE_FIRE
+        if(!shadow) {
+            Vertex a,b,c;
+            triangle(id,group,prim,a,b,c);
+            vec3 va=positionOf(a),vb=positionOf(b),vc=positionOf(c);
+            vec3 local=va*(1.-bary.x-bary.y)+vb*bary.x+vc*bary.y;
+            fire.center=vec3(a.u,a.v,uintBitsToFloat(a.color))-local+t*ray;
+            fire.radius=vec3(b.u,b.v,uintBitsToFloat(b.color));
+            fire.flags=material;
+            fire.entry=t;
+            if(dot(cross(vb-va,vc-va),ray)>=0.) {
+                vec3 ext=abs(fire.radius);
+                if((fire.flags&FIRE_KIND)==ITEM_TORCH)ext+=.63*length(ext);
+                if(any(greaterThan(abs(fire.center),ext)))fire.flags=0u;
+                fire.entry=0.;
+            }
+        }
+#endif
+        return false;
+    }
     if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
 #ifdef STATIC_ONLY
     if((material&DYNAMIC)!=0u) return false;
@@ -107,9 +146,33 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     bool grass=pairedGrass(a.material);
-    float alpha=texel(grass?0u:a.material,interpUv(a,b,c,bary),0).a*unpackUnorm4x8(a.color).a;
+    vec2 uv=interpUv(a,b,c,bary);
+#ifdef TRACE_FIRE
+    uint effect=a.material&PARTICLE_KIND;
+    if(!shadow && !grass && (effect==SMOKE || effect==SPARK || (effect&FIRE_KIND)==WICK)) {
+        vec2 ua=vec2(a.u,a.v),uc=vec2(c.u,c.v);
+        vec2 delta=2.*(uv-min(ua,uc))/max(abs(ua-uc),vec2(1e-7))-1.;
+        float r=dot(delta,delta);
+        if(effect!=SMOKE) {
+            // Tiny free droplets and sparks use a spherical chord profile.
+            density=sqrt(max(0.,1.-r*(effect==SPARK?9.:43.)));
+            return density>.05;
+        }
+        uint slot=(a.material>>17)&127u;
+        if(slot>=64u)return false;
+        float a0=textureLod(sampler2D(images[nonuniformEXT(slot)],linearRepeat),uv,0.).a;
+        density=-.37*a0*unpackUnorm4x8(a.color).a*(1.-smoothstep(.08,.94,r));
+        return false;
+    }
+#endif
+    float alpha=texel(grass?0u:a.material,uv,0).a*unpackUnorm4x8(a.color).a;
     if (grass && alpha<.28) alpha=max(alpha,grassLayer(id,prim,a.material,bary,0).a);
     return alpha>=.28;
+}
+bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
+    float density;
+    Flame fire;
+    return acceptMaterial(material,id,group,prim,bary,shadow,primary,point,vec3(0),0.,density,fire);
 }
 bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
     return acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,bary,shadow,primary,point);
@@ -152,18 +215,60 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
             ? limit : rayQueryGetIntersectionTEXT(q,true);
 }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,out Surface hit) {
     rayQueryEXT q;
+    Flame front,back;
+    front.entry=back.entry=maxT;
+    float heat=0.;
+    float smokeDistance=maxT,opacity=0.;
     rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
     while (rayQueryProceedEXT(q)) {
-        if (acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
-                      rayQueryGetIntersectionGeometryIndexEXT(q,false),
-                      rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                      rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,
-                      p+d*rayQueryGetIntersectionTEXT(q,false)))
+        float candidate;
+        Flame fire;
+        float t=rayQueryGetIntersectionTEXT(q,false);
+        uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
+        uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
+        uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        if (acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,
+                           rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,
+                           p+d*t,d,t,candidate,fire)) {
             rayQueryConfirmIntersectionEXT(q);
+            heat=candidate;
+        } else if(volumes && fire.flags!=0u) {
+            // Ignore the bounds as geometry. Continue to the real occluder
+            // so flames behind a log, wall or entity stop exactly at it.
+            if(fire.entry<front.entry) {
+                if(front.entry-fire.entry>.0001)back=front;
+                front=fire;
+            } else if(fire.entry<back.entry && fire.entry>front.entry+.0001) back=fire;
+        } else if(candidate<-.005 && t<smokeDistance) {
+            // Resolve just the front puff. Dense campfires cannot turn into
+            // solid black walls, or multiply the number of ray queries.
+            smokeDistance=t;
+            opacity=-candidate;
+        }
     }
-    if (rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    bool found=rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
+    float limit=found?rayQueryGetIntersectionTEXT(q,true):maxT;
+    hit.smoke=smokeDistance<limit?opacity:0.;
+    hit.glow=vec4(0);
+    hit.fireDepth=0.;
+    hit.fireGuide=0u;
+#ifdef TRACE_FIRE
+    if(volumes && front.entry<limit) {
+        hit.glow=integrateFire(front,p,d,minT,limit,primary);
+        hit.fireDepth=min(limit,max(.01,dot(front.center,d)));
+        if(primary && scene.oldForward.w>0. && hit.glow.a>.23) {
+            bool hand=(front.flags&HAND)!=0u;
+            float speed=abs(front.radius.y)*((front.flags&DYNAMIC)!=0u?.93:1.56);
+            float depth=hand?0.:hit.fireDepth;
+            hit.fireGuide=FIRE_GUIDE|(uint(clamp(round(speed*32.),0.,63.))<<16)|packHalf2x16(vec2(depth,0));
+        }
+        if(primary && back.entry<limit && hit.glow.a<.97)
+            hit.glow+=(1.-hit.glow.a)*integrateFire(back,p,d,minT,limit,false);
+    }
+#endif
+    if (!found) return false;
     Vertex a,b,c;
     uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
     uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
@@ -172,11 +277,26 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out
     vec3 weights=vec3(1-bc.x-bc.y,bc);
     vec3 n=normalize(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)));
     hit.normal=dot(n,d)<0?n:-n;
-    hit.distance=rayQueryGetIntersectionTEXT(q,true);
+    hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
+    // Restore the atlas material for every ray, including mirrors and diffuse
+    // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
+    if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
+    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && heat==0.)
+        hit.flags&=~(31u<<24);
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;
+#ifdef TRACE_FIRE
+    // Only dynamic particle sprites are still cutouts.
+    if(heat>0. && (hit.flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) {
+        if((hit.flags&PARTICLE_KIND)==SPARK)hit.flags&=~COPPER;
+        hit.flags=(hit.flags&~FIRE_KIND)|FLAME;
+        hit.base=flameColor(heat*.8,(hit.flags&SOUL)!=0u,(hit.flags&COPPER)!=0u);
+        hit.alpha=1.;
+        return true;
+    }
+#endif
     if((hit.flags&ICE)!=0u || (hit.flags&(GLASS|DYNAMIC|FULL_GLASS))==(GLASS|FULL_GLASS)) {
         uint fill=(hit.flags>>12)&63u;
         if(fill>0u) {
@@ -209,9 +329,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out
     hit.alpha=albedo.a;
     return true;
 }
-bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,bool primary,out Surface hit) {
-    return traceSurface(p,d,mask,BIAS,maxT,primary,hit);
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
+    return traceSurface(p,d,mask,minT,maxT,primary,true,hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
-    return traceSurface(p,d,mask,BIAS,maxT,false,hit);
+    return traceSurface(p,d,mask,BIAS,maxT,false,false,hit);
 }

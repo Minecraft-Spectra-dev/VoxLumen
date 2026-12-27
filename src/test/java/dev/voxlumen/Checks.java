@@ -433,6 +433,21 @@ public final class Checks {
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
+        check(cfg.volumetricFire() && cfg.enhancedLava(),"Fire and lava in legacy configs");
+        for(int mask=0;mask<4;mask++) {
+            var effects=new Properties();
+            effects.setProperty("volumetricFire",(mask&1)==0?"true":" false ");
+            effects.setProperty("enhancedLava",(mask&2)==0?" true ":"false");
+            var settings=Config.parse(effects);
+            check(settings.volumetricFire()==((mask&1)==0) && settings.enhancedLava()==((mask&2)==0),
+                    "Independent heat settings "+mask);
+            check((View.flags(settings)^View.flags(cfg))==(mask<<14),"Heat bits overlap other settings "+mask);
+        }
+        for (double delta : new double[]{-.1, 0., .004, .016, .033, .1, .2}) {
+            int bits = View.fireDelta(delta);
+            check((bits & ((1<<23)-1))==0 && (bits & View.RR_MODE_BIT)==0 &&
+                    Math.abs((bits>>>23)/4096.-Math.clamp(delta,0.,.1))<.00013, "Frame delta and RR");
+        }
         var puddles=new Properties();
         puddles.setProperty("rainPuddles","false");
         puddles.setProperty("puddleDistance","0");
@@ -519,6 +534,7 @@ public final class Checks {
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
                 var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
+                        (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0,
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
                         new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42),
@@ -914,7 +930,7 @@ public final class Checks {
             };
             check(l.mask() == 0 && Math.abs(l.y() - 15 - y) < .00001f && l.x() == 15.25f && l.z() == 15.75f, "Partial source " + id);
             check(Geometry.instanceMaterial(model, layer.faces()[0]) == Geometry.CUTOUT, "Shared unlit face");
-            check(Geometry.instanceMaterial(model, layer.faces()[3]) == (Geometry.CUTOUT | 10 << 8 | 4095 << 12), "Shared lit face");
+            check(Geometry.instanceMaterial(model, layer.faces()[3]) == (Geometry.CUTOUT | Geometry.TORCH | 10 << 8 | 4095 << 12), "Shared lit face");
             if (id.startsWith("soul")) check(l.b() > l.r(), "Soul color");
         }
         BlockLights.bind(null, layer);

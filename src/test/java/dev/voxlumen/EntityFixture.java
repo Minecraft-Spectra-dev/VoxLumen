@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -11,7 +12,6 @@ import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.*;
-import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.client.resources.model.sprite.Material;
@@ -39,7 +39,7 @@ public final class EntityFixture {
     public static void run() throws Exception {
         var data=ByteBuffer.allocate(64*QUAD).order(ByteOrder.nativeOrder());
         var capture=new Dynamic(64);
-        capture.reset(data,id -> { throw new AssertionError(id); });
+        capture.reset(data,null,Config.defaults());
         var texture=Identifier.withDefaultNamespace("test");
         // Pre-bind the final valid slot so an overlay cannot silently change the texture.
         var slots=Dynamic.class.getDeclaredField("slots");
@@ -91,6 +91,7 @@ public final class EntityFixture {
             face(data,baked|(hurt?RED_OVERLAY:0));
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
+        originalFlames(capture,data);
         flames(capture,data);
         leashes(capture,data);
     }
@@ -125,18 +126,55 @@ public final class EntityFixture {
         check(data.position()==0,"Coincident leash anchors");
         System.out.println("  Leash attachment, slack, vertical and coincident ends PASS");
     }
+    private static void flames(Dynamic capture,ByteBuffer data) {
+        capture.reset(data,null,Config.defaults());
+        var state=new LivingEntityRenderState();
+        state.boundingBoxHeight=1.8f;
+        var storage=new SubmitNodeStorage();
+        var pose=new PoseStack();
+        pose.translate(2,1,-3);
+        var rotation=new Quaternionf().rotationY((float)Math.PI/2);
+        storage.submitFlame(pose,state,rotation);
+        capture.consume(storage);
+        check(data.position()==0,"Zero-width flame");
+        state.boundingBoxWidth=.6f;
+        storage.submitFlame(pose,state,rotation);
+        capture.consume(storage);
+        check(data.position()==6*QUAD,"Missing closed flame volume");
+        for(int i=0;i<6;i++) {
+            int offset=i*QUAD;
+            check(data.getFloat(offset+12)==2 && data.getFloat(offset+20)==-3,"Entity center");
+            float y=data.getFloat(offset+16),ry=data.getFloat(offset+STRIDE+16);
+            check(Math.abs(y-ry-1)<.0001f && 2*ry>1.8f,"Entity fire height");
+            for(int v=0;v<4;v++)
+                check(data.getInt(offset+v*STRIDE+24)==(DYNAMIC|CUTOUT|PARTICLE|FIRE_VOLUME|FLAME|(15<<EMISSION)),
+                        "Flame emission or shadow flags");
+        }
+        var first=data.flip().asReadOnlyBuffer();
+        var second=ByteBuffer.allocate(64*QUAD).order(ByteOrder.nativeOrder());
+        capture.reset(second,null,Config.defaults());
+        storage.submitFlame(pose,state,new Quaternionf());
+        capture.consume(storage);
+        check(first.equals(second.flip()),"Entity fire turned with the camera");
+        capture.reset(data,null,Config.defaults());
+        capture.consume(storage);
+        check(data.position()==0,"Fire persisted after the last submit");
+        System.out.println("  Entity flame volume, bounds, camera invariance and retirement PASS");
+    }
     private static TextureAtlasSprite sprite(int x) {
         var id=Identifier.withDefaultNamespace("fire_test");
         var contents=new SpriteContents(id,new FrameSize(16,16),new NativeImage(16,16,true));
         return new TextureAtlasSprite(id,contents,32,16,x,0,0) {};
     }
-    private static void flames(Dynamic capture,ByteBuffer data) {
+    private static void originalFlames(Dynamic capture,ByteBuffer data) {
+        var settings=Config.defaults().properties();
+        settings.setProperty("volumetricFire","false");
         try(var first=sprite(0);var second=sprite(16)) {
             capture.reset(data,id -> switch(id.texture().getPath()) {
                 case "block/fire_0" -> first;
                 case "block/fire_1" -> second;
                 default -> throw new AssertionError(id);
-            });
+            },Config.parse(settings));
             var state=new LivingEntityRenderState();
             state.boundingBoxHeight=1.8f;
             var storage=new SubmitNodeStorage();

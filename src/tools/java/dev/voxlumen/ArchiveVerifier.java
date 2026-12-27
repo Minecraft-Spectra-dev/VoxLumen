@@ -202,6 +202,8 @@ public final class ArchiveVerifier {
                     "Missing neutral exposure defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
                     "Missing rain puddle defaults");
+            require(defaultSet.contains("volumetricFire=true") && defaultSet.contains("enhancedLava=true"),
+                    "Missing independent fire and lava defaults");
             require(defaultSet.containsAll(Set.of("volumetricLighting=true","volumeQuality=1","volumeDistance=64",
                     "volumeDensity=100","volumeAnisotropy=55","volumeSun=100","volumeMoon=100","volumeLocal=100",
                     "volumeLightning=100","volumeCloudShadows=100","volumeWater=100")), "Missing volumetric defaults");
@@ -236,7 +238,7 @@ public final class ArchiveVerifier {
                     }
                 }
             }
-            require(properties.size() == 62, "Incomplete Hyperion options");
+            require(properties.size() == 64, "Incomplete Hyperion options");
             require(names.contains("dev/voxlumen/HyperionPanel.class") && names.contains("dev/voxlumen/compat/HyperionPanelMixin.class")
                     && names.contains("voxlumen.hyperion.mixins.json"), "Missing optional Hyperion integration");
             require(mod.getAsJsonArray("mixins").asList().stream()

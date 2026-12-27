@@ -8,9 +8,12 @@
 #include "weather.glsl"
 
 #include "water.glsl"
+#include "cloud_density.glsl"
+#define TRACE_FIRE
 #define CLIP_BOAT_INTERIORS
 #include "hit.glsl"
-#include "cloud_density.glsl"
+#include "flame.glsl"
+#include "lava.glsl"
 layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
 layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
@@ -113,6 +116,8 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         Surface s;
         bool wet=medium==IN_WATER;
         bool found=traceSurface(p,d,mask,minT,max(.01,scene.forwardFar.w-travel),false,s);
+        accum+=atten*s.glow.rgb;
+        atten*=1.-s.glow.a;
         if(scene.strikeCount!=0u && medium==IN_AIR)
             accum+=atten*discharge(p,d,found?s.distance:1e5,travel);
         if (!found) {
@@ -153,11 +158,15 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             continue;
         }
         hitDist=distAccum+s.distance;
-        vec3 hit=hitPos+s.normal*BIAS;
-        vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
-        if(!wet)lit+=lightningLight(hit,s.normal,mask);
-        lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
-        vec3 color=emitted(s)+s.base*lit;
+        vec3 color;
+        if ((s.flags&LAVA)!=0u) color=lavaSurface(s,hitPos,d,travel+s.distance);
+        else {
+            vec3 hit=hitPos+s.normal*BIAS;
+            vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
+            if(!wet)lit+=lightningLight(hit,s.normal,mask);
+            lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
+            color=emitted(s)+s.base*lit;
+        }
         if(!wet) {
             float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
             if(medium==IN_AIR)visible*=weatherVisibility(p,d,s.distance);
@@ -189,6 +198,7 @@ void main() {
     bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
     bool reflected=false;
+    uint fireGuide=0u;
     float travel=0,minT=BIAS;
     float throughPane=0.;
     float comparison=-1,irradiance=0;
@@ -204,6 +214,9 @@ void main() {
         bool found=false;
         if(foreground) {
             found=traceSurface(origin,direction,HAND_MASK,minT,scene.forwardFar.w,true,hit);
+            if(segment==0)fireGuide=hit.fireGuide;
+            direct+=weight*hit.glow.rgb;
+            weight*=1.-hit.glow.a;
             if(!found) {
                 foreground=false;
                 origin=vec3(0);
@@ -213,10 +226,27 @@ void main() {
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
         if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
+        if(segment==0 && fireGuide==0u)fireGuide=hit.fireGuide;
+        if(hit.smoke>0.) {
+            vec3 haze=vec3(.069,.059,.053)+vec3(.24,.25,.27)*daylight()*scene.sky.w;
+            direct+=weight*hit.smoke*haze;
+            weight*=1.-hit.smoke;
+        }
+        // Composite the air in front of the flame before emission. The
+        // remainder of this segment starts at the same optical depth.
+        float airPrefix=0.;
+        if(!foreground && hit.glow.a>0.) {
+            if(medium==IN_AIR && !reflected && scene.volumeGrid.x!=0u) {
+                airPrefix=hit.fireDepth;
+                throughAir(pixel,travel,airPrefix,1.,direct,weight);
+            }
+            direct+=weight*hit.glow.rgb;
+            weight*=1.-hit.glow.a;
+        }
         if(medium==IN_AIR && !foreground) {
             if(scene.strikeCount!=0u)
                 direct+=weight*discharge(origin,direction,found?hit.distance:1e5,travel);
-            if(!found && !reflected)throughAir(pixel,travel,scene.forwardFar.w,0.,direct,weight);
+            if(!found && !reflected)throughAir(pixel,travel+airPrefix,scene.forwardFar.w,0.,direct,weight);
         }
         if(!found) {
             if(ice) direct+=weight*frost*iceFill;
@@ -249,7 +279,7 @@ void main() {
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
             float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance);
-            if(medium==IN_AIR && !reflected)throughAir(pixel,travel,hit.distance,visibility,direct,weight);
+            if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
             if(!underwater && !ice)visibility*=cloudVisibility(origin,direction,hit.distance);
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*distantFog(direction);
@@ -269,6 +299,13 @@ void main() {
             if ((hit.flags&(ICE|DYNAMIC))==ICE) comparison=ICE_SAMPLE;
             if ((hit.flags&DYNAMIC)==0u && outline(p)) packed|=EDGE_BIT;
         } else if(comparison==ICE_SAMPLE && (hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
+        // Emitters must not light themselves again via neighbouring cells
+        // or spawn diffuse rays across a lake.
+        if ((hit.flags&LAVA)!=0u || (hit.flags&(FIRE_KIND|DYNAMIC|PARTICLE))==(FLAME|DYNAMIC|PARTICLE)) {
+            direct+=weight*((hit.flags&LAVA)!=0u?lavaSurface(hit,p,direction,travel):hit.base);
+            finished=true;
+            break;
+        }
         direct+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
             uint next=destination(hit,medium);
@@ -341,7 +378,7 @@ void main() {
         if(segment==0) roughness=metal>0?.12:.90;
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
-        if(!rrMode && !underwater && usePcf() && segment==0 && !foreground) {
+        if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
         } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask);
         // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
@@ -389,6 +426,10 @@ void main() {
     if(rrMode && scene.weather.w>0.) comparison=throughPane;
     guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed)
             : (rrMode ? packHalf2x16(vec2(clamp(specHitDist,0.,65000.),roughness)) : floatBitsToUint(max(irradiance,throughPane)));
+    // Keep water and reflective surface guides intact. A diffuse RR
+    // guide has no specular distance, so it can carry fire motion too.
+    if(fireGuide!=0u && (packed&SPEC_BIT)==0u && (guide.w&WET_GUIDE)==0u &&
+            (rrMode?specHitDist==0.:guide.w==0u))guide.w=fireGuide;
     guides.data[index]=guide;
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));

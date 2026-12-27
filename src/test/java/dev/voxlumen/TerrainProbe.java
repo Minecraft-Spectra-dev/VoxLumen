@@ -71,11 +71,20 @@ final class TerrainProbe {
     }
     static void checkCpu() {
         checkIceBoundaries();
+        checkFlames();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
         require(material(GLASS,fluid,atlas)==(GLASS|WATER),"Missing vanilla fluid MaterialInfo");
         require(material(GLASS,fluid,new BlockSpriteIndex())==GLASS,"Missing atlas entry");
+        for(String id:List.of("block/lava_still","block/lava_flow")) {
+            var lava=new BlockSpriteIndex();
+            lava.add(0,0,.5f,1,id);
+            int flags=material(GLASS,fluid,lava);
+            require(flags==(LAVA|15<<EMISSION) && flags==lamp(id).materials()[0],"Lava atlas "+id);
+            require(instanceMaterial(flags,position(3,2,1)|0x8f000000)==(flags|0x123<<12),"Lava owner");
+        }
+        require((material(0,"item/lava_bucket",0)&LAVA)==0,"Lava bucket is an item");
         var surface=layer(new int[]{3,2,5},new int[]{position(5,2,6),position(5,2,6),position(5,2,6)},
                 new int[]{-1,-1,-1},"block/water_still",IDENTITY,GLASS);
         for(var variant:List.of(surface,vanilla(surface))){
@@ -123,6 +132,78 @@ final class TerrainProbe {
                 new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
         require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
+    }
+    private static void checkFlames() {
+        for(String id:List.of("fire_0","fire_1","campfire_fire","soul_fire_0","soul_fire_1","soul_campfire_fire")) {
+            int flags=material(CUTOUT,"block/"+id,0);
+            require((flags&FIRE_KIND)==FLAME && ((flags&SOUL)!=0)==id.startsWith("soul"),id);
+        }
+        for(String id:List.of("fire_coral","firefly_bush","redstone_torch","redstone_torch_off",
+                "torchflower","candle","sea_lantern","jack_o_lantern","lava_cauldron"))
+            require((material(CUTOUT,"block/"+id,0)&FIRE_KIND)==0,"False flame "+id);
+        var shell=lamp("block/soul_fire_1");
+        var log=lamp("block/campfire_log");
+        var lit=join(shell,log);
+        for(var variant:List.of(lit,vanilla(lit))) {
+            var terrain=new Terrain(null,variant,null);
+            var original=terrain.forFire(false);
+            require(original.cutout()==variant && original.fires().isEmpty() && terrain.forFire(true)==terrain,
+                    "Original fire sheets lost during toggle");
+            var raw=ByteBuffer.allocate(original.storageBytes()).order(ByteOrder.nativeOrder());
+            var reference=ByteBuffer.allocate(raw.capacity()).order(ByteOrder.nativeOrder());
+            original.write(raw);
+            variant.write(reference);
+            require(raw.flip().equals(reference.flip()),"Fire off must retain the original UVs and triangles");
+            require(terrain.cutout().count()==6 && terrain.fires().size()==1 && terrain.quads()==12,
+                    "All flame planes must be replaced, leaving the six log faces");
+            var fire=terrain.fires().getFirst();
+            require(fire.rx()==.5f && fire.ry()==.5f && fire.rz()==.5f && (fire.flags()&SOUL)!=0,
+                    "Wrong soul fire volume");
+            var dst=ByteBuffer.allocate(terrain.storageBytes()).order(ByteOrder.nativeOrder());
+            terrain.write(dst);
+            for(int k=0;k<6;k++) {
+                require((dst.getInt(k*QUAD+24)&FIRE_KIND)==LOG,"Lost log");
+                int i=(k+6)*QUAD;
+                require((dst.getInt(i+24)&FIRE_VOLUME)!=0 && dst.getFloat(i+12)==.5f &&
+                        dst.getFloat(i+STRIDE+20)==.5f,"Missing volume metadata");
+            }
+        }
+        var grass=grass(5,IDENTITY);
+        for(String id:List.of("torch","soul_torch","copper_torch","red_candle_lit")) {
+            int p=position(4,2,6);
+            var cap=(PackedQuads)layer(new int[]{3,2,3},new int[]{p,p,position(3,2,6)},
+                    new int[]{-1,-1,-1},"block/"+id,IDENTITY,CUTOUT);
+            for(int i=0;i<12;i++)for(int j=0;j<3;j++) {
+                int k=i*6+j;
+                float d=Float.intBitsToFloat(cap.corners()[k])*.125f;
+                cap.corners()[k]=Float.floatToIntBits(d+(j==1?.5f:.4375f));
+            }
+            var sources=new BlockLights.Emitter[4096];
+            sources[0x624]=new BlockLights.Emitter(id,10,false);
+            BlockLights.bind(sources,cap);
+            var combined=join(cap,grass.cutout());
+            for(var variant:List.of(combined,vanilla(combined))) {
+                var terrain=new Terrain(grass.solid(),variant,null);
+                require(terrain.forFire(false).quads()==5 && terrain.forFire(false).fires().isEmpty() &&
+                        terrain.forFire(false).opaque()==2,"Remove flames without losing the torch or grass");
+                require(terrain.fires().size()==1 && terrain.opaque()==2 && terrain.quads()==11,"Lit caps "+id);
+                var wick=terrain.fires().getFirst();
+                require(wick.x()==4.5f && wick.z()==6.5f && (wick.flags()&FIRE_KIND)==WICK &&
+                        (wick.flags()>>>8&65535)==0x624a && ((wick.flags()&SOUL)!=0)==id.startsWith("soul") &&
+                        ((wick.flags()&COPPER)!=0)==id.startsWith("copper"),"Wick flags "+id);
+                var dst=ByteBuffer.allocate(terrain.storageBytes()).order(ByteOrder.nativeOrder());
+                terrain.write(dst);
+                require(dst.position()==13*QUAD && dst.getInt(24)>>>8==11 && dst.getInt(QUAD+24)>>>8==12 &&
+                        dst.getInt(5*QUAD+24)==(wick.flags()|FIRE_VOLUME) &&
+                        dst.getInt(10*QUAD+24)==(wick.flags()|FIRE_VOLUME),"Wick/grass layout");
+            }
+        }
+        int light=0xf00090;
+        require(particleLight(light,"soul_fire_flame")== (light|PARTICLE_TAG|WICK|SOUL),"Soul particle");
+        require(particleLight(light,"lava")== (light|PARTICLE_TAG|SPARK),"Lava particle");
+        require(particleLight(light,"smoke")== (light|PARTICLE_TAG|SMOKE),"Smoke tag");
+        require(particleLight(light,"generic_7")==light && particleLight(light|256,"smoke")== (light|256),
+                "Other particles or occupied light bits");
     }
     private static void checkIceBoundaries() {
         require(material(GLASS,"block/water_overlay",0)==(WATER|GLASS),"Ice edge water overlay");

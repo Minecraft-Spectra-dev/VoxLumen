@@ -280,6 +280,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("volumeLocal",0,300,1,"%");
                 slider("volumeLightning",0,300,1,"%");
                 slider("volumeCloudShadows",0,100,1,"%");
+                toggle("volumetricFire");
+                toggle("enhancedLava");
             }
             case "water" -> {
                 toggle("waterWaves");

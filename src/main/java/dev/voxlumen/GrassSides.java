@@ -89,17 +89,19 @@ final class GrassSides {
             if(!hidden.get(first+i)) layer.writeQuad(dst,i,IDENTITY);
         return first+layer.count();
     }
-    void write(ByteBuffer dst,Layer solid,Layer cutout,Layer translucent) {
+    void writeVisible(ByteBuffer dst,Layer solid,Layer cutout,Layer translucent) {
         int start=dst.position();
         int next=visible(dst,solid,0);
         next=visible(dst,cutout,next);
         visible(dst,translucent,next);
         if(dst.position()-start!=count*QUAD) throw new IllegalStateException("Grass overlay index drift");
+    }
+    void writeMasks(ByteBuffer dst,int start,int indexed) {
         for(int n=0;n<pairs.length;n++) {
             var p=pairs[n];
             int addr=start+p.base*QUAD+24;
             // The upper 24 bits identify the unindexed quad. It always uses the blocks atlas.
-            int tag=(dst.getInt(addr)&0xff)|GRASS_BASE|GRASS_OVERLAY|((count+n)<<8);
+            int tag=(dst.getInt(addr)&0xff)|GRASS_BASE|GRASS_OVERLAY|((indexed+n)<<8);
             for(int k=0;k<4;k++) dst.putInt(addr+k*STRIDE,tag);
             p.mask.layer.writeQuad(dst,p.mask.number,p.order);
         }

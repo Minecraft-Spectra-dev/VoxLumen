@@ -63,6 +63,12 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         if (medium==IN_ICE)weight*=exp(-iceExtinction*hit.distance);
         else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
         vec3 p=origin+hit.distance*direction, n=hit.normal;
+        // A diffuse path integrates a broad patch, not individual hot seams.
+        if ((hit.flags&LAVA)!=0u) {
+            if(segment>0 || !directlySampled(hit.owner,origin))
+                light+=weight*vec3(1.48,.29,.036);
+            break;
+        }
         // Direct light from the same sampled emitter has already been integrated.
         if (((hit.flags>>8)&15u)!=0u && (segment>0 || !directlySampled(hit.owner,origin)))
             light+=weight*emitted(hit);
@@ -113,7 +119,7 @@ void main() {
     bool defer=(flags&PATH_DEFERRED)!=0u;
     bool planar=(flags&PATH_PLANAR)!=0u;
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
-    uint spp=clamp((scene.mode.z>>8)&255u,1u,4u);
+    uint spp=clamp((scene.mode.z>>8)&7u,1u,4u);
     // Dynamic direct light is already in the material guide. Dense planar lighting
     // stays in the shared 2x2 pass. Other static light is added before FP16 packing.
     vec3 nearby=dynamicHit || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);

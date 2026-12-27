@@ -21,7 +21,28 @@ public final class Geometry {
     static final int RED_OVERLAY=16<<OVERLAY;
     // On a non-emissive solid interface bits 12..17 hold the waterline.
     static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19;
-    static final int ICE=1<<29, SEALED=1<<30;
+    static final int ICE=1<<29, SEALED=1<<30, LAVA=1<<31;
+    static final int FIRE_VOLUME=1<<30; // SEALED is only meaningful on glass.
+    // Only non-glass faces can reuse the five dye bits. The light level and
+    // owner still come from the block instance, including the unlit state.
+    static final int FIRE_KIND=GLASS|7<<24, FLAME=1<<24, WICK=2<<24, TORCH=3<<24,
+            CANDLE=4<<24, LOG=5<<24, LANTERN=6<<24, ITEM_TORCH=7<<24;
+    static final int SOUL=1<<27, COPPER=1<<28;
+    // On dynamic particles with no flame kind the same bits identify smoke
+    // and lava droplets. LightCoordsUtil only uses the low byte of each half.
+    static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
+    public static int particleLight(int light,String sprite) {
+        // The vanilla particles atlas uses an empty directory prefix.
+        int kind=switch(sprite) {
+            case "flame" -> WICK;
+            case "soul_fire_flame" -> WICK|SOUL;
+            case "copper_fire_flame" -> WICK|COPPER;
+            case "lava" -> SPARK;
+            case "smoke" -> SMOKE;
+            default -> 0;
+        };
+        return kind==0 || (light&0xff00ff00)!=0 ? light : light|PARTICLE_TAG|kind;
+    }
     private static final List<String> DYES=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black");
     private Geometry() {}
@@ -69,6 +90,7 @@ public final class Geometry {
         if(pos>=0) return model;
         if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
+        if(level==0 && (model&GLASS)==0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }
     record ModelQuads(int[] faces, BakedQuad[] models, int[] materials) implements Layer {
@@ -117,23 +139,40 @@ public final class Geometry {
         return -1;
     }
 
-    public record Terrain(Layer solid, Layer cutout, Layer translucent, List<Light> lights, GrassSides grass) {
+    public record Terrain(Layer solid, Layer cutout, Layer translucent, List<Light> lights, GrassSides grass,
+                          List<FireVolume> fires,Terrain original) {
         public Terrain(Layer solid,Layer cutout,Layer translucent) {
             this(solid,cutout,translucent,List.of());
         }
         public Terrain(Layer solid,Layer cutout,Layer translucent,List<Light> lights) {
-            this(solid,cutout,translucent,lights,GrassSides.pair(solid,cutout,translucent));
+            this(FireVolume.collect(solid,cutout,translucent),lights,solid,cutout,translucent);
+        }
+        private Terrain(FireVolume.Mesh mesh,List<Light> lights,Layer solid,Layer cutout,Layer translucent) {
+            this(mesh.solid(),mesh.cutout(),mesh.translucent(),lights,
+                    GrassSides.pair(mesh.solid(),mesh.cutout(),mesh.translucent()),mesh.fires(),
+                    mesh.fires().isEmpty()?null:new Terrain(solid,cutout,translucent,lights,
+                            GrassSides.pair(solid,cutout,translucent),List.of(),null));
+        }
+        // Keep the original atlas quads on the worker snapshot. Only sections
+        // containing a flame need a second layout, sharing their model data.
+        Terrain forFire(boolean enabled) {
+            return enabled || original==null ? this : original;
         }
         private int records() {return (solid==null?0:solid.count())+(cutout==null?0:cutout.count())
                 +(translucent==null?0:translucent.count());}
         public int opaque() { return grass!=null ? grass.opaque : solid==null ? 0 : solid.count(); }
-        public int quads() { return grass!=null ? grass.count : records(); }
-        public int storageBytes() { return Math.multiplyExact(records(),QUAD); }
+        public int quads() { return (grass!=null ? grass.count : records())+FireVolume.FACES*fires.size(); }
+        public int storageBytes() { return Math.multiplyExact(records()+FireVolume.FACES*fires.size(),QUAD); }
         public void write(ByteBuffer dst) {
-            if(grass!=null) { grass.write(dst,solid,cutout,translucent);return; }
-            if (solid != null) solid.write(dst);
-            if (cutout != null) cutout.write(dst);
-            if (translucent != null) translucent.write(dst);
+            int start=dst.position();
+            if(grass!=null) grass.writeVisible(dst,solid,cutout,translucent);
+            else {
+                if (solid != null) solid.write(dst);
+                if (cutout != null) cutout.write(dst);
+                if (translucent != null) translucent.write(dst);
+            }
+            for(var fire:fires) fire.write(dst);
+            if(grass!=null) grass.writeMasks(dst,start,quads());
         }
     }
 
@@ -185,6 +224,23 @@ public final class Geometry {
     }
 
     public static int material(int flags, String id, int emission) {
+        if (id.equals("block/lava_still") || id.equals("block/lava_flow"))
+            return (flags&~GLASS) | LAVA | (15<<EMISSION);
+        int fire=switch(id) {
+            case "block/fire_0","block/fire_1","block/campfire_fire" -> FLAME;
+            case "block/soul_fire_0","block/soul_fire_1","block/soul_campfire_fire" -> FLAME|SOUL;
+            case "block/torch" -> TORCH;
+            case "block/soul_torch" -> TORCH|SOUL;
+            case "block/copper_torch" -> TORCH|COPPER;
+            case "block/campfire_log","block/campfire_log_lit","block/soul_campfire_log_lit" -> LOG;
+            case "block/lantern","block/soul_lantern","block/copper_lantern","block/exposed_copper_lantern",
+                    "block/weathered_copper_lantern","block/oxidized_copper_lantern","item/lantern","item/soul_lantern" -> LANTERN;
+            default -> id.equals("block/candle_lit") || id.endsWith("_candle_lit") ? CANDLE : 0;
+        };
+        if(fire!=0) {
+            int level=fire==LOG?emission:Math.max(emission,13);
+            return (flags&~GLASS)|fire|Math.clamp(level,0,15)<<EMISSION;
+        }
         flags|=glass(id);
         if (id.equals("block/grass_block_side")) flags|=GRASS_BASE;
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;

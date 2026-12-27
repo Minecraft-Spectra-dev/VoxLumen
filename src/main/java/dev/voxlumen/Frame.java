@@ -8,6 +8,8 @@ import static org.lwjgl.vulkan.VK12.*;
 final class Frame implements AutoCloseable {
     static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
     static final int FLAGS_OFFSET=10*16+8, EXPOSURE_SHIFT=17;
+    // Samples use bits 8..10. Zero flags retain the enhanced materials.
+    static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
     static final int VOLUME_OFFSET=WATER_OFFSET+WATER_BYTES, VIEW_BYTES=VOLUME_OFFSET+3*16+4*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;

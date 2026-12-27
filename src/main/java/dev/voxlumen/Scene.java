@@ -24,7 +24,8 @@ final class Scene implements AutoCloseable {
     private static final int UPLOAD_BUDGET = 6<<20;
     private record Candidate(RenderSection section, SectionMesh mesh, Geometry.Terrain terrain, double score) {}
     private record Upload(Entry entry, Accel.Build build) {}
-    private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas, int opaque,WaterMap.Tile water) {
+    private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas,
+                         Geometry.Terrain terrain,WaterMap.Tile water) {
         void free() { blas.close(); slice.release(); }
     }
     Scene(Gpu gpu, Accel accel, Config config) {
@@ -40,6 +41,11 @@ final class Scene implements AutoCloseable {
         return x*x+y*y+z*z;
     }
 
+    private void queue(RenderSection section,SectionMesh mesh,Geometry.Terrain terrain,double score) {
+        if(pending.size()>=config.sectionsPerFrame() && score>=pending.peek().score)return;
+        pending.add(new Candidate(section,mesh,terrain,score));
+        if(pending.size()>config.sectionsPerFrame()) pending.poll();
+    }
     private int select(LevelRenderer renderer,Vec3 eye,int dynamicCount) {
         pending.clear(); buildList.clear();
         double radius=Math.min(config.radius(), renderer.viewArea()==null ? config.radius() :
@@ -48,10 +54,16 @@ final class Scene implements AutoCloseable {
         while (it.hasNext()) {
             RenderSection section=it.next();
             Entry entry=resident.get(section);
-            if (entry.source!=section.getSectionMesh() || entry.node!=section.getSectionNode()
-                    || distance(section,eye)>radius*radius) {
+            double d=distance(section,eye);
+            if (entry.source!=section.getSectionMesh() || entry.node!=section.getSectionNode() || d>radius*radius) {
                 it.remove();
                 retire(entry);
+            } else {
+                // Keep the previous BLAS visible until its replacement fits
+                // the normal per-frame upload and section budgets.
+                var base=((Geometry.SectionLink)entry.source).vl$terrain();
+                var desired=base.forFire(config.volumetricFire());
+                if(desired!=entry.terrain)queue(section,entry.source,desired,d);
             }
         }
         for (var section:renderer.visibleSections()) {
@@ -67,9 +79,7 @@ final class Scene implements AutoCloseable {
                 continue;
             }
             double d=distance(section,eye);
-            if (d>radius*radius || pending.size()>=config.sectionsPerFrame() && d>=pending.peek().score) continue;
-            pending.add(new Candidate(section,mesh,terrain,d));
-            if (pending.size()>config.sectionsPerFrame()) pending.poll();
+            if (d<=radius*radius)queue(section,mesh,terrain.forFire(config.volumetricFire()),d);
         }
         while (!pending.isEmpty()) buildList.add(pending.poll());
         Collections.reverse(buildList);
@@ -108,13 +118,15 @@ final class Scene implements AutoCloseable {
         for (var c:buildList) size+=c.terrain.storageBytes();
         var staging=frame.staging(size);
         for (var c:buildList) {
-            if (c.mesh!=c.section.getSectionMesh() || resident.containsKey(c.section)) continue;
+            if (c.mesh!=c.section.getSectionMesh()) continue;
+            var old=resident.get(c.section);
+            if(old!=null && old.terrain==c.terrain)continue;
             var t=c.terrain;
             int dataBytes=t.storageBytes();
             int asOffset=FreeList.padded(dataBytes);
             var build=accel.new Build(s,false,t.quads(),t.opaque(),false);
             var slice=arena.allocate((long)asOffset+build.bytes);
-            if (slice==null || resident.size()>=Frame.MAX_INSTANCES-3) {
+            if (slice==null || old==null && resident.size()>=Frame.MAX_INSTANCES-3) {
                 if (slice!=null) slice.release();
                 makeSpace(eye,c.score);
                 break;
@@ -125,8 +137,11 @@ final class Scene implements AutoCloseable {
             Gpu.copy(cmd,staging,offset,slice.buffer(),slice.offset(),dataBytes);
             var blas=accel.new Structure(slice.buffer(),slice.offset()+asOffset,build.bytes,false);
             long node=c.section.getSectionNode();
-            var entry=new Entry(node,c.mesh,slice,blas,t.opaque(),water.map.insert(node,t.translucent()));
+            // Switching fire layouts leaves the water columns unchanged.
+            var tile=old==null?water.map.insert(node,t.translucent()):old.water;
+            var entry=new Entry(node,c.mesh,slice,blas,t,tile);
             resident.put(c.section,entry);
+            if(old!=null)gpu.later(old::free);
             uploads.add(new Upload(entry,build));
         }
     }
@@ -159,10 +174,9 @@ final class Scene implements AutoCloseable {
             var pos=section.getRenderOrigin();
             if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
             float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
-            frame.add(entry.blas,entry.slice.address(),entry.opaque,1|WaterPass.STATIC_MASK,x,y,z);
+            frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
-                var t=((Geometry.SectionLink)entry.source).vl$terrain();
-                for(var light:t.lights()) lights.add(light,x,y,z,frame.count()-1);
+                for(var light:entry.terrain.lights()) lights.add(light,x,y,z,frame.count()-1);
             }
         }
         lights.write(frame.sceneUpload.mapped);

@@ -8,7 +8,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 eyeDeltaValid;
     vec4 sun, sky;
     uvec4 dims;    // internal xy, output zw
-    uvec4 mode;    // frame, path length, filter / samples / glass / auto exposure / RR, camera medium
+    uvec4 mode;    // frame, path length, filter / samples / fire / lava / glass / exposure / RR / game dt, camera medium
     vec4 jitter;   // current xy and previous zw, in internal pixels
     vec4 selected;
     vec4 grading;  // Config.ToneMap, exposure gain, contrast and saturation (last three relative to 1)
@@ -46,6 +46,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
 
 const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, SPEC_BIT=1u<<28;
 const uint RR_MODE_BIT=1u<<22;
+const uint VANILLA_FIRE=1u<<14, VANILLA_LAVA=1u<<15;
 // Top three bits: 0 = regular normal, 1..6 = direction + local light.
 // 7 marks pending local shading in trace, or an unstable light in history.
 const uint LOCAL_MASK=7u<<29;
@@ -110,6 +111,9 @@ float luma(vec3 c) { return dot(c,vec3(.2126,.7152,.0722)); }
 // Guide.w is nonnegative irradiance for PCF. A water segment is integrated
 // separately and can instead carry a tagged path without touching LOCAL_MASK.
 const uint WET_GUIDE=1u<<31, WATER_SURFACE=1u<<30;
+// Far above any scene irradiance or pane distance. The low 22 bits carry
+// flame depth (fp16) and rise speed in 1/32 blocks per second for NGX only.
+const uint FIRE_GUIDE=0x7f000000u;
 uint waterGuide(vec2 segment,bool surface,float velocity) {
     uint len=uint(round(clamp(segment.x,0.,24.)*512.));
     uint weight=uint(round(clamp(segment.y,0.,1.)*255.));

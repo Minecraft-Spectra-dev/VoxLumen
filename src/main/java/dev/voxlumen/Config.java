@@ -15,7 +15,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
-                     boolean rainPuddles, int puddleDistance, Volumes volumes, Water water, Clouds clouds, Grading grading) {
+                     boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava,
+                     Volumes volumes, Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -108,6 +109,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
             Boolean.parseBoolean(p.getProperty("rainPuddles","true").strip()),
             number(p,"puddleDistance",32,1,32),
+            Boolean.parseBoolean(p.getProperty("volumetricFire","true").strip()),
+            Boolean.parseBoolean(p.getProperty("enhancedLava","true").strip()),
             new Volumes(Boolean.parseBoolean(p.getProperty("volumetricLighting","true").strip()),
                     number(p,"volumeQuality",1,0,2),number(p,"volumeDistance",64,8,192),
                     number(p,"volumeDensity",100,0,300),number(p,"volumeAnisotropy",55,0,90),
@@ -168,6 +171,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     celestialTilt=%d
                     rainPuddles=%s
                     puddleDistance=%d
+                    volumetricFire=%s
+                    enhancedLava=%s
                     volumetricLighting=%s
                     volumeQuality=%d
                     volumeDistance=%d
@@ -218,7 +223,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     """.formatted(upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
-                            rainPuddles,puddleDistance,
+                            rainPuddles,puddleDistance,volumetricFire,enhancedLava,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,

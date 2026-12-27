@@ -66,6 +66,13 @@ vec3 directSun(vec3 p,vec3 n,bool indirect) {
 
 vec3 emitted(Surface hit) {
     float e=float((hit.flags>>8)&15u)/15;
+    uint kind=hit.flags&FIRE_KIND;
+    if(e==0. || kind==CANDLE)return vec3(0);
+    if(kind==TORCH || kind==LOG || kind==LANTERN) {
+        // Emission belongs to the hot texels, not the wood or metal frame.
+        float hot=smoothstep(.41,.70,max(hit.base.r,max(hit.base.g,hit.base.b)));
+        return hit.base*hot*(1.2+e*.66);
+    }
     return hit.base*(5.5*e*e);
 }
 

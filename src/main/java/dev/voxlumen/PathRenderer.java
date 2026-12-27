@@ -24,6 +24,7 @@ public final class PathRenderer implements AutoCloseable {
     private FrameGen.Backend lastFgRequest = FrameGen.Backend.OFF;
     private long lastFgLibGen = -1L;
     private View previous;
+    private double previousSeconds;
     private int number;
     private boolean closed;
     private final FrameStats stats = new FrameStats();
@@ -68,7 +69,7 @@ public final class PathRenderer implements AutoCloseable {
         var frame = available.removeFirst();
         boolean visible = showOutline && !state.guiRenderState.isHudHidden
                 && !state.levelRenderState.cameraRenderState.isPanoramicMode;
-        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config.firstPersonPlayer());
+        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config);
 
         long libGen = RuntimeLibraries.generation();
         var previousImages = images;
@@ -132,7 +133,11 @@ public final class PathRenderer implements AutoCloseable {
         frame.lightning = weather.lightning;
         frame.puddles = config.rainPuddles() ? weather.puddles : null;
         var contacts = minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot() : null;
-        var tlas = scene.build(cmd, frame, level, view, dynamic, (state3d.gameTime + (double) state3d.worldPartialTicks) / 20, contacts);
+        double seconds = (state3d.gameTime + (double) state3d.worldPartialTicks) / 20;
+        var header = frame.sceneUpload.mapped;
+        if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
+        previousSeconds = seconds;
+        var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts);
         kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
                 color.vkImage(), view, reset, System.nanoTime());
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.

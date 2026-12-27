@@ -32,7 +32,7 @@ void main() {
     if ((guide.w&WET_GUIDE)!=0u) {
         rough=(guide.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
         hitDist=0.0;
-    } else {
+    } else if(!fireMotion) {
         vec2 aux=unpackHalf2x16(guide.w);
         hitDist=aux.x;
         rough=clamp(aux.y,.02,1.0);

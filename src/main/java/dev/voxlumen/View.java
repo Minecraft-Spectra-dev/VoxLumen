@@ -102,8 +102,13 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     private static float wrap(double value, double cycle) {
         return (float) (value - cycle * Math.floor(value / cycle));
     }
+    // Bits 23..31 hold game time delta in 1/4096 s units. Bit 22 belongs to RR.
+    static int fireDelta(double seconds) {
+        return (int) Math.round(Math.clamp(seconds, 0., .1) * 4096) << 23;
+    }
     static int flags(Config cfg) {
         return cfg.denoise() | (cfg.samples()<<8) | (cfg.stainedGlassTexture()?1<<16:0)
+                | (cfg.volumetricFire()?0:Frame.VANILLA_FIRE) | (cfg.enhancedLava()?0:Frame.VANILLA_LAVA)
                 | (cfg.grading().autoExposure().ordinal()<<Frame.EXPOSURE_SHIFT);
     }
     static void writeGrading(ByteBuffer out, Config.Grading g) {
