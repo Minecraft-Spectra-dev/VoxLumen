@@ -16,7 +16,7 @@ import static dev.voxlumen.Gpu.check;
 /** Explicit opt-in, off-screen Vulkan test. Never run by Gradle build or ordinary offline checks. */
 public final class GpuSmoke {
     private static int errors;
-    private static boolean quality, denoise, ice, lightning, storm, exposure;
+    private static boolean tiles, quality, denoise, ice, lightning, storm, exposure;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -40,6 +40,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
+        if (tiles) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -91,6 +92,7 @@ public final class GpuSmoke {
         var gpu = new Gpu(d, family, null, retired::add);
         if (pipelines) PipelineProbe.run(d);
         var stats = new FrameStats();
+        var tileProbe = tiles ? new TileProbe() : null;
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
@@ -132,7 +134,9 @@ public final class GpuSmoke {
                 int quads, opaque = 0;
                 float x = -cameraX(f, cameraStep()), y = 0, z = 0;
                 int self = 0, hands = 0;
-                if (heat) {
+                if (tiles) {
+                    quads = tileProbe.mesh(frame, f);
+                } else if (heat) {
                     quads = HeatProbe.mesh(frame, f);
                     opaque = HeatProbe.opaque;
                     x = 0;
@@ -192,9 +196,17 @@ public final class GpuSmoke {
                 accel.ensureIndices(cmd, Math.max(quads, Math.max(self, hands)));
                 Gpu.copy(cmd, frame.dynamicUpload, 0, frame.dynamic, 0, frame.dynamicUpload.mapped.position());
                 Accel.uploadsReady(cmd);
-                var build = accel.new Build(s, false, quads, opaque, false);
-                var blas = frame.actors.fit(build);
-                build.record(cmd, blas, frame.dynamic.address);
+                // Lighting includes transparent, opaque and particle actors on a
+                // white atlas. Exercise both index lists even on this small fixture.
+                Accel.Structure blas;
+                if (lighting) {
+                    long indices = kernels.classifyActors(cmd, frame, textures, quads);
+                    blas = accel.rebuild(cmd, frame.actors, false, quads, frame.dynamic.address, indices);
+                } else {
+                    var build = accel.new Build(s, false, quads, opaque, false);
+                    blas = frame.actors.fit(build);
+                    build.record(cmd, blas, frame.dynamic.address);
+                }
                 int mask = (water && f >= WaterProbe.BODY_FIRST ? 1 | WaterPass.ACTOR_MASK : 1) | WaterPass.STATIC_MASK;
                 frame.add(blas, frame.dynamic.address, opaque, mask, x, y, z);
                 if (self > 0) {
@@ -220,7 +232,7 @@ public final class GpuSmoke {
                             currentView.forward(), currentView.tanX(), currentView.tanY(), scene.getFloat(176),
                             scene.getFloat(180), size, CameraMedium.AIR, 0);
                 }
-                frame.uploadScene(cmd);
+                frame.uploadScene(cmd, tiles ? tileProbe.tiles : null);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
@@ -275,6 +287,7 @@ public final class GpuSmoke {
                 }
                 if (grass) { TerrainProbe.grassPixels(readback.mapped); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
+                if (tiles) { tileProbe.verify(frame, f, readback.mapped); continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
@@ -758,7 +771,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat;
+        return tiles || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -898,7 +911,7 @@ public final class GpuSmoke {
 
     public static void main(String[] args) throws Exception {
         Set<String> validCases = Set.of(
-                "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
+                "native-tiles", "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
                 "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
@@ -923,6 +936,7 @@ public final class GpuSmoke {
             return;
         }
 
+        tiles = c.equals("native-tiles");
         ice = c.equals("ice") || c.equals("dlss-ice");
         water = c.equals("water");
         caustics = c.endsWith("caustics");
@@ -1015,6 +1029,7 @@ public final class GpuSmoke {
                 }
                 require(selected != null, requireNvidia ? "No NVIDIA discrete GPU" : "No discrete Vulkan GPU");
                 if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
+                else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);
                 else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);
                 else if (caustics) device(instance, selected, sr, StormProbe.W, StormProbe.H, CausticProbe.FRAMES);

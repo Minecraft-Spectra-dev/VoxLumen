@@ -1,0 +1,65 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=2) uniform texture2D images[64];
+layout(set=0,binding=3) uniform sampler pixelSampler;
+layout(set=0,binding=4,std430) writeonly buffer IndexLists { uint data[]; } lists;
+struct Vertex { float x,y,z,u,v; uint color,material; };
+layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
+layout(push_constant) uniform Params { uvec2 address; uint count; } pc;
+
+const uint CUTOUT=1u, GLASS=2u, DYNAMIC=16u, PARTICLE=64u, VOLUME=1u<<30;
+const int EMPTY=0, SOLID=1, MIXED=2;
+
+// Match the LOD-zero cutout test in hit.glsl. Scan a superset of all possible
+// nearest samples, including both sides of texel boundaries and repeat seams.
+// Animated textures are sampled again every frame. Ambiguous faces keep the
+// ordinary per-intersection path, including particles and optical surfaces.
+int classify(uint base) {
+    Vertices vertices=Vertices(pc.address);
+    Vertex a=vertices.v[base];
+    uint m=a.material;
+    if((m&(CUTOUT|DYNAMIC|GLASS|PARTICLE|VOLUME))!=(DYNAMIC|CUTOUT))return MIXED;
+    // Sign glyphs use R8 coverage and never cast shadows. Banners store
+    // layer references in color words. Neither follows a regular alpha test.
+    if(((m>>12u)&31u)>=29u || (m&(3u<<27u))!=0u)return MIXED;
+    uint slot=(m>>17)&127u;
+    if(slot>=64u)return MIXED;
+    vec2 lo=vec2(a.u,a.v), hi=lo;
+    if(any(isnan(lo)))return MIXED;
+    for(int i=1;i<4;i++) {
+        Vertex b=vertices.v[base+i];
+        if(b.material!=m || (b.color>>24)!=(a.color>>24))return MIXED;
+        vec2 uv=vec2(b.u,b.v);
+        if(any(isnan(uv)))return MIXED;
+        lo=min(lo,uv);hi=max(hi,uv);
+    }
+    ivec2 size=textureSize(sampler2D(images[nonuniformEXT(slot)],pixelSampler),0);
+    if(any(lessThan(lo,vec2(0))) || any(greaterThan(hi,vec2(1))))return MIXED;
+    ivec2 first=ivec2(floor(lo*size-.01)),last=ivec2(floor(hi*size+.01));
+    if(any(greaterThan(last-first,ivec2(32))))return MIXED;
+    float alpha=unpackUnorm4x8(a.color).a;
+    int mask=0;
+    for(int y=first.y;y<=last.y;y++)for(int x=first.x;x<=last.x;x++) {
+        vec2 uv=(vec2(x,y)+.5)/vec2(size);
+        float sampleAlpha=textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,0.).a*alpha;
+        mask|=sampleAlpha>.28001?1:sampleAlpha<.27999?2:3;
+        if(mask==3)return MIXED;
+    }
+    return mask==1?SOLID:EMPTY;
+}
+// Duplicate index slots, never attributes. A collapsed triangle cannot hit.
+// Both lists address the original quad by primitive ID with an object offset of zero.
+void indices(uint i,uint base,uint stepSize) {
+    lists.data[i]=base;lists.data[i+1]=base+stepSize;lists.data[i+2]=base+2*stepSize;
+    lists.data[i+3]=base+2*stepSize;lists.data[i+4]=base+3*stepSize;lists.data[i+5]=base;
+}
+void main(){
+    uint i=64u*gl_WorkGroupID.x+gl_LocalInvocationIndex;
+    if(i>=pc.count)return;
+    int kind=classify(4*i);
+    indices(6*i,4*i,kind==SOLID?1:0);
+    indices(6*(pc.count+i),4*i,kind==MIXED?1:0);
+}

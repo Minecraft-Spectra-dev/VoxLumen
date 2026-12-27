@@ -1,0 +1,114 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
+#include "cache.glsl"
+layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Mesh { float words[]; };
+layout(push_constant) uniform Params { uvec2 address; uint count; uint mode; } pc;
+
+void projectActor() {
+    // A nearby actor can cover thousands of tiles. Split each quad between
+    // sixteen lanes so large projections don't serialize the entire pass.
+    uint index=4u*gl_WorkGroupID.x+gl_LocalInvocationIndex/16u;
+    int lane=int(gl_LocalInvocationIndex&15u);
+    if(index>=pc.count)return;
+    Mesh vertices=Mesh(pc.address);
+    vec2 lo=vec2(1e7),hi=vec2(-1e7);float frontZ=1e7;
+    int front=0;
+    vec4 sides=vec4(-1e7);
+    for(uint k=0u;k<4u;k++) {
+        uint i=index*28u+k*7u;
+        vec3 p=vec3(vertices.words[i],vertices.words[i+1],vertices.words[i+2]);
+        float z=dot(p,scene.forwardFar.xyz);
+        vec2 clip=vec2(dot(p,scene.rightX.xyz)/scene.rightX.w,dot(p,scene.upY.xyz)/scene.upY.w);
+        sides=max(sides,vec4(clip,-clip)+1.01*z);
+        if(z<=.0001)continue;
+        front++;frontZ=min(frontZ,z);
+        vec2 uv=clip/z;
+        lo=min(lo,uv);
+        hi=max(hi,uv);
+    }
+    if(front==0 || any(lessThan(sides,vec4(0))))return;
+    // Crossing the eye plane can cover an arbitrary part of the image, but
+    // a quad fully outside one frustum plane cannot occlude any screen ray.
+    if(front!=4) {
+        if(lane==0)atomicExchange(noisy.data[scene.dims.x*scene.dims.y].w,scene.mode.x);
+        return;
+    }
+    ivec2 size=ivec2(scene.dims.xy);
+    lo=max(lo,vec2(-1.01)); hi=min(hi,vec2(1.01));
+    // Include a narrow apron around nearby actors for moving contact
+    // shadows and the 5x5 denoiser support outside the actual silhouette.
+    int apron=frontZ<16.?8:2;
+    ivec2 a=ivec2(floor((lo*.5+.5)*size))-apron;
+    ivec2 b=ivec2(ceil((hi*.5+.5)*size))+apron;
+    a=max(a,ivec2(0)); b=min(b,size-1);
+    if(any(greaterThan(a,b)))return;
+    a/=8; b/=8;
+    for(int y=a.y+lane/4;y<=b.y;y+=4)for(int x=a.x+lane%4;x<=b.x;x+=4)
+        atomicMax(noisy.data[tileIndex(uvec2(x,y))].x,65536u-uint(min(65000.,frontZ*128.)));
+}
+
+// A skyless cave may receive most of its indirect illumination from rare
+// lava hits. Probe one rotating pixel from the last resolved tile instead
+// of freezing a high-variance estimate for sixteen frames on first entry.
+uint diffusePeriod(uvec2 tile,uint key) {
+    if(scene.sky.w>.5)return 16u;
+    uint probe=key+scene.mode.x*37u;
+    uvec2 at=min(tile*8u+uvec2(probe&7u,(probe>>3u)&7u),scene.dims.xy-1u);
+    uvec4 sampleData=history.data[at.y*scene.dims.x+at.x];
+    uint age=(sampleData.y>>16u)&127u;
+    float sigma=unpackHalf2x16(sampleData.y&0x7f800000u).y;
+    if(sigma<=.002+.2*luma(decodeSample(sampleData).rgb))return 16u;
+    return age<6u?1u:age<12u?2u:age<20u?4u:8u;
+}
+void main(){
+    if(pc.mode==2u){
+        if(gl_LocalInvocationIndex==0u)noisy.data[queueIndex()]=uvec4(0,32,1,0);
+        return;
+    }
+    if(pc.mode==0u) { projectActor(); return; }
+    uvec2 t=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(t,(scene.dims.xy+7u)/8u)))return;
+    uint id=tileIndex(t);
+    bool reuse=(scene.mode.z&CACHE_REUSE)!=0u;
+    if(!reuse) {
+        noisy.data[id]=uvec4(0,0,1,0);
+        if(all(equal(t,uvec2(0))))noisy.data[scene.dims.x*scene.dims.y].w=~scene.mode.x;
+        return;
+    }
+    uvec4 state=noisy.data[id];
+    bool hand=all(lessThan(t*8u,scene.handRange>>16)) &&
+              all(greaterThan(t*8u+8u,scene.handRange&65535u));
+    uint key=t.x*1597334677u^t.y*3812015801u;
+    key=(key^(key>>16))*2246822519u;
+    uint kind=state.y>>28;
+    // The high nibble ranks moving geometry and flames above water,
+    // specular interfaces, sky and diffuse surfaces. Update the first
+    // two every frame. The other cycles are staggered across the image.
+    uint period=kind>=4u?1u:kind==2u?2u:kind==1u?max(1u,pc.count):diffusePeriod(t,key);
+    if(kind==1u && scene.sky.w>.5) {
+        // Keep the small, sharp solar and lunar discs coherent even when
+        // distant clouds move slowly enough for a longer refresh interval.
+        vec3 d=rayDirection(ivec2(t*8u+4u));
+        if(abs(dot(d,scene.sun.xyz))>.996)period=1u;
+    }
+    // Only a fully diffuse tile may reject a projected actor behind its
+    // farthest visible sample. The small margin covers depth quantization.
+    bool actor=state.x!=0u && (kind!=0u || 65536u-state.x<=(state.y&65535u)+16u);
+    // Mark one extra redraw when a projected actor departs. The apron can
+    // contain a contact shadow even if no primary ray hit the actor itself.
+    bool projected=noisy.data[scene.dims.x*scene.dims.y].w==scene.mode.x || hand || actor;
+    bool refresh=projected || (state.w>>31)!=0u || ((scene.mode.x+(key>>16))&(period-1u))==0u;
+    // Emit indirect work in groups of 32 to stay within the device limit
+    // on the X dimension. No CPU readback or per-tile driver calls.
+    if(refresh) {
+        uint queue=queueIndex();
+        uint slot=atomicAdd(noisy.data[queue].w,1u);
+        if((slot&31u)==0u)atomicAdd(noisy.data[queue].x,1u);
+        noisy.data[queue+1u+slot].xy=t;
+    }
+    noisy.data[id]=uvec4(0,refresh?0u:state.y,refresh?1u:0u,projected?0x80000000u:refresh?0u:state.w+1u);
+}

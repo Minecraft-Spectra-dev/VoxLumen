@@ -43,6 +43,7 @@ public final class Checks {
         testView();
         testCloudHistory();
         testOrbit();
+        testNativeTiles();
         testVolumes();
         testWeather();
         LightningChecks.run();
@@ -63,6 +64,71 @@ public final class Checks {
                 "Truncated pipeline cache");
         file[file.length-1]^=1;
         check(Pipelines.decode(file,shaders)==null,"Damaged pipeline cache");
+    }
+    private static void testNativeTiles() {
+        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        var plan=new NativeTiles();
+        scene.putFloat(108,1).putInt(144,3840).putInt(148,2160).putInt(152,3840).putInt(156,2160)
+                .putInt(Frame.PATH_DEPTH_OFFSET,2);
+        int source=2|(1<<8);
+        for(int i=0;i<5;i++){
+            scene.putInt(Frame.FLAGS_OFFSET,source);
+            plan.plan(scene,Integer.MAX_VALUE);
+            int expected=i<2?0:i==2?NativeTiles.SEED:NativeTiles.REUSE;
+            check(scene.getInt(Frame.FLAGS_OFFSET)==(source|expected|NativeTiles.TRACK),"Native warmup "+i);
+        }
+        scene.putInt(Frame.FLAGS_OFFSET,source).putFloat(96,.00001f);
+        plan.plan(scene,Integer.MAX_VALUE);
+        check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0,"Moving camera cannot inherit tiles");
+        scene.putFloat(96,0);
+        for(int offset:new int[]{0,12,176,192,Frame.SUN_OFFSET+12,Frame.SKY_OFFSET,Frame.WEATHER_OFFSET,
+                Frame.WEATHER_OFFSET+12,Weather.COLUMNS,Frame.WATER_OFFSET,Volumetrics.GRID+12,
+                Frame.VIEW_BYTES-4,Frame.VIEW_BYTES,Frame.SUN_OFFSET,Lightning.COUNT}){
+            for(int i=0;i<4;i++){
+                scene.putInt(Frame.FLAGS_OFFSET,source);
+                plan.plan(scene,Integer.MAX_VALUE);
+            }
+            check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)!=0,"Warm before "+offset);
+            scene.putInt(Frame.FLAGS_OFFSET,source);
+            if(offset==Lightning.COUNT || offset==Frame.WATER_OFFSET)scene.putInt(offset,4);
+            else scene.putFloat(offset,1);
+            plan.plan(scene,Integer.MAX_VALUE);
+            check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0,"Invalidate changed scene field "+offset);
+        }
+        scene.putInt(Lightning.COUNT,0);
+        for(int i=0;i<5;i++){
+            scene.putInt(Frame.FLAGS_OFFSET,source).putFloat(92,i==0?1:0);
+            scene.putInt(172,i==1?CameraMedium.WATER.ordinal():0);
+            if(i==2)scene.putInt(Frame.FLAGS_OFFSET,source|View.RR_MODE_BIT);
+            if(i==3)scene.putInt(Frame.FLAGS_OFFSET,1|(1<<8));
+            plan.plan(scene,i==4?128<<20:Integer.MAX_VALUE);
+            check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.TRACK)==0,"Full-rate fallback "+i);
+        }
+        int cloud=Frame.VIEW_BYTES-64;
+        source=2|(2<<8);
+        scene.putInt(Frame.FLAGS_OFFSET,source).putFloat(28,.675f).putFloat(cloud,255.99995f)
+                .putFloat(cloud+8,64).putFloat(cloud+16,700).putFloat(cloud+20,440)
+                .putFloat(cloud+32,1f/420).putFloat(cloud+40,704)
+                .putFloat(Frame.HIGH_CLOUD,63.99998f).putFloat(Frame.HIGH_CLOUD+12,.5f)
+                .putFloat(Frame.HIGH_CLOUD+16,2580).putFloat(Frame.HIGH_CLOUD+20,380);
+        for(int i=0;i<4;i++)plan.plan(scene,Integer.MAX_VALUE);
+        plan.plan(scene.putFloat(cloud,.00002f).putFloat(Frame.HIGH_CLOUD,.00002f)
+                .putFloat(Frame.ORBIT,.00005f).putFloat(Frame.ORBIT+4,.00002f).putFloat(Frame.ORBIT+8,.00001f)
+                .putFloat(Frame.WEATHER_OFFSET+8,1),Integer.MAX_VALUE);
+        check(plan.skyPeriod()==8 && (scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)!=0,
+                "Cloud lattice seams or orbital and weather clocks invalidated a stationary 2 spp view");
+        plan.plan(scene.putFloat(Frame.HIGH_CLOUD,.001f),Integer.MAX_VALUE);
+        check(plan.skyPeriod()==1 && (scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)!=0,
+                "Fast upper wind must refresh the sky without losing stable ground");
+        plan.plan(scene.putFloat(cloud,.003f),Integer.MAX_VALUE);
+        check(plan.skyPeriod()==1 && (scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)!=0,
+                "Fast cloud motion must refresh the sky without losing stable ground");
+        plan.plan(scene.putFloat(cloud,1),Integer.MAX_VALUE);
+        check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0,"Cloud time jump left stale shadows");
+        for(int i=0;i<4;i++)plan.plan(scene,Integer.MAX_VALUE);
+        plan.plan(scene.putInt(152,7680),Integer.MAX_VALUE);
+        check(scene.getInt(Frame.FLAGS_OFFSET)==source,"Spatial fallback must not reuse smaller tile metadata");
+        check(NativeTiles.metadataBytes(383,215)==16+32*48*27,"Partial tile allocation");
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();
@@ -951,6 +1017,16 @@ public final class Checks {
                 }
                 check(triangles == 2 * quads, "Wrong primitive total");
             }
+            var actors = new Accel.Inputs(stack, false, 4097, 0, false, 256, true);
+            var groups = actors.descriptors.get(0).pGeometries();
+            check(groups.remaining() == 2 && groups.get(0).flags() == 1 && groups.get(1).flags() == 0,
+                    "Classified actors require opaque and cutout groups");
+            for (int j = 0; j < 2; j++) {
+                var triangles = groups.get(j).geometry().triangles();
+                check(triangles.maxVertex() == 4097 * 4 - 1 && actors.counts.get(j) == 4097 * 2
+                        && triangles.indexData().deviceAddress() == 256L + j * 4097 * 24L,
+                        "Actor index groups must share the same vertex range");
+            }
             var top = new Accel.Inputs(stack, true, 0, 0, true, 0);
             top.input(0x334000);
             check(top.counts.get(0) == 0 && top.descriptors.get(0).pGeometries().get(0).geometry()
@@ -1109,7 +1185,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1135,6 +1211,8 @@ public final class Checks {
             check(ray == Set.of("trace", "trace_orbit", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
+                case "coverage" -> Set.of(2, 3, 4);
+                case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
@@ -1142,7 +1220,7 @@ public final class Checks {
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
                 case "volumetric" -> Set.of(0, 1, 2, 3, 9);
-                case "water_volume" -> Set.of(0, 1, 2, 3, 9, 12);
+                case "water_volume" -> Set.of(0, 1, 2, 3, 4, 9, 12);
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);

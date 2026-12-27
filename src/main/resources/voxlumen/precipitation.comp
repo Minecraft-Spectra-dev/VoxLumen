@@ -47,7 +47,10 @@ void streak(vec2 a,vec2 b,float depth,float endDepth,float width,float opacity,u
     int first=max(0,int(floor(min(a.x,b.x)-1.7*rad)));
     int last=min(int(swapXY?scene.dims.w:scene.dims.z)-1,int(ceil(max(a.x,b.x)+1.7*rad)));
     float slope=abs(dir.x)>.001 ? dir.y/dir.x : 0.;
-    for(int x=first;x<=last;x++) {
+    // Each lane owns disjoint columns of the same streak. All samples keep
+    // their original seed and depth, and atomicMax resolves overlaps as before.
+    int lanes=int(gl_NumWorkGroups.x/gl_NumWorkGroups.y)-1;
+    for(int x=first+int(gl_LocalInvocationIndex)%lanes;x<=last;x+=lanes) {
         float center=a.y+slope*(float(x)-a.x);
         for(int y=int(floor(center-2.3*rad));y<=int(ceil(center+2.3*rad));y++) {
             vec2 offset=vec2(x,y)-a;
@@ -112,14 +115,18 @@ void main() {
     vec2 gust=vec2(.35,.17)+scene.weather.y*vec2(.61,.37);
     vec2 wind=time*vec2(.75,.25)+gust*vec2(sin(phase*163.),sin(phase*117.));
     vec2 eye=scene.weatherOffset-wind;
-    ivec2 offset=ivec2(gl_WorkGroupID.x/2u,gl_WorkGroupID.y)-ivec2(int(scene.weather.w)+1);
+    // A square grid of cells. Each cell has one snow group and one rain
+    // group per lane, covering exactly 64 drops even at partial resolution.
+    uint groups=gl_NumWorkGroups.x/gl_NumWorkGroups.y;
+    ivec2 offset=ivec2(gl_WorkGroupID.x/groups,gl_WorkGroupID.y)-ivec2(int(scene.weather.w)+1);
     uvec2 cell=uvec2(scene.weatherOrigin+ivec2(floor(eye))+offset)&255u;
-    bool snow=(gl_WorkGroupID.x&1u)!=0u;
+    uint group=gl_WorkGroupID.x%groups;
+    bool snow=group==groups-1u;
     // Each crystal spans three lanes of interleaved rows. Keep its world
     // seed independent of the projected size and camera movement.
-    uint particle=snow?gl_LocalInvocationIndex/3u:gl_LocalInvocationIndex;
+    uint particle=snow?gl_LocalInvocationIndex/3u:(group*64u+gl_LocalInvocationIndex)/(groups-1u);
     if(snow && particle>=21u)return;
-    if(!snow && gl_LocalInvocationIndex<5u)splash(offset,gl_LocalInvocationIndex);
+    if(!snow && particle<5u)splash(offset,particle);
     uint key=weatherHash(cell.x|(cell.y<<8)|(particle<<16)|(snow?1u<<22:0u));
     vec4 random=unpackUnorm4x8(weatherHash(key^0xac38d201u));
     vec2 xz=vec2(offset)+random.xy-fract(eye);

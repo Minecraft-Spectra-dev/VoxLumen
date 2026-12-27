@@ -7,12 +7,14 @@
 #include "hit.glsl"
 #include "water.glsl"
 #include "optics.glsl"
+layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
 #include "cloud_map.glsl"
 #include "scatter.glsl"
 
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(p,volumeSize())))return;
+    if(any(greaterThanEqual(p,volumeSize())) || retainedTile(uvec2(p)/2u))return;
     uint id=pathIndex(p);
     uvec4 path=sea.paths[id];
     vec2 zt=unpackHalf2x16(path.y),dl=unpackHalf2x16(path.w);

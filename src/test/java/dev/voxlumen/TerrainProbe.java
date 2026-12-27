@@ -8,7 +8,9 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 import org.joml.Vector3f;
 import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.Direction;
 import static org.lwjgl.vulkan.VK12.*;
 import static dev.voxlumen.Geometry.*;
 
@@ -70,6 +72,7 @@ final class TerrainProbe {
         return new ModelQuads(packed.faces().clone(),models,packed.materials(),packed.skylight());
     }
     static void checkCpu() {
+        checkReplacement();
         checkIceBoundaries();
         checkFlames();
         checkLeafCulling();
@@ -86,6 +89,11 @@ final class TerrainProbe {
             require(instanceMaterial(flags,position(3,2,1)|0x8f000000)==(flags|0x123<<12),"Lava owner");
         }
         require((material(0,"item/lava_bucket",0)&LAVA)==0,"Lava bucket is an item");
+        var buried=new BlockLights.Emitter("lava",15,false);
+        require(buried.finish(0)==null,"Buried lava displaced an exposed light");
+        buried.include(lamp("block/lava_still"),0);
+        require(buried.finish(0)!=null,"Exposed lava stopped lighting the wall");
+        require(new BlockLights.Emitter("light",15,false).finish(0)!=null,"Invisible light lost with buried lava");
         var surface=layer(new int[]{3,2,5},new int[]{position(5,2,6),position(5,2,6),position(5,2,6)},
                 new int[]{-1,-1,-1},"block/water_still",IDENTITY,GLASS);
         for(var variant:List.of(surface,vanilla(surface))){
@@ -174,6 +182,42 @@ final class TerrainProbe {
             var empty=border.cull(mesh);
             require(empty.quads()==0 && empty.storageBytes()==0 && empty.opaque()==0,"Section border leaf "+side);
         }
+    }
+    private static void checkReplacement() {
+        record Mesh(Terrain terrain) implements SectionMesh,SectionLink {
+            public Terrain vl$terrain(boolean leafCulling) { return terrain; }
+            public boolean facesCanSeeEachother(Direction a,Direction b) { return true; }
+        }
+        var config=Config.defaults();
+        var mesh=new Mesh(grass(5,IDENTITY));
+        require(Scene.replacement(mesh,45,45,config)==mesh.terrain(),"Same-node rebuild dropped before upload");
+        require(Scene.replacement(mesh,45,46,config)==null,"Reused terrain after section relocation");
+        require(Scene.replacement(new Mesh(new Terrain(null,null,null)),45,45,config)==null,
+                "Stale terrain after clearing a section");
+        require(Scene.replacement((a,b)->false,45,45,config)==null,"Stale terrain after unloading a section");
+        var original=mesh.terrain();
+        var copy=grass(5,IDENTITY);
+        require(original.sameRendering(copy),"Equivalent Indigo rebuild lost its geometry");
+        var baked=new Terrain(vanilla(original.solid()),null,null);
+        require(baked.sameRendering(new Terrain(vanilla(copy.solid()),null,null)),"Equivalent vanilla rebuild");
+        require(!baked.sameRendering(new Terrain(vanilla(grass(4,IDENTITY).solid()),null,null)),"Changed vanilla positions");
+        var packed=(PackedQuads)copy.solid();
+        packed.corners()[3]^=1;
+        require(!original.sameRendering(copy),"Changed atlas UV ignored");
+        packed.corners()[3]^=1;
+        packed.faces()[1]^=1;
+        require(!original.sameRendering(copy),"Changed face tint ignored");
+        packed.faces()[1]^=1;
+        var relit=new PackedQuads(packed.faces(),packed.corners(),packed.materials(),new int[]{0xf0f0f0f0,0});
+        require(!original.sameRendering(new Terrain(relit,copy.cutout(),null)),"Changed corner sky light ignored");
+        var lamp=new Light(0,1,2,1,1,1,1,0);
+        require(!original.sameRendering(new Terrain(copy.solid(),copy.cutout(),null,List.of(lamp))),"Changed emitter ignored");
+        var lip=new JoinedLayer(packed,new float[12],new int[]{-1});
+        var shifted=new JoinedLayer(packed,new float[12],new int[]{-1});
+        var seam=new Terrain(null,null,lip);
+        require(seam.sameRendering(new Terrain(null,null,shifted)),"Equivalent water seam");
+        shifted.quads()[1]=.5f;
+        require(!seam.sameRendering(new Terrain(null,null,shifted)),"Changed water seam ignored");
     }
     private static void checkFlames() {
         for(String id:List.of("fire_0","fire_1","campfire_fire","soul_fire_0","soul_fire_1","soul_campfire_fire")) {

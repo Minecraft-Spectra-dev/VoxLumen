@@ -4,6 +4,7 @@
 #include "water.glsl"
 #include "optics.glsl"
 layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
 layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
 layout(set=0,binding=6,std430) writeonly buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
@@ -55,6 +56,14 @@ shared uvec4 tile[144];
 shared float intensity[144];
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(retainedTile(gl_WorkGroupID.xy)){
+        // After the first idle frame the two history slots agree.
+        if(noisy.data[tileIndex(gl_WorkGroupID.xy)].w==1u && all(lessThan(p,ivec2(scene.dims.xy)))){
+            uint i=addressOf(p);
+            filtered.data[i]=history.data[i];
+        }
+        return;
+    }
     ivec2 block=ivec2(gl_WorkGroupID.xy)*8;
     float waveSpeed=0.;
     if(scene.water.x!=0u && all(lessThan(p,ivec2(scene.dims.xy)))){

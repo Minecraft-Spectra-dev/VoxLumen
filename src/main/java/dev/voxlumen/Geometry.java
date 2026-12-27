@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import org.joml.Vector3fc;
 import java.nio.*;
+import java.util.Arrays;
 import java.util.List;
 
 /** Each rendered face becomes exactly two triangles, with original corner order and atlas UVs. */
@@ -203,6 +204,25 @@ public final class Geometry {
         // containing a flame need a second layout, sharing their model data.
         Terrain forFire(boolean enabled) {
             return enabled || original==null ? this : original;
+        }
+        // A section rebuild may replace every array without changing a single
+        // upload byte. Compare the compact source only on replacement, before
+        // expanding the quads. Grass pairing is derived from these same layers.
+        boolean sameRendering(Terrain other) {
+            return this==other || (opaque()==other.opaque() && quads()==other.quads() &&
+                    lights.equals(other.lights) && fires.equals(other.fires) &&
+                    sameLayer(solid,other.solid) && sameLayer(cutout,other.cutout) &&
+                    sameLayer(translucent,other.translucent));
+        }
+        private static boolean sameLayer(Layer a,Layer b) {
+            if(a==b)return true;
+            if(a==null || b==null || a.getClass()!=b.getClass())return false;
+            if(a instanceof JoinedLayer x && b instanceof JoinedLayer y)
+                return Arrays.equals(x.quads,y.quads) && Arrays.equals(x.tints,y.tints) && sameLayer(x.base,y.base);
+            if(!Arrays.equals(a.faces(),b.faces()) || !Arrays.equals(a.materials(),b.materials()) ||
+                    !Arrays.equals(a.skylight(),b.skylight()))return false;
+            if(a instanceof PackedQuads x && b instanceof PackedQuads y)return Arrays.equals(x.corners(),y.corners());
+            return a instanceof ModelQuads x && b instanceof ModelQuads y && Arrays.equals(x.models,y.models);
         }
         private int records() {return (solid==null?0:solid.count())+(cutout==null?0:cutout.count())
                 +(translucent==null?0:translucent.count());}

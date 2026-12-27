@@ -3,6 +3,7 @@ package dev.voxlumen;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.backend.vulkan.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ViewArea;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ public final class PathRenderer implements AutoCloseable {
     private final ArrayDeque<Frame> available = new ArrayDeque<>();
     private final ArrayList<Frame> frames = new ArrayList<>();
     private Scene scene;
+    private ClientLevel world;
     private ViewArea area;
     private Kernels.Images images;
     private FrameGen.Session frameGen;
@@ -53,7 +55,10 @@ public final class PathRenderer implements AutoCloseable {
             config = updated;
             previous = null;
         }
-        if (scene == null || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
+        // Sky reload is a resource event. A world change can also happen at
+        // matching coordinates and must never validate the old radiance/meter.
+        if (scene == null || minecraft.level != world || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
+            world = minecraft.level;
             area = level.viewArea();
             if (scene != null) gpu.later(scene::close);
             scene = new Scene(gpu, accel, config);
@@ -137,7 +142,7 @@ public final class PathRenderer implements AutoCloseable {
         var header = frame.sceneUpload.mapped;
         if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
         previousSeconds = seconds;
-        var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts);
+        var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts, kernels);
         frame.mark(cmd, FrameStats.Stage.SCENE);
         kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
                 color.vkImage(), view, reset, System.nanoTime());

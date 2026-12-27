@@ -40,6 +40,9 @@ float airDensity(vec3 p,float depth) {
 
 void main() {
     uvec2 xy=gl_GlobalInvocationID.xy;
+    // Interleave columns only after a full-resolution volume has been seeded.
+    // Keep all depth samples, including local emitters, in each refreshed column.
+    if((scene.mode.z&CACHE_REUSE)!=0u)xy.x=2u*xy.x+((xy.y^scene.mode.x)&1u);
     if(any(greaterThanEqual(xy,scene.volumeGrid.xy)))return;
     vec2 uv=2.*(vec2(xy)+.5)/vec2(scene.volumeGrid.xy)-1.;
     vec3 d=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));

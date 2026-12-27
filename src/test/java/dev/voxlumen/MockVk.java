@@ -163,7 +163,9 @@ public final class MockVk {
                 long current=writes.get(6).pBufferInfo().get(0).buffer();
                 long normals=writes.get(13).pBufferInfo().get(0).buffer();
                 long samples=writes.get(4).pBufferInfo().get(0).buffer();
-                require(samples!=normals && sizes.get(samples)==sizes.get(current)+16,"Exposure history outside the weather clear");
+                int width=copies==2?641:320, height=copies==2?399:180;
+                require(samples!=normals && sizes.get(samples)==sizes.get(current)+16+NativeTiles.metadataBytes(width,height),
+                        "Exposure and native tile schedule outside the weather clear");
                 weatherScratch=normals;
                 require(old!=current && normals!=current && (copies==0)==(normals==old),"History and indirect scratch");
                 sets++;
@@ -197,7 +199,7 @@ public final class MockVk {
                 if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
                 if (program==9) require((int)a[1]==16 && (int)a[2]==10,"Sky view extent");
                 if (program==8) require((int)a[1]==27 && (int)a[2]==17,"Air volume extent");
-                if (program==6) require(dropletsReady && (int)a[1]==46 && (int)a[2]==23,"Precipitation order or extent");
+                if (program==6) require(dropletsReady && (int)a[1]==23*9 && (int)a[2]==23,"Precipitation order or extent");
                 phase++;
                 computeBarrier=copyBarrier=false;
                 dispatches++;

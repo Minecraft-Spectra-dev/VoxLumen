@@ -81,7 +81,10 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         uint lightMask=(owner==NO_OWNER && dot(emitter.xyz,emitter.xyz)<.1) ? WORLD_MASK : rayMask;
         if(temporal && taps>1) {
             uint h=pixel*747796405u+2891336453u;
-            int sampleId=int(((h>>16u)+scene.mode.x*11u)&31u);
+            // An unchanged tile may be visited exactly once per 16 frames.
+            // Rotate its phase too, or it will see only two of the 32 taps.
+            uint cycle=scene.mode.x+((scene.mode.z&CACHE_REUSE)!=0u?scene.mode.x>>4u:0u);
+            int sampleId=int(((h>>16u)+cycle*11u)&31u);
             vec3 ray=delta+diskOffset(dir,sampleId,32,radius);
             float len=length(ray);
             if(occludedExcept(p,ray/len,len-BIAS,owner,lightMask)) return vec3(0);
@@ -106,9 +109,48 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
     return color.rgb*(energy*.76*sum);
 }
 
+// One weighted reservoir per stratum. A selected emitter represents the
+// total incident power in its stratum, without assuming identical colors.
+// Keep the receiver normal, actual emitter visibility and soft shadow test.
+vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
+    vec3 sum=vec3(0);
+    int count=int(scene.lightCount);
+    uint h=(pixel*747796405u+2891336453u);
+    h=((h>>((h>>28u)+4u))^h)*277803737u;
+    int stepSize=(count+7)/8;
+    float phase=fract(float((h^(h>>22u))&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
+    if(!filtered){phase=.5;stepSize=(count+15)/16;}
+    for(int first=0;first<count;first+=stepSize) {
+        float total=0.,chosenWeight=0.;
+        int chosen=-1;
+        for(int i=first;i<min(first+stepSize,count);i++) {
+            Emitter light=scene.lights[i];
+            vec3 diff=light.centerPower.xyz-p;
+            float d2=dot(diff,diff);
+            float cosine=dot(n,diff);
+            if(d2>=225. || cosine<=0.)continue;
+            float w=cosine*inversesqrt(max(.001,d2))*light.centerPower.w*(1.-d2/225.)/(d2+.65);
+            if(w<.0001)continue;
+            uint mask=light.tag&63u;
+            if(mask!=0u && visibleFaces(-diff,mask)==0)continue;
+            total+=w;
+            // Recycle the residual uniform deviate after the binary choice.
+            float draw=phase*total;
+            if(draw<w || chosen<0) {
+                chosen=i;
+                chosenWeight=w;
+                phase=draw/w;
+            }else phase=(draw-w)/max(total-w,1e-10);
+            phase=fract(phase+.618033989);
+        }
+        if(chosen>=0)sum+=illuminate(p,n,chosen,pixel+uint(chosen)*1307u,filtered,rayMask)*(total/chosenWeight);
+    }
+    return sum;
+}
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     int count=int(scene.lightCount);
     if(count==0 || dot(p,p)>1600) return vec3(0);
+    if((scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32)) return gatherLights(p,n,pixel,rayMask,filtered);
     vec3 sum=vec3(0);
     for(int i=0;i<count;i++) {
         vec4 source=scene.lights[i].centerPower;

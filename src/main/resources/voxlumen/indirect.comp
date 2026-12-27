@@ -10,6 +10,7 @@
 #define CLIP_BOAT_INTERIORS
 #include "hit.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) readonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
@@ -32,12 +33,11 @@ bool directlySampled(uint owner,vec3 from) {
 
 // Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
 // progressively instead of re-rolling an unrelated direction every frame.
-vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify) {
+vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify,uvec2 p) {
     vec2 u=vec2(random01(),random01());
     if(stratify) {
         // Each 2x2 footprint visits all quadrants, each 4x4 all sixteen
         // strata. Keep per-pixel jitter within each cell and rotate over time.
-        uvec2 p=gl_GlobalInvocationID.xy;
         uvec2 cell=((p&1u)<<1u)|(((p>>1u)^p.yx)&1u);
         u=(vec2(cell)+u)*.25;
     }
@@ -107,7 +107,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             direction=reflect(direction,n);
             weight*=mix(vec3(1),hit.base,.68)*.74;
         } else {
-            direction=bounceDirection(n,ordinal+31u*bounce,false);
+            direction=bounceDirection(n,ordinal+31u*bounce,false,uvec2(0));
             weight*=hit.base;
         }
         if (max(weight.r,max(weight.g,weight.b))<.005) break;
@@ -115,8 +115,58 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     return light;
 }
 
+bool samePlane(uvec2 base) {
+    if(any(greaterThanEqual(base+1u,scene.dims.xy)))return false;
+    uint first=base.y*scene.dims.x+base.x;
+    uvec4 a=origins.data[first];
+    if((a.w&(PATH_ACTIVE|PATH_PLANAR))!=(PATH_ACTIVE|PATH_PLANAR))return false;
+    vec4 receiver=normals.data[first];
+    vec3 n=receiver.xyz;
+    vec3 p=uintBitsToFloat(a.xyz);
+    // Thin point-light shadows need the original receiver. Their direct
+    // term shares this pass unless it has been deferred to local.comp.
+    if(scene.lightCount>0 && (a.w&PATH_DEFERRED)==0u && dot(p,p)<1600. && scene.shadow.z<.03)return false;
+    for(int k=1;k<4;k++) {
+        uint other=first+uint(k&1)+uint(k>>1)*scene.dims.x;
+        uvec4 b=origins.data[other];
+        if(a.w!=b.w)return false;
+        vec3 delta=uintBitsToFloat(b.xyz)-p;
+        vec4 adjacent=normals.data[other];
+        if(abs(adjacent.w-receiver.w)>.01 || dot(n,adjacent.xyz)<.9999 || abs(dot(n,delta))>.0008 ||
+           dot(delta,delta)>.0036)return false;
+    }
+    return true;
+}
+
 void main() {
-    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    // Submerged paths often traverse several cutouts before reaching the
+    // surface. Group the same stratum of adjacent 4x4 footprints so their
+    // directions stay coherent. The 8x8 lane and 4x4 group coordinates
+    // exchange places within a complete 32x32 tile. Keep partial tiles linear.
+    uvec2 pos=scheduledPixel();
+    if(any(greaterThanEqual(pos&~7u,scene.dims.xy)))return;
+    // Keep the configured number of directions for each accepted patch.
+    // Never merge the high-sample preset or the first full-rate frames.
+    bool grouped=(scene.mode.z&CACHE_REUSE)!=0u && ((scene.mode.z>>8)&7u)<=2u;
+    bool merged=false;
+    uvec2 originPixel=pos;
+    if(grouped) {
+        uint lane=gl_LocalInvocationIndex;
+        uvec2 base=(pos&~7u)+uvec2(lane&3u,(lane>>2u)&3u)*2u;
+        // The four contiguous lane groups trace different quadrants. Revisit
+        // all four even when a tile is retained for sixteen frames at a time.
+        uint phase=(scene.mode.x^(scene.mode.x>>4u)^(base.x>>1u)^base.y)&3u;
+        uint quadrant=((lane>>4u)+phase)&3u;
+        merged=samePlane(base);
+        if(merged && lane>=16u)return;
+        originPixel=base;
+        pos=base+uvec2(quadrant&1u,quadrant>>1u);
+    }
+    uvec2 tile=pos&~31u;
+    if(!grouped && scene.mode.w==IN_WATER && (scene.mode.z&CACHE_REUSE)==0u && (scene.mode.z&255u)!=0u &&
+            all(lessThanEqual(tile+32u,scene.dims.xy)))
+        pos=tile+(pos&7u)*4u+((pos>>3u)&3u);
+    ivec2 pixel=ivec2(pos);
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
     uvec4 origin=origins.data[index];
@@ -131,9 +181,11 @@ void main() {
     bool planar=(flags&PATH_PLANAR)!=0u;
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
     uint spp=clamp((scene.mode.z>>8)&7u,1u,4u);
-    // Dynamic direct light is already in the material guide. Dense planar lighting
-    // stays in the shared 2x2 pass. Other static light is added before FP16 packing.
-    vec3 nearby=dynamicHit || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);
+    // A dense emitter list is importance sampled in the filtered irradiance
+    // channel. Elsewhere dynamic direct light is already in the material guide.
+    // Static axis-aligned receivers still have a dedicated local light pass.
+    bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
+    vec3 nearby=(dynamicHit && !gather) || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);
     // At ground contact the diffuse origin can be INSIDE the hidden leg mesh.
     // Let the first diffuse ray see the same floor surroundings as the eye.
     // Keep the self mask for sun, local shadows, reflections and later bounces.
@@ -147,14 +199,14 @@ void main() {
     vec3 indirect=vec3(0);
     uint quality=scene.mode.z&255u;
     uint paths=spp;
-    if(dynamicHit && quality!=0u) {
+    if(dynamicHit && quality!=0u && !gather) {
         uint target=(flags&PATH_PARTICLE)!=0u ? 2u : (quality==2u ? 4u : 2u);
         paths=max(spp,target);
     }
     for(uint i=0;i<paths;i++) {
         uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
         seed=(index*9781u)^0xa3c59ac3u;
-        vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
+        vec3 d=bounceDirection(n,ordinal,quality!=0u,pos);
         vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask,fill);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
@@ -162,13 +214,18 @@ void main() {
         indirect+=path;
     }
     indirect/=float(paths);
-    uvec4 raw=noisy.data[index];
-    if (planar && !defer && !rrMode && scene.lightCount>0 && quality!=0u)
-        raw.w=withLight(raw.w,n,nearby);
     indirect+=nearby;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     indirect=clamp(indirect,vec3(0),vec3(16));
-    raw.x=packHalf2x16(indirect.rg);
-    raw.y=(raw.y&0xffff0000u)|packHalf2x16(vec2(indirect.b,0));
-    noisy.data[index]=raw;
+    uint rg=packHalf2x16(indirect.rg);
+    uint b=packHalf2x16(vec2(indirect.b,0));
+    for(int k=0;k<(merged?4:1);k++){
+        uint id=merged?(originPixel.y+uint(k>>1))*scene.dims.x+originPixel.x+uint(k&1):index;
+        uvec4 raw=noisy.data[id];
+        if(planar && !defer && !rrMode && scene.lightCount>0 && quality!=0u)
+            raw.w=withLight(raw.w,n,nearby);
+        raw.x=rg;
+        raw.y=(raw.y&0xffff0000u)|b;
+        noisy.data[id]=raw;
+    }
 }

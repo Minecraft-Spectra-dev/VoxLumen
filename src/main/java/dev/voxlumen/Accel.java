@@ -106,10 +106,14 @@ final class Accel implements AutoCloseable {
         final java.nio.IntBuffer counts;
         final boolean top;
         Inputs(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long indices) {
+            this(stack,top,quads,solid,fastBuild,indices,false);
+        }
+        Inputs(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long indices,boolean classified) {
             if (quads<0 || solid<0 || solid>quads || (!top && (quads==0 || indices==0)))
                 throw new IllegalArgumentException("Bad AS geometry counts");
+            if (classified && (top || solid!=0)) throw new IllegalArgumentException("Expected unsorted actor quads");
             this.top=top;
-            int groups=!top && solid>0 && solid<quads ? 2 : 1;
+            int groups=classified || (!top && solid>0 && solid<quads) ? 2 : 1;
             var geometries=VkAccelerationStructureGeometryKHR.calloc(groups,stack);
             ranges=VkAccelerationStructureBuildRangeInfoKHR.calloc(groups,stack);
             counts=stack.callocInt(groups);
@@ -121,11 +125,13 @@ final class Accel implements AutoCloseable {
                     g.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR);
                     g.geometry().instances().sType$Default().arrayOfPointers(false);
                 } else {
-                    int first=i==0 ? 0 : solid;
-                    int n=(groups==2 && i==0 ? solid : quads-first);
+                    // Classified lists share the full vertex range. Keep the original
+                    // primitive ID in both groups so the material lookup needs no remap.
+                    int first=i==0 ? 0 : classified ? quads : solid;
+                    int n=classified ? quads : groups==2 && i==0 ? solid : quads-first;
                     count=n*2;
                     g.geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR);
-                    g.flags(i==0 && solid>0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+                    g.flags(i==0 && (classified || solid>0) ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
                     var tri=g.geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
                             .vertexStride(Geometry.STRIDE).maxVertex(quads*4-1).indexType(VK_INDEX_TYPE_UINT32);
                     tri.indexData().deviceAddress(indices+first*24L);
@@ -154,7 +160,11 @@ final class Accel implements AutoCloseable {
         final int bytes;
         final long scratchBytes;
         Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild) {
-            super(stack,top,quads,solid,fastBuild,top ? 0 : index.address);
+            this(stack,top,quads,solid,fastBuild,0);
+        }
+        Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long classifiedIndices) {
+            super(stack,top,quads,solid,fastBuild,top ? 0 : classifiedIndices!=0 ? classifiedIndices : index.address,
+                    classifiedIndices!=0);
             var size=VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(gpu.d,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
                     descriptors.get(0),counts,size);
@@ -171,8 +181,15 @@ final class Accel implements AutoCloseable {
         }
     }
     Structure rebuild(VkCommandBuffer cmd,Reusable slot,boolean top,int count,long source) {
+        return rebuild(cmd,slot,top,count,source,0);
+    }
+    Structure rebuild(VkCommandBuffer cmd,Reusable slot,boolean top,int count,long source,long classifiedIndices) {
         try (var s=MemoryStack.stackPush()) {
-            Build b=new Build(s,top,count,0,true);
+            // The generated list is an index input, like the uploaded terrain indices.
+            if (classifiedIndices!=0)
+                Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
+                        BUILD,VK_ACCESS_SHADER_READ_BIT|AS_READ);
+            Build b=new Build(s,top,count,0,classifiedIndices==0,classifiedIndices);
             var result=slot.fit(b);
             b.record(cmd,result,source);
             return result;

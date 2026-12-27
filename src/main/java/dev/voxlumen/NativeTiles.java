@@ -1,0 +1,125 @@
+package dev.voxlumen;
+
+import java.nio.ByteBuffer;
+
+/** Validity of the native, unjittered per-pixel radiance cache.
+ * The GPU records which tiles include moving geometry or animated materials. */
+final class NativeTiles {
+    static final int TRACK=1<<11, REUSE=1<<12, SEED=1<<13;
+    private static final int OLD_UPSCALING=92, EYE=96, VALID=108, DIMENSIONS=144;
+    private static final int MEDIUM=172;
+    private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
+    private final int[] last=new int[Weather.WATER_CLOCK/4];
+    private int age, renderFlags, scatter, puddleRadius;
+    private float sunX, sunY, sunZ, windX, windZ, highX, highZ, phase;
+    private int skyPeriod=8;
+
+    static long metadataBytes(int w,int h) {
+        // Tile state, indirect dispatch header, and one screen address per tile.
+        return 16L + 32L*Math.ceilDiv(w,8)*Math.ceilDiv(h,8);
+    }
+
+    void reset() { age=0; }
+    int skyPeriod() { return skyPeriod; }
+
+    private static float drift(float a,float b,float period) {
+        float d=Math.abs(a-b);
+        return Math.min(d,period-d);
+    }
+
+    private static float displacement(float x,float z,float oldX,float oldZ,float period) {
+        float dx=drift(x,oldX,period), dz=drift(z,oldZ,period);
+        return (float)Math.sqrt(dx*dx+dz*dz);
+    }
+
+    private static float distance(float y,float base,float thickness) {
+        return Math.max(Math.abs(base+.5f*thickness-y),.25f*thickness);
+    }
+
+    void plan(ByteBuffer view,int maxStorage) {
+        int flags=view.getInt(Frame.FLAGS_OFFSET)&~(TRACK|REUSE|SEED);
+        int w=view.getInt(DIMENSIONS),h=view.getInt(DIMENSIONS+4);
+        // A failed SR evaluation leaves the smaller input allocated for spatial
+        // reconstruction. Output workgroups cannot index that input's tile list.
+        // Indirect dispatch emits batches of 32 within the guaranteed X limit.
+        if(w<=0 || h<=0 || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12) ||
+                (long)Math.ceilDiv(w,8)*Math.ceilDiv(h,8)>65535L*32 ||
+                view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() || view.getFloat(OLD_UPSCALING)!=0 ||
+                (flags&255)!=2 || view.getInt(Frame.PATH_DEPTH_OFFSET)<2 ||
+                (flags&View.RR_MODE_BIT)!=0 || view.getInt(Lightning.COUNT)!=0 ||
+                16L*w*h+16+metadataBytes(w,h)>maxStorage) {
+            reset();
+            view.putInt(Frame.FLAGS_OFFSET,flags);
+            return;
+        }
+        boolean same=view.getFloat(VALID)>0 && view.getFloat(EYE)==0 && view.getFloat(EYE+4)==0 && view.getFloat(EYE+8)==0;
+        // Compare all camera, display and lighting settings, including the volume
+        // grid base. Its checkerboard is valid only if the same grid was seeded.
+        // Skip both wind phases, cloud-deck coordinates and the orbital clock.
+        // Only their motion, not the clock itself, affects the sky cadence.
+        same &= unchanged(view,0,48) & unchanged(view,Frame.SUN_OFFSET+12,DIMENSIONS+16)
+                & unchanged(view,Frame.PATH_DEPTH_OFFSET,Frame.FLAGS_OFFSET)
+                & unchanged(view,MEDIUM,Frame.WATER_OFFSET)
+                & unchanged(view,Frame.WATER_OFFSET+Frame.WATER_BYTES,Frame.HIGH_CLOUD)
+                & unchanged(view,Frame.HIGH_CLOUD+8,Frame.ORBIT)
+                & unchanged(view,Frame.ORBIT+12,CLOUD)
+                & unchanged(view,CLOUD+8,Frame.VIEW_BYTES-16);
+        int lightEnd=Frame.VIEW_BYTES+32*(int)view.getFloat(Frame.VIEW_BYTES-4);
+        same &= unchanged(view,Frame.VIEW_BYTES-8,lightEnd) & unchanged(view,WEATHER,WEATHER+8);
+        boolean wet=view.getFloat(WEATHER+12)>0;
+        same &= unchanged(view,WEATHER+12,wet?Weather.WATER_CLOCK:WEATHER+16);
+        int water=view.getInt(Frame.WATER_OFFSET)&(WaterPass.SUN|WaterPass.LOCAL|WaterPass.SCATTER);
+        int puddles=wet?view.getInt(PuddleMap.META):0;
+        int settings=flags&((1<<20)-1);
+        same &= settings==renderFlags && water==scatter && puddles==puddleRadius;
+        renderFlags=settings; scatter=water; puddleRadius=puddles;
+        // Estimate displacement in pixels for each active sky layer. Crossing
+        // a wrapped noise or orbit seam is not a camera cut.
+        float u=view.getFloat(CLOUD),v=view.getFloat(CLOUD+4);
+        float highU=view.getFloat(Frame.HIGH_CLOUD), highV=view.getFloat(Frame.HIGH_CLOUD+4);
+        float orbit=view.getFloat(Frame.ORBIT+8);
+        skyPeriod=8;
+        if(age>0) {
+            float projection=h/Math.max(.0001f,2*view.getFloat(28));
+            float pixels=0;
+            if(view.getFloat(CLOUD+40)>0) {
+                float y=view.getFloat(CLOUD+8);
+                float shift=displacement(u,v,windX,windZ,256);
+                float depth=distance(y,view.getFloat(CLOUD+16),view.getFloat(CLOUD+20));
+                pixels=projection*shift/Math.max(.0001f,depth*view.getFloat(CLOUD+32));
+                same &= shift<.25f;
+                if(view.getFloat(Frame.HIGH_CLOUD+12)>0) {
+                    float high=displacement(highU,highV,highX,highZ,64);
+                    float upper=distance(y,view.getFloat(Frame.HIGH_CLOUD+16),view.getFloat(Frame.HIGH_CLOUD+20));
+                    pixels=Math.max(pixels,projection*high*1800/Math.max(1,upper));
+                    same &= high<.25f;
+                }
+            }
+            if(view.getFloat(Frame.ORBIT+12)!=0) {
+                float turn=drift(orbit,phase,1);
+                pixels=Math.max(pixels,projection*turn*16);
+                same &= turn<.005f;
+            }
+            skyPeriod=pixels>.55f?1:pixels>.2f?2:pixels>.08f?4:8;
+        }
+        windX=u; windZ=v; highX=highU; highZ=highV; phase=orbit;
+        float x=view.getFloat(Frame.SUN_OFFSET),y=view.getFloat(Frame.SUN_OFFSET+4),z=view.getFloat(Frame.SUN_OFFSET+8);
+        if(!same || Math.abs(x-sunX)>.002f || Math.abs(y-sunY)>.002f || Math.abs(z-sunZ)>.002f ||
+                (y>=0)!=(sunY>=0)) reset();
+        if(age==0) { sunX=x; sunY=y; sunZ=z; }
+        if(age>=3)flags|=REUSE;
+        else if(age==2)flags|=SEED;
+        if(age<3)age++;
+        view.putInt(Frame.FLAGS_OFFSET,flags|TRACK);
+    }
+
+    private boolean unchanged(ByteBuffer view,int from,int end) {
+        boolean same=true;
+        for(int offset=from;offset<end;offset+=4) {
+            int value=view.getInt(offset);
+            same &= value==last[offset/4];
+            last[offset/4]=value;
+        }
+        return same;
+    }
+}

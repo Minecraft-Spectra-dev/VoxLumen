@@ -6,15 +6,16 @@
 #include "common.glsl"
 #include "hit.glsl"
 #include "shadow.glsl"
-#include "local_light.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
+#include "local_light.glsl"
 
 // Each invocation owns an aligned 2x2 quad, including partial viewport edges.
 // Only share a soft-light estimate over a small patch of the same plane.
 void main() {
     ivec2 base=ivec2(gl_GlobalInvocationID.xy)*2;
     ivec2 size=ivec2(scene.dims.xy);
-    if(any(greaterThanEqual(base,size))) return;
+    if(any(greaterThanEqual(base,size)) || retainedTile(uvec2(base)/8u)) return;
     uint first=uint(base.y)*scene.dims.x+uint(base.x);
     uvec4 pixels[4];
     vec3 points[4];

@@ -24,9 +24,10 @@ final class Frame implements AutoCloseable {
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
-    final long set, pool, timestamps;
+    final long set, coverageSet, pool, timestamps;
+    int worldQuads, skyPeriod;
     private int queryCount,generation;
-    private Gpu.Buffer staging;
+    private Gpu.Buffer staging, actorIndices;
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
         this.gpu=gpu;
         instances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
@@ -40,13 +41,18 @@ final class Frame implements AutoCloseable {
         tlas=accel.new Reusable();
         try (var s=MemoryStack.stackPush()) {
             var sizes=RayLayout.pool(s);
-            var ci=VkDescriptorPoolCreateInfo.calloc(s).sType$Default().maxSets(1).pPoolSizes(sizes);
+            // Coverage runs before the TLAS exists. Never update a descriptor set
+            // already referenced by a recorded dispatch in this command buffer.
+            for (var size:sizes) size.descriptorCount(size.descriptorCount()*2);
+            var ci=VkDescriptorPoolCreateInfo.calloc(s).sType$Default().maxSets(2).pPoolSizes(sizes);
             var out=s.callocLong(1);
             Gpu.check(vkCreateDescriptorPool(gpu.d,ci,null,out),"descriptor pool");
             pool=out.get(0);
             var ai=VkDescriptorSetAllocateInfo.calloc(s).sType$Default().descriptorPool(pool).pSetLayouts(s.longs(layout));
             Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"descriptor set");
             set=out.get(0);
+            Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"actor coverage set");
+            coverageSet=out.get(0);
             if (gpu.timeBits>0) {
                 var qi=VkQueryPoolCreateInfo.calloc(s).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(FrameStats.QUERIES);
                 Gpu.check(vkCreateQueryPool(gpu.d,qi,null,out),"timestamp pool");
@@ -92,14 +98,27 @@ final class Frame implements AutoCloseable {
         staging.mapped.clear();
         return staging;
     }
+    Gpu.Buffer actorIndices(int quads) {
+        int bytes=quads*2*6*Integer.BYTES;
+        if (actorIndices==null || actorIndices.bytes<bytes) {
+            if (actorIndices!=null) actorIndices.close();
+            actorIndices=gpu.buffer(FreeList.padded(bytes+bytes/4L),Gpu.INPUT|Gpu.STORAGE);
+        }
+        return actorIndices;
+    }
     int count() { return instances.mapped.position()/64; }
-    void uploadScene(VkCommandBuffer cmd) {
+    void uploadScene(VkCommandBuffer cmd) { uploadScene(cmd,null); }
+    void uploadScene(VkCommandBuffer cmd, NativeTiles cache) {
         var data=sceneUpload.mapped;
         if(lightning==null)data.putLong(Lightning.COUNT,0);
         else lightning.write(data);
         Volumetrics.plan(data,gpu.maxStorage);
         if(puddles!=null && puddles.radius>0 && data.getFloat(WEATHER_OFFSET)>0)puddles.append(data);
         else data.putLong(PuddleMap.META,0);
+        if(cache!=null) {
+            cache.plan(data,gpu.maxStorage);
+            skyPeriod=cache.skyPeriod();
+        }
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {
@@ -114,6 +133,7 @@ final class Frame implements AutoCloseable {
         vkDestroyDescriptorPool(gpu.d,pool,null);
         tlas.close(); actors.close(); self.close(); hands.close();
         if (staging!=null) staging.close();
+        if (actorIndices!=null) actorIndices.close();
         instances.close(); scene.close(); sceneUpload.close(); dynamicUpload.close(); dynamic.close();
     }
 }

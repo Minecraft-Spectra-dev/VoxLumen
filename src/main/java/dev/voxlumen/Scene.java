@@ -8,7 +8,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.util.*;
 
-/** Cache by both render-section identity and published mesh. A relocated section cannot alias old terrain. */
+/** Swap rebuilt meshes only after their replacement is resident. Never reuse a relocated section. */
 final class Scene implements AutoCloseable {
     private Config config;
     private final Gpu gpu;
@@ -19,6 +19,7 @@ final class Scene implements AutoCloseable {
     private final ArrayList<Candidate> buildList = new ArrayList<>();
     private final ArrayList<Upload> uploads = new ArrayList<>();
     private boolean warned;
+    private final NativeTiles tiles=new NativeTiles();
     private final LightSet lights = new LightSet();
     private final WaterPass water;
     private static final int UPLOAD_BUDGET = 6<<20;
@@ -46,6 +47,15 @@ final class Scene implements AutoCloseable {
         pending.add(new Candidate(section,mesh,terrain,score));
         if(pending.size()>config.sectionsPerFrame()) pending.poll();
     }
+    // Empty and unloaded meshes are authoritative removals. A different, nonempty
+    // mesh at the same node is a replacement, even if its upload has to wait.
+    static Geometry.Terrain replacement(SectionMesh mesh,long oldNode,long node,Config config) {
+        if(oldNode!=node || !(mesh instanceof Geometry.SectionLink link))return null;
+        var terrain=link.vl$terrain(config.leafCulling());
+        if(terrain==null)return null;
+        var desired=terrain.forFire(config.volumetricFire());
+        return desired.quads()==0 ? null : desired;
+    }
     private int select(LevelRenderer renderer,Vec3 eye,int dynamicCount) {
         pending.clear(); buildList.clear();
         double radius=Math.min(config.radius(), renderer.viewArea()==null ? config.radius() :
@@ -55,20 +65,17 @@ final class Scene implements AutoCloseable {
             RenderSection section=it.next();
             Entry entry=resident.get(section);
             double d=distance(section,eye);
-            if (entry.source!=section.getSectionMesh() || entry.node!=section.getSectionNode() || d>radius*radius) {
+            var mesh=section.getSectionMesh();
+            var desired=d>radius*radius ? null : replacement(mesh,entry.node,section.getSectionNode(),config);
+            if (desired==null) {
                 it.remove();
                 retire(entry);
-            } else {
-                // Keep the previous BLAS visible until its replacement fits
-                // the normal per-frame upload and section budgets.
-                var base=((Geometry.SectionLink)entry.source).vl$terrain(config.leafCulling());
-                var desired=base.forFire(config.volumetricFire());
-                if(desired==entry.terrain)continue;
-                // A section filled entirely with leaves can have no external faces.
-                if(desired.quads()==0) {
-                    it.remove();
-                    retire(entry);
-                } else queue(section,entry.source,desired,d);
+            } else if (mesh!=entry.source || desired!=entry.terrain) {
+                // replacement already checked the section node. Keep the BLAS,
+                // water map and accumulated light when only the snapshot changed.
+                if(entry.terrain.sameRendering(desired))
+                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water));
+                else queue(section,mesh,desired,d);
             }
         }
         for (var section:renderer.visibleSections()) {
@@ -99,7 +106,7 @@ final class Scene implements AutoCloseable {
         buildList.subList(keep,buildList.size()).clear();
         return max;
     }
-    private void makeSpace(Vec3 eye,double priority) {
+    private void makeSpace(Vec3 eye,double priority,RenderSection replacement) {
         if (!warned) {
             Config.LOG.warn("VoxLumen terrain cache is full. Prioritizing nearby geometry.");
             warned=true;
@@ -110,9 +117,13 @@ final class Scene implements AutoCloseable {
             double d=distance(section,eye);
             if (d>far) { victim=section; far=d; }
         }
+        // Under hard memory pressure a replacement might never fit alongside
+        // its predecessor. Prefer a farther victim, then release the stale copy.
+        if (victim==null) victim=replacement;
         if (victim!=null) retire(resident.remove(victim));
     }
     private void retire(Entry entry) {
+        tiles.reset();
         if(entry.water!=null)water.map.remove(entry.node);
         gpu.later(entry::free);
     }
@@ -125,7 +136,7 @@ final class Scene implements AutoCloseable {
         for (var c:buildList) {
             if (c.mesh!=c.section.getSectionMesh()) continue;
             var old=resident.get(c.section);
-            if(old!=null && old.terrain==c.terrain)continue;
+            if(old!=null && old.source==c.mesh && old.terrain==c.terrain)continue;
             var t=c.terrain;
             int dataBytes=t.storageBytes();
             int asOffset=FreeList.padded(dataBytes);
@@ -133,7 +144,7 @@ final class Scene implements AutoCloseable {
             var slice=arena.allocate((long)asOffset+build.bytes);
             if (slice==null || old==null && resident.size()>=Frame.MAX_INSTANCES-3) {
                 if (slice!=null) slice.release();
-                makeSpace(eye,c.score);
+                makeSpace(eye,c.score,old==null?null:c.section);
                 break;
             }
             int offset=staging.mapped.position();
@@ -142,17 +153,20 @@ final class Scene implements AutoCloseable {
             Gpu.copy(cmd,staging,offset,slice.buffer(),slice.offset(),dataBytes);
             var blas=accel.new Structure(slice.buffer(),slice.offset()+asOffset,build.bytes,false);
             long node=c.section.getSectionNode();
-            // Switching fire or leaf layouts leaves the water columns unchanged.
-            var tile=old==null?water.map.insert(node,t.translucent()):old.water;
+            // Only a material/layout switch can carry over the old water map.
+            boolean reuseWater=old!=null && old.source==c.mesh;
+            if(!reuseWater && old!=null && old.water!=null)water.map.remove(old.node);
+            var tile=reuseWater?old.water:water.map.insert(node,t.translucent());
             var entry=new Entry(node,c.mesh,slice,blas,t,tile);
             resident.put(c.section,entry);
             if(old!=null)gpu.later(old::free);
+            tiles.reset();
             uploads.add(new Upload(entry,build));
         }
     }
 
     Accel.Structure build(VkCommandBuffer cmd,Frame frame,LevelRenderer renderer,View view,Dynamic geometry,
-                          double seconds,WaterContacts.Snapshot events) {
+                          double seconds,WaterContacts.Snapshot events,Kernels kernels) {
         Vec3 eye=view.eye();
         accel.begin();
         lights.reset();
@@ -192,7 +206,12 @@ final class Scene implements AutoCloseable {
         water.prepare(frame,eye,view.size(),seconds,config.water(),rebuild,water.map.present(),view.underWater(),events);
         water.clipBoats(frame,geometry.boats);
         if (actors>0) {
-            var blas=accel.rebuild(cmd,frame.actors,false,actors,frame.dynamic.address);
+            // Amortize the coverage scan only in crowds with many local shadow rays.
+            boolean manyShadows=frame.sceneUpload.mapped.getInt(Frame.VIEW_BYTES-8)!=0 ||
+                    frame.sceneUpload.mapped.getFloat(Frame.VIEW_BYTES-4)>=12;
+            long indices=actors>=4096 && manyShadows
+                    ? kernels.classifyActors(cmd,frame,geometry.views(),actors) : 0;
+            var blas=accel.rebuild(cmd,frame.actors,false,actors,frame.dynamic.address,indices);
             // Visible to world rays and the short actor-only waterline probes.
             frame.add(blas,frame.dynamic.address,0,1|WaterPass.ACTOR_MASK,0,0,0);
         }
@@ -208,7 +227,8 @@ final class Scene implements AutoCloseable {
             var blas=accel.rebuild(cmd,frame.hands,false,hands,address);
             frame.add(blas,address,0,2,0,0,0);
         }
-        frame.uploadScene(cmd);
+        frame.worldQuads=actors;
+        frame.uploadScene(cmd,tiles);
         Accel.uploadsReady(cmd);
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
@@ -216,7 +236,7 @@ final class Scene implements AutoCloseable {
         return tlas;
     }
     int size() { return resident.size(); }
-    void settings(Config next) { config=next; }
+    void settings(Config next) { config=next; tiles.reset(); }
     @Override public void close() {
         resident.values().forEach(Entry::free);
         resident.clear();

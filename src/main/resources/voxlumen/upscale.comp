@@ -9,6 +9,10 @@ void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(p,scene.dims.zw))) return;
     uint index=p.y*scene.dims.z+p.x;
+    if((scene.mode.z&CACHE_REUSE)!=0u && exposureMode()==0u && scene.weather.w==0.) {
+        uint meta=exposureIndex()+1u+gl_WorkGroupID.y*((scene.dims.x+7u)/8u)+gl_WorkGroupID.x;
+        if(meterSource.data[meta].z==0u)return;
+    }
     if (all(equal(scene.dims.xy,scene.dims.zw))) {
         uint rgba=displayPixel(p,composeLight(ivec2(p),filtered.data[index],guides.data[index]));
         imageStore(outputColor,ivec2(p),uvec4(rgba));

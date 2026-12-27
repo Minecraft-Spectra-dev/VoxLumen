@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere;
+    private final long volumetric, atmosphere, coverage, refresh;
     private float lastSunY=Float.NaN, lastAltitude;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
@@ -49,6 +49,8 @@ final class Kernels implements AutoCloseable {
         atmosphere = gpu.pipeline(layout, "atmosphere");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
+        coverage = gpu.pipeline(layout, "coverage");
+        refresh = gpu.pipeline(layout, "refresh");
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
     }
 
@@ -164,7 +166,7 @@ final class Kernels implements AutoCloseable {
         final Gpu.Buffer samples, historyA, historyB, guides;
         final StorageImage output;
         private Gpu.Buffer pathNormals;
-        final int width, height, pixelBytes, exposureOffset;
+        final int width, height, pixelBytes, exposureOffset, queueOffset;
         private long lastExposureNanos;
         private int lastExposureMode;
         int strikeSignature;
@@ -201,13 +203,19 @@ final class Kernels implements AutoCloseable {
             if (needGuides) enableNativeGuides(true);
             long frameBytes = 16L * input.width() * input.height();
             long outBytes = 4L * w * h;
+            long extra = NativeTiles.metadataBytes(input.width(), input.height());
             if (Math.max(frameBytes + 16, outBytes) > gpu.maxStorage)
                 throw new IllegalArgumentException("VoxLumen: framebuffer exceeds maxStorageBufferRange");
             pixelBytes = (int) outBytes;
-            // The display target is a tiled image. Keep the persistent exposure gain in
-            // an extra uvec4 after the per-pixel samples, which never change owners.
+            // Per-pixel samples, exposure meter, tile metadata, indirect dispatch
+            // command and work list. Devices near their SSBO limit keep the
+            // original allocation and use the full-frame path instead.
             exposureOffset = (int) frameBytes;
-            samples = gpu.buffer(exposureOffset + 16, Gpu.STORAGE | Gpu.UPLOAD);
+            int meterEnd = exposureOffset + 16;
+            boolean fits = meterEnd + extra <= gpu.maxStorage;
+            queueOffset = fits ? meterEnd + (int) ((extra - 16) / 2) : 0;
+            samples = gpu.buffer(fits ? meterEnd + (int) extra : meterEnd,
+                    Gpu.STORAGE | Gpu.UPLOAD | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
             guides = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.UPLOAD);
             historyA = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY);
             historyB = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY);
@@ -306,6 +314,33 @@ final class Kernels implements AutoCloseable {
         write.pBufferInfo(bi).descriptorCount(1);
     }
 
+    private void writeTextures(MemoryStack s, VkWriteDescriptorSet texturesWrite, VkWriteDescriptorSet samplerWrite,
+                               long[] views) {
+        var textures = VkDescriptorImageInfo.calloc(views.length, s);
+        for (int i = 0; i < views.length; i++) textures.get(i).imageView(views[i]).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+        texturesWrite.pImageInfo(textures).descriptorCount(views.length);
+        samplerWrite.pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler(sampler)).descriptorCount(1);
+    }
+
+    long classifyActors(VkCommandBuffer cmd, Frame frame, long[] views, int count) {
+        try (var s = MemoryStack.stackPush()) {
+            var writes = VkWriteDescriptorSet.calloc(3, s);
+            for (int i = 0; i < 3; i++) writes.get(i).sType$Default().dstSet(frame.coverageSet)
+                    .dstBinding(i + 2).descriptorType(RayLayout.type(i + 2));
+            writeTextures(s, writes.get(0), writes.get(1), views);
+            var indices = frame.actorIndices(count);
+            writeBuffer(s, writes.get(2), indices);
+            vkUpdateDescriptorSets(gpu.d, writes, null);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.coverageSet), null);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, coverage);
+            long address = frame.dynamic.address;
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                    s.ints((int) address, (int) (address >>> 32), count));
+            vkCmdDispatch(cmd, (count + 63) / 64, 1, 1);
+            return indices.address;
+        }
+    }
+
     private Gpu.Buffer bind(VkCommandBuffer cmd, Frame frame, Accel.Structure tlas, long[] views, Images images,
                             boolean odd, boolean bounce, boolean wet) {
         try (var s = MemoryStack.stackPush()) {
@@ -316,10 +351,7 @@ final class Kernels implements AutoCloseable {
                     .pAccelerationStructures(s.longs(tlas.handle));
             writes.get(0).pNext(acceleration);
             writeBuffer(s, writes.get(1), frame.scene);
-            var textures = VkDescriptorImageInfo.calloc(views.length, s);
-            for (int i = 0; i < views.length; i++) textures.get(i).imageView(views[i]).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
-            writes.get(2).pImageInfo(textures).descriptorCount(views.length);
-            writes.get(3).pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler(sampler)).descriptorCount(1);
+            writeTextures(s, writes.get(2), writes.get(3), views);
             writeBuffer(s, writes.get(4), images.samples);
             var previousHistory = odd ? images.historyB : images.historyA;
             writeBuffer(s, writes.get(5), previousHistory);
@@ -344,6 +376,15 @@ final class Kernels implements AutoCloseable {
     private static void dispatch(VkCommandBuffer cmd, long pipeline, int w, int h) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+    }
+
+    private void paths(VkCommandBuffer cmd, long pipeline, Images images, int flags) {
+        if ((flags & NativeTiles.REUSE) == 0) {
+            dispatch(cmd, pipeline, images.input.width(), images.input.height());
+        } else {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdDispatchIndirect(cmd, images.samples.handle, images.queueOffset);
+        }
     }
 
     static void next(VkCommandBuffer cmd) {
@@ -406,17 +447,43 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.CLOUDS);
         if (frame.water != null) frame.water.record(cmd, water, layout);
         frame.mark(cmd, FrameStats.Stage.WAVES);
+        int flags = view.getInt(Frame.FLAGS_OFFSET);
         if (view.getInt(Volumetrics.GRID) > 0) {
-            dispatch(cmd, volumetric, view.getInt(Volumetrics.GRID), view.getInt(Volumetrics.GRID + 4));
+            int columns = view.getInt(Volumetrics.GRID);
+            if ((flags & NativeTiles.REUSE) != 0) columns = Math.ceilDiv(columns, 2);
+            dispatch(cmd, volumetric, columns, view.getInt(Volumetrics.GRID + 4));
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.VOLUME);
         boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
-        dispatch(cmd, orbital ? orbitalTrace : trace, size.width(), size.height());
+        if ((flags & (NativeTiles.SEED | NativeTiles.REUSE)) != 0) {
+            try (var s = MemoryStack.stackPush()) {
+                if ((flags & NativeTiles.REUSE) != 0) {
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, 0, 2));
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, refresh);
+                    vkCmdDispatch(cmd, 1, 1, 1);
+                    next(cmd);
+                }
+                if ((flags & NativeTiles.REUSE) != 0 && frame.worldQuads > 0) {
+                    long address = frame.dynamic.address;
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                            s.ints((int) address, (int) (address >>> 32), frame.worldQuads, 0));
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, refresh);
+                    vkCmdDispatch(cmd, Math.ceilDiv(frame.worldQuads, 4), 1, 1);
+                    next(cmd);
+                }
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, frame.skyPeriod, 1));
+                dispatch(cmd, refresh, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8));
+                Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            }
+        }
+        paths(cmd, orbital ? orbitalTrace : trace, images, flags);
         next(cmd);
         frame.mark(cmd, FrameStats.Stage.TRACE);
         if (bounce) {
-            dispatch(cmd, indirect, size.width(), size.height());
+            paths(cmd, indirect, images, flags);
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);
@@ -446,8 +513,11 @@ final class Kernels implements AutoCloseable {
             vkCmdFillBuffer(cmd, scratch.handle, 0, images.pixelBytes, 0);
             Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-            int span = 2 * radius + 3; // Include a cell for drift, one workgroup per type and cell.
-            dispatch(cmd, precipitation, span * 16, span * 8);
+            int span = 2 * radius + 3; // Include a cell for drift.
+            // Rain streaks grow with the output height. Split the same 64 drops
+            // across more lanes, keeping one independent snow group per cell.
+            int lanes = images.height >= 1800 ? 32 : images.height >= 900 ? 16 : 8;
+            dispatch(cmd, precipitation, span * (lanes + 1) * 8, span * 8);
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.METER_WEATHER);
@@ -486,6 +556,8 @@ final class Kernels implements AutoCloseable {
     @Override
     public void close() {
         water.close();
+        vkDestroyPipeline(gpu.d, coverage, null);
+        vkDestroyPipeline(gpu.d, refresh, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
         vkDestroyPipeline(gpu.d, clouds, null);

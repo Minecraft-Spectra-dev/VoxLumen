@@ -14,7 +14,8 @@
 #include "hit.glsl"
 #include "flame.glsl"
 #include "lava.glsl"
-layout(set=0,binding=4,std430) writeonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
 layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
@@ -189,7 +190,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
 }
 
 void main() {
-    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 pixel=ivec2(scheduledPixel());
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
     uvec4 pathOrigin=uvec4(0);
@@ -201,12 +202,12 @@ void main() {
     vec3 iceFill=medium==IN_ICE ? iceLight(origin,WORLD_MASK) : vec3(0);
     vec3 frost=vec3(.4,.62,1);
     float top=scene.tide.w,surfaceSpeed=0.;
-    bool waterSurface=false;
+    bool waterSurface=false,reactive=false;
     vec2 wetGuide=vec2(0);
     uvec4 waterPath=uvec4(0);
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
-    bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
-                 && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
+    bool foreground=all(greaterThanEqual(uvec2(pixel),scene.handRange&65535u))
+                 && all(lessThan(uvec2(pixel),scene.handRange>>16));
     bool reflected=false;
     uint fireGuide=0u;
     float travel=0,minT=BIAS;
@@ -237,6 +238,8 @@ void main() {
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
         if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
         if(segment==0 && fireGuide==0u)fireGuide=hit.fireGuide;
+        reactive=reactive || hit.glow.a>0. || hit.smoke>0. ||
+                (found && (hit.flags&(DYNAMIC|LAVA))!=0u);
         if(hit.smoke>0.) {
             vec3 haze=vec3(.069,.059,.053)+vec3(.24,.25,.27)*daylight()*scene.sky.w;
             direct+=weight*hit.smoke*haze;
@@ -399,7 +402,8 @@ void main() {
                 && axisAligned(packed);
         bool defer=planar && scene.denseLighting!=0u;
         if(defer) packed|=LOCAL_MASK;
-        vec3 nearby=(defer || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
+        bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
+        vec3 nearby=(defer || gather || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
                 localLight(offset,n,index,!dynamicHit,rayMask);
         if(metal>0. || film>.006) {
             vec3 specular=metal*mix(vec3(1),hit.base,.68)+vec3(film);
@@ -441,6 +445,10 @@ void main() {
     // guide has no specular distance, so it can carry fire motion too.
     if(fireGuide!=0u && (packed&SPEC_BIT)==0u && (guide.w&WET_GUIDE)==0u &&
             (rrMode?specHitDist==0.:guide.w==0u))guide.w=fireGuide;
+    if((scene.mode.z&(CACHE_SEED|CACHE_REUSE))!=0u) {
+        uint activity=reactive?0x80000000u:waterSurface?0x40000000u:(packed&SPEC_BIT)!=0u?0x20000000u:(packed&SKY_BIT)!=0u?0x10000000u:0u;
+        atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,activity | uint(min(65000.,ceil(depth*128.))));
+    }
     guides.data[index]=guide;
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));
