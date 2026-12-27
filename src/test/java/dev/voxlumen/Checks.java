@@ -36,6 +36,7 @@ public final class Checks {
         testStatistics();
         testFeatures();
         testDescriptorLimits();
+        testPipelineCache();
         testBuildInfo();
         testLightSet();
         testStateLights();
@@ -50,6 +51,17 @@ public final class Checks {
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: " + transformed + " transformed client classes, " + n + " offline assertions.");
+    }
+    private static void testPipelineCache() {
+        byte[] shaders=new byte[32], other=new byte[32], data="driver data".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        other[5]=1;
+        byte[] file=Pipelines.encode(data,shaders);
+        check(Arrays.equals(Pipelines.decode(file,shaders),data),"Pipeline cache round trip");
+        check(Pipelines.decode(file,other)==null,"Pipeline cache from other shaders");
+        check(Pipelines.decode(Arrays.copyOf(file,file.length-1),shaders)==null && Pipelines.decode(new byte[0],shaders)==null,
+                "Truncated pipeline cache");
+        file[file.length-1]^=1;
+        check(Pipelines.decode(file,shaders)==null,"Damaged pipeline cache");
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();

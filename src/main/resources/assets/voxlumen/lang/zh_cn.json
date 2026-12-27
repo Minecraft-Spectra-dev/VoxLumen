@@ -319,5 +319,6 @@
   "voxlumen.hint.toneMap": "选择从高动态范围光照转换到显示颜色的方式。",
   "voxlumen.lib.dialog.pickerFailed": "无法选取文件，请拖入 DLL 或按 Ctrl+V 粘贴路径",
   "voxlumen.lib.dialog.folderFailed": "无法打开 .fabric/voxlumen/libs 文件夹",
-  "voxlumen.lib.dialog.importedOne": "已导入 1 个文件"
+  "voxlumen.lib.dialog.importedOne": "已导入 1 个文件",
+  "voxlumen.shaders.preparing": "正在准备光追着色器（%s/%s），首次使用或更新后需要稍等"
 }

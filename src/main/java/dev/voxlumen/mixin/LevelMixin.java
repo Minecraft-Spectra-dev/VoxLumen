@@ -33,7 +33,7 @@ abstract class LevelMixin implements LevelBridge {
     @Inject(method="scheduleTranslucentSectionResort", at=@At("HEAD"), cancellable=true)
     private void vl$skipSort(CallbackInfo ci) { ci.cancel(); }
 
-    public void vl$updateAndCollect(SubmitNodeStorage storage, SubmitNodeStorage self) {
+    public void vl$updateSections() {
         // The skipped world pass normally consumes debug primitives every frame.
         // Retire them even though there is no raster debug overlay.
         renderThreadGizmos.drainGizmos();
@@ -43,6 +43,13 @@ abstract class LevelMixin implements LevelBridge {
         repositionCamera(camera);
         compileSections(camera);
         sectionOcclusionGraph.update(camera,optionsRenderState.fov,state.chunkLoadingRenderState);
+    }
+
+    public void vl$updateAndCollect(SubmitNodeStorage storage, SubmitNodeStorage self) {
+        vl$updateSections();
+        if (viewArea == null || sectionRenderDispatcher == null) return;
+        var state = levelRenderState;
+        var camera = state.cameraRenderState;
         if (state.playerCompiledSectionCallback != null &&
             isSectionCompiledAndVisible(camera.blockPos, Util.toMillis(optionsRenderState.chunkSectionFadeInTime)))
             state.playerCompiledSectionCallback.run();

@@ -36,6 +36,15 @@ abstract class GameMixin {
                             +(!caps.VK_KHR_ray_query ? "\nVK_KHR_ray_query" : "")
                             +(!caps.VK_KHR_acceleration_structure ? "\nVK_KHR_acceleration_structure" : "");
                 } else {
+                    if (!Pipelines.ready(device)) {
+                        // Without a world frame the vanilla loading screen stays open.
+                        ((LevelBridge)level).vl$updateSections();
+                        var status=Pipelines.status();
+                        if (status!=null && minecraft.gui.screen()==null)
+                            minecraft.gui.hud.setOverlayMessage(status,false);
+                        vl$clearWorld();
+                        return;
+                    }
                     try { vl$renderer = new PathRenderer(device, Config.current()); }
                     catch (UnsupportedOperationException unsupported) {
                         reason="Vulkan 光追扩展已启用，设备能力检查未通过。\n"+unsupported.getMessage();
@@ -48,15 +57,28 @@ abstract class GameMixin {
                     vl$unsupported=true;
                     Unsupported.queue(minecraft,reason);
                 }
-                var target=((GameRenderer)(Object)this).mainRenderTarget();
-                RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
-                        target.getColorTexture(),new org.joml.Vector4f(0,0,0,1),target.getDepthTexture(),0);
+                vl$clearWorld();
                 return;
             }
         }
         RenderSystem.isRenderingLevel = true;
         try { vl$renderer.draw(minecraft,outline); }
         finally { RenderSystem.isRenderingLevel = false; }
+    }
+
+    @Unique private void vl$clearWorld() {
+        var target=((GameRenderer)(Object)this).mainRenderTarget();
+        RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
+                target.getColorTexture(),new org.joml.Vector4f(0,0,0,1),target.getDepthTexture(),0);
+    }
+
+    // Leave the resource loading screen its CPU time, then use the time spent in the menus.
+    @Inject(method="render",at=@At("RETURN"))
+    private void vl$prepareShaders(CallbackInfo ci) {
+        if (minecraft.gui.overlay()!=null || !(RenderSystem.getDevice() instanceof DeviceAccess front)
+                || !(front.vl$backend() instanceof VulkanDevice device)) return;
+        var caps=device.vkDevice().getCapabilities();
+        if (caps.VK_KHR_ray_query && caps.VK_KHR_acceleration_structure) Pipelines.start(device);
     }
 
     // The hand and its item already participate in the ray-query scene. Keep all other
@@ -90,5 +112,6 @@ abstract class GameMixin {
     @Inject(method="close",at=@At("HEAD"))
     private void vl$release(CallbackInfo ci) {
         if (vl$renderer != null) { vl$renderer.close(); vl$renderer = null; }
+        Pipelines.shutdown();
     }
 }

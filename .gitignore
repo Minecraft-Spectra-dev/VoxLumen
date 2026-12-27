@@ -53,3 +53,4 @@ replay_*.log
 .vs/
 .env
 local.properties
+*.local.*

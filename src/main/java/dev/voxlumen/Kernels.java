@@ -20,17 +20,9 @@ final class Kernels implements AutoCloseable {
     Kernels(Gpu gpu) {
         this.gpu = gpu;
         try (var s = MemoryStack.stackPush()) {
-            var bindings = VkDescriptorSetLayoutBinding.calloc(RayLayout.bindings(), s);
-            for (int i = 0; i < RayLayout.bindings(); i++) bindings.get(i).binding(i).descriptorType(RayLayout.type(i))
-                    .descriptorCount(RayLayout.count(i)).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-            var di = VkDescriptorSetLayoutCreateInfo.calloc(s).sType$Default().pBindings(bindings);
+            descriptors = descriptorLayout(gpu.d);
+            layout = pipelineLayout(gpu.d, descriptors);
             var out = s.callocLong(1);
-            Gpu.check(vkCreateDescriptorSetLayout(gpu.d, di, null, out), "descriptor layout");
-            descriptors = out.get(0);
-            var push = VkPushConstantRange.calloc(1, s).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT).offset(0).size(16);
-            var li = VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(descriptors)).pPushConstantRanges(push);
-            Gpu.check(vkCreatePipelineLayout(gpu.d, li, null, out), "pipeline layout");
-            layout = out.get(0);
             var si = VkSamplerCreateInfo.calloc(s).sType$Default().magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_LINEAR)
                     .mipmapMode(VK_SAMPLER_MIPMAP_MODE_LINEAR).minLod(0).maxLod(8)
                     .addressModeU(VK_SAMPLER_ADDRESS_MODE_REPEAT).addressModeV(VK_SAMPLER_ADDRESS_MODE_REPEAT)
@@ -54,6 +46,28 @@ final class Kernels implements AutoCloseable {
         volumetric = gpu.pipeline(layout, "volumetric");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
+    }
+
+    static long descriptorLayout(VkDevice d) {
+        try (var s = MemoryStack.stackPush()) {
+            var bindings = VkDescriptorSetLayoutBinding.calloc(RayLayout.bindings(), s);
+            for (int i = 0; i < RayLayout.bindings(); i++) bindings.get(i).binding(i).descriptorType(RayLayout.type(i))
+                    .descriptorCount(RayLayout.count(i)).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+            var di = VkDescriptorSetLayoutCreateInfo.calloc(s).sType$Default().pBindings(bindings);
+            var out = s.callocLong(1);
+            Gpu.check(vkCreateDescriptorSetLayout(d, di, null, out), "descriptor layout");
+            return out.get(0);
+        }
+    }
+
+    static long pipelineLayout(VkDevice d, long descriptors) {
+        try (var s = MemoryStack.stackPush()) {
+            var push = VkPushConstantRange.calloc(1, s).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT).offset(0).size(16);
+            var li = VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(descriptors)).pPushConstantRanges(push);
+            var out = s.callocLong(1);
+            Gpu.check(vkCreatePipelineLayout(d, li, null, out), "pipeline layout");
+            return out.get(0);
+        }
     }
 
     private void initializeNoise(VkCommandBuffer cmd) {

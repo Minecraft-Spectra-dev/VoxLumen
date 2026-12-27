@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean quality, denoise, ice, lightning, storm, exposure;
-    private static boolean grass, lamp, lighting, weather, atmosphere, water, caustics, volumetric, heat;
+    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, water, caustics, volumetric, heat;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
     private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
@@ -89,6 +89,7 @@ public final class GpuSmoke {
                                VkCommandBuffer cmd, int w, int h, boolean sr, int frames) throws Exception {
         // Always exercise the single-queue fallback. Test the real async path separately below.
         var gpu = new Gpu(d, family, null, retired::add);
+        if (pipelines) PipelineProbe.run(d);
         var stats = new FrameStats();
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
@@ -885,6 +886,7 @@ public final class GpuSmoke {
             } finally {
                 retired.forEach(Runnable::run); retired.clear();
                 if (pool != 0) vkDestroyCommandPool(d, pool, null);
+                Pipelines.shutdown();
                 vkDestroyDevice(d, null);
             }
         }
@@ -892,7 +894,7 @@ public final class GpuSmoke {
 
     public static void main(String[] args) throws Exception {
         Set<String> validCases = Set.of(
-                "small", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
+                "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "atmosphere", "dlss-atmosphere",
                 "heat", "dlss-heat", "rr-heat", "fsr-heat",
@@ -930,12 +932,13 @@ public final class GpuSmoke {
         lighting = c.equals("lighting");
         grass = c.equals("grass");
         lamp = c.equals("lamp");
+        pipelines = c.equals("pipelines");
         quality = c.endsWith("quality");
         allPresets = c.equals("presets");
         fgBench = c.equals("fg-bench");
 
         boolean sr = !weather && !lighting && !grass && !lamp && !water
-                && !c.equals("small") && !c.startsWith("native-")
+                && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
         boolean full = c.equals("4k");

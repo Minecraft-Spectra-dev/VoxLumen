@@ -319,5 +319,6 @@
   "voxlumen.hint.toneMap": "Choose how high dynamic range lighting is mapped to display colors.",
   "voxlumen.lib.dialog.pickerFailed": "Picker failed. Drop files or press Ctrl+V.",
   "voxlumen.lib.dialog.folderFailed": "Could not open .fabric/voxlumen/libs.",
-  "voxlumen.lib.dialog.importedOne": "1 file imported"
+  "voxlumen.lib.dialog.importedOne": "1 file imported",
+  "voxlumen.shaders.preparing": "Preparing ray tracing shaders (%s/%s). This takes a moment after installing or updating."
 }

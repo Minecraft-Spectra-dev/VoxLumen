@@ -154,11 +154,16 @@ public final class Gpu {
     static void sync(VkCommandBuffer cmd) {
         try (var s=MemoryStack.stackPush()) { VulkanCommandEncoder.memoryBarrier(cmd,s); }
     }
-    long pipeline(long layout,String name) {
-        try (var input=Gpu.class.getResourceAsStream("/voxlumen/"+name+".spv");
-             var s=MemoryStack.stackPush()) {
+    static byte[] program(String name) throws IOException {
+        try (var input=Gpu.class.getResourceAsStream("/voxlumen/"+name+".spv")) {
             if (input==null) throw new IllegalStateException("Missing SPIR-V: "+name);
-            byte[] bytes=input.readAllBytes();
+            return input.readAllBytes();
+        }
+    }
+    long pipeline(long layout,String name) { return pipeline(d,Pipelines.cache(d),layout,name); }
+    static long pipeline(VkDevice d,long cache,long layout,String name) {
+        try (var s=MemoryStack.stackPush()) {
+            byte[] bytes=program(name);
             ByteBuffer code=MemoryUtil.memAlloc(bytes.length);
             long module;
             var value=s.callocLong(1);
@@ -171,7 +176,7 @@ public final class Gpu {
             try {
                 var info=VkComputePipelineCreateInfo.calloc(1,s).sType$Default().layout(layout);
                 info.stage().sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(s.UTF8("main"));
-                check(vkCreateComputePipelines(d,VK_NULL_HANDLE,info,null,value),"compute "+name);
+                check(vkCreateComputePipelines(d,cache,info,null,value),"compute "+name);
                 return value.get(0);
             } finally { vkDestroyShaderModule(d,module,null); }
         } catch (IOException e) { throw new UncheckedIOException(e); }

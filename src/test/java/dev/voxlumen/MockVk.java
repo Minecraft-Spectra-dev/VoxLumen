@@ -17,6 +17,8 @@ public final class MockVk {
     private static final Map<Long,Long> sizes=new HashMap<>();
     private static int dispatches, builds, copies, sets, calls, noiseUploads;
     private static final List<Long> programs=new ArrayList<>();
+    /** Public because the mock class loader puts its caller in another runtime package. */
+    public static int programCount() { return programs.size(); }
     private static int phase;
     private static long bound;
     private static long expectedImageAllocation, weatherScratch;

@@ -15,6 +15,8 @@ public final class MockFrame {
         try (var accel=new Accel(gpu); var kernels=new Kernels(gpu);
              var frame=new Frame(gpu,accel,kernels.descriptors,1024);
              var arena=new Arena(gpu,128)) {
+            // Programs missing from the list would still compile on the render thread.
+            if (MockVk.programCount()!=Pipelines.PROGRAMS.size()) throw new AssertionError("Unprepared scene programs");
             for (int i=0;i<3;i++) {
                 boolean odd=(i&1)!=0;
                 int width=i==2 ? 641:320, height=i==2 ? 399:180;
