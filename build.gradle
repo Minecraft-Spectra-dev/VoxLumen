@@ -219,7 +219,7 @@ processResources {
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
 		include { entry ->
-			entry.directory || (entry.name.endsWith('.spv') &&
+			entry.directory || entry.path == 'voxlumen/trace_orbit.spv' || (entry.name.endsWith('.spv') &&
 					file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}
 	}

@@ -11,7 +11,7 @@ final class Frame implements AutoCloseable {
     // Samples use bits 8..10. Zero flags retain the enhanced materials.
     static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
-    static final int VOLUME_OFFSET=WATER_OFFSET+WATER_BYTES, VIEW_BYTES=VOLUME_OFFSET+3*16+4*16;
+    static final int VOLUME_OFFSET=WATER_OFFSET+WATER_BYTES, ORBIT=VOLUME_OFFSET+3*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int HEADER=SPLASHES+444*4;

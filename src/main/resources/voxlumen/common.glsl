@@ -24,6 +24,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 air;           // relative density, range, forward scattering, cloud shadow strength
     vec4 volumeLight;   // active sun or moon, local, lightning, underwater gain
     uvec4 volumeGrid;   // columns, rows, depth slices, base index after both cloud hemispheres
+    vec4 orbit;       // cloud deck xz, ring revolutions, altitude blend (0..1) or End (-1)
     vec4 cloudOrigin; // periodic wind-relative eye xz, eye altitude, shadow strength
     vec4 cloudLayer;  // bottom, thickness, coverage, extinction
     vec4 cloudShape;  // frequency, octaves, map side, march steps
@@ -129,7 +130,9 @@ bool usePcf() { return scene.shadow.w>0; }
 uint shadowBudget() {
     return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;
 }
+bool inEnd() { return scene.orbit.w<0.; }
 vec3 sunEnergy() {
+    if(inEnd()) return vec3(.56,.45,.84);
     float h=scene.sun.y;
     // Ground illumination changes sides at the horizon. Fade out before the switch.
     if(h<=0) return vec3(.093,.146,.248)*smoothstep(0,.21,-h);

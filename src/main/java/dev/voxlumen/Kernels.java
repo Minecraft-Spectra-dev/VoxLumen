@@ -14,6 +14,7 @@ final class Kernels implements AutoCloseable {
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
+    private long orbitalTrace;
     private boolean noiseReady;
     static final int MAX_SKY = 704;
 
@@ -390,7 +391,9 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, volumetric, view.getInt(Volumetrics.GRID), view.getInt(Volumetrics.GRID + 4));
             next(cmd);
         }
-        dispatch(cmd, trace, size.width(), size.height());
+        boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
+        if (orbital && orbitalTrace == 0) orbitalTrace = gpu.pipeline(layout, "trace_orbit");
+        dispatch(cmd, orbital ? orbitalTrace : trace, size.width(), size.height());
         next(cmd);
         if (bounce) {
             dispatch(cmd, indirect, size.width(), size.height());
@@ -468,6 +471,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, resolve, null);
         vkDestroyPipeline(gpu.d, local, null);
         vkDestroyPipeline(gpu.d, indirect, null);
+        if (orbitalTrace != 0) vkDestroyPipeline(gpu.d, orbitalTrace, null);
         vkDestroyPipeline(gpu.d, trace, null);
         vkDestroySampler(gpu.d, sampler, null);
         vkDestroyPipelineLayout(gpu.d, layout, null);

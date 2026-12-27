@@ -42,6 +42,7 @@ public final class Checks {
         testStateLights();
         testView();
         testCloudHistory();
+        testOrbit();
         testVolumes();
         testWeather();
         LightningChecks.run();
@@ -81,7 +82,7 @@ public final class Checks {
             p.setProperty("volumeQuality",Integer.toString(quality));
             p.setProperty("volumeMoon","50");
             Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
-            check(view.position()==Frame.VIEW_BYTES-64 && view.getFloat(Volumetrics.LIGHT)==.5f,"Moon or grid layout");
+            check(view.position()==Frame.ORBIT && view.getFloat(Volumetrics.LIGHT)==.5f,"Moon or grid layout");
             view.putFloat(Frame.SKY_OFFSET+12,0);
             Volumetrics.plan(view,1<<27);
             check(view.getLong(Volumetrics.GRID)==0,"No light should skip grid");
@@ -96,6 +97,51 @@ public final class Checks {
         Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
         Volumetrics.plan(view,1<<27);
         check(view.getLong(Volumetrics.GRID)==0 && view.getFloat(Volumetrics.LIGHT+12)==0,"Master switch");
+    }
+    private static ByteBuffer atmosphere(double y,double time,Config cfg,boolean sky,boolean end) {
+        var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
+        var eye=new net.minecraft.world.phys.Vec3(-29_999_981.75,y,29_999_982.25);
+        View.writeAtmosphere(scene.position(13*16),eye,time,cfg,sky,end);
+        check(scene.position()==Frame.VIEW_BYTES-16,"Atmosphere overwrites hand or light data");
+        return scene;
+    }
+    private static void testOrbit() {
+        int o=Frame.ORBIT, side=Frame.VIEW_BYTES-24;
+        var cfg=Config.defaults();
+        var c=cfg.clouds();
+        int start=c.height()+c.thickness()+640;
+        float last=0;
+        for(int i=0;i<=16;i++) {
+            var rise=atmosphere(start+450*i,900,cfg,true,false);
+            float blend=rise.getFloat(o+12);
+            check(i==0?blend==0:blend>last && blend<=1,"Discontinuous orbit ramp");
+            check(i!=8 || blend==.5f,"Orbit midpoint");
+            check((rise.getFloat(side)>0)==(i<16),"Volumetric dispatch at orbit boundary");
+            last=blend;
+        }
+        check(last==1,"Orbit blend endpoint");
+        var history=new CloudHistory();
+        var ground=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        ground.put(atmosphere(80,0,cfg,true,false).rewind());
+        check(history.stride(ground,false)==1 && history.stride(ground,false)==0,"Ground cloud cache");
+        var high=atmosphere(100000,900,cfg,true,false);
+        check(high.getFloat(o+12)==1 && high.getFloat(o+8)==.25f && high.getFloat(o+24)==100000,"Orbital scene layout");
+        check(history.stride(high,false)==0 && history.stride(ground,false)==1,"Refresh clouds after orbit");
+        var end=atmosphere(64,4500,cfg,false,true);
+        check(end.getFloat(o+12)==-1 && end.getFloat(o+8)==.25f && end.getFloat(side)==0,"End at island height");
+        for(int i=0;i<2;i++) {
+            double expected=((i==0?-29_999_981.75:29_999_982.25)-(i==0?11:5)*4500.)*c.noiseDensity()/1470000.;
+            check(Math.abs(end.getFloat(o+i*4)-(expected-64*Math.floor(expected/64)))<.000004,"Cloud origin precision");
+        }
+        var nether=atmosphere(100000,0,cfg,false,false);
+        check(nether.getFloat(o+12)==0 && nether.getFloat(side)==0,"Orbital sky leaked into fog-only world");
+        var p=new Properties();
+        p.setProperty("volumetricClouds","false");
+        var off=atmosphere(64,0,Config.parse(p),false,true);
+        check(off.getFloat(o+12)==-1 && off.getFloat(o+44)==0,"Cloud switch must preserve End ring");
+        p.setProperty("cloudHeight","3000");
+        p.setProperty("cloudThickness","2000");
+        check(atmosphere(5000,0,Config.parse(p),true,false).getFloat(o+12)==0,"Orbit started inside high cloud layer");
     }
     private static void testCloudHistory() {
         var history=new CloudHistory();
@@ -967,7 +1013,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("clouds", "volumetric", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -990,10 +1036,10 @@ public final class Checks {
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
-            check(ray == Set.of("trace", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_orbit", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "clouds" -> Set.of(1, 9, 10, 11);
-                case "trace" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
@@ -1012,12 +1058,14 @@ public final class Checks {
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
-            if (Set.of("trace", "volumetric", "water_volume").contains(name))
+            if (Set.of("trace", "trace_orbit", "volumetric", "water_volume").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
-            if(name.equals("trace"))check(offsets.contains(PuddleMap.META) &&
-                    offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
+            if(name.equals("trace") || name.equals("trace_orbit")) {
+                check(offsets.contains(PuddleMap.META) && offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
+                check(offsets.contains(Frame.ORBIT) && offsets.contains(Frame.ORBIT+16),name+" orbit and cloud offsets");
+            }
             if (bindings.contains(12)) check(offsets.containsAll(Set.of(WaterPass.COLUMNS, WaterPass.MASKS,
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);

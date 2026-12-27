@@ -19,7 +19,7 @@ vec3 stars(vec3 d) {
     vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
     return tint*(.31+2.16*bright)*falloff*(size*size/variance);
 }
-vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
+vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
     if(!primary) return color;
@@ -39,13 +39,25 @@ vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
     vec4 c=cloudAt(d);
     return color*(1-c.a)+c.rgb+lightningSky(d);
 }
+vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
+#ifdef ORBITAL_SKY
+    if(primary) {
+        vec3 orbital=orbitalSky(d,inEnd());
+        if(inEnd() || scene.orbit.w>=1.) return orbital;
+        return mix(normalSky(d,true,waterReflection),orbital,scene.orbit.w);
+    }
+#endif
+    // Fog and diffuse bounces sample a broad lobe, without tracing individual rocks.
+    if(inEnd()) return mix(vec3(.053,.036,.105),vec3(.146,.119,.238),.5-.5*d.y);
+    return normalSky(d,primary,waterReflection);
+}
 vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
 
 // Use the same area samples throughout the smoothing range. Resolve filters
 // visibility before applying irradiance and albedo, without varying the rays.
 float sunVisibility(vec3 p,vec3 n,bool indirect,bool pcf,uint mask,out float intensity) {
     intensity=0;
-    if (scene.sky.w<.5) return 0;
+    if (scene.sky.w<.5 && !inEnd()) return 0;
     vec3 sun=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
     vec3 l=normalize(sun);
     float nl=max(dot(l,n),0);

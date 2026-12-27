@@ -99,6 +99,11 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         return new Vector3f(-(float) Math.sin(angle), y * (float) Math.cos(t), y * (float) Math.sin(t));
     }
 
+    static void writeEndLight(ByteBuffer out) {
+        vec(out, new Vector3f(-.7f, .34f, -1).normalize(), 1);
+        vec(out, new Vector3f(.18f, .12f, .25f), 0);
+    }
+
     private static float wrap(double value, double cycle) {
         return (float) (value - cycle * Math.floor(value / cycle));
     }
@@ -142,6 +147,10 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
 
     // Reduce in double precision so sub-block detail survives at the world border.
     static void writeAtmosphere(ByteBuffer out, Vec3 eye, double seconds, Config cfg, boolean sky) {
+        writeAtmosphere(out, eye, seconds, cfg, sky, false);
+    }
+
+    static void writeAtmosphere(ByteBuffer out, Vec3 eye, double seconds, Config cfg, boolean sky, boolean end) {
         writeGrading(out, cfg.grading());
         writeShadows(out, cfg.shadowWidth(), cfg.sunShadowSmoothing());
         // Scene fills this span after it knows which liquid surfaces are resident.
@@ -150,11 +159,18 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         var cloud = cfg.clouds();
         double wind = seconds * cloud.speed() * .01;
         double frequency = cloud.noiseDensity() / 42000.0;
+        double top = cloud.height() + cloud.thickness();
+        double rise = sky ? Math.clamp((eye.y - top - 640) / 7200., 0., 1.) : 0;
+        // Keep the End marker separate from sky.w, which scales daylight and weather effects.
+        float orbit = end ? -1 : (float) (rise * rise * (3 - 2 * rise));
+        double seaScale = frequency / 35.; // Same noise lattice as the curved deck in orbit.glsl.
+        out.putFloat(wrap((eye.x - 11 * wind) * seaScale, 64)).putFloat(wrap((eye.z - 5 * wind) * seaScale, 64))
+           .putFloat(wrap(seconds / 3600., 1.)).putFloat(orbit);
         out.putFloat(wrap((eye.x - 11 * wind) * frequency, 64)).putFloat(wrap((eye.z - 5 * wind) * frequency, 64))
            .putFloat((float) eye.y).putFloat(cloud.shadows() * .01f);
         out.putFloat(cloud.height()).putFloat(cloud.thickness()).putFloat(cloud.coverage() * .01f)
-           .putFloat(cloud.density() * .01f);
-        boolean active = sky && cloud.enabled() && cloud.density() > 0 && cloud.coverage() > 0;
+           .putFloat(cloud.enabled() ? cloud.density() * .01f : 0);
+        boolean active = sky && orbit < 1 && cloud.enabled() && cloud.density() > 0 && cloud.coverage() > 0;
         out.putFloat((float) frequency).putFloat(cloud.detail())
            .putFloat(active ? 320 + 192 * cloud.quality() : 0).putFloat(10 + 6 * cloud.quality());
     }
@@ -185,12 +201,15 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat((float) (eye.x - old.eye.x)).putFloat((float) (eye.y - old.eye.y))
            .putFloat((float) (eye.z - old.eye.z)).putFloat(accept ? 1 : 0);
         var sky = state.skyRenderState;
-        boolean sun = sky.skybox != Skybox.NONE && sky.skybox != Skybox.END && sky.skyColor != null;
-        vec(out, sunDirection(sky.sunAngle, cfg.celestialTilt()), sun ? Math.clamp(sky.rainBrightness, 0, 1) : 0);
-        if (sun) vec(out, sky.skyColor, 1);
-        else if (sky.skybox == Skybox.END) vec(out, new Vector3f(.18f, .12f, .25f), 0);
-        else vec(out, new Vector3f(state.cameraRenderState.fogData.color.x, state.cameraRenderState.fogData.color.y,
-                state.cameraRenderState.fogData.color.z), 0);
+        boolean end = sky.skybox == Skybox.END;
+        boolean sun = sky.skybox != Skybox.NONE && !end && sky.skyColor != null;
+        if (end) writeEndLight(out);
+        else {
+            vec(out, sunDirection(sky.sunAngle, cfg.celestialTilt()), sun ? Math.clamp(sky.rainBrightness, 0, 1) : 0);
+            if (sun) vec(out, sky.skyColor, 1);
+            else vec(out, new Vector3f(state.cameraRenderState.fogData.color.x, state.cameraRenderState.fogData.color.y,
+                    state.cameraRenderState.fogData.color.z), 0);
+        }
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
         int flags = flags(cfg) | (rayReconstruction ? RR_MODE_BIT : 0);
         out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(medium.ordinal());
@@ -200,7 +219,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
             out.putFloat((float) (pos.getX() - eye.x)).putFloat((float) (pos.getY() - eye.y))
                .putFloat((float) (pos.getZ() - eye.z)).putFloat(1);
         } else out.putLong(0).putLong(0);
-        writeAtmosphere(out, eye, (state.gameTime + (double) state.worldPartialTicks) / 20, cfg, sun);
+        writeAtmosphere(out, eye, (state.gameTime + (double) state.worldPartialTicks) / 20, cfg, sun, end);
         out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         ((Weather.Link)state.cameraRenderState).vl$weather().write(out,state.weatherRenderState,eye,

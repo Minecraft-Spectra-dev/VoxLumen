@@ -35,31 +35,44 @@ public final class Spirv {
                     if(header==null)throw new IllegalArgumentException(input+" missing "+match.group(1));
                     return Matcher.quoteReplacement(header);
                 });
-                ByteBuffer srcBuf = MemoryUtil.memUTF8(source, false);
-                ByteBuffer nameBuf = MemoryUtil.memUTF8(shader, true);
-                ByteBuffer entryBuf = MemoryUtil.memUTF8("main", true);
-                long result;
-                try {
-                    result = shaderc_compile_into_spv(compiler, srcBuf, shaderc_compute_shader, nameBuf, entryBuf, options);
-                } finally {
-                    MemoryUtil.memFree(entryBuf);
-                    MemoryUtil.memFree(nameBuf);
-                    MemoryUtil.memFree(srcBuf);
+                compile(compiler, options, shader, source, out);
+                // Keep the larger procedural sky out of the everyday ground-level pipeline.
+                if (shader.equals("trace")) {
+                    long orbit = shaderc_compile_options_clone(options);
+                    if (orbit == 0) throw new IllegalStateException("Unable to clone shaderc options");
+                    try {
+                        shaderc_compile_options_add_macro_definition(orbit, "ORBITAL_SKY", "1");
+                        compile(compiler, orbit, "trace_orbit", source, out);
+                    } finally { shaderc_compile_options_release(orbit); }
                 }
-                if (result == 0) throw new IllegalStateException("shaderc returned null");
-                try {
-                    if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success)
-                        throw new IllegalStateException(shaderc_result_get_error_message(result));
-                    ByteBuffer buffer = shaderc_result_get_bytes(result);
-                    byte[] bytes = new byte[buffer.remaining()];
-                    buffer.get(bytes);
-                    Files.write(out.resolve(shader + ".spv"), bytes);
-                    System.out.println(shader + "  " + bytes.length + " bytes SPIR-V");
-                } finally { shaderc_result_release(result); }
             }
         } finally {
             shaderc_compile_options_release(options);
             shaderc_compiler_release(compiler);
         }
+    }
+
+    private static void compile(long compiler, long options, String shader, String source, Path out) throws java.io.IOException {
+        ByteBuffer srcBuf = MemoryUtil.memUTF8(source, false);
+        ByteBuffer nameBuf = MemoryUtil.memUTF8(shader, true);
+        ByteBuffer entryBuf = MemoryUtil.memUTF8("main", true);
+        long result;
+        try {
+            result = shaderc_compile_into_spv(compiler, srcBuf, shaderc_compute_shader, nameBuf, entryBuf, options);
+        } finally {
+            MemoryUtil.memFree(entryBuf);
+            MemoryUtil.memFree(nameBuf);
+            MemoryUtil.memFree(srcBuf);
+        }
+        if (result == 0) throw new IllegalStateException("shaderc returned null");
+        try {
+            if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success)
+                throw new IllegalStateException(shaderc_result_get_error_message(result));
+            ByteBuffer buffer = shaderc_result_get_bytes(result);
+            byte[] bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+            Files.write(out.resolve(shader + ".spv"), bytes);
+            System.out.println(shader + "  " + bytes.length + " bytes SPIR-V");
+        } finally { shaderc_result_release(result); }
     }
 }
