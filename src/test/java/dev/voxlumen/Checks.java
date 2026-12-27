@@ -41,6 +41,7 @@ public final class Checks {
         testStateLights();
         testView();
         testCloudHistory();
+        testVolumes();
         testWeather();
         LightningChecks.run();
         testRuntimeLibraries();
@@ -49,6 +50,40 @@ public final class Checks {
         testShaders();
         MockRecorder.run();
         System.out.println("PASS: " + transformed + " transformed client classes, " + n + " offline assertions.");
+    }
+    private static void testVolumes() {
+        var defaults=Config.defaults().volumes();
+        check(defaults.equals(new Config.Volumes(true,1,64,100,55,100,100,100,100,100,100)),"Shaft defaults");
+        var p=new Properties();
+        for(String name:List.of("Quality","Distance","Density","Anisotropy","Sun","Moon","Local","Lightning","CloudShadows","Water"))
+            p.setProperty("volume"+name,"999");
+        check(Config.parse(p).volumes().equals(new Config.Volumes(true,2,192,300,90,300,300,300,300,100,300)),"Shaft maxima");
+        p.replaceAll((k,v)->"-1");
+        check(Config.parse(p).volumes().equals(new Config.Volumes(true,0,8,0,0,0,0,0,0,0,0)),"Shaft minima");
+        p.replaceAll((k,v)->"bad");
+        check(Config.parse(p).volumes().equals(defaults),"Malformed shaft numbers");
+        var view=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        view.putInt(144,3840).putInt(148,2160).putFloat(44,48);
+        view.putFloat(Frame.SUN_OFFSET+4,-.65f).putFloat(Frame.SUN_OFFSET+12,1);
+        for(int quality=0;quality<3;quality++) {
+            p.setProperty("volumeQuality",Integer.toString(quality));
+            p.setProperty("volumeMoon","50");
+            Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
+            check(view.position()==Frame.VIEW_BYTES-64 && view.getFloat(Volumetrics.LIGHT)==.5f,"Moon or grid layout");
+            view.putFloat(Frame.SKY_OFFSET+12,0);
+            Volumetrics.plan(view,1<<27);
+            check(view.getLong(Volumetrics.GRID)==0,"No light should skip grid");
+            view.putFloat(Frame.SKY_OFFSET+12,1);
+            Volumetrics.plan(view,1<<27);
+            check(view.getFloat(Volumetrics.AIR+4)==48 && view.getInt(Volumetrics.GRID+4)==new int[]{96,160,240}[quality] &&
+                    view.getInt(Volumetrics.GRID+12)==Volumetrics.CLOUD_PIXELS && Volumetrics.bytes(view)<(1<<27),"Bounded grid");
+            Volumetrics.plan(view,1<<23);
+            check(Volumetrics.bytes(view)<=(1<<23),"Grid fitting");
+        }
+        p.setProperty("volumetricLighting","false");
+        Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
+        Volumetrics.plan(view,1<<27);
+        check(view.getLong(Volumetrics.GRID)==0 && view.getFloat(Volumetrics.LIGHT+12)==0,"Master switch");
     }
     private static void testCloudHistory() {
         var history=new CloudHistory();
@@ -484,6 +519,7 @@ public final class Checks {
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
                 var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
+                        new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
                         new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
@@ -903,7 +939,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("clouds", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("clouds", "volumetric", "trace", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -926,7 +962,7 @@ public final class Checks {
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
-            check(ray == Set.of("trace", "indirect", "local", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
@@ -934,7 +970,8 @@ public final class Checks {
                 case "local" -> Set.of(0, 1, 2, 3, 4);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
-                case "water_volume" -> Set.of(1, 9, 12);
+                case "volumetric" -> Set.of(0, 1, 2, 3, 9);
+                case "water_volume" -> Set.of(0, 1, 2, 3, 9, 12);
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
@@ -947,6 +984,8 @@ public final class Checks {
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
+            if (Set.of("trace", "volumetric", "water_volume").contains(name))
+                check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
             if(name.equals("trace"))check(offsets.contains(PuddleMap.META) &&

@@ -9,7 +9,8 @@ final class Kernels implements AutoCloseable {
     final Gpu gpu;
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
-    private final Gpu.Buffer weatherMap;
+    private Gpu.Buffer weatherMap;
+    private final long volumetric;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
@@ -42,7 +43,6 @@ final class Kernels implements AutoCloseable {
         }
         noise = new StorageImage(gpu, 64, 64, 64, VK_FORMAT_R8_UNORM,
                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-        weatherMap = gpu.buffer(MAX_SKY * MAX_SKY * 2 * 8, Gpu.STORAGE);
         clouds = gpu.pipeline(layout, "clouds");
         trace = gpu.pipeline(layout, "trace");
         indirect = gpu.pipeline(layout, "indirect");
@@ -51,6 +51,7 @@ final class Kernels implements AutoCloseable {
         exposure = gpu.pipeline(layout, "exposure");
         precipitation = gpu.pipeline(layout, "precipitation");
         upscale = gpu.pipeline(layout, "upscale");
+        volumetric = gpu.pipeline(layout, "volumetric");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
     }
@@ -353,10 +354,17 @@ final class Kernels implements AutoCloseable {
         if (side < 0 || side > MAX_SKY || side % 16 != 0) throw new IllegalStateException("Invalid cloud map side");
         initializeNoise(cmd);
         images.output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+        int bytes = Volumetrics.bytes(view);
+        boolean replaced = weatherMap == null || weatherMap.bytes < bytes || (reset && weatherMap.bytes > bytes);
+        if (replaced) {
+            var old = weatherMap;
+            weatherMap = gpu.buffer(bytes, Gpu.STORAGE);
+            if (old != null) gpu.later(old::close);
+        }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
         var scratch = bind(cmd, frame, tlas, views, images, odd, bounce, radius > 0);
-        int stride = cloudHistory.stride(view, reset);
+        int stride = cloudHistory.stride(view, reset || replaced);
         if (stride > 0) {
             float y = view.getFloat(Frame.VIEW_BYTES - 56), bottom = view.getFloat(Frame.VIEW_BYTES - 48);
             boolean inside = y > bottom && y < bottom + view.getFloat(Frame.VIEW_BYTES - 44);
@@ -364,6 +372,10 @@ final class Kernels implements AutoCloseable {
             next(cmd);
         }
         if (frame.water != null) frame.water.record(cmd, water, layout);
+        if (view.getInt(Volumetrics.GRID) > 0) {
+            dispatch(cmd, volumetric, view.getInt(Volumetrics.GRID), view.getInt(Volumetrics.GRID + 4));
+            next(cmd);
+        }
         dispatch(cmd, trace, size.width(), size.height());
         next(cmd);
         if (bounce) {
@@ -374,7 +386,7 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, local, (size.width() + 1) / 2, (size.height() + 1) / 2);
             next(cmd);
         }
-        if (frame.water != null && frame.water.sun()) {
+        if (frame.water != null && frame.water.scatter()) {
             int scale = WaterPass.SCALE;
             dispatch(cmd, water.volume, (size.width() + scale - 1) / scale, (size.height() + scale - 1) / scale);
             next(cmd);
@@ -432,7 +444,8 @@ final class Kernels implements AutoCloseable {
         water.close();
         emptyWater.close();
         vkDestroyPipeline(gpu.d, clouds, null);
-        weatherMap.close();
+        vkDestroyPipeline(gpu.d, volumetric, null);
+        if (weatherMap != null) weatherMap.close();
         noise.close();
         vkDestroySampler(gpu.d, noiseSampler, null);
         vkDestroyPipeline(gpu.d, upscale, null);

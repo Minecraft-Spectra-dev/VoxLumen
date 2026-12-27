@@ -141,6 +141,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         writeShadows(out, cfg.shadowWidth(), cfg.sunShadowSmoothing());
         // Scene fills this span after it knows which liquid surfaces are resident.
         for (int i = 0; i < Frame.WATER_BYTES; i += 8) out.putLong(0);
+        Volumetrics.write(out, cfg.volumes());
         var cloud = cfg.clouds();
         double wind = seconds * cloud.speed() * .01;
         double frequency = cloud.noiseDensity() / 42000.0;

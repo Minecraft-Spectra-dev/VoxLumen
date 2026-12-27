@@ -400,7 +400,7 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==51, "Every editable setting is bound once in Hyperion");
+        require(bound.size()==62, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -536,7 +536,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {11, 8, 8, 10, 14};
+                int[] expectedCounts = {11, 18, 9, 10, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -574,6 +574,9 @@ public final class MenuChecks {
                 require(saved.clouds().coverage() == 20 * i && saved.clouds().shadows() == 20 * i, "cloud controls");
                 require(saved.water().causticStrength() == 20 * i && saved.water().causticDispersion() == 40 * i,
                         "caustic and dispersion ranges");
+                require(saved.volumes().equals(new Config.Volumes(!original.volumes().enabled(),
+                        (original.volumes().quality() + 1) % 3, 8 + (int) Math.round(184 * i / 5.), 60 * i, 18 * i,
+                        60 * i, 60 * i, 60 * i, 60 * i, 20 * i, 60 * i)), "Scattering controls");
                 var grading = saved.grading();
                 require(grading.autoExposure().ordinal() == (original.grading().autoExposure().ordinal()+1)%6, "metering cycle");
                 require(grading.toneMap().ordinal() == (original.grading().toneMap().ordinal() + 1) % 4, "tone mapper");
@@ -597,7 +600,14 @@ public final class MenuChecks {
                 require(lighting.get(6) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
                         lighting.get(7) instanceof AbstractSliderButton range &&
                         range.text.endsWith("  " + saved.puddleDistance()), "reopen puddle settings");
+                require(lighting.get(8) instanceof CycleButton shafts && shafts.value.equals(saved.volumes().enabled()) &&
+                        lighting.get(9) instanceof CycleButton quality && quality.value.equals(saved.volumes().quality()) &&
+                        lighting.get(10).text.endsWith("  " + saved.volumes().distance()), "reopen volumetric controls");
+                for (int v = 11; v < 18; v++) require(lighting.get(v) instanceof AbstractSliderButton
+                        && lighting.get(v).text.endsWith("%"), "Volume slider " + v);
                 var waves = page(second, 2).list.controls;
+                require(waves.get(8) instanceof AbstractSliderButton && waves.get(8).text.endsWith(saved.volumes().water() + "%"),
+                        "Water scattering slider");
                 require(waves.get(2).text.endsWith(saved.water().strength() + "%") &&
                         waves.get(3).text.endsWith(saved.water().interactionStrength() + "%"), "reopen wave sliders");
                 require(waves.get(6) instanceof AbstractSliderButton caustics &&
@@ -623,6 +633,8 @@ public final class MenuChecks {
                 var defaultsWater = page(second, 2).list.controls;
                 require(((AbstractSliderButton) defaultsWater.get(6)).value == .85 &&
                         ((AbstractSliderButton) defaultsWater.get(7)).value == .5, "reset caustics and dispersion");
+                require(((CycleButton) page(second, 1).list.controls.get(8)).value.equals(true)
+                        && page(second, 2).list.controls.get(8).text.endsWith("100%"), "reset volumetric lighting");
                 require(((CycleButton) page(second, 3).list.controls.get(0)).value.equals(true), "reset clouds");
                 require(((CycleButton) page(second, 4).list.controls.get(0)).value == Config.ToneMap.ACES, "reset tone mapper");
                 require(((CycleButton) page(second, 4).list.controls.get(1)).value == Config.AutoExposure.OFF, "reset auto exposure");
@@ -636,7 +648,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.parse(props)), "restore without changing external budgets");
-            System.out.println("  Settings PASS: 5 categories, 51 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 62 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

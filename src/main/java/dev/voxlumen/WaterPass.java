@@ -12,7 +12,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One persistent simulation per scene. Only the four view vectors travel with every frame. */
 final class WaterPass implements AutoCloseable {
     static final int GRID=320, LIGHT=192, SCALE=4;
-    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16;
+    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16, SCATTER=32;
     // Bits 8..15 and 16..23 of scene.water.x carry percentages above the simulation flags.
     private static final int CAUSTIC_SHIFT=8, DISPERSION_SHIFT=16;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
@@ -45,6 +45,7 @@ final class WaterPass implements AutoCloseable {
     WaterPass(Gpu gpu){this.gpu=gpu;}
     Gpu.Buffer field(){return field;}
     boolean sun(){return (flags&SUN)!=0;}
+    boolean scatter(){return (flags&SCATTER)!=0;}
     static int pathBytes(RenderSize size) {
         return 16*((size.width()+SCALE-1)/SCALE)*((size.height()+SCALE-1)/SCALE);
     }
@@ -113,8 +114,13 @@ final class WaterPass implements AutoCloseable {
         float width=scene.getFloat(Frame.SHADOW_OFFSET);
         boolean hasSky=scene.getFloat(Frame.SKY_OFFSET+12)>.5f;
         boolean day=local && hasSky && sy>.012f && sky>.015f;
+        // Surface sunlight and caustics keep their own cache even when shafts
+        // are disabled. Night and underground lamps only need the path buffer.
+        boolean skyBeam=local && hasSky && Math.abs(sy)>.012f && sky>.015f && scene.getFloat(Volumetrics.LIGHT)>0;
+        boolean lamps=(local || submerged) && scene.getFloat(Frame.VIEW_BYTES-4)>0 && scene.getFloat(Volumetrics.LIGHT+4)>0;
+        boolean scatter=scene.getFloat(Volumetrics.LIGHT+12)>0 && (skyBeam || lamps);
         int before=flags;
-        flags=(waves?WIND:0)|(local?LOCAL:0)|(day?SUN:0);
+        flags=(waves?WIND:0)|(local?LOCAL:0)|(day?SUN:0)|(scatter?SCATTER:0);
         if(flags==0) {
             lastTime=Double.NaN;
             collect(contacts,false);
@@ -122,7 +128,7 @@ final class WaterPass implements AutoCloseable {
             return;
         }
         frame.water=this;
-        boolean fresh=reserve(PATH_OFFSET+(day?pathBytes(size):0));
+        boolean fresh=reserve(PATH_OFFSET+(scatter?pathBytes(size):0));
         // Server time sync packets can step ClientLevel.gameTime back by a few ticks.
         // Hold phase monotonic across small backward corrections instead of wiping wakes.
         double step=Double.isFinite(lastTime)?seconds-lastTime:Double.NaN;

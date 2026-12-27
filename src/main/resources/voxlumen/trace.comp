@@ -16,6 +16,7 @@ layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } gu
 layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
+#include "air.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
 #include "local_light.glsl"
@@ -184,7 +185,7 @@ void main() {
     bool waterSurface=false;
     vec2 wetGuide=vec2(0);
     uvec4 waterPath=uvec4(0);
-    bool recordPath=(scene.water.x&WATER_SUN)!=0u && representative(pixel);
+    bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
     bool foreground=all(greaterThanEqual(gl_GlobalInvocationID.xy,scene.handRange&65535u))
                  && all(lessThan(gl_GlobalInvocationID.xy,scene.handRange>>16));
     bool reflected=false;
@@ -212,8 +213,11 @@ void main() {
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
         if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
-        if(scene.strikeCount!=0u && medium==IN_AIR && !foreground)
-            direct+=weight*discharge(origin,direction,found?hit.distance:1e5,travel);
+        if(medium==IN_AIR && !foreground) {
+            if(scene.strikeCount!=0u)
+                direct+=weight*discharge(origin,direction,found?hit.distance:1e5,travel);
+            if(!found && !reflected)throughAir(pixel,travel,scene.forwardFar.w,0.,direct,weight);
+        }
         if(!found) {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
@@ -244,7 +248,9 @@ void main() {
         if(underwater && !foreground)
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance)*cloudVisibility(origin,direction,hit.distance);
+            float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance);
+            if(medium==IN_AIR && !reflected)throughAir(pixel,travel,hit.distance,visibility,direct,weight);
+            if(!underwater && !ice)visibility*=cloudVisibility(origin,direction,hit.distance);
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*distantFog(direction);
             weight*=visibility;

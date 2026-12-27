@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean quality, denoise, ice, lightning, storm, exposure;
-    private static boolean grass, lamp, lighting, weather, atmosphere, water, caustics;
+    private static boolean grass, lamp, lighting, weather, atmosphere, water, caustics, volumetric;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
     private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
@@ -94,8 +94,8 @@ public final class GpuSmoke {
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
-             var liquid = weather || ice || storm || caustics ? new WaterPass(gpu) : null;
-             var radiance = storm || caustics ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var liquid = weather || ice || storm || caustics || volumetric ? new WaterPass(gpu) : null;
+             var radiance = storm || caustics || volumetric ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
              var atlas = new StorageImage(gpu, grass ? 32 : 1, grass ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -145,6 +145,10 @@ public final class GpuSmoke {
                     x = 0;
                 } else if (atmosphere) {
                     quads = AtmosphereProbe.mesh(frame, f);
+                    x = 0;
+                } else if (volumetric) {
+                    quads = VolumeProbe.mesh(frame, f, liquid, size);
+                    hands = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads;
                     x = 0;
                 } else if (exposure) {
                     quads = ExposureProbe.mesh(frame, f);
@@ -202,7 +206,7 @@ public final class GpuSmoke {
                 var scene = frame.sceneUpload.mapped;
                 // Probes may override the camera jitter and flags in the uploaded header.
                 if (image.isRayReconstruction()) scene.putInt(Frame.FLAGS_OFFSET, scene.getInt(Frame.FLAGS_OFFSET) | View.RR_MODE_BIT);
-                if (exposure || storm || lightning || caustics) {
+                if (exposure || storm || lightning || caustics || volumetric) {
                     currentView = new View(net.minecraft.world.phys.Vec3.ZERO, currentView.right(), currentView.up(),
                             currentView.forward(), currentView.tanX(), currentView.tanY(), scene.getFloat(176),
                             scene.getFloat(180), size, CameraMedium.AIR, 0);
@@ -212,7 +216,7 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || (denoise || ice || exposure || storm || lightning || caustics) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || (denoise || ice || exposure || storm || lightning || caustics || volumetric) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : System.nanoTime());
                 int genCount = 0;
@@ -265,10 +269,11 @@ public final class GpuSmoke {
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
-                if (exposure || storm || lightning || caustics) {
+                if (exposure || storm || lightning || caustics || volumetric) {
                     require(!sr || image.upscaler.active(), "No real " + upscalerBackend + " evaluation in environmental probe");
                     if (exposure) ExposureProbe.pixels(readback.mapped, f);
                     else if (lightning) LightningProbe.pixels(readback.mapped, f, mode);
+                    else if (volumetric) VolumeProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
                     else if (caustics) CausticProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
                     else StormProbe.pixels(readback.mapped, radiance.mapped, f, mode);
                     continue;
@@ -742,7 +747,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return quality || grass || lamp || lighting || weather || atmosphere || denoise || water || ice || storm || lightning || caustics;
+        return quality || grass || lamp || lighting || weather || atmosphere || denoise || water || ice || storm || lightning || caustics || volumetric;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -884,6 +889,7 @@ public final class GpuSmoke {
                 "small", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "atmosphere", "dlss-atmosphere",
+                "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
                 "storm", "dlss-storm", "ultra-storm", "rr-storm", "rr-ultra-storm", "fsr-storm",
@@ -906,6 +912,7 @@ public final class GpuSmoke {
         ice = c.equals("ice") || c.equals("dlss-ice");
         water = c.equals("water");
         caustics = c.endsWith("caustics");
+        volumetric = c.endsWith("volumetric");
         denoise = c.endsWith("denoise");
         atmosphere = c.endsWith("atmosphere");
         weather = c.equals("weather");
@@ -921,16 +928,16 @@ public final class GpuSmoke {
 
         boolean sr = !weather && !lighting && !grass && !lamp && !water
                 && !c.equals("small") && !c.startsWith("native-")
-                && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
+                && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
         boolean full = c.equals("4k");
 
         switch (c) {
             case "dlss-rr", "rr-storm", "rr-lightning", "rr-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
             case "rr-ultra-storm" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; }
-            case "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
-            case "dlaa-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
-            case "fsr", "fsr-exposure", "fsr-storm", "fsr-lightning" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics", "dlss-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
+            case "dlaa-exposure", "dlaa-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
+            case "fsr", "fsr-exposure", "fsr-storm", "fsr-lightning", "fsr-volumetric" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
             case "native-dlss-fg", "native-fsr-fg" -> {
                 upscalerBackend = Upscaler.Backend.NATIVE;
                 mode = Reconstruction.NATIVE;
@@ -991,6 +998,7 @@ public final class GpuSmoke {
                 }
                 require(selected != null, requireNvidia ? "No NVIDIA discrete GPU" : "No discrete Vulkan GPU");
                 if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
+                else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);
                 else if (caustics) device(instance, selected, sr, StormProbe.W, StormProbe.H, CausticProbe.FRAMES);
                 else if (storm) device(instance, selected, sr, StormProbe.W, StormProbe.H, StormProbe.FRAMES);
                 else if (lightning) device(instance, selected, sr, StormProbe.W, StormProbe.H, LightningProbe.FRAMES);

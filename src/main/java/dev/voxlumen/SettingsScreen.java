@@ -270,6 +270,16 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("stainedGlassTexture");
                 toggle("rainPuddles");
                 slider("puddleDistance",1,32,1,"");
+                toggle("volumetricLighting");
+                choice("volumeQuality","quality",0,1,2);
+                slider("volumeDistance",8,192,1,"");
+                slider("volumeDensity",0,300,1,"%");
+                slider("volumeAnisotropy",0,90,1,"%");
+                slider("volumeSun",0,300,1,"%");
+                slider("volumeMoon",0,300,1,"%");
+                slider("volumeLocal",0,300,1,"%");
+                slider("volumeLightning",0,300,1,"%");
+                slider("volumeCloudShadows",0,100,1,"%");
             }
             case "water" -> {
                 toggle("waterWaves");
@@ -280,6 +290,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("waveSpeed", 0, 300, 1, "%");
                 slider("causticStrength", 0, 100, 1, "%");
                 slider("causticDispersion", 0, 200, 1, "%");
+                slider("volumeWater", 0, 300, 1, "%");
             }
             case "clouds" -> {
                 toggle("volumetricClouds");

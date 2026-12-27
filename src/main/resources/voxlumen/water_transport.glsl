@@ -79,9 +79,10 @@ void throughWater(vec3 origin,vec3 direction,float len,float top,bool representa
         fog*=.09+.91*exp(-.072*max(0.,top-scene.tide.z-origin.y-3.));
     }
     direct+=weight*fog*(1.-trans);
-    if((scene.water.x&WATER_SUN)!=0u && top!=DRY && guide.x==0. && len>.012) {
+    if((scene.water.x&WATER_SCATTER)!=0u && guide.x==0. && len>.012 &&
+       (top!=DRY || (scene.lightCount>0. && scene.volumeLight.y>0.))) {
         guide=vec2(min(24.,len),luma(weight));
-        if(representativeRay)path=encodeWaterPath(origin,direction,guide.x,top-scene.tide.z);
+        if(representativeRay)path=encodeWaterPath(origin,direction,guide.x,top==DRY?-4096.:top-scene.tide.z);
     }
     weight*=trans;
 }

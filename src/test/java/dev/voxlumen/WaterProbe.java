@@ -35,6 +35,9 @@ final class WaterProbe implements AutoCloseable {
             .putFloat(0).putFloat(0).putInt(-1).putInt(flags);
     }
     int prepare(Frame frame,RenderSize size,int index){
+        var scene=frame.sceneUpload.mapped;
+        Volumetrics.write(scene.position(Frame.VOLUME_OFFSET),Config.defaults().volumes());
+        scene.position(Frame.HEADER);
         if(index>=RAFT_FIRST)return raftEdge(frame,size,index-RAFT_FIRST);
         if(index>=BOAT_FIRST)return boat(frame,size,index-BOAT_FIRST);
         if(index>=BODY_FIRST)return body(frame,size,index-BODY_FIRST);
@@ -293,7 +296,7 @@ final class WaterProbe implements AutoCloseable {
     }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
-        if(day)Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
+        if(pass.scatter())Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");

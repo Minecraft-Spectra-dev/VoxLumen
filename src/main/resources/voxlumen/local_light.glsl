@@ -1,14 +1,3 @@
-// Each block light carries a mask of the unit faces emitted by the chunk compiler.
-// Position is camera-relative. The target is on the face, never behind the emitter shell.
-int visibleFaces(vec3 fromLight,uint exposed) {
-    int mask=0;
-    for(int axis=0;axis<3;axis++) {
-        float x=fromLight[axis];
-        if(abs(x)>.5+BIAS*.25) mask|=1<<(axis*2+(x>0?1:0));
-    }
-    return mask & int(exposed);
-}
-
 // Integrate the projected solid angle of a nearby unoccluded square. A center-point
 // inverse-square estimate produces a dark seam where a cube touches a receiving floor.
 vec3 edgeIntegral(vec3 a,vec3 b) {

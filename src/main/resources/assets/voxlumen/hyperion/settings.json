@@ -57,7 +57,17 @@
         {"id": "firstPersonPlayer", "property": "firstPersonPlayer", "type": "toggle", "label": "voxlumen.firstPersonPlayer", "hint": "voxlumen.hint.firstPersonPlayer", "preview": true},
         {"id": "stainedGlassTexture", "property": "stainedGlassTexture", "type": "toggle", "label": "voxlumen.stainedGlassTexture", "hint": "voxlumen.hint.stainedGlassTexture", "preview": true},
         {"id": "rainPuddles", "property": "rainPuddles", "type": "toggle", "label": "voxlumen.rainPuddles", "hint": "voxlumen.hint.rainPuddles", "preview": true},
-        {"id": "puddleDistance", "property": "puddleDistance", "type": "slider", "label": "voxlumen.puddleDistance", "hint": "voxlumen.hint.puddleDistance", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""}
+        {"id": "puddleDistance", "property": "puddleDistance", "type": "slider", "label": "voxlumen.puddleDistance", "hint": "voxlumen.hint.puddleDistance", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
+        {"id": "volumes.enabled", "property": "volumetricLighting", "type": "toggle", "label": "voxlumen.volumetricLighting", "hint": "voxlumen.hint.volumetricLighting", "preview": true},
+        {"id": "volumes.quality", "property": "volumeQuality", "type": "choice", "label": "voxlumen.volumeQuality", "hint": "voxlumen.hint.volumeQuality", "preview": true, "values": [{"value": 0, "label": "voxlumen.quality.0"}, {"value": 1, "label": "voxlumen.quality.1"}, {"value": 2, "label": "voxlumen.quality.2"}]},
+        {"id": "volumes.distance", "property": "volumeDistance", "type": "slider", "label": "voxlumen.volumeDistance", "hint": "voxlumen.hint.volumeDistance", "preview": true, "min": 8, "max": 192, "step": 1, "unit": ""},
+        {"id": "volumes.density", "property": "volumeDensity", "type": "slider", "label": "voxlumen.volumeDensity", "hint": "voxlumen.hint.volumeDensity", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "volumes.anisotropy", "property": "volumeAnisotropy", "type": "slider", "label": "voxlumen.volumeAnisotropy", "hint": "voxlumen.hint.volumeAnisotropy", "preview": true, "min": 0, "max": 90, "step": 1, "unit": "%"},
+        {"id": "volumes.sun", "property": "volumeSun", "type": "slider", "label": "voxlumen.volumeSun", "hint": "voxlumen.hint.volumeSun", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "volumes.moon", "property": "volumeMoon", "type": "slider", "label": "voxlumen.volumeMoon", "hint": "voxlumen.hint.volumeMoon", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "volumes.local", "property": "volumeLocal", "type": "slider", "label": "voxlumen.volumeLocal", "hint": "voxlumen.hint.volumeLocal", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "volumes.lightning", "property": "volumeLightning", "type": "slider", "label": "voxlumen.volumeLightning", "hint": "voxlumen.hint.volumeLightning", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "volumes.cloudShadows", "property": "volumeCloudShadows", "type": "slider", "label": "voxlumen.volumeCloudShadows", "hint": "voxlumen.hint.volumeCloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [
@@ -73,7 +83,8 @@
         {"id": "water.scale", "property": "waveScale", "type": "slider", "label": "voxlumen.waveScale", "hint": "voxlumen.hint.waveScale", "preview": true, "min": 25, "max": 400, "step": 1, "unit": "%"},
         {"id": "water.speed", "property": "waveSpeed", "type": "slider", "label": "voxlumen.waveSpeed", "hint": "voxlumen.hint.waveSpeed", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "water.causticStrength", "property": "causticStrength", "type": "slider", "label": "voxlumen.causticStrength", "hint": "voxlumen.hint.causticStrength", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
-        {"id": "water.causticDispersion", "property": "causticDispersion", "type": "slider", "label": "voxlumen.causticDispersion", "hint": "voxlumen.hint.causticDispersion", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+        {"id": "water.causticDispersion", "property": "causticDispersion", "type": "slider", "label": "voxlumen.causticDispersion", "hint": "voxlumen.hint.causticDispersion", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "volumes.water", "property": "volumeWater", "type": "slider", "label": "voxlumen.volumeWater", "hint": "voxlumen.hint.volumeWater", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "clouds", "label": "voxlumen.page.clouds", "groups": [

@@ -20,7 +20,7 @@ void main() {
     // RR consumes current radiance, depth and geometry. The temporal age field is unused.
     Sample s=decodeSample(noisy.data[idx]);
     uvec4 guide=guides.data[idx];
-    if ((scene.water.x&WATER_SUN)!=0u && (guide.w&WET_GUIDE)!=0u &&
+    if ((scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
         (scene.mode.w==IN_WATER || (s.packed&SPEC_BIT)!=0u))
         guide=resolveWater(p,guide);
     #include "motion.glsl"

@@ -62,7 +62,7 @@ void main() {
         if(scene.mode.w==IN_WATER || (noisy.data[index].w&SPEC_BIT)!=0u) {
             uvec4 g=guides.data[index];
             waveSpeed=verticalSpeed(g.w);
-            if((scene.water.x&WATER_SUN)!=0u && (g.w&WET_GUIDE)!=0u)
+            if((scene.water.x&WATER_SCATTER)!=0u && (g.w&WET_GUIDE)!=0u)
                 guides.data[index]=resolveWater(p,g);
         }
     }

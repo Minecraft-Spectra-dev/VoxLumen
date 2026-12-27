@@ -1,4 +1,7 @@
-layout(set=0,binding=9,std430) readonly buffer CloudMap { uvec2 pixels[]; } clouds;
+#ifndef BUILD_AIR
+readonly
+#endif
+layout(set=0,binding=9,std430) buffer CloudMap { uvec2 pixels[]; } clouds;
 vec4 cloudTexel(int id) {
     uvec2 c=clouds.pixels[id];
     return vec4(unpackHalf2x16(c.x),unpackHalf2x16(c.y));
@@ -20,8 +23,9 @@ vec4 cloudAt(vec3 d) {
 }
 
 // Direct sun, caustics and suspended particles sample the same advected cloud shadow.
-float cloudTransmission(vec3 p,vec3 l){
-    if(scene.cloudShape.z<=0. || scene.cloudOrigin.w<=0.)return 1.;
+float cloudTransmission(vec3 p,vec3 l,float strength){
+    if(scene.cloudShape.z<=0. || strength<=0.)return 1.;
     float height=scene.cloudLayer.x+scene.cloudLayer.y*.4-scene.cloudOrigin.z;
-    return height>p.y ? 1.-scene.cloudOrigin.w*cloudAt(l*(height-p.y)+p*l.y).a:1.;
+    return height>p.y ? 1.-strength*cloudAt(l*(height-p.y)+p*l.y).a:1.;
 }
+float cloudTransmission(vec3 p,vec3 l){return cloudTransmission(p,l,scene.cloudOrigin.w);}

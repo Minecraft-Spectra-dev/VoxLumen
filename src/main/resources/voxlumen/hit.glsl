@@ -13,6 +13,15 @@ const vec3 glassDye[17]=vec3[](
     vec3(.68,.70,.68),vec3(.15,.65,.69),vec3(.61,.29,.84),vec3(.24,.34,.85),
     vec3(.56,.36,.21),vec3(.39,.56,.15),vec3(.85,.18,.15),vec3(.17,.16,.19),vec3(.13,.10,.17));
 const float BIAS=.0012;
+// Each block light carries a mask of the exposed unit faces emitted by the chunk compiler.
+int visibleFaces(vec3 fromLight,uint exposed) {
+    int mask=0;
+    for(int axis=0;axis<3;axis++) {
+        float x=fromLight[axis];
+        if(abs(x)>.5+BIAS*.25) mask|=1<<(axis*2+(x>0?1:0));
+    }
+    return mask & int(exposed);
+}
 struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
 struct Surface { vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline; };
@@ -77,14 +86,14 @@ vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     vec4 tint=unpackUnorm4x8(x.color)*(1-bary.x-bary.y)+unpackUnorm4x8(y.color)*bary.x+unpackUnorm4x8(z.color)*bary.y;
     return texel(0u,interpUv(x,y,z,bary),lod)*tint;
 }
-bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
-    // Most rejected candidates only need one material word. Delay the UV and
-    // vertex color loads until the surface actually requires an alpha test.
+// Surface rays and volume shadows can reject most candidates from one material
+// word. Defer vertex attributes until a cutout actually needs an alpha test.
+uint candidateMaterial(uint id,uint group,uint prim) {
     uvec4 entry=scene.objects[id];
-    Vertices verts=Vertices(entry.xy);
     uint base=quadBase(entry,group,prim);
-    bool odd=(prim&1u)!=0u;
-    uint material=verts.v[base+(odd?2u:0u)].material;
+    return Vertices(entry.xy).v[base+((prim&1u)!=0u?2u:0u)].material;
+}
+bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
     if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
 #ifdef STATIC_ONLY
     if((material&DYNAMIC)!=0u) return false;
@@ -96,11 +105,14 @@ bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,v
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
     Vertex a,b,c;
-    triangle(verts,base,odd,a,b,c);
+    triangle(id,group,prim,a,b,c);
     bool grass=pairedGrass(a.material);
     float alpha=texel(grass?0u:a.material,interpUv(a,b,c,bary),0).a*unpackUnorm4x8(a.color).a;
     if (grass && alpha<.28) alpha=max(alpha,grassLayer(id,prim,a.material,bary,0).a);
     return alpha>=.28;
+}
+bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
+    return acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,bary,shadow,primary,point);
 }
 
 bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
@@ -113,12 +125,9 @@ bool occludedExcept(vec3 p,vec3 d,float limit,uint owner,uint mask) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
-        if((owner>>12)==id && owner!=NO_OWNER) {
-            Vertex a,b,c;
-            triangle(id,group,prim,a,b,c);
-            if(ownerOf(id,a.material)==owner) continue;
-        }
-        if(acceptHit(id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
+        uint material=candidateMaterial(id,group,prim);
+        if((owner>>12)==id && owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
+        if(acceptMaterial(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
             rayQueryConfirmIntersectionEXT(q);
     }
     return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;

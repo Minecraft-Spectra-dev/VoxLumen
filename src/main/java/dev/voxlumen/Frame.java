@@ -8,7 +8,8 @@ import static org.lwjgl.vulkan.VK12.*;
 final class Frame implements AutoCloseable {
     static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
     static final int FLAGS_OFFSET=10*16+8, EXPOSURE_SHIFT=17;
-    static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16, VIEW_BYTES = WATER_OFFSET+WATER_BYTES+4*16;
+    static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
+    static final int VOLUME_OFFSET=WATER_OFFSET+WATER_BYTES, VIEW_BYTES=VOLUME_OFFSET+3*16+4*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int HEADER=SPLASHES+444*4;
@@ -87,6 +88,7 @@ final class Frame implements AutoCloseable {
         var data=sceneUpload.mapped;
         if(lightning==null)data.putLong(Lightning.COUNT,0);
         else lightning.write(data);
+        Volumetrics.plan(data,gpu.maxStorage);
         if(puddles!=null && puddles.radius>0 && data.getFloat(WEATHER_OFFSET)>0)puddles.append(data);
         else data.putLong(PuddleMap.META,0);
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());

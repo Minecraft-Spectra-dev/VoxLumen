@@ -54,7 +54,7 @@ void main() {
         vec3 direct,response;
         uvec4 guide=guides.data[index];
         // RR fuses water scattering into its prepare pass instead of running resolve.
-        if(rr && (scene.water.x&WATER_SUN)!=0u && (guide.w&WET_GUIDE)!=0u &&
+        if(rr && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
            (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(pixel,guide);
         unpackGuide(guide,direct,response);
         vec3 rgb=direct+response*s.rgb;

@@ -15,7 +15,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
-                     boolean rainPuddles, int puddleDistance, Water water, Clouds clouds, Grading grading) {
+                     boolean rainPuddles, int puddleDistance, Volumes volumes, Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -46,6 +46,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             this(toneMap,exposureTenths,contrast,saturation,0,0,0,0,0,0,100,100,100);
         }
     }
+    public record Volumes(boolean enabled,int quality,int distance,int density,int anisotropy,
+                          int sun,int moon,int local,int lightning,int cloudShadows,int water) {}
     public record Water(boolean enabled, int strength, int scale, int speed, int detail, int interactionStrength,
                         int causticStrength, int causticDispersion) {
         public Water(boolean enabled,int strength,int scale,int speed,int detail,int interactionStrength) {
@@ -106,6 +108,12 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
             Boolean.parseBoolean(p.getProperty("rainPuddles","true").strip()),
             number(p,"puddleDistance",32,1,32),
+            new Volumes(Boolean.parseBoolean(p.getProperty("volumetricLighting","true").strip()),
+                    number(p,"volumeQuality",1,0,2),number(p,"volumeDistance",64,8,192),
+                    number(p,"volumeDensity",100,0,300),number(p,"volumeAnisotropy",55,0,90),
+                    number(p,"volumeSun",100,0,300),number(p,"volumeMoon",100,0,300),
+                    number(p,"volumeLocal",100,0,300),number(p,"volumeLightning",100,0,300),
+                    number(p,"volumeCloudShadows",100,0,100),number(p,"volumeWater",100,0,300)),
             new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
                     number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
                     number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2),
@@ -160,6 +168,17 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     celestialTilt=%d
                     rainPuddles=%s
                     puddleDistance=%d
+                    volumetricLighting=%s
+                    volumeQuality=%d
+                    volumeDistance=%d
+                    volumeDensity=%d
+                    volumeAnisotropy=%d
+                    volumeSun=%d
+                    volumeMoon=%d
+                    volumeLocal=%d
+                    volumeLightning=%d
+                    volumeCloudShadows=%d
+                    volumeWater=%d
                     waterWaves=%s
                     waveStrength=%d
                     interactionStrength=%d
@@ -200,6 +219,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,
+                            volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
+                            volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             water.causticStrength,water.causticDispersion,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,

@@ -1,0 +1,121 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "weather.glsl"
+#define BUILD_AIR
+#include "cloud_map.glsl"
+#include "scatter.glsl"
+
+vec3 scatteredFlash(vec3 p) {
+    vec3 light=vec3(0);
+    for(uint i=0u;i<scene.strikeCount;i++) {
+        Strike bolt=scene.strikes[i];
+        if(bolt.foot.w<=0.)continue;
+        vec3 r=bolt.lower-p;
+        float r2=dot(r,r);
+        if(r2>6400.)continue;
+        float dist=sqrt(max(.0001,r2));
+        float power=bolt.foot.w*(1.-smoothstep(32.,80.,dist))*86./(12.+r2);
+        light+=vec3(.55,.72,1.)*power*beamFilter(p,r/dist,dist-BIAS,NO_OWNER,SCENE_MASK);
+    }
+    return light*scene.volumeLight.z;
+}
+
+// The precipitation grid uses the actual biome and roof heights, even when
+// looking out from a dry shelter. Distant weather fog is applied in trace.
+float airDensity(vec3 p,float depth) {
+    // Resolve nearby dust in shafts without accumulating a second thick
+    // horizon haze on top of distantFog at long render distances.
+    float density=(.0014+.010*exp2(-.125*depth))*scene.air.x;
+    if(scene.weather.w>0.) {
+        uint c=weatherColumn(p.xz);
+        if(c!=0u && p.y>=weatherHeights(c).x)
+            density*=1.+scene.weather.x*weatherFade(p)*((c&3u)==2u?2.:1.);
+    }
+    return density;
+}
+
+void main() {
+    uvec2 xy=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(xy,scene.volumeGrid.xy)))return;
+    vec2 uv=2.*(vec2(xy)+.5)/vec2(scene.volumeGrid.xy)-1.;
+    vec3 d=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
+    float range=scene.air.y;
+    float stop=solidDistance(vec3(0),d,range,WORLD_MASK);
+    float last=max(0.,stop-max(.012,.002*stop));
+    vec3 l=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
+    float g=scene.air.z;
+    float strength=scene.sky.w*scene.sun.w*scene.sun.w;
+    vec3 beam=beamEnergy()*(strength*scatterPhase(dot(l,d),g));
+    bool celestial=any(greaterThan(beam,vec3(.00001)));
+    Sources sources=sourcesAlong(vec3(0),d,stop);
+    // Logarithmic boundaries put the most detail near hands and windows.
+    // Store cumulative in-scattered radiance and optical depth, not the color
+    // of a particular surface. The primary ray supplies the exact endpoints.
+    uint count=scene.volumeGrid.z;
+    float ratio=exp2(log2(1.+range*.25)/float(count));
+    uint stride=scene.volumeGrid.x*scene.volumeGrid.y;
+    uint index=scene.volumeGrid.w+xy.y*scene.volumeGrid.x+xy.x;
+    float t=0.,tau=0.,trans=1.;
+    vec3 light=vec3(0),extra=vec3(0);
+    float shadow=0.,lit=0.;
+    // Each 2x2 neighborhood samples all four depth strata, including when
+    // the camera jitters. No temporal noise or stale light history.
+    float phase=.125+.5*float((xy.x^xy.y)&1u)+.25*float(xy.y&1u);
+    for(uint j=0u;j<count;j++) {
+        float end=(4.+t)*ratio-4.;
+        int taps=count>=24u && t>1. && t<14.?4:2;
+        float ds=(end-t)/float(taps);
+        vec3 nearby=vec3(0);
+        for(int k=0;k<taps && t<stop;k++) {
+            // The last layer is interpolated at the actual trace hit. Extend
+            // its incident value from the near side, never from behind a roof.
+            float depth=min(last,t+ds*(float(k)+phase));
+            vec3 p=d*depth;
+            float density=airDensity(p,depth);
+            vec3 visibility=vec3(0),other=vec3(0);
+            if(celestial) {
+                float clear=cloudTransmission(p,l,scene.air.w);
+                if(clear>.001)
+                    visibility=clear*beamFilter(p,l,min(130.,scene.forwardFar.w),NO_OWNER,
+                            depth<.45?WORLD_MASK:SCENE_MASK);
+            }
+            // Nearby area lights vary more slowly than narrow shafts. Share a
+            // centered visibility sample across two substeps, with a different
+            // phase in each neighboring column. Retain per-step attenuation.
+            if(sources.count>0 && depth<39.) {
+                if((k&1)==0) {
+                    vec3 mid=d*min(last,t+ds*(float(k)+.5+phase));
+                    nearby=scatteredLocal(sources,mid,d,g,vec3(density))*.72;
+                }
+                other+=nearby;
+            }
+            if(scene.strikeCount>0u && scene.volumeLight.z>0.)other+=scatteredFlash(p);
+            float attenuation=exp(-density*ds);
+            float intercepted=trans*(1.-attenuation);
+            // Give short sunlit intervals enough contrast against a dark room
+            // without bleaching open terrain. Integrate the slope of a soft
+            // shoulder over the interval so quality and light gains stay independent.
+            float mass=intercepted*luma(visibility);
+            float gain=.48+3.25/((1.+16.*lit)*(1.+16.*(lit+mass)));
+            light+=intercepted*(beam*visibility*gain+other);
+            lit+=mass;
+            extra+=intercepted*other;
+            if(celestial)shadow+=intercepted-mass;
+            trans*=attenuation;
+            tau+=density*ds;
+            phase=fract(phase+.25);
+        }
+        clouds.pixels[index]=uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,tau)));
+        index+=stride;
+        t=end;
+    }
+    // skyRadiance already models the unshadowed atmosphere. Apply only its
+    // lost visibility and the additional scatter from lamps and discharges.
+    float shade=clamp(shadow*strength*scene.volumeLight.x*(scene.sun.y>=0.?1.:.35),0.,.96);
+    clouds.pixels[index]=uvec2(packHalf2x16(extra.rg),packHalf2x16(vec2(extra.b,shade)));
+}
