@@ -44,7 +44,7 @@ final class HyperionSkin {
     private static final class Api {
         final Constructor<?> create;
         final Field preferences, rgb, fill;
-        final Method hue, percent, enabled, slice, icon, text, center, line, rail, flush;
+        final Method hue, percent, enabled, slice, icon, text, center, right, line, rail, flush;
 
         Api() throws ReflectiveOperationException {
             var loader = HyperionSkin.class.getClassLoader();
@@ -63,6 +63,7 @@ final class HyperionSkin {
             icon = access(canvas.getDeclaredMethod("icon", s, f, f, f, i));
             text = access(canvas.getDeclaredMethod("bounded", s, f, f, f, boolean.class, i, f));
             center = access(canvas.getDeclaredMethod("centered", s, f, f, f, boolean.class, i, f));
+            right = access(canvas.getDeclaredMethod("right", s, f, f, f, boolean.class, i));
             line = access(canvas.getDeclaredMethod("line", f, f, f, f, i, f));
             rail = access(canvas.getDeclaredMethod("rail", f, f, f, f, i, f));
             flush = access(Class.forName(PREFIX + "ModernText", false, loader).getDeclaredMethod("flush"));
@@ -83,6 +84,10 @@ final class HyperionSkin {
             disable(failure);
             return null;
         }
+    }
+
+    static HyperionSkin wrap(Object canvas) throws ReflectiveOperationException {
+        return new HyperionSkin(Holder.API, canvas);
     }
 
     private HyperionSkin(Api api, Object canvas) throws ReflectiveOperationException {
@@ -134,6 +139,10 @@ final class HyperionSkin {
 
     void centered(String label, float x, float y, float size, boolean bold, int color, float maxWidth) {
         draw(api.center, label, x, y, size, bold, color, maxWidth);
+    }
+
+    void right(String label, float x, float y, float size, boolean bold, int color) {
+        draw(api.right, label, x, y, size, bold, color);
     }
 
     void line(float x, float y, float w) {

@@ -3,7 +3,9 @@ package dev.voxlumen;
 import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
@@ -25,6 +27,17 @@ public final class SettingsScreen extends OptionsSubScreen {
     private final String page;
     private final Properties draft;
     private Button save;
+    private QualityDraft quality;
+    private CycleButton<Upscaler.Backend> algorithm;
+    private CycleButton<Reconstruction> preset;
+    private CycleButton<FrameGen.Backend> generation;
+    private CycleButton<Integer> multiplier;
+    private StringWidget estimate;
+    private Button libraries;
+    private List<RuntimeLibraries.Pack> missing;
+    private long generationSeen;
+    private boolean libraryBusy;
+    private int ticks;
 
     // Loader-only installations can have just the vanilla resource pack.
     private static final Map<String, String> ZH = language("zh_cn"), EN = language("en_us");
@@ -55,24 +68,120 @@ public final class SettingsScreen extends OptionsSubScreen {
         super(parent, options, page.isEmpty() ? titleText() : text("page." + page));
         this.page = page;
         this.draft = draft;
+        if (page.equals("quality")) quality = new QualityDraft(Config.parse(draft));
     }
+
+    @Override protected void addTitle() {
+        if (quality == null) {
+            super.addTitle();
+            return;
+        }
+        layout.setHeaderHeight(42);
+        var row = layout.addToHeader(LinearLayout.horizontal().spacing(10));
+        var details = row.addChild(LinearLayout.vertical().spacing(1));
+        details.addChild(new StringWidget(182, 10, title, font));
+        estimate = details.addChild(new StringWidget(182, 10, Component.empty(), font));
+        libraries = row.addChild(Button.builder(text("lib.manage"), b ->
+                minecraft.gui.setScreen(LibraryDownloadScreen.forSelection(this, quality.missing())))
+                .width(118).build());
+    }
+
+    @Override protected void repositionElements() {
+        super.repositionElements();
+        if (quality != null && preset != null) syncQuality();
+    }
+
+    @Override public void tick() {
+        super.tick();
+        if (quality != null && (generationSeen != RuntimeLibraries.generation() || ++ticks % 20 == 0)) {
+            updateLibraries();
+        }
+    }
+
+    private void updateLibraries() {
+        generationSeen = RuntimeLibraries.generation();
+        var needed = quality.missing();
+        boolean busy = needed.stream().anyMatch(RuntimeLibraries::downloading);
+        if (needed.equals(missing) && busy == libraryBusy) return;
+        missing = needed;
+        libraryBusy = busy;
+        if (libraries != null) {
+            libraries.setMessage(libraryLabel(needed));
+            var help = hint("lib.manage").copy();
+            for (var pack : needed) help.append(Component.literal("\n")).append(text(pack.key()));
+            libraries.setTooltip(Tooltip.create(help));
+        }
+        algorithm.setTooltip(upscalerHint(quality.algorithm()));
+        generation.setTooltip(frameGenHint(quality.generator()));
+    }
+
+    static Component libraryLabel(List<RuntimeLibraries.Pack> needed) {
+        if (needed.isEmpty()) return text("lib.manage");
+        boolean running = needed.stream().anyMatch(RuntimeLibraries::downloading);
+        return text(running ? "lib.selection.busy" : "lib.selection.missing", needed.size()).copy()
+                .withColor(running ? 0xFF99DDFF : 0xFFFFDD77);
+    }
+
+    private void changed() {
+        quality.write(draft);
+        syncQuality();
+    }
+
+    private void syncQuality() {
+        algorithm.setValue(quality.algorithm());
+        preset.setValue(quality.preset());
+        generation.setValue(quality.generator());
+        multiplier.setValue(quality.multiplier());
+        multiplier.active = quality.variableMultiplier();
+        if (!multiplier.active) {
+            boolean fsr = quality.generator() == FrameGen.Backend.FSR_FG;
+            multiplier.setMessage(text(fsr ? "multiplier.fixed" : "multiplier.off"));
+            multiplier.setTooltip(Tooltip.create(hint(fsr ? "multiplier.fixed" : "multiplier.off")));
+        }
+        if (estimate != null) estimate.setMessage(estimate().copy().withColor(0xFFCCCCCC));
+        missing = null;
+        updateLibraries();
+    }
+
+    private void pair(AbstractWidget left, AbstractWidget right) {
+        left.setWidth(150);
+        right.setWidth(150);
+        list.addSmall(left, right);
+    }
+
     private void category(String key) {
         list.addBig(Button.builder(text("page." + key), b -> minecraft.gui.setScreen(
                 new SettingsScreen(this, options, key, draft))).width(310).tooltip(hint("page." + key)).build());
     }
     private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
-    private void toggle(String key) {
-        list.addBig(CycleButton.onOffBuilder(Boolean.parseBoolean(draft.getProperty(key)))
+    private CycleButton<Boolean> toggleButton(String key) {
+        return CycleButton.onOffBuilder(Boolean.parseBoolean(draft.getProperty(key)))
                 .withTooltip(v -> Tooltip.create(hint(key)))
-                .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString())));
+                .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
+    }
+    private void toggle(String key) { list.addBig(toggleButton(key)); }
+    private CycleButton<Integer> choiceButton(String key, String prefix, Integer... values) {
+        return CycleButton.<Integer>builder(v -> prefix.isEmpty() ? Component.literal(v.toString()) : text(prefix + "." + v),
+                    value(key)).withValues(values).withTooltip(v -> Tooltip.create(hint(key)))
+                .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
     }
     private void choice(String key, String prefix, Integer... values) {
-        list.addBig(CycleButton.<Integer>builder(v -> prefix.isEmpty() ? Component.literal(v.toString()) : text(prefix + "." + v),
-                    value(key)).withValues(values).withTooltip(v -> Tooltip.create(hint(key)))
-                .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString())));
+        list.addBig(choiceButton(key, prefix, values));
+    }
+    private SettingSlider sliderButton(String key, int min, int max, int step, String unit) {
+        return new SettingSlider(key, unit, min, max, step, value(key), v -> draft.setProperty(key, Integer.toString(v)));
     }
     private void slider(String key, int min, int max, int step, String unit) {
-        list.addBig(new SettingSlider(key, unit, min, max, step, value(key), v -> draft.setProperty(key, Integer.toString(v))));
+        list.addBig(sliderButton(key, min, max, step, unit));
+    }
+    private Component estimate() {
+        int w = Math.max(1, minecraft.getWindow().getWidth()), h = Math.max(1, minecraft.getWindow().getHeight());
+        var size = quality.estimate(w, h);
+        return text("estimate", size.width(), size.height(), w, h);
+    }
+    private Component modeName(Reconstruction mode) {
+        if (mode == Reconstruction.DLAA && quality.algorithm() == Upscaler.Backend.FSR) return text("mode.native_aa");
+        return text("mode." + mode.name().toLowerCase(Locale.ROOT));
     }
     private <E extends Enum<E>> void gradingChoice(String key,E initial,E[] values) {
         list.addBig(CycleButton.<E>builder(mode->text(key+"."+mode.name().toLowerCase(Locale.ROOT)),initial)
@@ -81,10 +190,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.name())));
     }
     private Tooltip resolutionHint(Reconstruction mode) {
-        int w = Math.max(1, minecraft.getWindow().getWidth()), h = Math.max(1, minecraft.getWindow().getHeight());
-        var size = mode.estimate(w, h);
-        return Tooltip.create(hint(mode.name().toLowerCase(Locale.ROOT)).copy().append(Component.literal("\n"))
-                .append(text("estimate", size.width(), size.height(), w, h)));
+        return Tooltip.create(hint(mode.name().toLowerCase(Locale.ROOT)).copy().append(Component.literal("\n")).append(estimate()));
     }
     private Tooltip upscalerHint(Upscaler.Backend backend) {
         var base = hint("upscaler." + backend.name().toLowerCase(Locale.ROOT)).copy();
@@ -113,34 +219,35 @@ public final class SettingsScreen extends OptionsSubScreen {
                 category("grading");
             }
             case "quality" -> {
-                var mode = Reconstruction.parse(draft.getProperty("reconstruction"));
-                var upscaler = Upscaler.Backend.parse(draft.getProperty("upscaler"), mode);
-                list.addBig(CycleButton.<Upscaler.Backend>builder(
-                            b -> text("upscaler." + b.name().toLowerCase(Locale.ROOT)), upscaler)
+                list.addHeader(text("section.upscaling"));
+                algorithm = CycleButton.<Upscaler.Backend>builder(b -> text("upscaler.short." +
+                        b.name().toLowerCase(Locale.ROOT)), quality.algorithm())
                         .withValues(Upscaler.Backend.values()).withTooltip(this::upscalerHint)
-                        .create(0, 0, 310, 20, text("upscaler"), (button, v) -> draft.setProperty("upscaler", v.name())));
-                list.addBig(CycleButton.<Reconstruction>builder(
-                            m -> text("mode." + m.name().toLowerCase(Locale.ROOT)), mode)
+                        .create(0, 0, 150, 20, text("upscaler"), (button, v) -> { quality.algorithm(v); changed(); });
+                preset = CycleButton.<Reconstruction>builder(this::modeName, quality.preset())
                         .withValues(Reconstruction.values()).withTooltip(this::resolutionHint)
-                        .create(0, 0, 310, 20, text("mode"), (button, v) -> draft.setProperty("reconstruction", v.name())));
-                var fg = FrameGen.Backend.parse(draft.getProperty("frameGen"));
-                list.addBig(CycleButton.<FrameGen.Backend>builder(
-                            b -> text("frameGen." + b.name().toLowerCase(Locale.ROOT)), fg)
+                        .create(0, 0, 150, 20, text("mode"), (button, v) -> { quality.preset(v); changed(); });
+                pair(algorithm, preset);
+                list.addHeader(text("section.frameGen"));
+                generation = CycleButton.<FrameGen.Backend>builder(b -> text("frameGen.short." +
+                        b.name().toLowerCase(Locale.ROOT)), quality.generator())
                         .withValues(FrameGen.Backend.values()).withTooltip(this::frameGenHint)
-                        .create(0, 0, 310, 20, text("frameGen"), (button, v) -> draft.setProperty("frameGen", v.name())));
-                choice("frameGenMultiplier", "multiplier", 2, 3, 4);
+                        .create(0, 0, 150, 20, text("frameGen"), (button, v) -> { quality.generator(v); changed(); });
+                multiplier = CycleButton.<Integer>builder(v -> text("multiplier." + v), quality.multiplier())
+                        .withValues(2, 3, 4).withTooltip(v -> Tooltip.create(hint("multiplier." + v)))
+                        .create(0, 0, 150, 20, text("frameGenMultiplier"), (button, v) -> { quality.multiplier(v); changed(); });
+                pair(generation, multiplier);
                 var reflex = Reflex.Mode.parse(draft.getProperty("reflex"));
                 list.addBig(CycleButton.<Reflex.Mode>builder(
                             m -> text("reflex." + m.name().toLowerCase(Locale.ROOT)), reflex)
                         .withValues(Reflex.Mode.values())
                         .withTooltip(m -> Tooltip.create(hint("reflex." + m.name().toLowerCase(Locale.ROOT))))
                         .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
-                choice("denoise", "strength", 0, 1, 2);
-                choice("samples", "", 1, 2, 4);
-                slider("bounces", 1, 5, 1, "");
-                slider("radius", 3, 32, 1, "");
-                slider("sectionsPerFrame", 1, 32, 1, "");
-                toggle("diagnostics");
+                list.addHeader(text("section.rayTracing"));
+                pair(choiceButton("denoise", "strength", 0, 1, 2), choiceButton("samples", "", 1, 2, 4));
+                pair(sliderButton("bounces", 1, 5, 1, ""), sliderButton("radius", 3, 32, 1, ""));
+                pair(sliderButton("sectionsPerFrame", 1, 32, 1, ""), toggleButton("diagnostics"));
+                syncQuality();
             }
             case "lighting" -> {
                 slider("shadowWidth", 0, 100, 1, "%");

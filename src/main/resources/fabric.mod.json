@@ -11,7 +11,7 @@
   "icon": "assets/voxlumen/icon.png",
   "description": "Vulkan ray-query world renderer for Minecraft Java 26.4.x. NVIDIA DLSS Super Resolution via NVIDIA NGX on compatible Windows x64 systems.",
   "environment": "client",
-  "mixins": ["voxlumen.mixins.json"],
+  "mixins": ["voxlumen.mixins.json", "voxlumen.hyperion.mixins.json"],
   "depends": {
     "fabricloader": ">=0.20.1",
     "minecraft": "26.4.x",

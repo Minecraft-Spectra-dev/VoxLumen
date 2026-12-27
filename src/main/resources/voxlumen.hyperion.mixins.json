@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "minVersion": "0.8.7",
+  "package": "dev.voxlumen.compat",
+  "compatibilityLevel": "JAVA_25",
+  "plugin": "dev.voxlumen.compat.HyperionPlugin",
+  "injectors": { "defaultRequire": 0 }
+}

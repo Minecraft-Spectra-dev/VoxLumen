@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "menus": [
+    {"id": "quality", "label": "voxlumen.page.quality", "groups": [
+      {"id": "image", "label": "", "options": [
+        {"id": "upscaler", "property": "upscaler", "type": "choice", "label": "voxlumen.reconstructMethod", "hint": "voxlumen.hint.upscaler", "preview": true, "values": [
+          {"value": "NATIVE", "label": "voxlumen.upscaler.short.native", "hint": "voxlumen.hint.upscaler.native"},
+          {"value": "DLSS", "label": "voxlumen.upscaler.short.dlss", "hint": "voxlumen.hint.upscaler.dlss"},
+          {"value": "DLSS_RR", "label": "voxlumen.upscaler.rrCompact", "hint": "voxlumen.hint.upscaler.dlss_rr"},
+          {"value": "FSR", "label": "voxlumen.upscaler.short.fsr", "hint": "voxlumen.hint.upscaler.fsr"}
+        ]},
+        {"id": "reconstruction", "property": "reconstruction", "type": "choice", "label": "voxlumen.mode", "hint": "voxlumen.hint.reconstruction", "preview": true, "values": [
+          {"value": "NATIVE", "label": "voxlumen.mode.native", "hint": "voxlumen.hint.native"},
+          {"value": "DLAA", "label": "voxlumen.mode.aa", "hint": "voxlumen.hint.dlaa"},
+          {"value": "QUALITY", "label": "voxlumen.mode.quality", "hint": "voxlumen.hint.quality"},
+          {"value": "BALANCED", "label": "voxlumen.mode.balanced", "hint": "voxlumen.hint.balanced"},
+          {"value": "PERFORMANCE", "label": "voxlumen.mode.performance", "hint": "voxlumen.hint.performance"},
+          {"value": "ULTRA_PERFORMANCE", "label": "voxlumen.mode.ultra_performance", "hint": "voxlumen.hint.ultra_performance"}
+        ]}
+      ]},
+      {"id": "frames", "label": "voxlumen.section.frameGen", "options": [
+        {"id": "frameGen", "property": "frameGen", "type": "choice", "label": "voxlumen.frameGen", "hint": "voxlumen.hint.frameGen", "preview": true, "values": [
+          {"value": "OFF", "label": "voxlumen.frameGen.short.off", "hint": "voxlumen.hint.frameGen.off"},
+          {"value": "DLSS_FG", "label": "voxlumen.frameGen.short.dlss_fg", "hint": "voxlumen.hint.frameGen.dlss_fg"},
+          {"value": "FSR_FG", "label": "voxlumen.frameGen.short.fsr_fg", "hint": "voxlumen.hint.frameGen.fsr_fg"}
+        ]},
+        {"id": "frameGenMultiplier", "property": "frameGenMultiplier", "type": "choice", "label": "voxlumen.frameGenMultiplier", "hint": "voxlumen.hint.frameGenMultiplier", "preview": true, "values": [
+          {"value": 2, "label": "voxlumen.multiplier.2", "hint": "voxlumen.hint.multiplier.2"},
+          {"value": 3, "label": "voxlumen.multiplier.3", "hint": "voxlumen.hint.multiplier.3"},
+          {"value": 4, "label": "voxlumen.multiplier.4", "hint": "voxlumen.hint.multiplier.4"}
+        ]},
+        {"id": "reflex", "property": "reflex", "type": "choice", "label": "voxlumen.reflex.compact", "hint": "voxlumen.hint.reflex", "preview": true, "values": [
+          {"value": "OFF", "label": "voxlumen.reflex.off", "hint": "voxlumen.hint.reflex.off"},
+          {"value": "ON", "label": "voxlumen.reflex.on", "hint": "voxlumen.hint.reflex.on"},
+          {"value": "ON_BOOST", "label": "voxlumen.reflex.on_boost", "hint": "voxlumen.hint.reflex.on_boost"}
+        ]}
+      ]},
+      {"id": "tracing", "label": "voxlumen.section.rayTracing", "options": [
+        {"id": "denoise", "property": "denoise", "type": "choice", "label": "voxlumen.denoise", "hint": "voxlumen.hint.denoise", "preview": true, "values": [
+          {"value": 0, "label": "voxlumen.strength.0"},
+          {"value": 1, "label": "voxlumen.strength.1"},
+          {"value": 2, "label": "voxlumen.strength.2"}
+        ]},
+        {"id": "samples", "property": "samples", "type": "choice", "label": "voxlumen.samples", "hint": "voxlumen.hint.samples", "preview": true, "values": [1, 2, 4]},
+        {"id": "bounces", "property": "bounces", "type": "slider", "label": "voxlumen.bounces", "hint": "voxlumen.hint.bounces", "preview": true, "min": 1, "max": 5, "step": 1, "unit": ""},
+        {"id": "radius", "property": "radius", "type": "slider", "label": "voxlumen.radius", "hint": "voxlumen.hint.radius", "preview": true, "min": 3, "max": 32, "step": 1, "unit": ""},
+        {"id": "sectionsPerFrame", "property": "sectionsPerFrame", "type": "slider", "label": "voxlumen.sectionsPerFrame", "hint": "voxlumen.hint.sectionsPerFrame", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
+        {"id": "diagnostics", "property": "diagnostics", "type": "toggle", "label": "voxlumen.diagnostics", "hint": "voxlumen.hint.diagnostics", "preview": true}
+      ]}
+    ]},
+    {"id": "lighting", "label": "voxlumen.page.lighting", "groups": [
+      {"id": "lighting", "label": "", "options": [
+        {"id": "shadowWidth", "property": "shadowWidth", "type": "slider", "label": "voxlumen.shadowWidth", "hint": "voxlumen.hint.shadowWidth", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "sunShadowSmoothing", "property": "sunShadowSmoothing", "type": "slider", "label": "voxlumen.sunShadowSmoothing", "hint": "voxlumen.hint.sunShadowSmoothing", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "celestialTilt", "property": "celestialTilt", "type": "slider", "label": "voxlumen.celestialTilt", "hint": "voxlumen.hint.celestialTilt", "preview": true, "min": -80, "max": 80, "step": 1, "unit": "°"},
+        {"id": "handLighting", "property": "handLighting", "type": "toggle", "label": "voxlumen.handLighting", "hint": "voxlumen.hint.handLighting", "preview": true},
+        {"id": "firstPersonPlayer", "property": "firstPersonPlayer", "type": "toggle", "label": "voxlumen.firstPersonPlayer", "hint": "voxlumen.hint.firstPersonPlayer", "preview": true},
+        {"id": "stainedGlassTexture", "property": "stainedGlassTexture", "type": "toggle", "label": "voxlumen.stainedGlassTexture", "hint": "voxlumen.hint.stainedGlassTexture", "preview": true},
+        {"id": "rainPuddles", "property": "rainPuddles", "type": "toggle", "label": "voxlumen.rainPuddles", "hint": "voxlumen.hint.rainPuddles", "preview": true},
+        {"id": "puddleDistance", "property": "puddleDistance", "type": "slider", "label": "voxlumen.puddleDistance", "hint": "voxlumen.hint.puddleDistance", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""}
+      ]}
+    ]},
+    {"id": "water", "label": "voxlumen.page.water", "groups": [
+      {"id": "water", "label": "", "options": [
+        {"id": "water.enabled", "property": "waterWaves", "type": "toggle", "label": "voxlumen.waterWaves", "hint": "voxlumen.hint.waterWaves", "preview": true},
+        {"id": "water.detail", "property": "waveDetail", "type": "choice", "label": "voxlumen.waveDetail", "hint": "voxlumen.hint.waveDetail", "preview": true, "values": [
+          {"value": 0, "label": "voxlumen.quality.0"},
+          {"value": 1, "label": "voxlumen.quality.1"},
+          {"value": 2, "label": "voxlumen.quality.2"}
+        ]},
+        {"id": "water.strength", "property": "waveStrength", "type": "slider", "label": "voxlumen.waveStrength", "hint": "voxlumen.hint.waveStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "water.interactionStrength", "property": "interactionStrength", "type": "slider", "label": "voxlumen.interactionStrength", "hint": "voxlumen.hint.interactionStrength", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "water.scale", "property": "waveScale", "type": "slider", "label": "voxlumen.waveScale", "hint": "voxlumen.hint.waveScale", "preview": true, "min": 25, "max": 400, "step": 1, "unit": "%"},
+        {"id": "water.speed", "property": "waveSpeed", "type": "slider", "label": "voxlumen.waveSpeed", "hint": "voxlumen.hint.waveSpeed", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "water.causticStrength", "property": "causticStrength", "type": "slider", "label": "voxlumen.causticStrength", "hint": "voxlumen.hint.causticStrength", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "water.causticDispersion", "property": "causticDispersion", "type": "slider", "label": "voxlumen.causticDispersion", "hint": "voxlumen.hint.causticDispersion", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+      ]}
+    ]},
+    {"id": "clouds", "label": "voxlumen.page.clouds", "groups": [
+      {"id": "clouds", "label": "", "options": [
+        {"id": "clouds.enabled", "property": "volumetricClouds", "type": "toggle", "label": "voxlumen.volumetricClouds", "hint": "voxlumen.hint.volumetricClouds", "preview": true},
+        {"id": "clouds.quality", "property": "cloudQuality", "type": "choice", "label": "voxlumen.cloudQuality", "hint": "voxlumen.hint.cloudQuality", "preview": true, "values": [
+          {"value": 0, "label": "voxlumen.quality.0"},
+          {"value": 1, "label": "voxlumen.quality.1"},
+          {"value": 2, "label": "voxlumen.quality.2"}
+        ]},
+        {"id": "clouds.coverage", "property": "cloudCoverage", "type": "slider", "label": "voxlumen.cloudCoverage", "hint": "voxlumen.hint.cloudCoverage", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "clouds.density", "property": "cloudDensity", "type": "slider", "label": "voxlumen.cloudDensity", "hint": "voxlumen.hint.cloudDensity", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "clouds.noiseDensity", "property": "cloudNoiseDensity", "type": "slider", "label": "voxlumen.cloudNoiseDensity", "hint": "voxlumen.hint.cloudNoiseDensity", "preview": true, "min": 25, "max": 400, "step": 1, "unit": "%"},
+        {"id": "clouds.detail", "property": "cloudDetail", "type": "slider", "label": "voxlumen.cloudDetail", "hint": "voxlumen.hint.cloudDetail", "preview": true, "min": 1, "max": 6, "step": 1, "unit": ""},
+        {"id": "clouds.height", "property": "cloudHeight", "type": "slider", "label": "voxlumen.cloudHeight", "hint": "voxlumen.hint.cloudHeight", "preview": true, "min": 96, "max": 3000, "step": 4, "unit": ""},
+        {"id": "clouds.thickness", "property": "cloudThickness", "type": "slider", "label": "voxlumen.cloudThickness", "hint": "voxlumen.hint.cloudThickness", "preview": true, "min": 40, "max": 2000, "step": 5, "unit": ""},
+        {"id": "clouds.speed", "property": "cloudSpeed", "type": "slider", "label": "voxlumen.cloudSpeed", "hint": "voxlumen.hint.cloudSpeed", "preview": true, "min": 0, "max": 400, "step": 1, "unit": "%"},
+        {"id": "clouds.shadows", "property": "cloudShadows", "type": "slider", "label": "voxlumen.cloudShadows", "hint": "voxlumen.hint.cloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"}
+      ]}
+    ]},
+    {"id": "grading", "label": "voxlumen.page.grading", "groups": [
+      {"id": "grading", "label": "", "options": [
+        {"id": "grading.toneMap", "property": "toneMap", "type": "choice", "label": "voxlumen.toneMap", "hint": "voxlumen.hint.toneMap", "preview": true, "values": [
+          {"value": "ACES", "label": "voxlumen.toneMap.aces", "hint": "voxlumen.hint.toneMap.aces"},
+          {"value": "AGX", "label": "voxlumen.toneMap.agx", "hint": "voxlumen.hint.toneMap.agx"},
+          {"value": "REINHARD", "label": "voxlumen.toneMap.reinhard", "hint": "voxlumen.hint.toneMap.reinhard"},
+          {"value": "LINEAR", "label": "voxlumen.toneMap.linear", "hint": "voxlumen.hint.toneMap.linear"}
+        ]},
+        {"id": "grading.autoExposure", "property": "autoExposure", "type": "choice", "label": "voxlumen.autoExposure", "hint": "voxlumen.hint.autoExposure", "preview": true, "values": [
+          {"value": "OFF", "label": "voxlumen.autoExposure.off", "hint": "voxlumen.hint.autoExposure.off"},
+          {"value": "HISTOGRAM", "label": "voxlumen.autoExposure.histogram", "hint": "voxlumen.hint.autoExposure.histogram"},
+          {"value": "LOG_AVERAGE", "label": "voxlumen.autoExposure.log_average", "hint": "voxlumen.hint.autoExposure.log_average"},
+          {"value": "CENTER_WEIGHTED", "label": "voxlumen.autoExposure.center_weighted", "hint": "voxlumen.hint.autoExposure.center_weighted"},
+          {"value": "SPOT", "label": "voxlumen.autoExposure.spot", "hint": "voxlumen.hint.autoExposure.spot"},
+          {"value": "HIGHLIGHT_PRIORITY", "label": "voxlumen.autoExposure.highlight_priority", "hint": "voxlumen.hint.autoExposure.highlight_priority"}
+        ]},
+        {"id": "grading.exposureTenths", "property": "exposureTenths", "type": "slider", "label": "voxlumen.exposureTenths", "hint": "voxlumen.hint.exposureTenths", "preview": true, "min": -40, "max": 40, "step": 1, "unit": " EV"},
+        {"id": "grading.contrast", "property": "contrast", "type": "slider", "label": "voxlumen.contrast", "hint": "voxlumen.hint.contrast", "preview": true, "min": 50, "max": 150, "step": 1, "unit": "%"},
+        {"id": "grading.shadows", "property": "shadows", "type": "slider", "label": "voxlumen.shadows", "hint": "voxlumen.hint.shadows", "preview": true, "min": -100, "max": 100, "step": 1, "unit": "%"},
+        {"id": "grading.highlights", "property": "highlights", "type": "slider", "label": "voxlumen.highlights", "hint": "voxlumen.hint.highlights", "preview": true, "min": -100, "max": 100, "step": 1, "unit": "%"},
+        {"id": "grading.temperature", "property": "temperature", "type": "slider", "label": "voxlumen.temperature", "hint": "voxlumen.hint.temperature", "preview": true, "min": -100, "max": 100, "step": 1, "unit": ""},
+        {"id": "grading.tint", "property": "tint", "type": "slider", "label": "voxlumen.tint", "hint": "voxlumen.hint.tint", "preview": true, "min": -100, "max": 100, "step": 1, "unit": ""},
+        {"id": "grading.hue", "property": "hue", "type": "slider", "label": "voxlumen.hue", "hint": "voxlumen.hint.hue", "preview": true, "min": -180, "max": 180, "step": 1, "unit": "°"},
+        {"id": "grading.saturation", "property": "saturation", "type": "slider", "label": "voxlumen.saturation", "hint": "voxlumen.hint.saturation", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "grading.vibrance", "property": "vibrance", "type": "slider", "label": "voxlumen.vibrance", "hint": "voxlumen.hint.vibrance", "preview": true, "min": -100, "max": 100, "step": 1, "unit": "%"},
+        {"id": "grading.redGain", "property": "redGain", "type": "slider", "label": "voxlumen.redGain", "hint": "voxlumen.hint.redGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "grading.greenGain", "property": "greenGain", "type": "slider", "label": "voxlumen.greenGain", "hint": "voxlumen.hint.greenGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "grading.blueGain", "property": "blueGain", "type": "slider", "label": "voxlumen.blueGain", "hint": "voxlumen.hint.blueGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+      ]}
+    ]}
+  ]
+}

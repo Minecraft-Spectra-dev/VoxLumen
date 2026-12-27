@@ -88,7 +88,7 @@ public final class ArchiveVerifier {
     private static boolean isAllowedEntry(String n) {
         return n.startsWith("dev/voxlumen/") || n.startsWith("dev/") || n.startsWith("META-INF/")
                 || n.startsWith("voxlumen/") || n.startsWith("assets/voxlumen/") || n.startsWith("assets/")
-                || n.equals("fabric.mod.json") || n.equals("voxlumen.mixins.json");
+                || n.equals("fabric.mod.json") || n.equals("voxlumen.mixins.json") || n.equals("voxlumen.hyperion.mixins.json");
     }
 
     private static boolean isForbiddenEntry(String n) {
@@ -180,7 +180,7 @@ public final class ArchiveVerifier {
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
-            for (String name : List.of("LibraryDownloadScreen", "LibraryLayout", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
+            for (String name : List.of("LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
@@ -203,11 +203,60 @@ public final class ArchiveVerifier {
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
                     "Missing rain puddle defaults");
 
+            var descriptor = entries.get("assets/voxlumen/hyperion/settings.json");
+            require(descriptor != null, "Missing optional Hyperion menu descriptor");
+            var schema = JsonParser.parseString(new String(descriptor, StandardCharsets.UTF_8)).getAsJsonObject();
+            var schemaKeys = new HashSet<String>();
+            var properties = new HashSet<String>();
+            require(schema.get("version").getAsInt() == 1 && schema.getAsJsonArray("menus").size() == 5,
+                    "Unsupported Hyperion settings layout");
+            for (var menu : schema.getAsJsonArray("menus")) {
+                var item = menu.getAsJsonObject();
+                schemaKeys.add(item.get("label").getAsString());
+                for (var group : item.getAsJsonArray("groups")) {
+                    var section = group.getAsJsonObject();
+                    String heading = section.get("label").getAsString();
+                    if (!heading.isBlank()) schemaKeys.add(heading);
+                    for (var value : section.getAsJsonArray("options")) {
+                        var opt = value.getAsJsonObject();
+                        require(Set.of("slider", "choice", "toggle").contains(opt.get("type").getAsString()),
+                                "Unsupported Hyperion control");
+                        require(properties.add(opt.get("property").getAsString()), "Duplicate Hyperion option");
+                        schemaKeys.add(opt.get("label").getAsString());
+                        schemaKeys.add(opt.get("hint").getAsString());
+                        if (opt.has("values")) for (var choice : opt.getAsJsonArray("values")) {
+                            if (choice.isJsonObject()) for (var key : List.of("label", "hint")) {
+                                var o = choice.getAsJsonObject();
+                                if (o.has(key)) schemaKeys.add(o.get(key).getAsString());
+                            }
+                        }
+                    }
+                }
+            }
+            require(properties.size() == 51, "Incomplete Hyperion options");
+            require(names.contains("dev/voxlumen/HyperionPanel.class") && names.contains("dev/voxlumen/compat/HyperionPanelMixin.class")
+                    && names.contains("voxlumen.hyperion.mixins.json"), "Missing optional Hyperion integration");
+            require(mod.getAsJsonArray("mixins").asList().stream()
+                    .anyMatch(el -> "voxlumen.hyperion.mixins.json".equals(el.getAsString()))
+                    && !mod.getAsJsonObject("depends").has("hyperion"), "Hyperion must remain optional");
+            var integration = JsonParser.parseString(new String(entries.get("voxlumen.hyperion.mixins.json"),
+                    StandardCharsets.UTF_8)).getAsJsonObject();
+            require(!integration.get("required").getAsBoolean()
+                            && names.contains("dev/voxlumen/compat/HyperionPlugin.class")
+                            && "dev.voxlumen.compat.HyperionPlugin".equals(integration.get("plugin").getAsString())
+                            && "dev.voxlumen.compat".equals(integration.get("package").getAsString()),
+                    "Incorrect optional Hyperion mixin descriptor");
+            require(names.stream().noneMatch(n -> n.startsWith("assets/hyperion/") || n.startsWith("dev/hyperion/")),
+                    "Hyperion resources and classes belong to the host mod");
+
             Set<String> keys = null;
             for (String language : List.of("zh_cn", "en_us")) {
                 byte[] langRaw = entries.get("assets/voxlumen/lang/" + language + ".json");
                 require(langRaw != null, "Missing language " + language);
                 JsonObject messages = JsonParser.parseString(new String(langRaw, StandardCharsets.UTF_8)).getAsJsonObject();
+                for (String title : schemaKeys) {
+                    require(nonEmptyString(messages, title), "Missing Hyperion translation " + title);
+                }
                 Set<String> currentKeys = messages.keySet();
                 require(keys == null || keys.equals(currentKeys), "Different language keys");
                 keys = currentKeys;
@@ -237,6 +286,11 @@ public final class ArchiveVerifier {
                 for (String key : List.of("upscaler.native", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr",
                         "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
                         "hint.reflex.off", "hint.reflex.on", "hint.reflex.on_boost",
+                        "section.upscaling", "section.frameGen", "section.rayTracing", "hint.reconstruction",
+                        "estimate.label", "multiplier.fixedValue", "page.quality.short",
+                        "mode.native_aa", "multiplier.off", "multiplier.fixed", "hint.multiplier.off",
+                        "hint.multiplier.fixed", "hint.multiplier.2", "hint.multiplier.3", "hint.multiplier.4",
+                        "lib.manage", "hint.lib.manage", "lib.selection.busy", "lib.selection.missing",
                         "lib.dialog.title", "lib.dialog.titleManage", "lib.dialog.count", "lib.dialog.source",
                         "lib.dialog.browse", "lib.dialog.paste", "lib.dialog.openFolder", "lib.dialog.dropHint",
                         "lib.dialog.downloadApply", "lib.dialog.skipApply", "lib.dialog.background", "lib.dialog.retryApply",

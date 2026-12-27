@@ -74,6 +74,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             return active = parse(p);
         }
     }
+    // A live-preview provider may override current() without changing the saved configuration.
+    static boolean isApplied(Config value) { return value != null && value.equals(active); }
     public static Config defaults() { return parse(new Properties()); }
     public static synchronized void apply(Config value) throws IOException {
         Config previous = active;

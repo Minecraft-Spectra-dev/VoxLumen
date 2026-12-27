@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 
 /**
@@ -15,14 +16,14 @@ final class LibraryPrompts {
     private LibraryPrompts() {}
 
     private static final Set<RuntimeLibraries.Pack> SKIPPED_PROMPT = EnumSet.noneOf(RuntimeLibraries.Pack.class);
-    private static Screen lastPreviewScreen;
+    private static WeakReference<Screen> lastPreviewScreen = new WeakReference<>(null);
     private static final Set<RuntimeLibraries.Pack> PREVIEW_PROMPTED = EnumSet.noneOf(RuntimeLibraries.Pack.class);
     private static final ThreadLocal<Boolean> SUPPRESS_APPLY_HOOK = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     static void clearState() {
         SKIPPED_PROMPT.clear();
         PREVIEW_PROMPTED.clear();
-        lastPreviewScreen = null;
+        lastPreviewScreen.clear();
     }
 
     static boolean shouldPromptOnCommit(Config baseline, Config candidate, List<RuntimeLibraries.Pack> missing) {
@@ -31,6 +32,11 @@ final class LibraryPrompts {
                 || candidate.upscaler() != baseline.upscaler()
                 || candidate.reconstruction() != baseline.reconstruction()
                 || candidate.frameGen() != baseline.frameGen();
+        return shouldPromptOnCommit(modeChanged, missing);
+    }
+
+    static boolean shouldPromptOnCommit(boolean modeChanged, List<RuntimeLibraries.Pack> missing) {
+        if (missing.isEmpty()) return false;
         if (modeChanged) {
             SKIPPED_PROMPT.removeAll(missing);
         }
@@ -60,13 +66,15 @@ final class LibraryPrompts {
      * (e.g. Hyperion VoxPanel) is open and live-previewing a newly selected backend whose DLL is missing.
      */
     static void onPreviewChange(Minecraft minecraft, Config previous, Config updated) {
-        if (minecraft == null || previous == null || updated == null) return;
+        if (minecraft == null || previous == null || updated == null || Config.isApplied(updated)) return;
         Screen current = minecraft.gui.screen();
         if (current == null || current instanceof SettingsScreen || current instanceof LibraryDownloadScreen) {
             return;
         }
-        if (current != lastPreviewScreen) {
-            lastPreviewScreen = current;
+        // Hyperion has an inline install action and confirms the complete draft on Apply.
+        if (current instanceof HyperionPanel.Host host && host.vl$managesLibraries()) return;
+        if (current != lastPreviewScreen.get()) {
+            lastPreviewScreen = new WeakReference<>(current);
             PREVIEW_PROMPTED.clear();
         }
 
@@ -94,7 +102,7 @@ final class LibraryPrompts {
             final Component title = techName;
             minecraft.execute(() -> {
                 Screen screenNow = minecraft.gui.screen();
-                if (screenNow == current && !RuntimeLibraries.isInstalled(pack)) {
+                if (screenNow == current && !Config.isApplied(updated) && !RuntimeLibraries.isInstalled(pack)) {
                     minecraft.gui.setScreen(LibraryDownloadScreen.forTechnology(screenNow, pack, title, null));
                 }
             });
@@ -112,7 +120,10 @@ final class LibraryPrompts {
         try {
             var mc = Minecraft.getInstance();
             if (mc == null || mc.gui == null) return;
-            mc.execute(() -> {
+            // A third-party panel may close immediately after calling Config.apply.
+            // Always queue the fallback after its close handler, even on the client thread.
+            mc.schedule(() -> {
+                if (!Config.isApplied(applied)) return;
                 var stillMissing = RuntimeLibraries.missingFor(applied);
                 if (stillMissing.isEmpty()) return;
                 Screen screenNow = mc.gui.screen();

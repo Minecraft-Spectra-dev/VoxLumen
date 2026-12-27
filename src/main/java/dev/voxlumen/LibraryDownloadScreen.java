@@ -45,6 +45,8 @@ final class LibraryDownloadScreen extends Screen {
     private CompletableFuture<Optional<Path>> picking;
     private CompletableFuture<RuntimeLibraries.ImportResult> importing;
 
+    Screen opener() { return parent; }
+
     static LibraryDownloadScreen forTechnology(Screen parent, Pack pack, Component name, Runnable onReady) {
         return new LibraryDownloadScreen(parent, List.of(pack), text("lib.dialog.titleTech", name), onReady, null, null, false);
     }
@@ -55,6 +57,11 @@ final class LibraryDownloadScreen extends Screen {
 
     static LibraryDownloadScreen forPostApply(Screen parent, List<Pack> missing, Runnable onDismiss) {
         return new LibraryDownloadScreen(parent, missing, text("lib.dialog.title"), null, null, onDismiss, false);
+    }
+
+    static LibraryDownloadScreen forSelection(Screen parent, List<Pack> missing) {
+        return missing.isEmpty() ? forManager(parent)
+                : new LibraryDownloadScreen(parent, missing, text("lib.dialog.title"), null, null, null, false);
     }
 
     static LibraryDownloadScreen forManager(Screen parent) {

@@ -1,5 +1,8 @@
 package dev.voxlumen;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.objectweb.asm.*;
 import org.objectweb.asm.commons.*;
 import java.nio.file.*;
@@ -30,6 +33,7 @@ public final class MenuChecks {
         downloads.put(pack, new RuntimeLibraries.Status(RuntimeLibraries.State.CANCELLED, 0, 0, "", ""));
     }
     public static Config current() { return saved; }
+    public static boolean isApplied(Config value) { return value.equals(saved); }
     public static void apply(Config config) { saved = config; }
     public interface FormattedText {
         String getString();
@@ -41,7 +45,7 @@ public final class MenuChecks {
         static MutableComponent translatableWithFallback(String key, String text, Object... args) {
             return new MutableComponent(args.length == 0 ? text : text.formatted(args), key);
         }
-        default MutableComponent copy() { return literal(toString()); }
+        default MutableComponent copy() { return new MutableComponent(toString(), translationKey()); }
         @Override default String getString() { return toString(); }
         default String translationKey() { return ""; }
     }
@@ -134,6 +138,9 @@ public final class MenuChecks {
         public final Font font = new Font();
         public Window getWindow() { return new Window(); }
         public void execute(Runnable r) { r.run(); }
+        final Queue<Runnable> queued = new ArrayDeque<>();
+        public void schedule(Runnable r) { queued.add(r); }
+        void runScheduled() { while (!queued.isEmpty()) queued.remove().run(); }
     }
     public static class LanguageManager { public String getSelected() { return "zh_cn"; } }
     public static class Window { public int getGuiScale() { return 2; } public int getWidth() { return 3840; } public int getHeight() { return 2160; } }
@@ -148,6 +155,7 @@ public final class MenuChecks {
             this.options = options;
             parent = previous;
         }
+        protected void addTitle() {}
         protected abstract void addOptions();
         protected abstract void addFooter();
         protected void repositionElements() {}
@@ -178,6 +186,9 @@ public final class MenuChecks {
         public void setTooltip(Tooltip tooltip) {}
         public boolean isFocused() { return focused; }
         public void setFocused(boolean f) { focused = f; }
+    }
+    public static class StringWidget extends AbstractWidget {
+        public StringWidget(int width,int height,Component c,Font f) { setRectangle(width,height,0,0); setMessage(c); }
     }
     public static class Button extends AbstractWidget {
         public interface OnPress { void onPress(Button b); }
@@ -241,7 +252,14 @@ public final class MenuChecks {
         public static Builder builder(java.util.function.Function<?, ?> fn, Object initial) {
             var b = new Builder(); b.initial = initial; return b;
         }
+        public void setValue(Object v) {
+            require(Arrays.asList(values).contains(v), "Unknown cycle value");
+            value = v;
+            setMessage(name);
+            require(hint.apply(v) != null, "Updated cycle tooltip");
+        }
         void next() {
+            if (!active) return;
             value = values[(Arrays.asList(values).indexOf(value) + 1) % values.length];
             action.onValueChange(this, value);
             require(hint.apply(value) != null, "missing choice tooltip");
@@ -256,16 +274,25 @@ public final class MenuChecks {
     }
     public static class OptionsList {
         List<AbstractWidget> controls = new ArrayList<>();
+        List<Component> headers = new ArrayList<>();
+        public void addHeader(Component c) { headers.add(c); }
         public void addBig(AbstractWidget w) { controls.add(w); }
+        public void addSmall(AbstractWidget a, AbstractWidget b) {
+            require(a.w==150 && b.w==150, "Two native columns");
+            controls.add(a); controls.add(b);
+        }
     }
     public static class LinearLayout implements LayoutElement {
         List<Button> buttons = new ArrayList<>();
+        public static LinearLayout vertical() { return new LinearLayout(); }
         public static LinearLayout horizontal() { return new LinearLayout(); }
         public LinearLayout spacing(int gap) { return this; }
-        public LayoutElement addChild(LayoutElement b) { buttons.add((Button) b); return b; }
+        public LayoutElement addChild(LayoutElement b) { if (b instanceof Button button) buttons.add(button); return b; }
     }
     public static class HeaderAndFooterLayout {
-        LinearLayout footer;
+        LinearLayout header, footer;
+        public void setHeaderHeight(int h) {}
+        public LayoutElement addToHeader(LayoutElement row) { header=(LinearLayout)row; return row; }
         public LayoutElement addToFooter(LayoutElement row) { footer = (LinearLayout) row; return row; }
     }
     private static void require(boolean ok, String detail) { if (!ok) throw new AssertionError("Settings: " + detail); }
@@ -329,6 +356,16 @@ public final class MenuChecks {
         var hyperionRoot = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, "", defaultProps.clone());
         hyperionRoot.addOptions(); hyperionRoot.addFooter();
         require(hyperionRoot.list.controls.size() == 5, "Hyperion expects 5 root categories");
+        JsonArray menus;
+        try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
+            require(stream != null,"Missing Hyperion menu");
+            var schema = JsonParser.parseString(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            menus = schema.getAsJsonArray("menus");
+            require(schema.get("version").getAsInt()==1 && menus.size()==5, "Two-level Hyperion schema");
+        }
+        int menuIndex=0;
+        var bound = new HashSet<String>();
         var discoveredKeys = new LinkedHashSet<String>();
         for (var catBtn : hyperionRoot.list.controls) {
             String pageKey = catBtn.getMessage().translationKey();
@@ -337,6 +374,7 @@ public final class MenuChecks {
             var sub = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, pageId, defaultProps.clone());
             sub.addOptions(); sub.addFooter();
             require(sub.layout.footer.buttons.size() == 1, "AGENTS.md level-2 single Back footer on " + pageId);
+            checkSchemaPage(menus.get(menuIndex++).getAsJsonObject(),pageId,sub.list.controls,bound);
             for (var w : sub.list.controls) {
                 require(w instanceof CycleButton || w instanceof AbstractSliderButton,
                         "AGENTS.md & Hyperion only allow CycleButton/Slider on " + pageId + ", found " + w.getClass());
@@ -350,6 +388,7 @@ public final class MenuChecks {
                 }
             }
         }
+        require(bound.size()==51, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -395,8 +434,11 @@ public final class MenuChecks {
             pFg.setProperty("frameGen", "FSR_FG");
             Config fgCfg = Config.parse(pFg);
             Screen titleAfterClose = new Screen(Component.literal("VideoSettings"));
-            Minecraft.INSTANCE.gui.setScreen(titleAfterClose);
+            saved = fgCfg;
             onExternalApply.invoke(null, rrCfg, fgCfg);
+            require(Minecraft.INSTANCE.gui.current == mockHyperionPanel, "Do not open a popup while the panel is closing");
+            Minecraft.INSTANCE.gui.setScreen(titleAfterClose);
+            Minecraft.INSTANCE.runScheduled();
             Screen postPopup = Minecraft.INSTANCE.gui.current;
             require(downloadScreenClass.isInstance(postPopup), "Hyperion external Apply opened post-apply download popup");
             postPopup.init();
@@ -426,6 +468,16 @@ public final class MenuChecks {
             find(applyPopup, "lib.dialog.downloadApply");
             find(applyPopup, "lib.dialog.skipApply").press();
             require(root1.closed && saved.upscaler() == Upscaler.Backend.FSR, "Skip & Apply committed");
+            Screen restored = root1.minecraft.gui.current;
+            onPreviewChange.invoke(null, Minecraft.INSTANCE, rrCfg, saved);
+            Minecraft.INSTANCE.runScheduled();
+            require(Minecraft.INSTANCE.gui.current == restored, "A committed fallback is not a new live preview");
+            onExternalApply.invoke(null, rrCfg, Config.parse(needsFsr));
+            require(!Minecraft.INSTANCE.queued.isEmpty(), "Changed backend queued a fresh prompt");
+            saved = rrCfg;
+            Minecraft.INSTANCE.runScheduled();
+            require(Minecraft.INSTANCE.gui.current == restored, "Do not open a stale queued prompt");
+            saved = Config.parse(needsFsr);
 
             var manager = downloadScreenClass.getDeclaredMethod("forManager", Screen.class);
             manager.setAccessible(true);
@@ -440,6 +492,16 @@ public final class MenuChecks {
             require(library.minecraft.gui.current == root1, "Manager retained parent");
 
             testTransfers(downloadScreenClass,root1);
+            var insights = page(root1,0);
+            var headerButton = insights.layout.header.buttons.getFirst();
+            require(headerButton.message.translationKey().equals("voxlumen.lib.selection.missing"), "Missing selected runtime shown");
+            headerButton.press();
+            var picker=insights.minecraft.gui.current;
+            require(downloadScreenClass.isInstance(picker), "Runtime utility opens without saving");
+            picker.init(); checkDialog(picker);
+            find(picker,"lib.dialog.btn.startDownload");
+            picker.onClose();
+            require(Minecraft.INSTANCE.gui.current==insights && !insights.closed, "Utility returns to same draft");
             // 4. Populate all 6 vendor DLLs so full 6-mode sweep runs cleanly across all 5 categories
             for (var pack : RuntimeLibraries.Pack.values()) {
                 for (var res : pack.resources) {
@@ -450,6 +512,7 @@ public final class MenuChecks {
             clearPrompts.invoke(null);
             saved = Config.parse(props);
 
+            testQuality(ctor,options);
             testExposureDraft(ctor,options,props);
             for (int i = 0; i < 6; i++) {
                 var root = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
@@ -475,9 +538,13 @@ public final class MenuChecks {
                 }
                 root.layout.footer.buttons.get(2).press();
                 require(root.closed && saved.reconstruction() == Reconstruction.values()[i], "apply mode " + i);
-                require(saved.upscaler() != original.upscaler() && saved.frameGen() != original.frameGen()
-                        && saved.frameGenMultiplier() != original.frameGenMultiplier()
-                        && saved.reflex() != original.reflex(), "upscaler, frame gen and reflex");
+                require((saved.upscaler() == Upscaler.Backend.NATIVE) == (saved.reconstruction() == Reconstruction.NATIVE),
+                        "Method and preset must agree");
+                require(saved.frameGen() != original.frameGen() && saved.reflex() != original.reflex(), "frame gen and reflex");
+                if (saved.frameGen() == FrameGen.Backend.FSR_FG)
+                    require(saved.frameGenMultiplier()==2, "FSR multiplier fixed to 2");
+                if (saved.frameGen() == FrameGen.Backend.DLSS_FG)
+                    require(saved.frameGenMultiplier()!=original.frameGenMultiplier(), "DLSS multiplier changed");
                 require(saved.handLighting() != original.handLighting() && saved.firstPersonPlayer() != original.firstPersonPlayer()
                         && saved.stainedGlassTexture() != original.stainedGlassTexture(), "toggles");
                 require(saved.shadowWidth() == 20 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadows");
@@ -552,7 +619,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.parse(props)), "restore without changing external budgets");
-            System.out.println("  Settings PASS: 5 categories, 51 controls, AGENTS.md 2-level menu, Hyperion VoxMenus + popup, local import, all modes");
+            System.out.println("  Settings PASS: 5 categories, 51 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -564,6 +631,65 @@ public final class MenuChecks {
             }
         }
     }
+    private static Object field(Object instance, String name) throws ReflectiveOperationException {
+        var f=instance.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(instance);
+    }
+
+    private static Object setting(Config cfg, String id) throws ReflectiveOperationException {
+        Object value=cfg;
+        for (String key : id.split("\\.")) value=value.getClass().getMethod(key).invoke(value);
+        return value;
+    }
+
+    private static void checkSchemaPage(JsonObject menu, String id, List<AbstractWidget> controls, Set<String> bound)
+            throws ReflectiveOperationException {
+        require(menu.get("id").getAsString().equals(id), "Hyperion page order " + id);
+        int index=0;
+        for (var group : menu.getAsJsonArray("groups")) {
+            for (var entry : group.getAsJsonObject().getAsJsonArray("options")) {
+                var option=entry.getAsJsonObject();
+                String path=option.get("id").getAsString(), prop=option.get("property").getAsString();
+                String kind=option.get("type").getAsString();
+                require(bound.add(path) && option.get("preview").getAsBoolean(),"Missing preview or duplicate " + path);
+                var w=controls.get(index++);
+                var trials=new ArrayList<String>();
+                if (w instanceof CycleButton cycle) {
+                    String key=cycle.name.translationKey().substring("voxlumen.".length());
+                    require(prop.equals(key.equals("mode") ? "reconstruction" : key),"Hyperion cycle binding " + prop);
+                    if (cycle.value instanceof Boolean) {
+                        require(kind.equals("toggle"),"Toggle " + prop);
+                        trials.addAll(List.of("true","false"));
+                    } else {
+                        var choices=option.getAsJsonArray("values");
+                        require(kind.equals("choice") && choices.size()==cycle.values.length,"Choices " + prop);
+                        for (int i=0; i<choices.size(); i++) {
+                            var item=choices.get(i);
+                            String value=(item.isJsonObject() ? item.getAsJsonObject().get("value") : item).getAsString();
+                            require(value.equals(cycle.values[i].toString()),"Choice mismatch " + prop + " " + value);
+                            trials.add(value);
+                        }
+                    }
+                } else {
+                    require(w instanceof AbstractSliderButton && kind.equals("slider") && prop.equals(field(w,"key")),
+                            "Hyperion slider binding " + prop);
+                    for (var k : List.of("min","max","step","unit")) {
+                        require(option.get(k).getAsString().equals(String.valueOf(field(w,k))), "Range " + prop + " " + k);
+                    }
+                    trials.add(option.get("min").getAsString());
+                    trials.add(option.get("max").getAsString());
+                }
+                var p=Config.defaults().properties();
+                for (var value : trials) {
+                    p.setProperty(prop,value);
+                    require(setting(Config.parse(p),path).toString().equals(value), "Config field " + path + " for " + prop);
+                }
+            }
+        }
+        require(index==controls.size(),"Hyperion options differ from the native page " + id);
+    }
+
     private static void testExposureDraft(java.lang.reflect.Constructor<?> ctor, Options options, Properties props) throws Exception {
         var cancel=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
         cancel.addOptions(); cancel.addFooter();
@@ -581,6 +707,43 @@ public final class MenuChecks {
         reopened.onClose();
         cancel.onClose();
         require(saved.equals(Config.parse(props)),"Esc applied exposure draft");
+    }
+
+    private static void testQuality(java.lang.reflect.Constructor<?> ctor, Options options) throws Exception {
+        var original=saved;
+        var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
+        root.addOptions();root.addFooter();
+        var panel=page(root,0);
+        var controls=panel.list.controls;
+        require(panel.list.headers.stream().map(Component::translationKey).toList().equals(
+                List.of("voxlumen.section.upscaling","voxlumen.section.frameGen","voxlumen.section.rayTracing")),
+                "Quality section order");
+        CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
+                fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
+        require(!mult.active, "No multiplier when generation is disabled");
+        fg.next(); mult.next(); mult.next();
+        require(mult.active && mult.value.equals(4), "DLSS can select 4x");
+        fg.next();
+        require(!mult.active && mult.value.equals(2), "FSR cannot select 3x or 4x");
+        fg.next(); fg.next();
+        require(mult.active && mult.value.equals(4), "Restore DLSS multiplier");
+        preset.next(); preset.next();
+        require(preset.value==Reconstruction.PERFORMANCE, "Select performance");
+        algorithm.next(); algorithm.next(); algorithm.next();
+        require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE,"Native method turns off reconstruction");
+        algorithm.next();
+        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.PERFORMANCE,"Restore preset");
+        preset.next(); preset.next();
+        require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE,"Native preset updates method");
+        preset.next();
+        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.DLAA,"Restore algorithm");
+        panel.onClose();
+        var again=page(root,0);
+        require(((CycleButton)again.list.controls.get(3)).value.equals(4),"Reopen shared draft");
+        root.onClose();
+        require(saved==original,"Closing root discards all linked edits");
+        var choices=new QualityDraft(Upscaler.Backend.FSR, Reconstruction.BALANCED,FrameGen.Backend.OFF,2);
+        require(choices.estimate(3840,2160).equals(new RenderSize(2259,1271)), "FSR Balanced estimate");
     }
 
     private static void testTransfers(Class<?> type, Screen parent) throws Exception {
@@ -685,7 +848,7 @@ public final class MenuChecks {
     private static Class<?> defineRemapped(String resource, Remapper names, boolean mockConfig) throws Exception {
         var writer = new ClassWriter(0);
         ClassVisitor visitor = new ClassRemapper(writer, names);
-        if (mockConfig || resource.endsWith("/LibraryDownloadScreen.class")) {
+        if (mockConfig || resource.endsWith("/LibraryDownloadScreen.class") || resource.endsWith("/LibraryPrompts.class")) {
             visitor = new ClassVisitor(Opcodes.ASM9, visitor) {
                 @Override public MethodVisitor visitMethod(int acc, String n, String descriptor, String sig, String[] exceptions) {
                     return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, n, descriptor, sig, exceptions)) {
@@ -694,7 +857,7 @@ public final class MenuChecks {
                                     (m.equals("startDownload") || m.equals("cancelDownload") || m.equals("snapshot"))) {
                                 owner = "dev/voxlumen/MenuChecks";
                             }
-                            if (owner.equals("dev/voxlumen/Config") && (m.equals("current") || m.equals("apply")))
+                            if (owner.equals("dev/voxlumen/Config") && (m.equals("current") || m.equals("apply") || m.equals("isApplied")))
                                 owner = "dev/voxlumen/MenuChecks";
                             super.visitMethodInsn(op, owner, m, desc, itf);
                         }
@@ -711,7 +874,7 @@ public final class MenuChecks {
     private static OptionsSubScreen page(OptionsSubScreen root, int index) {
         ((Button) root.list.controls.get(index)).press();
         var child = (OptionsSubScreen) root.minecraft.gui.current;
-        child.addOptions(); child.addFooter();
+        child.addTitle(); child.addOptions(); child.addFooter(); child.repositionElements();
         return child;
     }
 }
