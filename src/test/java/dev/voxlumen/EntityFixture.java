@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
@@ -8,13 +9,15 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.*;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemDisplayContext;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import java.nio.*;
 import java.util.*;
@@ -34,7 +37,7 @@ public final class EntityFixture {
     public static void run() throws Exception {
         var data=ByteBuffer.allocate(64*QUAD).order(ByteOrder.nativeOrder());
         var capture=new Dynamic(64);
-        capture.reset(data);
+        capture.reset(data,id -> { throw new AssertionError(id); });
         var texture=Identifier.withDefaultNamespace("test");
         // Pre-bind the final valid slot so an overlay cannot silently change the texture.
         var slots=Dynamic.class.getDeclaredField("slots");
@@ -80,5 +83,47 @@ public final class EntityFixture {
             face(data,baked|(hurt?RED_OVERLAY:0));
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
+        flames(capture,data);
+    }
+    private static TextureAtlasSprite sprite(int x) {
+        var id=Identifier.withDefaultNamespace("fire_test");
+        var contents=new SpriteContents(id,new FrameSize(16,16),new NativeImage(16,16,true));
+        return new TextureAtlasSprite(id,contents,32,16,x,0,0) {};
+    }
+    private static void flames(Dynamic capture,ByteBuffer data) {
+        try(var first=sprite(0);var second=sprite(16)) {
+            capture.reset(data,id -> switch(id.texture().getPath()) {
+                case "block/fire_0" -> first;
+                case "block/fire_1" -> second;
+                default -> throw new AssertionError(id);
+            });
+            var state=new LivingEntityRenderState();
+            state.boundingBoxHeight=1.8f;
+            var storage=new SubmitNodeStorage();
+            var pose=new PoseStack();
+            pose.translate(2,1,-3);
+            var rotation=new Quaternionf().rotationY((float)Math.PI/2);
+            storage.submitFlame(pose,state,rotation);
+            capture.consume(storage);
+            check(data.position()==0,"Zero-width flame");
+            state.boundingBoxWidth=.6f;
+            storage.submitFlame(pose,state,rotation);
+            capture.consume(storage);
+            check(data.position()==5*QUAD,"Wrong flame height");
+            check(Math.abs(data.getFloat(8)-data.getFloat(STRIDE+8)-.84f)<.0001f,"Flame rotation or scale");
+            for(int i=0;i<5;i++) {
+                int offset=i*QUAD;
+                check(Math.abs(data.getFloat(offset+4)-(1+i*.45f*.84f))<.0001f,"Flame translation");
+                float mid=(data.getFloat(offset+12)+data.getFloat(offset+STRIDE+12))*.5f;
+                check(mid==(i%2==0?.25f:.75f),"Flame sprite alternation");
+                for(int v=0;v<4;v++)
+                    check(data.getInt(offset+v*STRIDE+24)==(DYNAMIC|CUTOUT|PARTICLE|(15<<EMISSION)),
+                            "Flame texture, emission or shadow flags");
+            }
+            data.clear();
+            capture.consume(storage);
+            check(data.position()==0,"Fire persisted after the last submit");
+            System.out.println("  Vanilla flame layers, rotation, sprites, emission and retirement PASS");
+        }
     }
 }

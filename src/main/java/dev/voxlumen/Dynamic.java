@@ -12,7 +12,9 @@ import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import net.minecraft.client.renderer.texture.*;
+import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.resources.model.sprite.SpriteGetter;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
@@ -30,10 +32,12 @@ public final class Dynamic implements VertexConsumer {
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
     private final QuadInstance instance = new QuadInstance();
+    private final FlameFeatureRenderer flames = new FlameFeatureRenderer();
     private final PoseStack pose = new PoseStack();
     private final int limit;
     private ByteBuffer data;
     private TextureManager textures;
+    private SpriteGetter sprites;
     private int mode, vertex = -1;
     private boolean warned, hands, useOverlay;
     private int worldQuads, selfQuads, handStart;
@@ -47,15 +51,16 @@ public final class Dynamic implements VertexConsumer {
     public int selfQuads() { return selfQuads; }
     public int handStart() { return handStart; }
     public int handQuads() { return data.position()/QUAD - handStart; }
-    void reset(ByteBuffer target) {
+    void reset(ByteBuffer target, SpriteGetter sprites) {
         data = target.clear();
+        this.sprites = sprites;
         boats.clear();
         vertex = -1;
         slots.clear();
         typeSlots.clear();
     }
     public void collect(Minecraft client, ByteBuffer target, boolean firstPersonPlayer) {
-        reset(target);
+        reset(target,client.getAtlasManager());
         textures = client.getTextureManager();
         int block = texture(client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).location());
         if (block != 0) throw new IllegalStateException("VoxLumen needs the 26.4 block texture atlas");
@@ -108,6 +113,7 @@ public final class Dynamic implements VertexConsumer {
         storage.drainPhases(phase -> phase.sortInto((submit, ordered) -> {
             if (data.position() >= limit * QUAD) { reportLimit(); return; }
             if (submit instanceof ModelFeatureRenderer.Submit<?> model) model(model);
+            else if (submit instanceof FlameFeatureRenderer.Submit flame) flame(flame);
             else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
             else if (submit instanceof BlockModelFeatureRenderer.Submit block) block(block);
             else if (submit instanceof MovingBlockFeatureRenderer.Submit moving && moving.outlineColor()==0) moving(moving);
@@ -153,6 +159,16 @@ public final class Dynamic implements VertexConsumer {
     private void begin(int texture, int flags, boolean overlay) {
         mode = flags | DYNAMIC | (hands ? HAND : 0) | (texture << TEXTURE);
         useOverlay = overlay;
+    }
+    private void flame(FlameFeatureRenderer.Submit s) {
+        // Vanilla stacks camera-facing layers in units of the entity width.
+        // Reject degenerate bounds before entering its height / width loop.
+        var state=s.entityRenderState();
+        float w=state.boundingBoxWidth, h=state.boundingBoxHeight;
+        if (!(w>0 && h>0 && Float.isFinite(w) && h/w<=limit)) return;
+        // Slot zero is the animated block atlas. Billboards must not cast solid shadows.
+        begin(0,CUTOUT | PARTICLE | (15<<EMISSION),false);
+        ((FlameAccess)flames).vl$flame(s,this,sprites.get(ModelBakery.FIRE_0),sprites.get(ModelBakery.FIRE_1));
     }
     private <S> void model(ModelFeatureRenderer.Submit<S> s) {
         if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;

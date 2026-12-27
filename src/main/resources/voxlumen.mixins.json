@@ -7,7 +7,7 @@
     "FeaturesMixin", "InstanceMixin", "DeviceAccess", "GameMixin", "LevelMixin",
     "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
     "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin", "ClientLevelMixin", "LightningBoltMixin",
-    "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "ExtractorMixin", "CameraMediumMixin",
+    "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "FlameAccess", "ExtractorMixin", "CameraMediumMixin",
     "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin"
   ],
   "injectors": { "defaultRequire": 1 }
