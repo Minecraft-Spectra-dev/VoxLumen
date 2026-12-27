@@ -64,6 +64,7 @@ float skySaturation() { return 1.+scene.skyGain; }
 float airDensity() { return 1.+scene.airGain; }
 float sunHalo() { return 1.+scene.opticsGain.x; }
 float nightBrightness() { return 1.+scene.opticsGain.y; }
+bool progressiveRendering() { return (scene.effects&8u)!=0u; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 float oreGlow() { return 1.+scene.materialGain.x; }
 float particleGlow() { return 1.+scene.materialGain.y; }
@@ -219,4 +220,10 @@ bool sameSurface(Sample a, Sample b, float expected) {
 // Keep primary textures, shadows and emissive detail outside the temporal filter.
 uvec4 guideData(vec3 direct,vec3 response) {
     return uvec4(packHalf2x16(direct.rg),packHalf2x16(vec2(direct.b,response.r)),packHalf2x16(response.gb),0u);
+}
+
+// Fixed-point R2 rotation. Integer wrap keeps the fractional part exact even
+// when a long progressive render has passed the short real-time sequence.
+vec2 pathPhase(uint ordinal) {
+    return vec2((ordinal*uvec2(3242174889u,2447445435u))>>8u)*(1./16777216.);
 }

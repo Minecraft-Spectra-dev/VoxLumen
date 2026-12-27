@@ -12,6 +12,7 @@ final class Kernels implements AutoCloseable {
     private Gpu.Buffer weatherMap;
     private final long volumetric, atmosphere, coverage, refresh, airPrimary;
     private float lastSunY=Float.NaN, lastAltitude;
+    private long progressive;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
@@ -166,6 +167,9 @@ final class Kernels implements AutoCloseable {
         final Gpu.Buffer samples, historyA, historyB, guides;
         final StorageImage output;
         private Gpu.Buffer pathNormals;
+        Gpu.Buffer means;
+        private ProgressiveHistory integration;
+        private boolean allocationFailed;
         final int width, height, pixelBytes, exposureOffset, queueOffset;
         private long lastExposureNanos;
         private int lastExposureMode;
@@ -217,8 +221,8 @@ final class Kernels implements AutoCloseable {
             samples = gpu.buffer(fits ? meterEnd + (int) extra : meterEnd,
                     Gpu.STORAGE | Gpu.UPLOAD | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
             guides = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.UPLOAD);
-            historyA = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY);
-            historyB = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY);
+            historyA = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY | Gpu.UPLOAD);
+            historyB = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.COPY | Gpu.UPLOAD);
             // Keep packed RGBA bytes in optimal image tiling, including SR's previous output bin.
             // The final copy is bit-preserving between the two 32-bit color formats.
             output = new StorageImage(gpu, w, h, VK_FORMAT_R32_UINT,
@@ -242,10 +246,61 @@ final class Kernels implements AutoCloseable {
             if ((!bounce || isRayReconstruction()) && (!wet || previousHistory.bytes >= pixelBytes)) {
                 return previousHistory;
             }
+            return normals();
+        }
+
+        private Gpu.Buffer normals() {
             if (pathNormals == null) {
                 pathNormals = gpu.buffer(Math.max(exposureOffset, pixelBytes), Gpu.STORAGE | Gpu.COPY);
             }
             return pathNormals;
+        }
+
+        // Only the optional integration path pays for FP32 history and its pipeline.
+        // A buffer device address keeps the real-time descriptor limits unchanged.
+        private Gpu.Buffer enableProgressive(boolean enabled, boolean bounce, Gpu.Buffer scratch, Gpu.Buffer previous) {
+            // RR normally overwrites the previous history with path normals.
+            // The integrator needs its depth and geometry until after resolve.
+            boolean separate = bounce && scratch == previous;
+            if (!enabled) {
+                if (means == null && !allocationFailed) return scratch;
+                if (means != null) gpu.later(means::close);
+                means = null;
+                integration = null;
+                allocationFailed = false;
+            } else if (!allocationFailed) {
+                try {
+                    if (progressive == 0) progressive = gpu.pipeline(layout, "progressive");
+                    if (separate) normals();
+                    if (means == null) {
+                        means = gpu.buffer(exposureOffset, Gpu.STORAGE | Gpu.UPLOAD);
+                        integration = new ProgressiveHistory();
+                    }
+                    return separate ? pathNormals : scratch;
+                } catch (RuntimeException ex) {
+                    if (means != null) gpu.later(means::close);
+                    means = null;
+                    integration = null;
+                    allocationFailed = true;
+                    Config.LOG.warn("Progressive rendering unavailable, using real-time lighting at the same resolution", ex);
+                }
+            }
+            if (pathNormals != null && pathNormals != scratch) {
+                gpu.later(pathNormals::close);
+                pathNormals = null;
+            }
+            return scratch;
+        }
+
+        private void accumulate(VkCommandBuffer cmd, Frame frame, boolean reset) {
+            boolean clear = integration.restart(frame.sceneUpload.mapped, frame.sceneRevision, reset);
+            try (var s = MemoryStack.stackPush()) {
+                long p = means.address;
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                        s.ints((int) p, (int) (p >>> 32), clear ? 1 : 0));
+            }
+            dispatch(cmd, progressive, input.width(), input.height());
+            next(cmd);
         }
 
         void resetExposure() { lastExposureMode = 0; }
@@ -306,6 +361,7 @@ final class Kernels implements AutoCloseable {
             historyB.close();
             output.close();
             if (pathNormals != null) pathNormals.close();
+            if (means != null) means.close();
         }
     }
 
@@ -366,6 +422,8 @@ final class Kernels implements AutoCloseable {
             writes.get(11).pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler(noiseSampler)).descriptorCount(1);
             writeBuffer(s, writes.get(12), frame.water == null ? emptyWater : frame.water.field());
             var scratch = images.scratch(bounce, wet, previousHistory);
+            boolean integrate = (frame.sceneUpload.mapped.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0;
+            scratch = images.enableProgressive(integrate, bounce, scratch, previousHistory);
             writeBuffer(s, writes.get(13), scratch);
             vkUpdateDescriptorSets(gpu.d, writes, null);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.set), null);
@@ -511,6 +569,7 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, resolve, size.width(), size.height());
             next(cmd);
         }
+        if (images.means != null) images.accumulate(cmd, frame, reset);
         frame.mark(cmd, FrameStats.Stage.RESOLVE);
         images.meter(cmd, (view.getInt(Frame.FLAGS_OFFSET) >>> Frame.EXPOSURE_SHIFT) & 7, now);
         if (radius > 0) {
@@ -562,6 +621,7 @@ final class Kernels implements AutoCloseable {
     @Override
     public void close() {
         water.close();
+        if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
         vkDestroyPipeline(gpu.d, coverage, null);
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);

@@ -62,7 +62,7 @@ vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify,uvec2 p) {
             u=(vec2(cell*4u+sub)+u)*.0625;
         } else u=(vec2(cell)+u)*.25;
     }
-    u=fract(u+float(ordinal)*vec2(.754877666,.569840296));
+    u=fract(u+(progressiveRendering()?pathPhase(ordinal):float(ordinal)*vec2(.754877666,.569840296)));
     float z=1-2*u.x;
     vec3 d=normal+vec3(vec2(cos(2*PI*u.y),sin(2*PI*u.y))*sqrt(max(0,1-z*z)),z);
     return dot(d,d)<.00001 ? normal : normalize(d);
@@ -242,9 +242,13 @@ void main() {
         paths=max(spp,target);
     }
     for(uint i=0;i<paths;i++) {
-        uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
+        uint ordinal=scene.mode.x*paths+i;
+        if(!progressiveRendering())ordinal&=65535u;
         seed=(index*9781u)^0xa3c59ac3u;
         vec3 d=bounceDirection(n,ordinal,quality!=0u,pos);
+        // Preserve the per-pixel rotation of the first bounce, then vary
+        // secondary visibility samples independently of the primary direction.
+        if(progressiveRendering())seed^=ordinal*0x9e3779b9u;
         vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask,fill);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
@@ -260,7 +264,7 @@ void main() {
     for(int k=0;k<(merged?4:1);k++){
         uint id=merged?(originPixel.y+uint(k>>1))*scene.dims.x+originPixel.x+uint(k&1):index;
         uvec4 raw=noisy.data[id];
-        if(planar && !defer && !rrMode && scene.lightCount>0 && quality!=0u)
+        if(planar && !defer && scene.lightCount>0 && ((!rrMode && quality!=0u) || progressiveRendering()))
             raw.w=withLight(raw.w,n,nearby);
         raw.x=rg;
         raw.y=(raw.y&0xffff0000u)|b;

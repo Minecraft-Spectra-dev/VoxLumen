@@ -401,5 +401,7 @@
   "voxlumen.particleGlow": "Particle glow",
   "voxlumen.hint.particleGlow": "Keep sparks, fireworks, souls and end rod particles bright in the dark. Ordinary droplets and smoke follow the surrounding light.",
   "voxlumen.portalGlow": "Portal emission",
-  "voxlumen.hint.portalGlow": "Control emission from Nether portals, End portals and End gateways. Zero keeps the visible portal patterns."
+  "voxlumen.hint.portalGlow": "Control emission from Nether portals, End portals and End gateways. Zero keeps the visible portal patterns.",
+  "voxlumen.progressive": "Progressive rendering",
+  "voxlumen.hint.progressive": "Keep tracing and averaging fresh indirect samples while still. Restarts on camera or scene changes. Uses 16 extra bytes per input pixel."
 }

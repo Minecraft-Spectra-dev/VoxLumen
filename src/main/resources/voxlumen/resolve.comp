@@ -205,6 +205,12 @@ void main() {
     }
     ivec2 oldSize=ivec2(scene.dims.xy);
     bool projectedOk=reproject(p,center,oldSize,waveSpeed*scene.waterDt,oldPixel,oldPoint);
+    if(projectedOk && progressiveRendering() && !moving && !specular && !ice) {
+        // The independent FP32 mean will replace this short-lived filter.
+        // Do not carry a mature mean into a disocclusion or a camera move.
+        uint prior=history.data[addressOf(ivec2(round(oldPixel)))].y;
+        if(((prior>>16)&127u)>=32u && (prior&0x7f800000u)==0u) projectedOk=false;
+    }
     if (projectedOk) {
         vec2 frac=fract(oldPixel);
         // Native pixels have no reconstruction jitter. Use four symmetric

@@ -46,6 +46,7 @@ public final class Checks {
         testOrbit();
         testNativeTiles();
         testAirPrimary();
+        testProgressiveHistory();
         testVolumes();
         testWeather();
         LightningChecks.run();
@@ -167,6 +168,40 @@ public final class Checks {
                     "Full optical path required for "+Arrays.toString(diff));
             view.putInt(diff[0],old);
         }
+    }
+    private static void testProgressiveHistory() {
+        var view=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        var history=new ProgressiveHistory();
+        var tiles=new NativeTiles();
+        view.putFloat(108,1).putInt(144,3840).putInt(148,2160).putInt(Frame.PATH_DEPTH_OFFSET,2);
+        view.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.SUN_OFFSET+4,.5f);
+        view.putInt(Frame.FLAGS_OFFSET,2|(1<<8)).putInt(Frame.EFFECTS,Frame.PROGRESSIVE);
+        LightSet.writeCount(view,1);
+        int revision=tiles.revision();
+        for(int i=0;i<5;i++) {
+            tiles.plan(view,Integer.MAX_VALUE);
+            check(tiles.revision()==revision && (view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.TRACK)==0,
+                    "Progressive render cannot skip rays");
+            check(history.restart(view,revision,false)==(i==0),"Unstable progressive scene revision");
+        }
+        view.putFloat(Frame.VIEW_BYTES,.01f);
+        check(!history.restart(view,revision,false),"Small emitter drift");
+        view.putFloat(Frame.VIEW_BYTES,.05f);
+        check(history.restart(view,revision,false),"Cumulative emitter motion");
+        view.putFloat(Frame.VIEW_BYTES+16,.5f);
+        check(history.restart(view,revision,false),"Emitter color change");
+        view.putFloat(Frame.SUN_OFFSET+4,.52f);
+        check(!history.restart(view,revision,false),"Ordinary sun motion");
+        view.putFloat(Frame.SUN_OFFSET+4,.54f);
+        check(history.restart(view,revision,false),"Accumulated sun drift");
+        tiles.reset();
+        check(history.restart(view,tiles.revision(),false),"Mesh replacement");
+        view.putInt(Lightning.COUNT,1);
+        check(history.restart(view,tiles.revision(),false),"Lightning strike");
+        view.putInt(Lightning.COUNT,0);
+        check(history.restart(view,tiles.revision(),false),"Lightning aftermath");
+        check(!history.restart(view,tiles.revision(),false),"Lighting has settled");
+        check(history.restart(view,tiles.revision(),true),"Resolution or settings reset");
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();
@@ -1332,7 +1367,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1366,6 +1401,7 @@ public final class Checks {
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
+                case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
                 case "volumetric" -> Set.of(0, 1, 2, 3, 9);
                 case "water_volume" -> Set.of(0, 1, 2, 3, 4, 9, 12);

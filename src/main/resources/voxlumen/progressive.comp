@@ -1,0 +1,110 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
+layout(set=0,binding=6,std430) buffer Filtered { uvec4 data[]; } filtered;
+layout(set=0,binding=8,std430) readonly buffer Guides { uvec4 data[]; } guides;
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Means { uvec4 data[]; };
+layout(push_constant) uniform Integration { uvec2 address; uint clear; } pc;
+
+// A reconstruction jitter changes depth even on a stationary sloping face.
+// Compare its plane in eye space, never a neighboring pixel's history.
+bool sameReceiver(ivec2 p,uvec4 curr,uvec4 old) {
+    uint geometry=geometryOf(curr.w);
+    if(geometry!=geometryOf(old.w)) return false;
+    if(curr.z==old.z) return true;
+    if(all(equal(scene.jitter.xy,scene.jitter.zw))) return false;
+    vec2 uv=(vec2(p)+.5+scene.jitter.zw)*2./vec2(scene.dims.xy)-1.;
+    vec3 before=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)
+                       +scene.upY.xyz*(uv.y*scene.upY.w));
+    float depth=uintBitsToFloat(curr.z);
+    vec3 delta=rayDirection(p)*depth-before*uintBitsToFloat(old.z);
+    return abs(dot(delta,normalOf(geometry)))<.002+.0001*depth;
+}
+
+float peak(vec3 v) { return max(v.r,max(v.g,v.b)); }
+// A passing actor may be visible only to the lamp. A single ray in a soft
+// penumbra also alternates between dark and lit, so require agreement on
+// both sides of a change before throwing away a converged estimate.
+bool changedLamp(ivec2 p,uint curr,uint old,bool classified) {
+    if(curr==old || (curr&LOCAL_MASK)==LOCAL_MASK || (old&LOCAL_MASK)==LOCAL_MASK) return false;
+    vec3 a=lightOf(curr),b=lightOf(old);
+    float scale=max(peak(a),peak(b));
+    if(peak(abs(a-b))<=.002+.12*scale) return false;
+    // resolve has already marked unstable 3x3 footprints with LOCAL_MASK.
+    if(classified || scene.shadow.x==0.) return true;
+    // RR, direct-only and unfiltered paths lack that classification. Only
+    // check neighboring light codes on a candidate jump, never trace a ray.
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) {
+        if(x==0 && y==0) continue;
+        uint j=addressOf(p+ivec2(x,y));
+        uint now=noisy.data[j].w,before=history.data[j].w;
+        if(geometryOf(now)!=geometryOf(curr) || geometryOf(before)!=geometryOf(old) ||
+                peak(abs(lightOf(now)-a))>.002+.12*scale ||
+                peak(abs(lightOf(before)-b))>.002+.12*scale) return false;
+    }
+    return true;
+}
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
+    uint i=addressOf(p);
+    Means film=Means(pc.address);
+    uvec4 raw=noisy.data[i];
+    bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+    // RR otherwise skips resolve. Preserve depth and geometry for the next frame.
+    if(rr) filtered.data[i]=raw;
+    vec3 x=decodeSample(raw).rgb;
+    uvec4 g=guides.data[i];
+    vec3 response=vec3(unpackHalf2x16(g.y).y,unpackHalf2x16(g.z));
+    // Direct light, material response and animated layers always remain current.
+    // Thin refractors cannot be matched using only the first intersection.
+    if((raw.w&(MOVING_BIT|SKY_BIT|HAND_BIT|SPEC_BIT))!=0u || all(equal(response,vec3(0))) ||
+            (g.w&0xffc00000u)==FIRE_GUIDE || any(isnan(x)) || any(isinf(x))) {
+        film.data[i]=uvec4(0);
+        return;
+    }
+    // Eight bits distinguish albedo changes on the same plane. Mesh replacements
+    // also advance the CPU revision, including changes hidden behind the receiver.
+    uint key=(packUnorm4x8(vec4(response,0))*2654435769u)&0xff000000u;
+    uint frames=1u;
+    vec3 mean=x;
+    uvec4 target=rr ? raw : filtered.data[i];
+    bool classified=!rr && (scene.mode.z&255u)!=0u && scene.mode.y>1u;
+    if(!classified) target.w=raw.w;
+    if(pc.clear==0u && stationaryCamera()) {
+        uvec4 prior=film.data[i];
+        uint age=prior.w&0xffffffu;
+        uvec4 old=history.data[i];
+        if(age>0u && (prior.w&0xff000000u)==key && sameReceiver(p,raw,old) &&
+                (scene.lightCount==0. || !changedLamp(p,target.w,old.w,classified))) {
+            // Beyond the last exactly representable unit increment in float,
+            // keep incorporating new paths instead of wrapping the counter.
+            frames=min(age+1u,0xffffffu);
+            vec3 last=uintBitsToFloat(prior.xyz);
+            mean=last+(x-last)/float(frames);
+        }
+    }
+    // The displayed FP16 value (including the warm-up denoiser) never feeds
+    // back into the FP32 mean. Each real sample has equal weight.
+    film.data[i]=uvec4(floatBitsToUint(mean),frames|key);
+    if(!rr && (scene.mode.z&255u)!=0u && frames<32u) {
+        mean=mix(decodeSample(target).rgb,mean,smoothstep(1.,32.,float(frames)));
+    }
+    target.x=packHalf2x16(mean.rg);
+    target.y=(target.y&0xffff0000u)|packHalf2x16(vec2(mean.b,0));
+    if(rr) {
+        // Neighboring lanes may inspect .w. Keep that component read-only.
+        noisy.data[i].x=target.x;
+        noisy.data[i].y=target.y;
+    } else {
+        // Clear only the deviation. Preserve the ice tag and a saturated
+        // seven-bit age so a dark dimension cannot re-enter spatial warm-up.
+        if(frames>=32u)target.y=(target.y&0x8000ffffu)|(min(frames,127u)<<16);
+        filtered.data[i]=target;
+    }
+}

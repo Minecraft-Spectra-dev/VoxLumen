@@ -449,6 +449,8 @@ void main() {
         bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
         vec3 nearby=(defer || gather || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
                 localLight(offset,n,index,!dynamicHit,rayMask);
+        if(progressiveRendering() && scene.mode.y==1u && planar && !defer && scene.lightCount>0.)
+            packed=withLight(packed,n,nearby);
         if(metal>0. || film>.006) {
             vec3 specular=metal*mix(vec3(1),hit.base,.68)+vec3(film);
             float mDist=0.;

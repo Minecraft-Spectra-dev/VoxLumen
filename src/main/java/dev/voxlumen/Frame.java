@@ -28,7 +28,7 @@ final class Frame implements AutoCloseable {
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
     final long set, coverageSet, pool, timestamps;
-    int worldQuads, skyPeriod;
+    int worldQuads, skyPeriod, sceneRevision;
     private int queryCount,generation;
     private Gpu.Buffer staging, actorIndices;
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
@@ -122,6 +122,7 @@ final class Frame implements AutoCloseable {
             cache.plan(data,gpu.maxStorage);
             skyPeriod=cache.skyPeriod();
         }
+        sceneRevision=cache==null?0:cache.revision();
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {

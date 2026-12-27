@@ -25,7 +25,7 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     if(power<.00002) return vec3(0);
     // Stratify the face rather than choosing a new point emitter each frame. Only the
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
-    bool filtering=temporal && (scene.mode.z&255u)!=0u;
+    bool filtering=temporal && ((scene.mode.z&255u)!=0u || progressiveRendering());
     uint blur=shadowBudget();
     if(blur==0u) {
         float dist=sqrt(d2);
@@ -39,8 +39,8 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
         uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
         h=((h>>((h>>28u)+4u))^h)*277803737u;
         h=(h>>22u)^h;
-        phase=fract(vec2(h&65535u,h>>16)/65536.0+
-                    vec2(.754877666,.569840296)*float(scene.mode.x&1023u));
+        vec2 turn=progressiveRendering()?pathPhase(scene.mode.x):vec2(.754877666,.569840296)*float(scene.mode.x&1023u);
+        phase=fract(vec2(h&65535u,h>>16)/65536.0+turn);
     }
     float total=0;
     vec3 visible=vec3(0);
@@ -86,7 +86,8 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
             // Rotate its phase too, or it will see only two of the 32 taps.
             uint cycle=scene.mode.x+((scene.mode.z&CACHE_REUSE)!=0u?scene.mode.x>>4u:0u);
             int sampleId=int(((h>>16u)+cycle*11u)&31u);
-            vec3 ray=delta+diskOffset(dir,sampleId,32,radius);
+            if(progressiveRendering())sampleId=int(((h>>16u)+scene.mode.x*1265u)&2047u);
+            vec3 ray=delta+diskOffset(dir,sampleId,progressiveRendering()?2048:32,radius);
             float len=length(ray);
             vec3 visible=beamFilter(p,ray/len,len-BIAS,owner,lightMask);
             return color*energy*max(dot(n,dir),0)*visible/(d2+.65);
@@ -161,7 +162,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         if(d2>=225 || cosine<=0) continue;
         float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
         if(w<.0001) continue;
-        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && (scene.mode.z&255u)!=0u,rayMask);
+        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask);
     }
     return sum;
 }

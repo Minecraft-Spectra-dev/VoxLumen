@@ -341,6 +341,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("terrainMiB", 128, 4096, 128, " MiB");
                 slider("dynamicQuads", 1024, 131072, 1024, "");
                 toggle("adaptiveRendering");
+                toggle("progressive");
                 syncQuality();
             }
             case "lighting" -> {

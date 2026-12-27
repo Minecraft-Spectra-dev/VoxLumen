@@ -43,7 +43,7 @@ void main() {
         }
     }
     if(activeMask==0u) return;
-    merge=merge && activeMask==15u;
+    merge=merge && activeMask==15u && !progressiveRendering();
     vec3 sharedLight=vec3(0);
     if(merge) sharedLight=localLight(sum*.25+normal*BIAS,normal,first,true);
     for(int i=0;i<4;i++) {
@@ -52,7 +52,7 @@ void main() {
         Sample tap=decodeSample(pixels[i]);
         vec3 n=normalOf(tap.packed);
         vec3 light=merge ? sharedLight : localLight(points[i]+n*BIAS,n,id,true);
-        tap.packed=scene.mode.y>1u ? withLight(tap.packed,n,light) : tap.packed&~LOCAL_MASK;
+        tap.packed=scene.mode.y>1u || progressiveRendering() ? withLight(tap.packed,n,light) : tap.packed&~LOCAL_MASK;
         tap.rgb=min(tap.rgb+light,vec3(16));
         noisy.data[id]=encodeSample(tap);
     }

@@ -16,7 +16,7 @@ import static dev.voxlumen.Gpu.check;
 /** Explicit opt-in, off-screen Vulkan test. Never run by Gradle build or ordinary offline checks. */
 public final class GpuSmoke {
     private static int errors;
-    private static boolean tiles, quality, denoise, ice, lightning, storm, exposure;
+    private static boolean progressive, tiles, quality, denoise, ice, lightning, storm, exposure;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission, portal;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -40,7 +40,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
-        if (tiles) return 0;
+        if (tiles || progressive) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -97,6 +97,7 @@ public final class GpuSmoke {
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
+             var accumulation = progressive ? new ProgressiveProbe(gpu) : null;
              var liquid = weather || ice || storm || caustics || volumetric ? new WaterPass(gpu) : null;
              var radiance = tiles || heat || storm || caustics || volumetric || emission ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
@@ -138,7 +139,9 @@ public final class GpuSmoke {
                 int quads, opaque = 0;
                 float x = -cameraX(f, cameraStep()), y = 0, z = 0;
                 int self = 0, hands = 0;
-                if (tiles) {
+                if (progressive) {
+                    quads = accumulation.mesh(frame, f);
+                } else if (tiles) {
                     quads = tileProbe.mesh(frame, f);
                 } else if (portal) {
                     quads = portals.mesh(frame, f);
@@ -246,7 +249,7 @@ public final class GpuSmoke {
                             currentView.forward(), currentView.tanX(), currentView.tanY(), scene.getFloat(176),
                             scene.getFloat(180), size, CameraMedium.AIR, 0);
                 }
-                frame.uploadScene(cmd, tiles ? tileProbe.tiles : null);
+                frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : null);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
@@ -265,6 +268,7 @@ public final class GpuSmoke {
                     if (f >= TileProbe.PAN) Gpu.copy(cmd, image.samples, 0, radiance, 0, radiance.bytes);
                 } else if (radiance != null && (!heat || HeatProbe.switching(f))) Gpu.copy(cmd, image.guides, 0, radiance, 0, radiance.bytes);
                 if (water) probe.copy(cmd);
+                if (progressive) accumulation.copy(cmd, image);
                 boolean fullImage = fullImage();
                 var copy = VkBufferImageCopy.calloc(fullImage ? 1 : 3, s);
                 if (fullImage) {
@@ -306,6 +310,7 @@ public final class GpuSmoke {
                 if (portal) { portals.pixels(readback.mapped, f); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
                 if (tiles) { tileProbe.verify(frame, f, readback.mapped, radiance.mapped); continue; }
+                if (progressive) { accumulation.verify(frame, image, f, readback.mapped); continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
@@ -929,7 +934,7 @@ public final class GpuSmoke {
 
     public static void main(String[] args) throws Exception {
         Set<String> validCases = Set.of(
-                "native-tiles", "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
+                "progressive", "native-tiles", "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
                 "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
@@ -955,6 +960,7 @@ public final class GpuSmoke {
         }
 
         tiles = c.equals("native-tiles");
+        progressive = c.equals("progressive");
         ice = c.equals("ice") || c.equals("dlss-ice");
         water = c.equals("water");
         caustics = c.endsWith("caustics");
@@ -977,7 +983,7 @@ public final class GpuSmoke {
         allPresets = c.equals("presets");
         fgBench = c.equals("fg-bench");
 
-        boolean sr = !weather && !lighting && !grass && !lamp && !water && !emission && !portal
+        boolean sr = !progressive && !weather && !lighting && !grass && !lamp && !water && !emission && !portal
                 && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("orbit") && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
@@ -1051,6 +1057,7 @@ public final class GpuSmoke {
                 if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
                 else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
                 else if (emission) device(instance, selected, false, 384, 216, 3);
+                else if (progressive) device(instance, selected, false, ProgressiveProbe.W, ProgressiveProbe.H, ProgressiveProbe.FRAMES);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);
                 else if (portal) device(instance, selected, false, StormProbe.W, StormProbe.H, PortalProbe.FRAMES);
                 else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);

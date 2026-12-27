@@ -10,7 +10,7 @@ final class NativeTiles {
     private static final int MEDIUM=172;
     private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
     private final int[] last=new int[Weather.WATER_CLOCK/4];
-    private int age, renderFlags, scatter, puddleRadius;
+    private int age, revision, renderFlags, scatter, puddleRadius;
     private float sunX, sunY, sunZ, windX, windZ, highX, highZ, phase;
     private int skyPeriod=8;
 
@@ -19,7 +19,8 @@ final class NativeTiles {
         return 16L + 32L*Math.ceilDiv(w,8)*Math.ceilDiv(h,8);
     }
 
-    void reset() { age=0; }
+    void reset() { age=0; revision++; }
+    int revision() { return revision; }
     int skyPeriod() { return skyPeriod; }
 
     private static float drift(float a,float b,float period) {
@@ -57,6 +58,13 @@ final class NativeTiles {
 
     void plan(ByteBuffer view,int maxStorage) {
         int flags=view.getInt(Frame.FLAGS_OFFSET)&~(TRACK|REUSE|SEED|AIR_PRIMARY);
+        // Accumulation needs a fresh path at every pixel on every frame.
+        // Keep the revision set by Scene on mesh addition, eviction or replacement.
+        if ((view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0) {
+            age=0;
+            view.putInt(Frame.FLAGS_OFFSET,flags);
+            return;
+        }
         int w=view.getInt(DIMENSIONS),h=view.getInt(DIMENSIONS+4);
         // A failed SR evaluation leaves the smaller input allocated for spatial
         // reconstruction. Output workgroups cannot index that input's tile list.

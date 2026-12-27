@@ -401,5 +401,7 @@
   "voxlumen.particleGlow": "粒子发光",
   "voxlumen.hint.particleGlow": "让火星、烟花、灵魂、末地烛等发光粒子在暗处仍然可见，普通水滴和烟雾保留环境光照。",
   "voxlumen.portalGlow": "传送门发光",
-  "voxlumen.hint.portalGlow": "调节下界传送门、末地传送门和末地折跃门的发光强度。0% 保留门面图案。"
+  "voxlumen.hint.portalGlow": "调节下界传送门、末地传送门和末地折跃门的发光强度。0% 保留门面图案。",
+  "voxlumen.progressive": "持续累积渲染",
+  "voxlumen.hint.progressive": "固定视角时每帧追踪新样本，持续平均间接光以减少噪点。移动和场景变化后重新累积。按当前分辨率每像素额外使用 16 字节显存。"
 }
