@@ -12,6 +12,8 @@ import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import java.nio.file.Path;
+import java.util.List;
 
 /** Optional additions to Hyperion's own VoxLumen panel. All ordinary options come from its schema. */
 @Pseudo
@@ -46,6 +48,17 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
     @Inject(method = "tick()V", at = @At("TAIL"), require = 0)
     private void vl$refreshLibraries(CallbackInfo ci) {
         if (vl$managesLibraries()) vl$ui.tick();
+    }
+
+    // VoxPanel currently inherits the empty Screen method. Defer if a future host adds its own.
+    @Unique(silent = true)
+    public void onFilesDrop(List<Path> paths) {
+        if (vl$managesLibraries()) vl$ui.dropped(paths);
+    }
+
+    @Inject(method = "removed()V", at = @At("HEAD"), require = 0)
+    private void vl$closeFiles(CallbackInfo ci) {
+        if (vl$ui != null) vl$ui.removed();
     }
 
     @Inject(method = "apply()V", at = @At("HEAD"), cancellable = true, require = 0)

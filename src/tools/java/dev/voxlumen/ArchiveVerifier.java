@@ -180,7 +180,8 @@ public final class ArchiveVerifier {
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
-            for (String name : List.of("LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
+            for (String name : List.of("PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
+                    "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
@@ -303,6 +304,11 @@ public final class ArchiveVerifier {
                         "section.upscaling", "section.frameGen", "section.rayTracing", "hint.reconstruction",
                         "estimate.label", "multiplier.fixedValue", "page.quality.short",
                         "mode.native_aa", "multiplier.off", "multiplier.fixed", "hint.multiplier.off",
+                        "preset.import", "preset.export", "preset.keep", "preset.replace", "hint.preset.import",
+                        "hint.preset.export", "hint.preset.keep", "hint.preset.replace", "preset.drop", "preset.choosing",
+                        "preset.reading", "preset.writing", "preset.imported", "preset.exported", "preset.confirm",
+                        "preset.invalid", "preset.tooLarge", "preset.protected", "preset.changed", "preset.pickerFailed",
+                        "preset.readFailed", "preset.writeFailed",
                         "hint.multiplier.fixed", "hint.multiplier.2", "hint.multiplier.3", "hint.multiplier.4",
                         "lib.manage", "hint.lib.manage", "lib.selection.busy", "lib.selection.missing",
                         "lib.dialog.title", "lib.dialog.titleManage", "lib.dialog.count", "lib.dialog.source",

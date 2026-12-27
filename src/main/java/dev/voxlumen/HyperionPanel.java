@@ -3,12 +3,14 @@ package dev.voxlumen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -33,8 +35,11 @@ public final class HyperionPanel {
     private QualityDraft selection;
     private Values previous;
     private boolean broken, committing, restorePreview, previewing;
-    private boolean utilityVisible, hovered;
-    private float minX, minY, maxX, maxY;
+    private final Object schema;
+    private Method compose, values;
+    private final PresetTransfer files = new PresetTransfer();
+    private final SystemToast.SystemToastId fileToast = new SystemToast.SystemToastId();
+    private final Shortcut libraries = new Shortcut(), loadPreset = new Shortcut(), savePreset = new Shortcut();
     private int mouseX, mouseY;
     private long nextCheck, generation = -1;
     private List<RuntimeLibraries.Pack> missing = List.of();
@@ -65,8 +70,8 @@ public final class HyperionPanel {
         return field;
     }
 
-    private static Method method(Class<?> type, String name) throws ReflectiveOperationException {
-        Method method = type.getDeclaredMethod(name);
+    private static Method method(Class<?> type, String name, Class<?>... params) throws ReflectiveOperationException {
+        Method method = type.getDeclaredMethod(name, params);
         if (!method.trySetAccessible()) throw new IllegalAccessException(name);
         return method;
     }
@@ -96,7 +101,14 @@ public final class HyperionPanel {
         y = field(control, "y");
         w = field(control, "w");
         h = field(control, "h");
-        Object schema = field(type, "api").get(screen);
+        schema = field(type, "api").get(screen);
+        try {
+            compose = method(schema.getClass(), "compose", Map.class);
+            values = method(schema.getClass(), "values", Object.class);
+        } catch (ReflectiveOperationException unsupported) {
+            // Only the preset toolbar needs the host's typed draft conversion.
+            Config.LOG.warn("Using Hyperion without preset transfers", unsupported);
+        }
         var fields = (List<?>)field(schema.getClass(), "fields").get(schema);
         Method key = method(rowField.getType(), "key");
         Object up = null, preset = null, gen = null, mult = null;
@@ -179,9 +191,49 @@ public final class HyperionPanel {
 
     public void tick() {
         if (Minecraft.getInstance().gui.screen() != owner) return;
+        if (files.busy() && files.tick(this::snapshot, this::imported)) notifyTransfer();
         var before = missing;
         refresh();
         if (!before.equals(missing)) invoke(preview);
+    }
+
+    private Config snapshot() {
+        try {
+            return (Config)compose.invoke(schema, draft);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            disable(failure);
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void imported(Config config) {
+        try {
+            var loaded = (Map<String, Object>)values.invoke(schema, config);
+            previous = Values.read(loaded);
+            selection = previous.selection();
+            draft.putAll(loaded);
+            nextCheck = 0;
+            invoke(preview);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            disable(failure);
+        }
+    }
+
+    public void dropped(List<Path> paths) {
+        if (values == null || files.busy() || files.confirming()) return;
+        Config config = snapshot();
+        if (config == null) return;
+        files.drop(paths, config);
+        notifyTransfer();
+    }
+
+    public void removed() { files.clear(); }
+
+    private void notifyTransfer() {
+        if (!active() || files.busy() || files.message().equals("drop")) return;
+        SystemToast.addOrUpdate(Minecraft.getInstance().gui.toastManager(), fileToast, SettingsScreen.titleText(),
+                SettingsScreen.fileMessage(files));
     }
 
     private void changed() {
@@ -240,10 +292,10 @@ public final class HyperionPanel {
     }
 
     public void begin(GuiGraphicsExtractor g, int pointerX, int pointerY) {
-        if (inside(pointerX, pointerY)) {
+        if (libraries.inside(pointerX, pointerY) || loadPreset.inside(pointerX, pointerY) || savePreset.inside(pointerX, pointerY)) {
             g.requestCursor(com.mojang.blaze3d.platform.cursor.CursorTypes.POINTING_HAND);
         }
-        utilityVisible = hovered = false;
+        libraries.visible = loadPreset.visible = savePreset.visible = false;
         mouseX = pointerX;
         mouseY = pointerY;
     }
@@ -284,20 +336,19 @@ public final class HyperionPanel {
                 skin.right(value, x.getInt(control) + w.getInt(control), middle, 13, true, HyperionSkin.TEXT);
                 return true;
             }
+            if (field == presetField && role.equals("LABEL") && values != null && w.getInt(control) >= 260) {
+                var skin = HyperionSkin.wrap(canvas);
+                int left = x.getInt(control), right = left + w.getInt(control), top = y.getInt(control) + 2;
+                int tint = files.busy() ? HyperionSkin.SUB : files.confirming() ? 0xFFCD80 : skin.light;
+                skin.text(SettingsScreen.text("mode").getString(), left, top + 14, 15, true, HyperionSkin.TEXT, right - left - 174);
+                loadPreset.draw(skin, right - 166, top, 80, tint, SettingsScreen.text("preset." + files.action(false)).getString());
+                savePreset.draw(skin, right - 80, top, 80, tint, SettingsScreen.text("preset." + files.action(true)).getString());
+                return true;
+            }
             if (field == algorithmField && role.equals("LABEL")) {
-                float k = scale.getFloat(owner);
-                float left = x.getInt(control) + w.getInt(control) - 124, top = y.getInt(control) + 2;
-                float offset = oy.getFloat(owner), body = top - scroll.getFloat(owner);
-                minX = ox.getFloat(owner) + k * left;
-                minY = offset + k * Math.max(60, body);
-                maxX = minX + k * 124;
-                maxY = offset + k * (body + 28);
-                utilityVisible = !peek.getBoolean(owner) && maxY > minY;
-                hovered = inside(mouseX, mouseY);
                 var skin = HyperionSkin.wrap(canvas);
                 int tint = missing.isEmpty() ? skin.light : 0xFFCD80;
-                skin.slice("smallTab", left, top, 124, 28, tint, hovered ? .24f : .10f);
-                skin.centered(caption, left + 62, top + 14, 13, true, tint, 115);
+                libraries.draw(skin, x.getInt(control) + w.getInt(control) - 124, y.getInt(control) + 2, 124, tint, caption);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             disable(failure);
@@ -305,13 +356,42 @@ public final class HyperionPanel {
         return false;
     }
 
-    private boolean inside(double x, double y) {
-        return utilityVisible && x >= minX && x < maxX && y >= minY && y < maxY;
+    private final class Shortcut {
+        boolean visible;
+        float minX, minY, maxX, maxY;
+
+        boolean inside(double x, double y) {
+            return visible && x >= minX && x < maxX && y >= minY && y < maxY;
+        }
+
+        void draw(HyperionSkin skin, int left, int top, int width, int tint, String label) throws IllegalAccessException {
+            float k = scale.getFloat(owner), offset = oy.getFloat(owner), body = top - scroll.getFloat(owner);
+            minX = ox.getFloat(owner) + k * left;
+            minY = offset + k * Math.max(60, body);
+            maxX = minX + k * width;
+            maxY = offset + k * Math.min(529, body + 28);
+            visible = !peek.getBoolean(owner) && maxY > minY;
+            skin.slice("smallTab", left, top, width, 28, tint, inside(mouseX, mouseY) ? .24f : .10f);
+            skin.centered(label, left + width * .5f, top + 14, 13, true, tint, width - 9);
+        }
     }
 
     public boolean click(MouseButtonEvent event) {
-        if (event.button() != 1 || !inside(event.x(), event.y())) return false;
+        if (event.button() != 1) return false;
         var mc = Minecraft.getInstance();
+        boolean export = savePreset.inside(event.x(), event.y());
+        if (export || loadPreset.inside(event.x(), event.y())) {
+            if (files.busy()) return true;
+            AbstractWidget.playButtonClickSound(mc.getSoundManager());
+            if (files.confirming()) files.confirm(export);
+            else {
+                var config = snapshot();
+                if (config != null) files.choose(PresetPicker.choose(mc.getWindow().handle(), export),
+                        config, export ? Config.path() : null);
+            }
+            return true;
+        }
+        if (!libraries.inside(event.x(), event.y())) return false;
         AbstractWidget.playButtonClickSound(mc.getSoundManager());
         restorePreview = true;
         mc.gui.setScreen(LibraryDownloadScreen.forSelection(owner, selection.missing()));
@@ -323,7 +403,9 @@ public final class HyperionPanel {
             Object field = rowField.get(control);
             if (locked(field)) return SettingsScreen.hint(selection.generator() == FrameGen.Backend.FSR_FG
                     ? "multiplier.fixed" : "multiplier.off").getString();
-            if (field == algorithmField && hovered) return SettingsScreen.hint("lib.manage").getString();
+            if (field == algorithmField && libraries.inside(mouseX, mouseY)) return SettingsScreen.hint("lib.manage").getString();
+            if (field == presetField && (loadPreset.inside(mouseX, mouseY) || savePreset.inside(mouseX, mouseY)))
+                return SettingsScreen.fileHint(files, savePreset.inside(mouseX, mouseY)).getString();
         } catch (IllegalAccessException failure) {
             disable(failure);
         }

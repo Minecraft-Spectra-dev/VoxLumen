@@ -16,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
 
 /**
@@ -26,7 +27,11 @@ import java.util.*;
 public final class SettingsScreen extends OptionsSubScreen {
     private final String page;
     private final Properties draft;
-    private Button save;
+    private final SettingsScreen root;
+    private final PresetTransfer files = new PresetTransfer();
+    private final List<Button> categories = new ArrayList<>();
+    private StringWidget fileStatus;
+    private Button loadPreset, savePreset, reset, save;
     private final QualityDraft quality;
     // A page can be recreated while its shared draft is still open. Native and fixed
     // modes hide previous choices that are not represented in the saved properties.
@@ -71,8 +76,9 @@ public final class SettingsScreen extends OptionsSubScreen {
         super(parent, options, page.isEmpty() ? titleText() : text("page." + page));
         this.page = page;
         this.draft = draft;
+        root = parent instanceof SettingsScreen screen && screen.draft == draft ? screen : this;
         if (page.equals("quality")) {
-            if (parent instanceof SettingsScreen root && root.draft == draft) {
+            if (root != this) {
                 if (root.rememberedQuality == null) root.rememberedQuality = new QualityDraft(Config.parse(draft));
                 quality = root.rememberedQuality;
             } else {
@@ -84,6 +90,18 @@ public final class SettingsScreen extends OptionsSubScreen {
     }
 
     @Override protected void addTitle() {
+        if (page.isEmpty()) {
+            // File operations stay outside the list of categories discovered by Hyperion.
+            layout.setHeaderHeight(56);
+            var header = layout.addToHeader(LinearLayout.vertical().spacing(4));
+            header.addChild(new StringWidget(310, 10, title, font));
+            var row = header.addChild(LinearLayout.horizontal().spacing(10));
+            loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(150).build());
+            savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(150).build());
+            fileStatus = header.addChild(new StringWidget(310, 10, Component.empty(), font));
+            refreshFiles();
+            return;
+        }
         if (quality == null) {
             super.addTitle();
             return;
@@ -105,9 +123,66 @@ public final class SettingsScreen extends OptionsSubScreen {
 
     @Override public void tick() {
         super.tick();
+        if (page.isEmpty() && files.tick(() -> Config.parse(draft), this::imported)) refreshFiles();
         if (quality != null && (generationSeen != RuntimeLibraries.generation() || ++ticks % 20 == 0)) {
             updateLibraries();
         }
+    }
+
+    private void fileAction(boolean export) {
+        if (files.busy()) return;
+        if (files.confirming()) files.confirm(export);
+        else files.choose(PresetPicker.choose(minecraft.getWindow().handle(), export), Config.parse(draft),
+                export ? Config.path() : null);
+        refreshFiles();
+    }
+
+    @Override public void onFilesDrop(List<Path> paths) {
+        if (root != this) {
+            onClose();
+            root.onFilesDrop(paths);
+        } else if (page.isEmpty()) {
+            files.drop(paths, Config.parse(draft));
+            refreshFiles();
+        }
+    }
+
+    private void imported(Config config) {
+        draft.putAll(config.properties());
+        rememberedQuality = null;
+        reset.setMessage(text("reset"));
+        save.setMessage(text("apply"));
+        save.setTooltip(null);
+    }
+
+    static Component fileMessage(PresetTransfer files) {
+        var color = switch (files.message()) {
+            case "drop", "choosing", "reading", "writing" -> 0xFFCCCCCC;
+            case "imported", "exported" -> 0xFF80E49A;
+            case "confirm" -> 0xFFFFDD77;
+            default -> 0xFFFF8888;
+        };
+        return text("preset." + files.message(), files.file() == null ? "" : String.valueOf(files.file().getFileName()))
+                .copy().withColor(color);
+    }
+
+    static Component fileHint(PresetTransfer files, boolean right) {
+        var help = hint("preset." + files.action(right)).copy();
+        if (files.file() != null) help.append(Component.literal("\n" + files.file()));
+        return help;
+    }
+
+    private void refreshFiles() {
+        if (fileStatus == null) return;
+        fileStatus.setMessage(fileMessage(files));
+        loadPreset.setMessage(text("preset." + files.action(false)));
+        savePreset.setMessage(text("preset." + files.action(true)));
+        loadPreset.setTooltip(Tooltip.create(fileHint(files, false)));
+        savePreset.setTooltip(Tooltip.create(fileHint(files, true)));
+        loadPreset.active = savePreset.active = !files.busy();
+        boolean editable = !files.busy() && !files.confirming();
+        for (var button : categories) button.active = editable;
+        if (save != null) save.active = reset.active = editable;
     }
 
     private void updateLibraries() {
@@ -162,8 +237,10 @@ public final class SettingsScreen extends OptionsSubScreen {
     }
 
     private void category(String key) {
-        list.addBig(Button.builder(text("page." + key), b -> minecraft.gui.setScreen(
-                new SettingsScreen(this, options, key, draft))).width(310).tooltip(hint("page." + key)).build());
+        var button = Button.builder(text("page." + key), b -> minecraft.gui.setScreen(
+                new SettingsScreen(this, options, key, draft))).width(310).tooltip(hint("page." + key)).build();
+        categories.add(button);
+        list.addBig(button);
     }
     private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
     private CycleButton<Boolean> toggleButton(String key) {
@@ -224,6 +301,7 @@ public final class SettingsScreen extends OptionsSubScreen {
     @Override protected void addOptions() {
         switch (page) {
             case "" -> {
+                categories.clear();
                 category("quality");
                 category("lighting");
                 category("water");
@@ -340,16 +418,19 @@ public final class SettingsScreen extends OptionsSubScreen {
             row.addChild(Button.builder(text("back"), b -> onClose()).width(200).build());
             return;
         }
-        row.addChild(Button.builder(text("reset"), b -> {
+        reset = row.addChild(Button.builder(text("reset"), b -> {
             var defaults = Config.defaults().properties();
             defaults.remove("terrainMiB");
             defaults.remove("dynamicQuads");
             draft.putAll(defaults);
             rememberedQuality = null;
+            files.clear();
+            refreshFiles();
             b.setMessage(text("resetDone"));
         }).width(95).build());
         row.addChild(Button.builder(text("cancel"), b -> onClose()).width(85).build());
         save = row.addChild(Button.builder(text("apply"), b -> commit()).width(120).build());
+        refreshFiles();
     }
 
     private void commit() {
@@ -377,5 +458,9 @@ public final class SettingsScreen extends OptionsSubScreen {
         }
     }
 
-    @Override public void removed() { /* The draft does not change vanilla options. */ }
+    @Override public void removed() {
+        // Ignore late picker and import results, including when returning to a reused Screen.
+        files.clear();
+        refreshFiles();
+    }
 }

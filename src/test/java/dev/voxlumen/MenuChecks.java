@@ -27,6 +27,13 @@ public final class MenuChecks {
 
     private static final Map<RuntimeLibraries.Pack, Integer> sources = new EnumMap<>(RuntimeLibraries.Pack.class);
     private static CompletableFuture<Optional<Path>> picker;
+    private static Path activePreset;
+
+    public static Path path() { return activePreset; }
+    public static CompletableFuture<Optional<Path>> choose(long window, boolean export) {
+        require(window == 42, "Parent the system picker to the Minecraft window");
+        return picker = new CompletableFuture<>();
+    }
 
     public static CompletableFuture<Optional<Path>> pickLocalDllFileAsync(String title, String filter, String initial) {
         return picker = new CompletableFuture<>();
@@ -154,7 +161,12 @@ public final class MenuChecks {
         void runScheduled() { while (!queued.isEmpty()) queued.remove().run(); }
     }
     public static class LanguageManager { public String getSelected() { return "zh_cn"; } }
-    public static class Window { public int getGuiScale() { return 2; } public int getWidth() { return 3840; } public int getHeight() { return 2160; } }
+    public static class Window {
+        public long handle() { return 42; }
+        public int getGuiScale() { return 2; }
+        public int getWidth() { return 3840; }
+        public int getHeight() { return 2160; }
+    }
     public abstract static class OptionsSubScreen extends Screen {
         protected OptionsList list = new OptionsList();
         protected HeaderAndFooterLayout layout = new HeaderAndFooterLayout();
@@ -222,7 +234,7 @@ public final class MenuChecks {
         }
         public static class Builder {
             private final Button button = new Button();
-            public Builder width(int w) { return this; }
+            public Builder width(int w) { button.w = w; button.h = 20; return this; }
             public Builder bounds(int x, int y, int w, int h) { return this; }
             public Builder tooltip(Component c) { return this; }
             public Builder tooltip(Tooltip t) { return this; }
@@ -296,14 +308,21 @@ public final class MenuChecks {
     }
     public static class LinearLayout implements LayoutElement {
         List<Button> buttons = new ArrayList<>();
+        List<LayoutElement> elements = new ArrayList<>();
+        int spacing;
         public static LinearLayout vertical() { return new LinearLayout(); }
         public static LinearLayout horizontal() { return new LinearLayout(); }
-        public LinearLayout spacing(int gap) { return this; }
-        public LayoutElement addChild(LayoutElement b) { if (b instanceof Button button) buttons.add(button); return b; }
+        public LinearLayout spacing(int gap) { spacing = gap; return this; }
+        public LayoutElement addChild(LayoutElement b) {
+            elements.add(b);
+            if (b instanceof Button button) buttons.add(button);
+            return b;
+        }
     }
     public static class HeaderAndFooterLayout {
         LinearLayout header, footer;
-        public void setHeaderHeight(int h) {}
+        int headerHeight;
+        public void setHeaderHeight(int h) { headerHeight = h; }
         public LayoutElement addToHeader(LayoutElement row) { header=(LinearLayout)row; return row; }
         public LayoutElement addToFooter(LayoutElement row) { footer = (LinearLayout) row; return row; }
     }
@@ -532,6 +551,7 @@ public final class MenuChecks {
             clearPrompts.invoke(null);
             saved = Config.parse(props);
 
+            testPresets(ctor, options, dropDir);
             testQuality(ctor,options);
             testExposureDraft(ctor,options,props);
             testHeatDraft(ctor,options);
@@ -845,6 +865,107 @@ public final class MenuChecks {
         require(choices.estimate(3840,2160).equals(new RenderSize(2259,1271)), "FSR Balanced estimate");
     }
 
+    private static void testPresets(java.lang.reflect.Constructor<?> ctor, Options options, Path dir) throws Exception {
+        var original = saved;
+        activePreset = dir.resolve("voxlumen.properties");
+        original.write(activePreset);
+        String activeText = Files.readString(activePreset);
+        var root = (OptionsSubScreen)ctor.newInstance(new Screen(),options);
+        Minecraft.INSTANCE.gui.setScreen(root);
+        root.init(320,240);
+        root.addTitle(); root.addOptions(); root.addFooter();
+        var header = root.layout.header;
+        var row = (LinearLayout)header.elements.get(1);
+        require(row.buttons.size() == 2 && row.buttons.getFirst().w + row.spacing + row.buttons.getLast().w <= 310
+                && ((StringWidget)header.elements.getFirst()).h + 2 * header.spacing + row.buttons.getFirst().h
+                + ((StringWidget)header.elements.getLast()).h <= root.layout.headerHeight, "File header fits 320px menu");
+        var load = row.buttons.getFirst();
+        var save = row.buttons.getLast();
+        require(load.message.translationKey().equals("voxlumen.preset.import") &&
+                save.message.translationKey().equals("voxlumen.preset.export"), "Import/export header");
+        var draft = (Properties)field(root, "draft");
+        var files = (PresetTransfer)field(root, "files");
+        load.press();
+        require(!save.active && !root.layout.footer.buttons.getLast().active, "No concurrent file operations or apply");
+        picker.complete(Optional.empty());
+        root.tick();
+        require(files.message().equals("drop") && save.active && saved == original, "Cancel file picker");
+        Path input = dir.resolve("天空预设.PROPERTIES");
+        Files.writeString(input, "\uFEFFexposureTenths=-7\nupscaler=FSR\nreconstruction=BALANCED\nfutureKey=ignored");
+        // Reopening Quality must discard hidden choices from before a drag on a child page.
+        var quality = page(root, 0);
+        quality.onFilesDrop(List.of(input));
+        require(Minecraft.INSTANCE.gui.current == root, "Drop on a child returns to the shared draft");
+        awaitPreset(root, files, "imported");
+        var edited = Config.parse(draft);
+        require(edited.grading().exposureTenths() == -7 && edited.memoryMiB() == original.memoryMiB()
+                && !draft.containsKey("futureKey") && saved == original, "Partial preset preserves unmentioned settings");
+        quality = page(root, 0);
+        require(((CycleButton)quality.list.controls.get(0)).value == Upscaler.Backend.FSR &&
+                ((CycleButton)quality.list.controls.get(1)).value == Reconstruction.BALANCED, "Refresh linked draft");
+        quality.onClose();
+        Path output = dir.resolve("导出.properties");
+        save.press();
+        picker.complete(Optional.of(dir.resolve("导出")));
+        awaitPreset(root, files, "exported");
+        var exported = new Properties();
+        try (var reader = Files.newBufferedReader(output)) { exported.load(reader); }
+        require(exported.equals(edited.properties()) && saved == original, "Export includes pending changes only");
+        Files.writeString(output, "existing file");
+        for (boolean replace : List.of(false, true)) {
+            save.press();
+            picker.complete(Optional.of(output));
+            awaitPreset(root, files, "confirm");
+            require(Files.readString(output).equals("existing file") && save.message.translationKey().equals("voxlumen.preset.replace"),
+                    "No overwrite before explicit confirmation");
+            (replace ? save : load).press();
+            awaitPreset(root, files, replace ? "exported" : "drop");
+            require(Files.readString(output).equals("existing file") != replace, "Honor overwrite choice");
+        }
+        save.press();
+        picker.complete(Optional.of(activePreset));
+        awaitPreset(root, files, "protected");
+        require(Files.readString(activePreset).equals(activeText), "Never bypass Apply by exporting to live config");
+        root.onFilesDrop(List.of(input, output));
+        awaitPreset(root, files, "invalid");
+        for (String contents : List.of("", "unrelated=true", "radius=8\ncloudQuality=no", "handLighting=yes",
+                "radius=10000", "samples=3", "exposureTenths=\\uZZZZ", "#".repeat(131073))) {
+            Files.writeString(input, contents);
+            root.onFilesDrop(List.of(input));
+            awaitPreset(root, files, contents.length() > 131072 ? "tooLarge" : "invalid");
+            require(Config.parse(draft).equals(edited), "Invalid import cannot partially change draft");
+        }
+        load.press();
+        root.onClose();
+        picker.complete(Optional.of(activePreset));
+        root.tick();
+        require(!files.busy() && Config.parse(draft).equals(edited) && saved == original, "Esc discards a pending picker");
+        var other = (OptionsSubScreen)ctor.newInstance(new Screen(), options);
+        Minecraft.INSTANCE.gui.setScreen(other);
+        other.addTitle(); other.addOptions(); other.addFooter();
+        ((Button)field(other, "loadPreset")).press();
+        picker.complete(Optional.of(output));
+        awaitPreset(other, (PresetTransfer)field(other, "files"), "imported");
+        require(saved == original, "No implicit Apply on import");
+        other.layout.footer.buttons.getLast().press();
+        require(saved.equals(edited), "Apply imported settings");
+        saved = original;
+        activePreset = null;
+        picker = null;
+    }
+
+    private static void awaitPreset(OptionsSubScreen root, PresetTransfer files, String expected) throws Exception {
+        long end = System.nanoTime() + 5_000_000_000L;
+        while (files.busy() && System.nanoTime() < end) {
+            root.tick();
+            if (files.busy()) Thread.sleep(2);
+        }
+        var status = (StringWidget)field(root, "fileStatus");
+        require(!files.busy() && files.message().equals(expected) &&
+                status.message.translationKey().equals("voxlumen.preset." + expected),
+                "Expected preset feedback " + expected + " but got " + files.message());
+    }
+
     private static void testLocalActions(Screen dialog) throws Exception {
         find(dialog,"lib.dialog.openFolder").press();
         require(((Component)field(dialog,"feedback")).translationKey().equals("voxlumen.lib.dialog.folderFailed"),
@@ -1012,7 +1133,10 @@ public final class MenuChecks {
                                             || m.equals("pickLocalDllFileAsync") || m.equals("openDirectory"))) {
                                 owner = "dev/voxlumen/MenuChecks";
                             }
-                            if (owner.equals("dev/voxlumen/Config") && (m.equals("current") || m.equals("apply") || m.equals("isApplied")))
+                            if (owner.equals("dev/voxlumen/PresetPicker") && m.equals("choose"))
+                                owner = "dev/voxlumen/MenuChecks";
+                            if (owner.equals("dev/voxlumen/Config") &&
+                                    (m.equals("current") || m.equals("apply") || m.equals("isApplied") || m.equals("path")))
                                 owner = "dev/voxlumen/MenuChecks";
                             super.visitMethodInsn(op, owner, m, desc, itf);
                         }

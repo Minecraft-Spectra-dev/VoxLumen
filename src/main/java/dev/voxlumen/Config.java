@@ -292,11 +292,16 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         return p;
     }
     void write(Path file) throws IOException {
+        write(file, true);
+    }
+    void write(Path file, boolean replace) throws IOException {
         Files.createDirectories(file.getParent());
         var temp = Files.createTempFile(file.getParent(), "voxlumen-", ".tmp");
         try {
             Files.writeString(temp, serialized(), StandardCharsets.UTF_8);
-            try { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            // ATOMIC_MOVE may replace existing files even without REPLACE_EXISTING.
+            if (!replace) Files.move(temp, file);
+            else try { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
             catch (AtomicMoveNotSupportedException e) { Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temp); }
     }

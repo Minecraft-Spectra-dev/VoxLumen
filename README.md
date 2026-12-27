@@ -22,6 +22,10 @@ DLSS 超分辨率和 DLAA 需要 NVIDIA RTX 显卡。选择 DLSS、AMD FSR 或�
 
 想定位帧率瓶颈，可以打开 **画质与性能 → 性能日志**，在游戏实例的 `logs/latest.log` 中查找 `GPU stages`，对比各渲染阶段的平均耗时。
 
+### 交换配置
+
+在设置首页选择 **导入配置**，或把单个 `.properties` 文件拖到设置页。导入仅修改草稿，未指定的项目保留原值。选择 **应用并返回** 才写入游戏实例的 `config/voxlumen.properties`，取消会放弃改动。**导出配置** 保存当前草稿，不能覆盖正在使用的配置文件。
+
 ## 从源码构建
 
 使用 JDK 25，在仓库根目录运行 `.\gradlew.bat build`（Linux 下用 `./gradlew build`）。加上 `-Pdev` 可生成开发快照。JAR 输出到 `build/libs/`。
