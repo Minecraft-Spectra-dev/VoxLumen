@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean tiles, quality, denoise, ice, lightning, storm, exposure;
-    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission;
+    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission, portal;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
     private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
@@ -100,6 +100,7 @@ public final class GpuSmoke {
              var liquid = weather || ice || storm || caustics || volumetric ? new WaterPass(gpu) : null;
              var radiance = heat || storm || caustics || volumetric || emission ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
+             var portals = portal ? new PortalProbe() : null;
              var atlas = new StorageImage(gpu, emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : 1,
                      heat ? 32 : grass || emission ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -123,6 +124,7 @@ public final class GpuSmoke {
                 output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 if (f == 0 && heat) HeatProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0 && emission) EmissionProbe.atlas(gpu, cmd, atlas);
+                else if (f == 0 && portal) portals.upload(gpu, cmd, textures);
                 else if (f == 0 && grass) TerrainProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0) {
                     var clear = VkClearColorValue.calloc(s).float32(s.floats(1, 1, 1, 1));
@@ -138,6 +140,9 @@ public final class GpuSmoke {
                 int self = 0, hands = 0;
                 if (tiles) {
                     quads = tileProbe.mesh(frame, f);
+                } else if (portal) {
+                    quads = portals.mesh(frame, f);
+                    x = 0;
                 } else if (heat) {
                     quads = HeatProbe.mesh(frame, f);
                     opaque = HeatProbe.opaque;
@@ -246,7 +251,7 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || emission || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || emission || portal || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : System.nanoTime());
                 int genCount = 0;
@@ -296,6 +301,7 @@ public final class GpuSmoke {
                 }
                 if (grass) { TerrainProbe.grassPixels(readback.mapped); continue; }
                 if (emission) { EmissionProbe.pixels(radiance.mapped, f); continue; }
+                if (portal) { portals.pixels(readback.mapped, f); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
                 if (tiles) { tileProbe.verify(frame, f, readback.mapped); continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
@@ -781,7 +787,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return tiles || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat;
+        return tiles || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat || portal;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -925,7 +931,7 @@ public final class GpuSmoke {
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
                 "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
-                "heat", "dlss-heat", "rr-heat", "fsr-heat", "emission",
+                "heat", "dlss-heat", "rr-heat", "fsr-heat", "emission", "portal",
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
@@ -952,6 +958,7 @@ public final class GpuSmoke {
         caustics = c.endsWith("caustics");
         heat = c.endsWith("heat");
         emission = c.equals("emission");
+        portal = c.equals("portal");
         volumetric = c.endsWith("volumetric");
         denoise = c.endsWith("denoise");
         atmosphere = c.endsWith("atmosphere");
@@ -968,7 +975,7 @@ public final class GpuSmoke {
         allPresets = c.equals("presets");
         fgBench = c.equals("fg-bench");
 
-        boolean sr = !weather && !lighting && !grass && !lamp && !water && !emission
+        boolean sr = !weather && !lighting && !grass && !lamp && !water && !emission && !portal
                 && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("orbit") && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
@@ -1043,6 +1050,7 @@ public final class GpuSmoke {
                 else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
                 else if (emission) device(instance, selected, false, 384, 216, 3);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);
+                else if (portal) device(instance, selected, false, StormProbe.W, StormProbe.H, PortalProbe.FRAMES);
                 else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);
                 else if (caustics) device(instance, selected, sr, StormProbe.W, StormProbe.H, CausticProbe.FRAMES);
                 else if (storm) device(instance, selected, sr, StormProbe.W, StormProbe.H, StormProbe.FRAMES);

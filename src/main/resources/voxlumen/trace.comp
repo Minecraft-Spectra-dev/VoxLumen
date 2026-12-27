@@ -10,6 +10,7 @@
 #include "water.glsl"
 #include "cloud_density.glsl"
 #define TRACE_FIRE
+#define TRACE_PORTALS
 #define CLIP_BOAT_INTERIORS
 #include "hit.glsl"
 #include "flame.glsl"
@@ -32,6 +33,7 @@ vec3 skyRadiance(vec3 d);
 #include "orbit.glsl"
 #endif
 #include "radiance.glsl"
+#include "portal.glsl"
 #include "path.glsl"
 #include "water_transport.glsl"
 
@@ -157,6 +159,15 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         } else if (medium==IN_ICE) {
             atten*=exp(-iceExtinction*s.distance);
         }
+        if ((s.flags&PORTAL_KIND)==NETHER_PORTAL) {
+            accum+=atten*emitted(s);
+            atten*=portalTransmission(s);
+            p=hitPos-s.normal*BIAS;
+            minT=BIAS;
+            travel+=s.distance;
+            distAccum+=s.distance;
+            continue;
+        }
         if ((s.flags&GLASS)!=0u) {
             // Never shade a transparent dielectric as an opaque diffuse block on the final hop.
             if (hop==4) break;
@@ -196,6 +207,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         hitDist=distAccum+s.distance;
         vec3 color;
         if ((s.flags&LAVA)!=0u) color=lavaSurface(s,hitPos,d,travel+s.distance);
+        else if((s.flags&PORTAL_KIND)==END_PORTAL && portalGlow()>0.)color=emitted(s);
         else {
             vec3 hit=hitPos+s.normal*BIAS;
             vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
@@ -266,8 +278,7 @@ void main() {
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
         if(!found)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,scene.forwardFar.w,true,hit);
         if(segment==0 && fireGuide==0u)fireGuide=hit.fireGuide;
-        reactive=reactive || hit.glow.a>0. || hit.smoke>0. ||
-                (found && (hit.flags&(DYNAMIC|LAVA))!=0u);
+        reactive=reactive || hit.glow.a>0. || hit.smoke>0. || (found && hit.animated);
         if(hit.smoke>0.) {
             vec3 haze=vec3(.069,.059,.053)+vec3(.24,.25,.27)*daylight()*scene.sky.w;
             direct+=weight*hit.smoke*haze;
@@ -348,6 +359,16 @@ void main() {
             break;
         }
         direct+=weight*emitted(hit);
+        if((hit.flags&PORTAL_KIND)==END_PORTAL && portalGlow()>0.) {
+            finished=true;
+            break;
+        }
+        if((hit.flags&PORTAL_KIND)==NETHER_PORTAL) {
+            weight*=portalTransmission(hit);
+            origin=p-n*BIAS;
+            minT=BIAS;
+            continue;
+        }
         if ((hit.flags&GLASS)!=0u) {
             if(glassJoin(hit.flags)) {
                 weight*=hit.base;

@@ -252,7 +252,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 89 && properties.equals(expectedProperties), "Incomplete Hyperion options");
+            require(properties.size() == 90 && properties.equals(expectedProperties), "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",

@@ -26,6 +26,8 @@ public final class BlockLights {
         return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
     }
     static int color(String id) {
+        if(id.equals("nether_portal")) return BlockSpriteIndex.current().netherColor();
+        if(id.equals("end_portal") || id.equals("end_gateway")) return 0x27beff;
         if(id.contains("soul")) return 0x42ceff;
         if(id.contains("redstone") && !id.contains("lamp")) return 0xff2714;
         if(id.contains("copper") && !id.contains("bulb")) return 0x42ffb8;
@@ -42,9 +44,16 @@ public final class BlockLights {
     }
     static Light source(String name,int level,float x,float y,float z,int mask) {
         int c=color(name);
-        // A thin patch of lichen covers only a fraction of its host face.
-        float coverage=name.equals("glow_lichen") ? .22f : 1f;
-        return new Light(x,y,z,level*level*.026f*coverage, (c>>16)/255f, ((c>>8)&255)/255f,(c&255)/255f,mask);
+        // Reduce each portal cell's power because an entire sheet lights
+        // the same wall. Preserve the smaller coverage of individual lichens.
+        float portalPower=switch(name) {
+            case "nether_portal" -> .55f;
+            case "end_portal" -> .16f;
+            case "end_gateway" -> .45f;
+            default -> 0f;
+        };
+        float coverage=portalPower>0 ? portalPower : name.equals("glow_lichen") ? .22f : 1f;
+        return new Light(x,y,z,level*level*.026f*coverage,(c>>16)/255f,((c>>8)&255)/255f,(c&255)/255f,mask,portalPower>0);
     }
     static final class Emitter {
         final int level;
@@ -95,6 +104,8 @@ public final class BlockLights {
             if(light!=null) light.include(layer,model);
             // Position uses 24 bits. Its remaining byte is per instance, unlike a shared BakedQuad.
             faces[i]=(faces[i]&0xffffff)|0x80000000|((light==null?0:light.level)<<24);
+            // Tag the block instance even if a resource pack changes its sprite path.
+            if(light!=null && light.id.equals("nether_portal")) faces[i]|=NETHER_PORTAL;
         }
     }
     public static List<Light> capture(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {

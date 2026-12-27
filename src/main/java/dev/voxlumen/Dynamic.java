@@ -15,7 +15,9 @@ import net.minecraft.client.renderer.entity.state.BoatRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
+import net.minecraft.client.renderer.blockentity.AbstractEndPortalRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import net.minecraft.client.renderer.texture.*;
 import net.minecraft.client.resources.model.ModelBakery;
@@ -146,8 +148,12 @@ public final class Dynamic implements VertexConsumer {
             else if (submit instanceof QuadParticleFeatureRenderer.Submit particles) particles(particles);
             else if (submit instanceof CustomFeatureRenderer.Submit custom && !custom.renderType().isOutline()
                     && custom.renderType().primitiveTopology()==PrimitiveTopology.QUADS) {
-                begin(texture(custom.renderType()),CUTOUT,setup(custom.renderType()).vl$useOverlay());
-                custom.customGeometryRenderer().render(custom.pose(),this);
+                var type=custom.renderType();
+                if(type==RenderTypes.endPortal() || type==RenderTypes.endGateway()) endPortal(custom);
+                else {
+                    begin(texture(type),CUTOUT,setup(type).vl$useOverlay());
+                    custom.customGeometryRenderer().render(custom.pose(),this);
+                }
             }
             data.position(data.position() / QUAD * QUAD);
             vertex = -1;
@@ -155,6 +161,16 @@ public final class Dynamic implements VertexConsumer {
         for (var layers : banners.values()) banner(layers,instanceStart);
         banners.clear();
         if(!glyphs.lines.isEmpty()) glyphs.draw(font);
+    }
+    private void endPortal(CustomFeatureRenderer.Submit custom) {
+        // Vanilla submits only positions. The star layer uses the regular
+        // texture slot and the otherwise unused U stores the backing sky slot.
+        int stars=texture(AbstractEndPortalRenderer.END_PORTAL_LOCATION);
+        int sky=texture(AbstractEndPortalRenderer.END_SKY_LOCATION);
+        int start=data.position();
+        begin(stars,CUTOUT|END_PORTAL|(15<<EMISSION),false);
+        custom.customGeometryRenderer().render(custom.pose(),this);
+        for(int i=start;i<data.position();i+=STRIDE)data.putFloat(i+12,sky);
     }
     // Vanilla submits the unpainted cloth, dye and up to 16 patterns in separate
     // ordered phases. Trace just the dyed cloth so coplanar triangles never race.

@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -14,14 +15,22 @@ public final class BlockSpriteIndex {
     private final Entry[] cells = new Entry[GRID*GRID];
     private static final BlockSpriteIndex EMPTY = new BlockSpriteIndex();
     private static final AtomicReference<BlockSpriteIndex> CURRENT = new AtomicReference<>(EMPTY);
+    private static final int PORTAL_FALLBACK=0x3c03ff;
+    private int netherColor=PORTAL_FALLBACK;
 
     BlockSpriteIndex() {}
     static BlockSpriteIndex current() { return CURRENT.get(); }
+    int netherColor() { return netherColor; }
 
     public static BlockSpriteIndex publish(List<TextureAtlasSprite> sprites) {
         var index = new BlockSpriteIndex();
         for (var sprite:sprites) {
-            String name=sprite.contents().name().getPath();
+            var id=sprite.contents().name();
+            String name=id.getPath();
+            if(name.equals("block/nether_portal") && id.getNamespace().equals("minecraft")) {
+                var image=((AtlasTransfers.Source)sprite.contents()).vl$images()[0];
+                index.netherColor=portalColor(image.getPixelBytes(),image.getWidth(),image.getHeight());
+            }
             if (Geometry.material(0,name,0)!=0)
                 index.add(sprite.getU0(),sprite.getV0(),sprite.getU1(),sprite.getV1(),name);
         }
@@ -29,6 +38,21 @@ public final class BlockSpriteIndex {
         return index;
     }
     public void retire() { CURRENT.compareAndSet(this,EMPTY); }
+
+    // Match the tracer's squared RGB response. Average the animation sheet once
+    // at atlas upload, so its light does not pulse or require GPU readback.
+    static int portalColor(ByteBuffer rgba,int width,int height) {
+        long r=0,g=0,b=0;
+        int dx=Math.max(1,width/128),dy=Math.max(1,height/512);
+        for(int y=dy/2;y<height;y+=dy) for(int x=dx/2;x<width;x+=dx) {
+            int i=(y*width+x)*4,a=rgba.get(i+3)&255;
+            int red=rgba.get(i)&255,green=rgba.get(i+1)&255,blue=rgba.get(i+2)&255;
+            r+=a*red*red; g+=a*green*green; b+=a*blue*blue;
+        }
+        long peak=Math.max(r,Math.max(g,b));
+        if(peak==0)return PORTAL_FALLBACK;
+        return (int)((255*r+peak/2)/peak)<<16 | (int)((255*g+peak/2)/peak)<<8 | (int)((255*b+peak/2)/peak);
+    }
 
     private static int cell(float v) { return Math.clamp((int)(v*GRID),0,GRID-1); }
     void add(float x0,float y0,float x1,float y1,String name) {

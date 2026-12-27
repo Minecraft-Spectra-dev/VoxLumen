@@ -23,7 +23,8 @@ int classify(uint base) {
     uint m=a.material;
     if((m&(CUTOUT|DYNAMIC|GLASS|PARTICLE|VOLUME))!=(DYNAMIC|CUTOUT))return MIXED;
     // Sign glyphs use R8 coverage and never cast shadows. Banners store
-    // layer references in color words. Neither follows a regular alpha test.
+    // layer references in color words. Portals use projected coordinates.
+    // These surfaces cannot use an ordinary UV-based alpha test.
     if(((m>>12u)&31u)>=29u || (m&(3u<<27u))!=0u)return MIXED;
     uint slot=(m>>17)&127u;
     if(slot>=64u)return MIXED;

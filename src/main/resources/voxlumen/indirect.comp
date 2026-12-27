@@ -31,6 +31,18 @@ bool directlySampled(uint owner,vec3 from) {
     return false;
 }
 
+// Block entities have no terrain owner. Match the actual portal cell so
+// a full or empty light list cannot erase the first diffuse bounce.
+bool sampledEndPortal(vec3 point,vec3 from) {
+    for(int i=0;i<int(scene.lightCount);i++) {
+        vec3 center=scene.lights[i].centerPower.xyz;
+        if(any(greaterThan(abs(center-point),vec3(.501))))continue;
+        vec3 delta=center-from;
+        if(dot(delta,delta)<225.)return true;
+    }
+    return false;
+}
+
 // Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
 // progressively instead of re-rolling an unrelated direction every frame.
 vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify,uvec2 p) {
@@ -78,6 +90,16 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             if(segment>0 || !directlySampled(hit.owner,origin))
                 light+=weight*vec3(1.48,.29,.036);
             break;
+        }
+        if((hit.flags&PORTAL_KIND)==END_PORTAL && portalGlow()>0.) {
+            if(bounce>1u || !sampledEndPortal(p,origin))light+=weight*emitted(hit);
+            break;
+        }
+        if((hit.flags&PORTAL_KIND)==NETHER_PORTAL) {
+            if(bounce>1u || !directlySampled(hit.owner,origin)) light+=weight*emitted(hit);
+            weight*=portalTransmission(hit);
+            origin=p-n*BIAS;
+            continue;
         }
         // Direct light from the same sampled emitter has already been integrated.
         if ((((hit.flags>>8)&15u)!=0u || hasGlowMask(hit.flags)) && (segment>0 || !directlySampled(hit.owner,origin)))

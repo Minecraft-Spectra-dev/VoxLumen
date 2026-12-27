@@ -80,7 +80,8 @@
         {"id": "effects.fillLightStrength", "property": "fillLightStrength", "type": "slider", "label": "voxlumen.fillLightStrength", "hint": "voxlumen.hint.fillLightStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.glassTintStrength", "property": "glassTintStrength", "type": "slider", "label": "voxlumen.glassTintStrength", "hint": "voxlumen.hint.glassTintStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.oreGlow", "property": "oreGlow", "type": "slider", "label": "voxlumen.oreGlow", "hint": "voxlumen.hint.oreGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
-        {"id": "effects.particleGlow", "property": "particleGlow", "type": "slider", "label": "voxlumen.particleGlow", "hint": "voxlumen.hint.particleGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"}
+        {"id": "effects.particleGlow", "property": "particleGlow", "type": "slider", "label": "voxlumen.particleGlow", "hint": "voxlumen.hint.particleGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
+        {"id": "effects.portalGlow", "property": "portalGlow", "type": "slider", "label": "voxlumen.portalGlow", "hint": "voxlumen.hint.portalGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [

@@ -399,5 +399,7 @@
   "voxlumen.oreGlow": "矿脉发光",
   "voxlumen.hint.oreGlow": "根据纹理颜色和明度，仅让钻石、绿宝石、金、青金石和红石矿脉发亮。自定义纹理可能改变识别结果。",
   "voxlumen.particleGlow": "粒子发光",
-  "voxlumen.hint.particleGlow": "让火星、烟花、灵魂、末地烛等发光粒子在暗处仍然可见，普通水滴和烟雾保留环境光照。"
+  "voxlumen.hint.particleGlow": "让火星、烟花、灵魂、末地烛等发光粒子在暗处仍然可见，普通水滴和烟雾保留环境光照。",
+  "voxlumen.portalGlow": "传送门发光",
+  "voxlumen.hint.portalGlow": "调节下界传送门、末地传送门和末地折跃门的发光强度。0% 保留门面图案。"
 }

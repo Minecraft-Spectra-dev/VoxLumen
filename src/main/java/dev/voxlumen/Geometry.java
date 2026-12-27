@@ -34,7 +34,10 @@ public final class Geometry {
     // Non-glass, non-flame faces share this tag. PARTICLE distinguishes
     // luminous sprites from mineral veins, including ores held in the hand.
     static final int GLOW=3<<27;
-    // LightCoordsUtil only uses the low byte of each half.
+    // With no glass, fire kind or particle tag these bits identify portal sheets.
+    static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
+    // On dynamic particles with no flame kind the same bits identify smoke
+    // and lava droplets. LightCoordsUtil only uses the low byte of each half.
     static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
     public static int particleLight(int light,String sprite) {
         // The vanilla particles atlas uses an empty directory prefix.
@@ -76,7 +79,11 @@ public final class Geometry {
     // Store compact instances and shared model references on the CPU. Expand straight into
     // the mapped upload ring only when this section enters the GPU cache.
     // Bit order: -X, +X, -Y, +Y, -Z, +Z. A zero mask denotes a small non-cube source.
-    public record Light(float x, float y, float z, float intensity, float r,float g,float b,int mask) {}
+    public record Light(float x, float y, float z, float intensity, float r,float g,float b,int mask,boolean portal) {
+        public Light(float x,float y,float z,float intensity,float r,float g,float b,int mask) {
+            this(x,y,z,intensity,r,g,b,mask,false);
+        }
+    }
     public sealed interface Layer permits ModelQuads,PackedQuads,JoinedLayer {
         int[] faces();
         int[] materials();
@@ -133,6 +140,7 @@ public final class Geometry {
         if(pos>=0) return model;
         if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
+        if((pos&NETHER_PORTAL)!=0)model=CUTOUT|NETHER_PORTAL;
         if(level==0 && (model&GLASS)==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }

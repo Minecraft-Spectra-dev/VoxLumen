@@ -40,6 +40,7 @@ public final class Checks {
         testBuildInfo();
         testLightSet();
         testStateLights();
+        testPortalLights();
         testView();
         testCloudHistory();
         testOrbit();
@@ -1166,6 +1167,38 @@ public final class Checks {
                 check((buffer.getInt(Frame.VIEW_BYTES - 8) != 0) == (quality == 2 && n >= 8 && radius >= .03f),
                         "Dense light threshold");
             }
+    }
+    static void testPortalLights() {
+        var pixels=ByteBuffer.wrap(new byte[]{(byte)128,12,-1,127, 0,-1,0,0});
+        check(BlockSpriteIndex.portalColor(pixels,1,2)==0x4001ff,"Portal hue or alpha weighting");
+        var states=new BlockLights.Emitter[4096];
+        states[4095]=new BlockLights.Emitter("nether_portal",11,false);
+        var layer=new PackedQuads(new int[]{0x070707,-1,0,0xe8e8e8,-1,0},new int[24],new int[]{Geometry.GLASS});
+        BlockLights.bind(states,layer);
+        check(Geometry.instanceMaterial(Geometry.GLASS,layer.faces()[0])==Geometry.GLASS,"Portal leaked to another cell");
+        int sheet=Geometry.instanceMaterial(Geometry.GLASS,layer.faces()[3]);
+        check(sheet==(Geometry.NETHER_PORTAL|Geometry.CUTOUT|11<<8|4095<<12),"Portal became glass or lost its owner");
+        check(Geometry.cornerMaterial(sheet,0xf0300010,2)==sheet,"Corner skylight replaced the portal owner");
+        var nether=states[4095].finish(4095);
+        check(nether.portal() && nether.b()>nether.r() && nether.r()>5*nether.g(),"Nether portal cast");
+        var lights=new LightSet();
+        var b=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        for(String name:List.of("end_portal","end_gateway")) {
+            var end=new BlockLights.Emitter(name,15,false).finish(0);
+            check(end.portal() && end.b()>end.g() && end.g()>end.r(),"End portal cast");
+            lights.reset(.5f);
+            lights.add(end,0,0,0);
+            lights.write(b);
+            check(b.getFloat(Frame.VIEW_BYTES+12)==end.intensity()*.5f,"Portal gain ignored");
+            lights.reset(0);
+            lights.add(end,0,0,0);
+            lights.add(nether,-15,-15,-15);
+            var torch=BlockLights.source("torch",14,0,0,0,0);
+            lights.add(torch,0,0,0);
+            lights.write(b);
+            check(b.getFloat(Frame.VIEW_BYTES-4)==1 && b.getFloat(Frame.VIEW_BYTES+12)==torch.intensity(),
+                    "Disabled portal still emits or affects non-portal lights");
+        }
     }
     static void testView() {
         var out = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);

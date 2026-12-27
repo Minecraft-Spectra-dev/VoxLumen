@@ -67,6 +67,7 @@ float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 float oreGlow() { return 1.+scene.materialGain.x; }
 float particleGlow() { return 1.+scene.materialGain.y; }
+float portalGlow() { return 1.+scene.materialGain.z; }
 float glassTintStrength() { return 1.+scene.materialGain.w; }
 float fillLightStrength() { return 1.+scene.environmentGain.z; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }

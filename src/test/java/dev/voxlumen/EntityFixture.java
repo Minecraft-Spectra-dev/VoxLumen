@@ -18,6 +18,8 @@ import net.minecraft.client.model.object.banner.BannerFlagModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.blockentity.AbstractEndPortalRenderer;
+import net.minecraft.client.renderer.blockentity.TheEndPortalRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
@@ -103,11 +105,38 @@ public final class EntityFixture {
             face(data,baked|(hurt?RED_OVERLAY:0));
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
+        portals(capture,data,(Map<Identifier,Integer>)slots.get(capture));
         banners(capture,data,texture);
         signs(capture,data,texture);
         originalFlames(capture,data);
         flames(capture,data);
         leashes(capture,data);
+    }
+    private static void portals(Dynamic capture,ByteBuffer data,Map<Identifier,Integer> slots) {
+        slots.put(AbstractEndPortalRenderer.END_SKY_LOCATION,5);
+        slots.put(AbstractEndPortalRenderer.END_PORTAL_LOCATION,37);
+        var pose=new PoseStack();
+        var storage=new SubmitNodeStorage();
+        storage.setUseImprovedTransparency(true);
+        // Use the vanilla submission path directly. Constructing a block entity
+        // render state would initialize the game registries in this offline JVM.
+        class PortalFaces extends TheEndPortalRenderer {
+            static void submitFace(boolean gateway,PoseStack pose,SubmitNodeStorage storage) {
+                pose.pushPose();
+                if(!gateway) pose.mulPose(TRANSFORMATION);
+                submitCube(List.of(Direction.UP),gateway?RenderTypes.endGateway():RenderTypes.endPortal(),pose,storage);
+                pose.popPose();
+            }
+        }
+        for(boolean gateway:new boolean[]{false,true}) {
+            PortalFaces.submitFace(gateway,pose,storage);
+            capture.consume(storage);
+            for(int i=0;i<QUAD;i+=STRIDE) {
+                check(data.getFloat(i+4)==(gateway?1f:.75f),"Portal transform");
+                check(data.getFloat(i+12)==5,"End sky slot missing");
+            }
+            face(data,CUTOUT|DYNAMIC|END_PORTAL|(15<<EMISSION)|(37<<TEXTURE));
+        }
     }
     private static void banners(Dynamic capture,ByteBuffer data,Identifier atlas) {
         var model=new BannerFlagModel(BannerFlagModel.createFlagLayer(true).bakeRoot());

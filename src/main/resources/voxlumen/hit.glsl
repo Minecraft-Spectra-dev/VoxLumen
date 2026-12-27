@@ -12,6 +12,11 @@ const uint LAVA=1u<<31;
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
 const uint SOUL=1u<<27, COPPER=1u<<28;
+const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|(31u<<24);
+const uint END_PORTAL=DYNAMIC|(1u<<27), NETHER_PORTAL=2u<<27;
+#ifdef TRACE_PORTALS
+vec3 endPortalSurface(uint starSlot,uint skySlot,vec3 ray);
+#endif
 const uint SMOKE=DYNAMIC|PARTICLE|(1u<<27), SPARK=DYNAMIC|PARTICLE|(1u<<28);
 const uint PARTICLE_KIND=DYNAMIC|PARTICLE|(31u<<24);
 // Bounds carry their center and half-size in the unused UV / tint words.
@@ -41,6 +46,7 @@ struct Surface {
     vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
     float skyAccess,shade;
+    bool animated;
 };
 const uint NO_OWNER=0x3ffffffu;
 uint ownerOf(uint instance,uint flags) {
@@ -167,6 +173,10 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     if((material&DYNAMIC)!=0u) return false;
 #endif
     if((material&(GLASS|SEALED))==(GLASS|SEALED))return false;
+    uint portal=material&PORTAL_KIND;
+    // Block emitters sit between the portal faces. They must not shadow
+    // themselves, and projected End textures have no per-vertex alpha UVs.
+    if(portal==END_PORTAL || portal==NETHER_PORTAL)return !shadow;
 #ifdef CLIP_BOAT_INTERIORS
     if(!shadow && (material&WATER)!=0u && dryHull(point))return false;
 #endif
@@ -391,6 +401,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
             hit.flags&=~(15u<<20);
         }
     }
+    // A vanilla animation still advances when the procedural replacement is off.
+    // Keep this independent of the material tag which is cleared below.
+    uint animation=hit.flags&FIRE_KIND;
+    hit.animated=(hit.flags&(DYNAMIC|LAVA))!=0u || (hit.flags&PORTAL_KIND)==NETHER_PORTAL ||
+                 animation==FLAME || animation==WICK;
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
     if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
@@ -401,6 +416,16 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     if(glassJoin(hit.flags)) {
         hit.base=cameraDye(hit.flags>>24)*cameraDye((hit.flags>>12)&31u);
         hit.alpha=0.;
+        return true;
+    }
+    if((hit.flags&PORTAL_KIND)==END_PORTAL) {
+#ifdef TRACE_PORTALS
+        hit.base=endPortalSurface((hit.flags>>17)&127u,uint(a.u),d);
+#else
+        // Diffuse bounces see the mean colour instead of a random hot star.
+        hit.base=vec3(.014,.053,.075);
+#endif
+        hit.alpha=1.;
         return true;
     }
 #ifdef TRACE_FIRE

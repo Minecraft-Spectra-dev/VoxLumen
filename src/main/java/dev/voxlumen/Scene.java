@@ -169,7 +169,7 @@ final class Scene implements AutoCloseable {
                           double seconds,WaterContacts.Snapshot events,Kernels kernels) {
         Vec3 eye=view.eye();
         accel.begin();
-        lights.reset();
+        lights.reset(config.effects().portalGlow()*.01f);
         if(config.handLighting()) geometry.addLights(lights);
         int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
         int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)));

@@ -21,7 +21,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
                           int nightBrightness, int fillLightStrength, int glassTintStrength,
-                          int oreGlow, int particleGlow) {}
+                          int oreGlow, int particleGlow, int portalGlow) {}
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -171,7 +171,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                         number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
                         number(p,"nightBrightness",0,200),number(p,"fillLightStrength",0,200),
                         number(p,"glassTintStrength",0,200),number(p,"oreGlow",0,300),
-                        number(p,"particleGlow",0,300)),
+                        number(p,"particleGlow",0,300),number(p,"portalGlow",0,300)),
             new Grading(ToneMap.parse(value(p,"toneMap")),
                     AutoExposure.parse(value(p,"autoExposure")),
                     number(p,"exposureTenths",-40,40),
@@ -280,6 +280,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     glassTintStrength=%d
                     oreGlow=%d
                     particleGlow=%d
+                    portalGlow=%d
                     # ACES, AGX, REINHARD, LINEAR.
                     toneMap=%s
                     # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
@@ -314,6 +315,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             effects.atmosphere,effects.fogDensity,effects.skySaturation,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
                             effects.glassTintStrength,effects.oreGlow,effects.particleGlow,
+                            effects.portalGlow,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);
