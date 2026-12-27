@@ -56,7 +56,13 @@ vec4 lowerLayer(vec3 d) {
     float budget=float(steps)*clamp(mix(.40,.78,detail)*cells,1.0,mix(2.7,4.2,detail));
     float dt=span/budget;
     float footprint=cells/budget;
-    float octaves=clamp(mix(1.25,2.5,detail)-log2(max(.0001,footprint)),1.0,scene.cloudShape.y);
+    // Project the angular texel footprint onto the cloud deck. CloudNoise's
+    // first lobe has 5 cells per 4 units, then frequencies roughly double.
+    // Fade erosion too fine for this direction before it aliases into squares.
+    float angular=2.*dot(abs(d),vec3(1))/scene.cloudShape.z;
+    float widthCells=angular*(start+.5*span)*scene.cloudShape.x;
+    float limit=1.+log2(.4/max(1e-6,widthCells));
+    float octaves=clamp(min(limit,mix(1.25,2.5,detail)-log2(max(.0001,footprint))),1.0,scene.cloudShape.y);
     vec3 lightStep=sun*factor*depth;
     float optical=lowOptical();
     float trans=1;
@@ -146,5 +152,5 @@ void main() {
     vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
     float y=1-abs(xz.x)-abs(xz.y);
     vec4 c=integrate(normalize(vec3(xz.x,down?-y:y,xz.y)));
-    clouds.pixels[id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
+    clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
 }

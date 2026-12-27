@@ -7,13 +7,14 @@ import static dev.voxlumen.Geometry.*;
 
 /** Real Vulkan output. The lower half sees water reflecting a row of emissive pillars. */
 final class WeatherProbe {
-    static final int FRAMES=38;
+    static final int FRAMES=40;
     private static final int W=384,H=216;
     private static final int[][] output=new int[FRAMES][W*H];
 
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
-        boolean aboveClear=f==37;
+        boolean aboveClear=f==37, scaled=f==38;
         if(aboveClear)f=16;
+        if(scaled || f==39)f=14; // Same view and march quality, change map size only.
         var properties=ProbeSettings.baseline();
         properties.setProperty("waterWaves",Boolean.toString(f>=1 && f<=5 || f>=28));
         properties.setProperty("volumetricClouds",Boolean.toString(!aboveClear && f>=6 && f<28));
@@ -27,7 +28,10 @@ final class WeatherProbe {
         if(f==9) properties.setProperty("cloudCoverage","0");
         if(f==10 || f==11) properties.setProperty("cloudSpeed","0");
         if(f==13) properties.setProperty("cloudQuality","0");
-        if(f==14) properties.setProperty("cloudQuality","2");
+        if(f==14) {
+            properties.setProperty("cloudQuality","2");
+            properties.setProperty("cloudResolution",scaled?"150":"100");
+        }
         if(f==15 || f==16) properties.setProperty("cloudCoverage","95");
         var cfg=Config.parse(properties);
         var scene=frame.sceneUpload.mapped;
@@ -75,6 +79,8 @@ final class WeatherProbe {
             case 15 -> check(changed(0,f,108,H)>1000,"Inside cloud layer");
             // Keep the altitude-dependent atmospheric path identical.
             case 37 -> check(changed(16,f,108,H)==0,"Clouds above upper boundary");
+            case 38 -> check(changed(14,f,108,H)>0 && changed(0,f,108,H)>1000,"Cloud resolution did not affect the sky");
+            case 39 -> check(changed(14,f,108,H)==0,"Stale sky after restoring the cloud resolution");
             case 18 -> check(Arrays.equals(output[6],output[f]),"Cloud restart");
             case 29 -> check(changed(28,29,0,108)>400 && changed(28,29,108,H)==0,"Spectrum detail");
             case 31 -> check(changed(30,31,0,108)>400 && changed(30,31,108,H)==0,"Wavelength control");

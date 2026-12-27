@@ -375,5 +375,7 @@
   "voxlumen.precipitation": "Rain and snow",
   "voxlumen.hint.precipitation": "Draw rain streaks, snowflakes and splashes. Weather, clouds and wet surfaces remain independent.",
   "voxlumen.lightning": "Lightning",
-  "voxlumen.hint.lightning": "Draw bolts and light the scene. The game’s reduced-flash accessibility setting still applies."
+  "voxlumen.hint.lightning": "Draw bolts and light the scene. The game’s reduced-flash accessibility setting still applies.",
+  "voxlumen.cloudResolution": "Cloud resolution",
+  "voxlumen.hint.cloudResolution": "Scale the maps for both cloud decks. View size and GPU limits also affect the result. Higher values smooth edges and cost more to update."
 }

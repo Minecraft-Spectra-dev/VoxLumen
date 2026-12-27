@@ -28,7 +28,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 environmentGain;
     vec4 air;           // relative density, range, forward scattering, cloud shadow strength
     vec4 volumeLight;   // active sun or moon, local, lightning, underwater gain
-    uvec4 volumeGrid;   // columns, rows, depth slices, base index after both cloud hemispheres
+    uvec4 volumeGrid;   // columns, rows, depth slices, base index after sky and active cloud maps
     vec4 highCloud;   // wind-relative upper xz, coverage, extinction (zero disables the layer)
     vec4 cloudProfile;// upper base, upper thickness, lower type, upper type
     vec4 orbit;       // cloud deck xz, ring revolutions, altitude blend (0..1) or End (-1)
@@ -51,6 +51,10 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uint puddleRadius, puddleStart; // chunk radius and first vec4 after instances / strike trees
     uvec4 objects[]; // vertex buffer device address (lo,hi), number of opaque quads, reserved
 } scene;
+
+// Binding 9. Keep the cached sky at a fixed address as the cloud maps resize.
+const ivec2 SKY_RES=ivec2(128,80);
+const int SKY_BASE=0, CLOUD_BASE=SKY_RES.x*SKY_RES.y;
 
 float cloudCeiling() {
     return scene.highCloud.w>0. ? scene.cloudProfile.x+scene.cloudProfile.y : scene.cloudLayer.x+scene.cloudLayer.y;

@@ -179,8 +179,9 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat(cloud.height()).putFloat(cloud.thickness()).putFloat(cloud.coverage() * .01f)
            .putFloat(cloud.enabled() ? cloud.density() * .01f : 0);
         boolean active = sky && orbit < 1 && cloud.enabled() && cloud.density() > 0 && cloud.coverage() > 0;
+        int side = active ? CloudHistory.side(out.getInt(9*16+12), cloud.quality(), cfg.effects().cloudResolution()) : 0;
         out.putFloat((float) frequency).putFloat(cloud.detail())
-           .putFloat(active ? 320 + 192 * cloud.quality() : 0).putFloat(10 + 6 * cloud.quality());
+           .putFloat(side).putFloat(10 + 6 * cloud.quality());
     }
 
     static void writeEffects(ByteBuffer out, Config cfg) {

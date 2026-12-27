@@ -17,7 +17,6 @@ final class Kernels implements AutoCloseable {
     private final CloudHistory cloudHistory = new CloudHistory();
     private final long orbitalTrace;
     private boolean noiseReady;
-    static final int MAX_SKY = 704;
 
     Kernels(Gpu gpu) {
         this.gpu = gpu;
@@ -408,8 +407,6 @@ final class Kernels implements AutoCloseable {
     void record(VkCommandBuffer cmd, Frame frame, Accel.Structure tlas, long[] views, Images images,
                 RenderSize size, boolean odd, long target, View viewState, boolean reset, long now) {
         var view = frame.sceneUpload.mapped;
-        int side = (int) view.getFloat(Frame.VIEW_BYTES - 24);
-        if (side < 0 || side > MAX_SKY || side % 16 != 0) throw new IllegalStateException("Invalid cloud map side");
         initializeNoise(cmd);
         images.output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
         int bytes = Volumetrics.bytes(view);
@@ -436,12 +433,8 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.SKY);
         int stride = cloudHistory.stride(view, reset || replaced);
         if (stride > 0) {
-            float y = view.getFloat(Frame.VIEW_BYTES - 56), bottom = view.getFloat(Frame.VIEW_BYTES - 48);
-            float ceiling = view.getFloat(Frame.HIGH_CLOUD + 12) > 0
-                    ? view.getFloat(Frame.HIGH_CLOUD + 16) + view.getFloat(Frame.HIGH_CLOUD + 20)
-                    : bottom + view.getFloat(Frame.VIEW_BYTES - 44);
-            boolean inside = y > bottom && y < ceiling;
-            dispatch(cmd, clouds, side / stride, (inside ? side * 2 : side) / stride);
+            int span = (int) view.getFloat(CloudHistory.SIDE) / stride;
+            dispatch(cmd, clouds, span, span * CloudHistory.hemispheres(view));
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.CLOUDS);

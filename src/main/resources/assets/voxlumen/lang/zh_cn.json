@@ -375,5 +375,7 @@
   "voxlumen.precipitation": "显示雨雪",
   "voxlumen.hint.precipitation": "绘制雨丝、雪花和飞溅水花。天气、云层及潮湿地面仍独立变化。",
   "voxlumen.lightning": "闪电与电光",
-  "voxlumen.hint.lightning": "绘制闪电并让它照亮场景。保留原版减弱闪光的辅助功能。"
+  "voxlumen.hint.lightning": "绘制闪电并让它照亮场景。保留原版减弱闪光的辅助功能。",
+  "voxlumen.cloudResolution": "云层分辨率",
+  "voxlumen.hint.cloudResolution": "单独调整两层云图的边长。实际分辨率随视口和显存上限变化，提高后云边更平滑，更新开销也更大。"
 }

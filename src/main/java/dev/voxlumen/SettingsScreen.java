@@ -396,6 +396,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("highCloudGap", 240, 3600, 20, "");
                 slider("highCloudSpeed", 0, 400, 1, "%");
                 toggle("precipitation");
+                slider("cloudResolution", 50, 150, 5, "%");
             }
             case "grading" -> {
                 gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());

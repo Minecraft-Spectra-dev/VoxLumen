@@ -156,14 +156,55 @@ public final class Checks {
             view.putFloat(Frame.SKY_OFFSET+12,1);
             Volumetrics.plan(view,1<<27);
             check(view.getFloat(Volumetrics.AIR+4)==48 && view.getInt(Volumetrics.GRID+4)==new int[]{96,160,240}[quality] &&
-                    view.getInt(Volumetrics.GRID+12)==Volumetrics.CLOUD_PIXELS && Volumetrics.bytes(view)<(1<<27),"Bounded grid");
+                    view.getInt(Volumetrics.GRID+12)==Volumetrics.SKY_PIXELS && Volumetrics.bytes(view)<(1<<27),"Bounded grid");
             Volumetrics.plan(view,1<<23);
             check(Volumetrics.bytes(view)<=(1<<23),"Grid fitting");
         }
         p.setProperty("volumetricLighting","false");
         Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
         Volumetrics.plan(view,1<<27);
-        check(view.getLong(Volumetrics.GRID)==0 && view.getFloat(Volumetrics.LIGHT+12)==0,"Master switch");
+        check(view.getLong(Volumetrics.GRID)==0 && view.getFloat(Volumetrics.LIGHT+12)==0 &&
+                Volumetrics.bytes(view)==8*Volumetrics.SKY_PIXELS,"Master switch preserves the sky table");
+    }
+    private static void testCloudBudget() {
+        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        scene.putFloat(44,120).putFloat(Frame.SUN_OFFSET+4,.7f).putFloat(Frame.SUN_OFFSET+12,1)
+                .putFloat(Frame.SKY_OFFSET+12,1).putInt(144,960).putInt(148,540).putInt(152,1920).putInt(156,1080);
+        var p=ProbeSettings.baseline();
+        p.setProperty("volumetricLighting","true");
+        p.setProperty("volumeQuality","2");
+        p.setProperty("highClouds","true");
+        p.setProperty("cloudResolution","100");
+        var eye=new net.minecraft.world.phys.Vec3(0,70,0);
+        for(int quality=0;quality<3;quality++) {
+            p.setProperty("cloudQuality",Integer.toString(quality));
+            View.writeAtmosphere(scene.position(13*16),eye,0,Config.parse(p),true);
+            Volumetrics.plan(scene,1<<27);
+            int side=(int)scene.getFloat(CloudHistory.SIDE);
+            check(side==new int[]{368,592,800}[quality],"Cloud resolution follows output height "+quality);
+            check(scene.getInt(Volumetrics.GRID+12)==Volumetrics.SKY_PIXELS+side*side,"Sky table and single hemisphere");
+        }
+        scene.putInt(144,3840).putInt(148,2160).putInt(152,3840).putInt(156,2160);
+        p.setProperty("cloudResolution","150");
+        eye=new net.minecraft.world.phys.Vec3(0,1520,0); // Above low clouds but below high clouds.
+        View.writeAtmosphere(scene.position(13*16),eye,0,Config.parse(p),true);
+        Volumetrics.plan(scene,1<<27);
+        int side=(int)scene.getFloat(CloudHistory.SIDE);
+        check(side==1344 && scene.getInt(Volumetrics.GRID+12)==Volumetrics.SKY_PIXELS+2*side*side &&
+                scene.getInt(Volumetrics.GRID+4)==240 && Volumetrics.bytes(scene)<=(1<<27),"4K dual-layer sky and air");
+        Volumetrics.plan(scene,1<<23);
+        int fitted=(int)scene.getFloat(CloudHistory.SIDE);
+        check(fitted>0 && fitted<side && fitted%16==0 &&
+                scene.getInt(Volumetrics.GRID+12)==Volumetrics.SKY_PIXELS+2*fitted*fitted &&
+                scene.getInt(Volumetrics.GRID)>0 && Volumetrics.bytes(scene)<=(1<<23),"Tight cloud and air budget");
+        p.setProperty("cloudResolution","50");
+        p.setProperty("highClouds","false");
+        p.setProperty("volumetricLighting","false");
+        View.writeAtmosphere(scene.position(13*16),eye,0,Config.parse(p),true);
+        Volumetrics.plan(scene,1<<27);
+        check(scene.getFloat(CloudHistory.SIDE)==448 && Volumetrics.bytes(scene)==8*(Volumetrics.SKY_PIXELS+448*448),
+                "Low resolution above a single layer with air disabled");
+        expectFailure(()->CloudHistory.fit(scene.putFloat(CloudHistory.SIDE,513),1<<27));
     }
     private static ByteBuffer atmosphere(double y,double time,Config cfg,boolean sky,boolean end) {
         var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
@@ -212,6 +253,7 @@ public final class Checks {
         check(atmosphere(5000,0,Config.parse(p),true,false).getFloat(o+12)==0,"Orbit started inside high cloud layer");
     }
     private static void testCloudHistory() {
+        testCloudBudget();
         var noise=ByteBuffer.allocate(CloudNoise.BYTES);
         CloudNoise.fill(noise);
         var source=new java.util.SplittableRandom(0x56b10c);
@@ -268,6 +310,14 @@ public final class Checks {
         check(history.stride(scene,false)==1,"Upper cloud type change");
         scene.putFloat(Frame.HIGH_CLOUD+16,2960);
         check(history.stride(scene,false)==1,"Upper cloud height change");
+        scene.putFloat(origin,255.9996f).putFloat(origin+8,700).putFloat(CloudHistory.SIDE,1344)
+                .putFloat(Frame.HIGH_CLOUD,63.9998f).putFloat(Frame.HIGH_CLOUD+20,240);
+        check(history.stride(scene,false)==1,"Finer cloud map");
+        check(history.stride(scene.putFloat(origin,.0001f).putFloat(Frame.HIGH_CLOUD,.0001f),false)==2,
+                "Wind wrap invalidated all directions");
+        check(history.stride(scene.putFloat(origin+8,700.01f),false)==1,"Crossed cloud base without a full refresh");
+        check(history.stride(scene.putFloat(origin+8,700.05f),false)==2,"Small vertical camera movement");
+        check(history.stride(scene.putFloat(origin,.00175f),false)==1,"High-resolution cloud drift");
     }
     private static void testWeather() {
         var data=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder());

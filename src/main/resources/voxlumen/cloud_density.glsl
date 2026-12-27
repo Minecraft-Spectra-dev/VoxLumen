@@ -57,15 +57,19 @@ float highDensity(vec3 p,float footprint) {
     float area=noiseAt(vec3(mat2(2,1,-1,2)*xz,51.));
     float field=mix(bank,area,.36)+scene.highCloud.z-.99+.14*veil;
     if(field<-.34) return 0.;
-    // Bend multiple scales together. Integer rotations retain the periodic boundary.
-    vec2 q=mat2(2,1,-1,2)*xz;
-    float curl=noiseAt(vec3(mat2(2,-1,1,2)*q,31.));
-    q+=vec2(.42*area,.53*bank+.18*area+.067*curl);
-    float ridge=noiseAt(vec3(q*vec2(2,3),12.));
-    float wisps=noiseAt(vec3(q*vec2(3,8)+.32*ridge,24.));
-    float fine=noiseAt(vec3(q*vec2(5,17)+.39*wisps,44.));
+    // Skip unresolved bands on long grazing paths. Integer rotations retain
+    // the periodic boundary, and each finer band depends only on coarser ones.
     vec3 pass=1.-smoothstep(vec3(.35),vec3(1.2),footprint*vec3(3,8,17));
-    float streak=.5+dot(vec3(.41,.37,.22)*pass,vec3(ridge,wisps,fine)-.5);
+    float streak=.5;
+    if(pass.x>0.) {
+        vec2 q=mat2(2,1,-1,2)*xz;
+        float curl=noiseAt(vec3(mat2(2,-1,1,2)*q,31.));
+        q+=vec2(.42*area,.53*bank+.18*area+.067*curl);
+        float ridge=noiseAt(vec3(q*vec2(2,3),12.));
+        float wisps=pass.y>0.?noiseAt(vec3(q*vec2(3,8)+.32*ridge,24.)):.5;
+        float fine=pass.z>0.?noiseAt(vec3(q*vec2(5,17)+.39*wisps,44.)):.5;
+        streak+=dot(vec3(.41,.37,.22)*pass,vec3(ridge,wisps,fine)-.5);
+    }
     float ice=smoothstep(-.16,.38,field+(.74-.54*veil)*(streak-.5));
     return ice*(.45+streak)*smoothstep(.0,.34,h)*(1.-smoothstep(.54,1.,h));
 }
