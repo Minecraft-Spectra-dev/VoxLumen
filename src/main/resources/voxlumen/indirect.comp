@@ -39,7 +39,16 @@ vec3 bounceDirection(vec3 normal,uint ordinal,bool stratify,uvec2 p) {
         // Each 2x2 footprint visits all quadrants, each 4x4 all sixteen
         // strata. Keep per-pixel jitter within each cell and rotate over time.
         uvec2 cell=((p&1u)<<1u)|(((p>>1u)^p.yx)&1u);
-        u=(vec2(cell)+u)*.25;
+        if(scene.sky.w<.5) {
+            // A distant lavafall can subtend a narrow strip of the hemisphere.
+            // Multi-jitter the same sixteen rays: in addition to the 4x4 cells,
+            // each 1x16 and 16x1 strip gets exactly one sample. Scramble the
+            // subcell ordering per footprint so the grid is not visible.
+            uvec2 block=p>>2u;
+            uint h=(block.x*1597334677u)^(block.y*3812015801u);
+            uvec2 sub=cell.yx^(uvec2(h>>16u,h>>24u)&3u);
+            u=(vec2(cell*4u+sub)+u)*.0625;
+        } else u=(vec2(cell)+u)*.25;
     }
     u=fract(u+float(ordinal)*vec2(.754877666,.569840296));
     float z=1-2*u.x;

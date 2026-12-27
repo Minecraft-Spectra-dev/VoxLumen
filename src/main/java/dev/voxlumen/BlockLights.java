@@ -66,7 +66,10 @@ public final class BlockLights {
             }
         }
         Light finish(int key) {
-            if(!any && solid) return null;
+            // Lava is not a solid block. Interior cells of a lake still report
+            // emission 15, but have no faces, and would evict exposed sources
+            // from the direct sampler's finite list. Keep invisible light blocks.
+            if(!any && (solid || id.equals("lava"))) return null;
             int sides=partial?0:mask;
             float x=.5f,y=.5f,z=.5f;
             if(any && sides==0) {

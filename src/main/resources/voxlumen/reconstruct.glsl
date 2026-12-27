@@ -7,8 +7,8 @@ void unpackGuide(uvec4 g,out vec3 direct,out vec3 response) {
     response=vec3(pair.y,unpackHalf2x16(g.z));
 }
 
-// Snow and thin ice reveal small errors in indirect lighting. Gather a sparse
-// second ring after temporal resolve, without feeding the blur back into history.
+// Snow, thin ice and newly visible skyless surfaces reveal small errors in
+// indirect lighting. Never feed the second ring back into temporal history.
 vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     vec3 direct,response;
     unpackGuide(g,direct,response);
@@ -16,14 +16,19 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     center.packed=geometryOf(center.packed);
     uint quality=scene.mode.z&255u;
     bool ice=(raw.y>>31)!=0u;
-    float gain=ice?1.-smoothstep(12.,36.,float((raw.y>>16)&127u)):smoothstep(.5,.8,luma(response));
-    if(quality!=0u && scene.mode.y>1u && gain>0 &&
+    float age=float((raw.y>>16)&127u);
+    float gain=ice?1.-smoothstep(12.,36.,age):smoothstep(.5,.8,luma(response));
+    // In the Nether a single secondary hit on an unlisted lava cell can
+    // dominate the first few frames. Only borrow diffuse irradiance from
+    // receivers without local shadows. Keep the primary albedo and emission.
+    float warmup=scene.sky.w<.5 && !ice && (raw.w&LOCAL_MASK)==0u && scene.mode.w==IN_AIR && any(greaterThan(response,vec3(0)))
+            ? 1.-smoothstep(4.,16.,age) : 0.;
+    if(quality!=0u && scene.mode.y>1u && (gain>0 || warmup>0) &&
             (center.packed&(SKY_BIT|HAND_BIT|MOVING_BIT))==0u && (ice || (center.packed&SPEC_BIT)==0u)) {
         float sigma=unpackHalf2x16(raw.y&0x7f800000u).y;
         float mean=luma(center.rgb);
-        gain*=smoothstep(.14,.65,sigma/(mean+.01));
+        gain=max(warmup,gain*smoothstep(.14,.65,sigma/(mean+.01)));
         if(gain>0) {
-            float age=float((raw.y>>16)&127u);
             float limit=.002+.06*mean+sigma*inversesqrt(max(1.,age)*(quality==2u?3.:1.5));
             vec3 total=center.rgb;
             float weights=1;
@@ -41,7 +46,16 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
                 // Compare planes even at grazing angles.
                 // An adjacent thin snow layer can have the same normal.
                 if(abs(plane-dot(normal,rayDirection(at))*tap.depth)>.009+.0016*center.depth) continue;
-                float d=(luma(tap.rgb)-mean)/limit;
+                float threshold=limit;
+                if(warmup>0.) {
+                    if((neighbor.w&LOCAL_MASK)!=0u)continue;
+                    // Use the uncertainty of both estimates. A tap that happened
+                    // to miss the source has zero variance but is not certain.
+                    float otherSigma=unpackHalf2x16(neighbor.y&0x7f800000u).y;
+                    float otherAge=float((neighbor.y>>16)&127u);
+                    threshold=max(limit,.002+.06*luma(tap.rgb)+otherSigma*inversesqrt(max(1.,otherAge)*(quality==2u?3.:1.5)));
+                }
+                float d=(luma(tap.rgb)-mean)/threshold;
                 float w=(x*y==0?.9:.6)/(1+d*d);
                 total+=w*tap.rgb;
                 weights+=w;

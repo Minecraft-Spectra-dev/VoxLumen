@@ -11,7 +11,7 @@ final class DenoiseProbe {
     static final int W=640,H=360,STILL=64,SWITCH=96,DENSE=120,PERIOD=32;
     static final int OCCLUSION=DENSE+PERIOD*2,REVEAL=OCCLUSION+24,NOISY=REVEAL+24;
     static final int DARK=NOISY+40,RELIGHT=DARK+24,SHADOW=RELIGHT+16;
-    static final int ENTITY=SHADOW+64,ENTITY_MOVE=ENTITY+36,FRAMES=ENTITY_MOVE+36;
+    static final int ENTITY=SHADOW+64,ENTITY_MOVE=ENTITY+36,NETHER=ENTITY_MOVE+36,FRAMES=NETHER+49;
     private static double edgeNoise,edgePeak,edgeMean;
     private static int edgeCount;
     private static double entSum,entEnergy,entSpatial,entTemporal,entPeak;
@@ -22,6 +22,7 @@ final class DenoiseProbe {
     private static final double[] last=new double[W*H],means=new double[FRAMES];
     private static double sum,spatial,temporal,energy,peak;
     private static double borderDelta,borderPeak;
+    private static double lavaFirst,lavaMean,lavaSpatial,lavaTemporal;
     private static int samples;
     private static void check(boolean ok,String problem) {
         if(!ok) throw new AssertionError(problem);
@@ -43,6 +44,18 @@ final class DenoiseProbe {
         b.putFloat(96,0).putFloat(108,f==0 || f==STILL?0:1).putFloat(140,0);
         b.putFloat(128,.205f).putFloat(132,.205f).putFloat(136,.205f);
         var dst=frame.dynamicUpload.mapped.clear();
+        if(f>=NETHER) {
+            // Skyless wall lit by a narrow strip of lava behind the camera.
+            // Deliberately outside the explicit emitter list. Jump to a much
+            // brighter dimension and return with the first frame's sequence.
+            int phase=f-NETHER;
+            b.putInt(160,phase==48?0:phase).putFloat(108,phase==0 || phase>=47?0:1);
+            float fog=phase==47?.92f:.08f;
+            b.putFloat(124,0).putFloat(128,fog).putFloat(132,fog).putFloat(136,fog);
+            wall(dst,-6,6,-4,4,-3,0xffacacac,0);
+            if(phase!=47)wall(dst,-.25f,.25f,-.95f,.95f,.4f,-1,Geometry.LAVA | 15<<Geometry.EMISSION);
+            return dst.position()/Geometry.QUAD;
+        }
         if(f>=ENTITY) {
             // Dark angled + layered entity with a soft local torch and rare indirect emitter,
             // under steady camera pan (2 px/frame) and then simultaneous entity motion (+1 px/frame).
@@ -142,6 +155,10 @@ final class DenoiseProbe {
     static void pixels(ByteBuffer b,int f,boolean sr) {
         double[] y=new double[W*H];
         for(int i=0;i<y.length;i++) y[i]=luma(b.getInt(i*4));
+        if(f>=NETHER) {
+            lavaPixels(b,y,f-NETHER,sr);
+            return;
+        }
         if(f>=32 && f<STILL) {
             for(int j=0;j<H;j++) for(int i=0;i<W;i+=(j==0 || j==H-1 ? 1:W-1)) {
                 int k=j*W+i;
@@ -214,7 +231,7 @@ final class DenoiseProbe {
                     check(entTemporal/entSamples<.70,"High temporal noise on panning dark entity");
                 }
             }
-            if(f==FRAMES-1) {
+            if(f==NETHER-1) {
                 double m=walkSum/walkSamples;
                 double sig=Math.sqrt(Math.max(0,walkEnergy/walkSamples-m*m));
                 System.out.printf(Locale.ROOT,"ENTITY walk mean=%.3f sigma=%.3f highFreq=%.4f delta=%.4f peak=%.1f%n",
@@ -309,6 +326,34 @@ final class DenoiseProbe {
                 System.out.printf(Locale.ROOT,"FILTER reveal dark=%.3f first=%.3f second=%.3f stable=%.3f%n",
                         means[REVEAL-1],means[REVEAL],means[REVEAL+1],light);
                 check(light-means[REVEAL-1]>12 && Math.abs(means[REVEAL]-light)<1,"Stale moving shadow");
+            }
+        }
+    }
+    private static void lavaPixels(ByteBuffer b,double[] y,int phase,boolean sr) {
+        double mean=0,high=0,delta=0;
+        for(int j=H/2-48;j<H/2+48;j++)for(int i=W/2-64;i<W/2+64;i++) {
+            int k=j*W+i;
+            mean+=y[k];
+            high+=Math.abs(y[k]-.25*(y[k-1]+y[k+1]+y[k-W]+y[k+W]));
+            delta+=Math.abs(y[k]-last[k]);
+            if(!sr && phase==0)reference[k]=b.getInt(4*k);
+            if(!sr && phase==48)check(reference[k]==b.getInt(4*k),"Old dimension leaked into fresh lava frame");
+        }
+        System.arraycopy(y,0,last,0,y.length);
+        int area=96*128;
+        if(phase==0)lavaFirst=high/area;
+        if(phase>=31 && phase<47) {
+            lavaMean+=mean/(16*area);
+            lavaSpatial+=high/(16*area);
+            lavaTemporal+=delta/(16*area);
+        }
+        if(phase==47)check(mean/area>lavaMean+40,"Dimension switch did not replace dark history");
+        if(phase==48) {
+            System.out.printf(Locale.ROOT,"LAVA GI firstHF=%.3f mean=%.3f stableHF=%.3f delta=%.3f%n",
+                    lavaFirst,lavaMean,lavaSpatial,lavaTemporal);
+            if(!sr && Integer.getInteger("voxlumen.filter",2)==2) {
+                check(lavaMean>3 && lavaMean<40,"Missing or clipped indirect lava light");
+                check(lavaFirst<4 && lavaSpatial<1 && lavaTemporal<1,"Unstable skyless lava irradiance");
             }
         }
     }
