@@ -21,7 +21,8 @@ final class StormProbe {
         ROOF, CLEAR_AGAIN, PAUSED, OVERCAST, THUNDER, GROUND, SPLASH, FALLING, FROST, FROST_CONTROL,
         LAKE, WET_LAKE, RIPPLE, SNOW_LAKE, SNOW_CONTROL
     }
-    static final int W=1280,H=720,FRAMES=Shot.values().length;
+    private static final int AIR_FRAMES=Shot.values().length;
+    static final int W=1280,H=720,FRAMES=AIR_FRAMES+PuddleProbe.FRAMES;
     private static final EnumMap<Shot,int[]> captures=new EnumMap<>(Shot.class);
     static void quad(ByteBuffer b,int color,int flags,float... xyz) {
         for(int i=0;i<4;i++) b.putFloat(xyz[3*i]).putFloat(xyz[3*i+1]).putFloat(xyz[3*i+2])
@@ -31,6 +32,7 @@ final class StormProbe {
         quad(b,color,flags,-40,-30,z,40,-30,z,40,30,z,-40,30,z);
     }
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
+        if(f>=AIR_FRAMES)return PuddleProbe.mesh(frame,f-AIR_FRAMES);
         Shot shot=Shot.values()[f];
         boolean lake=shot.ordinal()>=Shot.LAKE.ordinal();
         boolean ground=shot.ordinal()>=Shot.GROUND.ordinal() && !lake;
@@ -177,6 +179,10 @@ final class StormProbe {
         else check(moved==0,"Rain rings in snow");
     }
     static void pixels(ByteBuffer src,ByteBuffer guides,int f,Reconstruction mode) {
+        if(f>=AIR_FRAMES) {
+            PuddleProbe.pixels(src,guides,f-AIR_FRAMES,mode);
+            return;
+        }
         var shot=Shot.values()[f];
         var data=new int[W*H];
         src.asIntBuffer().get(data);
@@ -186,7 +192,7 @@ final class StormProbe {
         if(shot==Shot.SNOW || shot==Shot.SNOW_LATER)checkCrystals(data);
         checkRings(shot,guides);
         System.out.printf("Storm %s | center %08x | changed %d%n",shot,data[H/2*W+W/2],delta(Shot.DRY,shot));
-        if(f!=FRAMES-1)return;
+        if(f!=AIR_FRAMES-1)return;
         int rain=delta(Shot.RAIN,Shot.RAIN_LATER),snow=delta(Shot.SNOW,Shot.SNOW_LATER);
         int window=delta(Shot.WINDOW,Shot.WINDOW_LATER),wall=delta(Shot.WALL,Shot.BLOCKED);
         System.out.printf("Storm | rain %d snow %d window %d wall %d%n",rain,snow,window,wall);
@@ -207,5 +213,7 @@ final class StormProbe {
                     change(Shot.WET_LAKE,Shot.RIPPLE,0,W,H/2,H,4)==0,"Missing or misplaced rain rings");
             check(delta(Shot.SNOW_LAKE,Shot.SNOW_CONTROL)==0,"Rain rings in snow");
         }
+        captures.clear();
+        before=null;
     }
 }

@@ -102,6 +102,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("handLighting");
                 toggle("firstPersonPlayer");
                 toggle("stainedGlassTexture");
+                toggle("rainPuddles");
+                slider("puddleDistance",1,32,1,"");
             }
             case "water" -> {
                 toggle("waterWaves");

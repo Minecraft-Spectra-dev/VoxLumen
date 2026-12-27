@@ -24,6 +24,23 @@ float rainExposure(vec3 p) {
     if((c&3u)!=1u || abs(weatherHeights(c).x-p.y)>.56)return 0.;
     return scene.weather.x*weatherFade(p);
 }
+// Puddles use the actual rain-receiving height, even outside the vanilla
+// particle radius. Each chunk stores 16x16 signed heights, eight per vec4.
+float puddleExposure(vec3 p) {
+    float range=min(scene.forwardFar.w,16.*float(scene.puddleRadius));
+    float d=length(p);
+    if(d>=range)return 0.;
+    ivec2 block=scene.weatherOrigin+ivec2(floor(scene.weatherOffset+p.xz));
+    ivec2 chunk=(block>>4)-(scene.weatherOrigin>>4);
+    int r=int(scene.puddleRadius);
+    if(any(greaterThan(abs(chunk),ivec2(r))))return 0.;
+    int tile=(chunk.y+r)*(2*r+1)+chunk.x+r;
+    int cell=(block.y&15)*16+(block.x&15);
+    uvec4 row=scene.objects[scene.puddleStart+uint(tile*32+(cell>>3))];
+    int top=bitfieldExtract(int(row[(cell>>1)&3]),(cell&1)*16,16);
+    if(top==-32768 || abs(float(top)-(scene.cloudOrigin.z+p.y))>.56)return 0.;
+    return scene.weather.x*(1.-smoothstep(.80*range,range,d));
+}
 // Walk the short local column grid exactly. Counting equally spaced point
 // samples instead produces hard bands across the mist at a dry biome edge.
 float weatherVisibility(vec3 origin,vec3 d,float distance) {

@@ -63,6 +63,22 @@ vec3 distantFog(vec3 d) {
     if(scene.strikeCount>0u && scene.sky.w>.5)fog+=lightningSky(d);
     return fog;
 }
+
+// Rotate each band relative to the block grid. All coefficients are multiples
+// of 1/16 so a 1024-block origin wrap is seamless on the 64-cell noise texture.
+float puddleFilm(vec2 position,float facing,float travel) {
+    vec2 q=(vec2(scene.weatherOrigin&1023)+scene.weatherOffset+position)/16.;
+    float footprint=2.*scene.upY.w*travel/(float(scene.dims.y)*max(.025,facing));
+    float broad=noiseAt(vec3(mat2(5,3,-3,5)*q,12.))-.5;
+    float banks=noiseAt(vec3(mat2(12,-7,7,12)*q,31.))-.5;
+    float edges=noiseAt(vec3(mat2(25,19,-19,25)*q,47.))-.5;
+    // Grazing pixels span many blocks. Blend unresolved pools to their mean
+    // coverage to prevent distant reflections crawling as the player moves.
+    float field=.5+.62*broad*(1.-smoothstep(.8,4.,footprint))
+                  +.35*banks*(1.-smoothstep(.27,1.3,footprint))
+                  +.17*edges*(1.-smoothstep(.08,.56,footprint));
+    return smoothstep(.39,.64,field)*(.055+.56*pow(1.-facing,5.));
+}
 #include "shadow.glsl"
 #include "local_light.glsl"
 // Use the same area samples throughout the smoothing range. Resolve filters
@@ -469,15 +485,10 @@ void main() {
         vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+BIAS*n;
         float metal=(hit.flags&METAL)!=0u ? .74:0;
         float wet=0.,film=0.;
-        if(scene.weather.w>0. && medium==IN_AIR && n.y>.99 &&
+        if(scene.puddleRadius>0u && medium==IN_AIR && n.y>.99 &&
                 (hit.flags&(DYNAMIC|HAND|CUTOUT|METAL|(15u<<8)))==0u) {
-            wet=rainExposure(p);
-            if(wet>0.) {
-                vec2 ground=vec2(scene.weatherOrigin&255)+scene.weatherOffset+p.xz;
-                float pool=noiseAt(vec3(ground*.75,12.));
-                float grazing=pow(1.-clamp(-dot(direction,n),0.,1.),5.);
-                film=wet*smoothstep(.32,.71,pool)*(.055+.56*grazing);
-            }
+            wet=puddleExposure(p);
+            if(wet>0.)film=wet*puddleFilm(p.xz,clamp(-dot(direction,n),0.,1.),travel);
         }
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);

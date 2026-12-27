@@ -133,6 +133,25 @@ public final class Checks {
         for(int i=0;i<4;i++)drops.advance();
         drops.capture(hits,eye);
         check(Arrays.stream(hits).allMatch(v->v==0),"Expired rain impacts");
+        source.intensity=1;
+        Weather.writeColumns(data,source,new net.minecraft.world.phys.Vec3(-.25,50,17.5),1,0,0,true);
+        check(data.getFloat(base+12)==0 && data.getInt(base+16)==-1 && data.getInt(base+20)==17 &&
+                data.getFloat(base+24)==.75f,"Dry camera lost world coordinates for visible puddles");
+        var packed=ByteBuffer.allocate(Frame.SCENE_BYTES).order(ByteOrder.nativeOrder());
+        int start=Frame.SCENE_BYTES-PuddleMap.MAX_BYTES;
+        packed.position(start).putLong(start-8,123456789L);
+        var map=new PuddleMap.Snapshot();
+        map.radius=PuddleMap.MAX_RADIUS;
+        map.tiles[0]=new short[256];
+        map.tiles[0][0]=-43;
+        map.tiles[PuddleMap.AREA-1]=new short[256];
+        map.tiles[PuddleMap.AREA-1][255]=173;
+        map.append(packed);
+        check(packed.position()==Frame.SCENE_BYTES && packed.getLong(start-8)==123456789L &&
+                packed.getInt(PuddleMap.META)==32 && packed.getInt(PuddleMap.META+4)*16+Frame.HEADER==start,
+                "Puddles overlap instances or strike data");
+        check(packed.getShort(start)==-43 && packed.getShort(start+512)==PuddleMap.DRY &&
+                packed.getShort(Frame.SCENE_BYTES-2)==173,"Height field limits and missing chunks");
     }
     private static void testVersions() throws Exception {
         try (var stream=Checks.class.getResourceAsStream("/fabric.mod.json")) {
@@ -371,6 +390,14 @@ public final class Checks {
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
+        check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
+        var puddles=new Properties();
+        puddles.setProperty("rainPuddles","false");
+        puddles.setProperty("puddleDistance","0");
+        check(!Config.parse(puddles).rainPuddles() && Config.parse(puddles).puddleDistance()==1 &&
+                Config.parse(puddles).water().equals(cfg.water()),"Puddle minimum or independent wave controls");
+        puddles.setProperty("puddleDistance","1024");
+        check(Config.parse(puddles).puddleDistance()==32,"Puddle maximum");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
         View.writeGrading(display,cfg.grading());
         check(display.position()==3*16,"Display parameters ABI");
@@ -418,7 +445,7 @@ public final class Checks {
         Path path=directory.resolve("test.properties");
         try {
             for(var type:Reconstruction.values()) {
-                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,
+                var setting=new Config(type,1,4,3,5,9,512,4096,true,true,false,(type.ordinal()&1)==0,59,26,-28,false,7,
                         new Config.Water(false,170,300,0,2,235),new Config.Clouds(true,2,76,92,125,900,390,117,5,42),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal()%4],-7,113,141,
                                 16,-38,-42,17,164,47,82,121,99));
@@ -643,6 +670,8 @@ public final class Checks {
             check(bindings.equals(expected),name+" descriptor bindings "+bindings);
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
+            if(name.equals("trace"))check(offsets.contains(PuddleMap.META) &&
+                    offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
             if(bindings.contains(12))check(offsets.containsAll(Set.of(WaterPass.COLUMNS,WaterPass.MASKS,
                     WaterPass.IMPULSES,WaterPass.HULLS,WaterPass.INPUT_BYTES,WaterPass.STATE_OFFSET,WaterPass.SURFACE_OFFSET,WaterPass.BEAM_OFFSET,
                     WaterPass.PATH_OFFSET)),name+" water field offsets "+offsets);

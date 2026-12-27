@@ -11,9 +11,10 @@ final class Frame implements AutoCloseable {
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int HEADER=SPLASHES+444*4;
-    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES;
+    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+PuddleMap.MAX_BYTES;
     WaterPass water; // Borrowed from the current scene for command recording.
     Lightning lightning;
+    PuddleMap.Snapshot puddles;
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
@@ -52,6 +53,7 @@ final class Frame implements AutoCloseable {
         sceneUpload.mapped.clear();
         water=null;
         lightning=null;
+        puddles=null;
         if (timestamps==0) return;
         if (measured) try (var s=MemoryStack.stackPush()) {
             var result=s.callocLong(2);
@@ -83,6 +85,8 @@ final class Frame implements AutoCloseable {
         var data=sceneUpload.mapped;
         if(lightning==null)data.putLong(Lightning.COUNT,0);
         else lightning.write(data);
+        if(puddles!=null && puddles.radius>0 && data.getFloat(WEATHER_OFFSET)>0)puddles.append(data);
+        else data.putLong(PuddleMap.META,0);
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {

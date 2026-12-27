@@ -186,6 +186,8 @@ public final class ArchiveVerifier {
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("waveStrength=100") && defaultSet.contains("interactionStrength=100"),
                     "Missing independent wave controls");
+            require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
+                    "Missing rain puddle defaults");
 
             Set<String> keys = null;
             for (String language : List.of("zh_cn", "en_us")) {

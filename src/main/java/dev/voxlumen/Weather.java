@@ -19,14 +19,22 @@ public final class Weather {
     private float thunder;
     private boolean enabled;
     final Lightning lightning=new Lightning();
+    final PuddleMap.Snapshot puddles=new PuddleMap.Snapshot();
     private final int[] impacts=new int[SIDE*SIDE];
 
-    public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash) {
+    public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash,int viewDistance) {
         enabled=level.canHaveWeather();
         thunder=enabled ? level.getThunderLevel(partial) : 0;
-        if(enabled && level.getRainLevel(partial)>0)
+        Config cfg=Config.current();
+        puddles.radius=0;
+        if(enabled && level.getRainLevel(partial)>0) {
             ((RainImpacts.Source)level).vl$rainImpacts().capture(impacts,eye);
-        ((Lightning.Source)level).vl$lightning().extract(lightning,eye,partial,Config.current().clouds(),hideFlash);
+            int range=Math.min(viewDistance,Math.min(cfg.radius(),cfg.puddleDistance()));
+            if(cfg.rainPuddles() && range>0)
+                ((PuddleMap.Source)level).vl$puddles().capture(puddles,level,(int)Math.floor(eye.x)>>4,
+                        (int)Math.floor(eye.z)>>4,range);
+        }
+        ((Lightning.Source)level).vl$lightning().extract(lightning,eye,partial,cfg.clouds(),hideFlash);
     }
 
     void write(ByteBuffer out,WeatherRenderState weather,Vec3 eye,long ticks,float partial,boolean sky) {
@@ -47,9 +55,10 @@ public final class Weather {
                 ? Math.clamp(weather.radius,0,RADIUS) : 0;
         out.putFloat(start,rain).putFloat(start+4,Math.clamp(thunder,0,rain))
            .putFloat(start+8,(Math.floorMod(ticks,20480)+partial)/20f).putFloat(start+12,radius);
-        if(radius==0) return;
+        // A sheltered or dry camera can still see rain-exposed terrain in the distance.
         int x=(int)Math.floor(eye.x),y=(int)Math.floor(eye.y),z=(int)Math.floor(eye.z);
         out.putInt(start+16,x).putInt(start+20,z).putFloat(start+24,(float)(eye.x-x)).putFloat(start+28,(float)(eye.z-z));
+        if(radius==0) return;
         for(int i=COLUMNS;i<END;i+=8) out.putLong(i,0);
         // Minecraft already clips these by MOTION_BLOCKING, tests chunk presence and queries
         // biome precipitation at camera altitude. Keep each column independent, even at borders.

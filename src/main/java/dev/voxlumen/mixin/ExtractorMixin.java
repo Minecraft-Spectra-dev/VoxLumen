@@ -43,7 +43,9 @@ abstract class ExtractorMixin {
                 : WaterBoundary.glassBlock(block) ? CameraMedium.GLASS
                 : eye.fogType==FogType.WATER ? CameraMedium.WATER : CameraMedium.AIR;
         ((CameraMedium.Link)eye).vl$setMedium(medium);
-        ((Weather.Link)eye).vl$weather().extract(level,eye.pos,partial,Minecraft.getInstance().options.hideLightningFlash().get());
+        var options=Minecraft.getInstance().options;
+        ((Weather.Link)eye).vl$weather().extract(level,eye.pos,partial,options.hideLightningFlash().get(),
+                options.getEffectiveRenderDistance());
         var sky = levelRenderState.skyRenderState;
         sky.skybox = level.dimensionType().skybox();
         sky.skyColor = null;

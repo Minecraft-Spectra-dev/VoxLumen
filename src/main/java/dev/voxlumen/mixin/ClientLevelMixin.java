@@ -3,6 +3,9 @@ package dev.voxlumen.mixin;
 import dev.voxlumen.WaterContacts;
 import dev.voxlumen.Lightning;
 import dev.voxlumen.RainImpacts;
+import dev.voxlumen.PuddleMap;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LightningBolt;
@@ -15,7 +18,20 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ClientLevel.class)
-abstract class ClientLevelMixin implements WaterContacts.Source, Lightning.Source, RainImpacts.Source {
+abstract class ClientLevelMixin implements WaterContacts.Source, Lightning.Source, RainImpacts.Source, PuddleMap.Source {
+    @Unique private final PuddleMap vl$puddles=new PuddleMap();
+    @Override public PuddleMap vl$puddles() {return vl$puddles;}
+
+    // Also called when the server replaces only the biome data.
+    @Inject(method="onChunkLoaded",at=@At("RETURN"))
+    private void vl$rainChanged(ChunkPos pos,CallbackInfo ci) {vl$puddles.invalidate(pos.x(),pos.z());}
+
+    @Inject(method="unload",at=@At("HEAD"))
+    private void vl$forgetRain(LevelChunk chunk,CallbackInfo ci) {
+        var pos=chunk.getPos();
+        vl$puddles.invalidate(pos.x(),pos.z());
+    }
+
     @Unique private final RainImpacts vl$impacts=new RainImpacts();
     @Override public RainImpacts vl$rainImpacts() {return vl$impacts;}
 

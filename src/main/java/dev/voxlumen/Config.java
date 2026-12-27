@@ -12,7 +12,7 @@ import java.util.*;
 public record Config(Reconstruction reconstruction, int denoise, int samples, int bounces,
                      int sectionsPerFrame,int radius,int memoryMiB,int dynamicQuads,boolean diagnostics,
                      boolean stainedGlassTexture,boolean handLighting,boolean firstPersonPlayer,int shadowWidth,int sunShadowSmoothing,int celestialTilt,
-                     Water water, Clouds clouds, Grading grading) {
+                     boolean rainPuddles,int puddleDistance,Water water, Clouds clouds, Grading grading) {
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -72,6 +72,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
             Boolean.parseBoolean(p.getProperty("firstPersonPlayer","true")),
             number(p,"shadowWidth",(oldWidth*100+1)/3,0,100),
             number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
+            Boolean.parseBoolean(p.getProperty("rainPuddles","true").strip()),
+            number(p,"puddleDistance",32,1,32),
             new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
                     number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
                     number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2),
@@ -114,6 +116,8 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     shadowWidth=%d
                     sunShadowSmoothing=%d
                     celestialTilt=%d
+                    rainPuddles=%s
+                    puddleDistance=%d
                     waterWaves=%s
                     waveStrength=%d
                     interactionStrength=%d
@@ -147,6 +151,7 @@ public record Config(Reconstruction reconstruction, int denoise, int samples, in
                     blueGain=%d
                     """.formatted(reconstruction,denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            rainPuddles,puddleDistance,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
