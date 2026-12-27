@@ -241,7 +241,9 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (end) out.putFloat(Frame.EFFECTS + 52, EndSky.fight(state) * cfg.effects().endDragonDarkening() * .01f);
         out.putLong(0).putLong(0); // hand ranges, dense lighting flag and emitter count
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
-        ((Weather.Link)state.cameraRenderState).vl$weather().write(out,state.weatherRenderState,eye,
+        var weather=((Weather.Link)state.cameraRenderState).vl$weather();
+        if (weather.spectator) out.putInt(Frame.EFFECTS, out.getInt(Frame.EFFECTS) | Frame.SPECTATOR);
+        weather.write(out,state.weatherRenderState,eye,
                 state.gameTime,state.worldPartialTicks,sun);
         if (!cfg.effects().precipitation()) out.putFloat(Frame.WEATHER_OFFSET + 12, 0);
         return !accept;

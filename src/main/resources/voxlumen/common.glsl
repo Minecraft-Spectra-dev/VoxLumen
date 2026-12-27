@@ -56,6 +56,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
 const ivec2 SKY_RES=ivec2(128,80);
 const int SKY_BASE=0, CLOUD_BASE=SKY_RES.x*SKY_RES.y;
 
+bool spectatorView() { return (scene.effects&4u)!=0u; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }
 float endDragonDarkening() { return scene.environmentGain.y; }
 

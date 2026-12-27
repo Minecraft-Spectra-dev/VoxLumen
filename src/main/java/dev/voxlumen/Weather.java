@@ -1,8 +1,10 @@
 package dev.voxlumen;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance;
 import net.minecraft.client.renderer.state.level.WeatherRenderState;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.phys.Vec3;
 import java.nio.ByteBuffer;
@@ -18,12 +20,15 @@ public final class Weather {
     static final int RAIN=1, SNOW=2;
     private float thunder;
     private boolean enabled;
+    boolean spectator;
     float endFight;
     final Lightning lightning=new Lightning();
     final PuddleMap.Snapshot puddles=new PuddleMap.Snapshot();
     private final int[] impacts=new int[SIDE*SIDE];
 
     public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash,int viewDistance) {
+        var player=Minecraft.getInstance().player;
+        spectator=player!=null && player.isSpectator() && level.getBlockState(BlockPos.containing(eye)).isSolidRender();
         endFight=EndSky.extract(level,eye,partial);
         enabled=level.canHaveWeather();
         thunder=enabled ? level.getThunderLevel(partial) : 0;

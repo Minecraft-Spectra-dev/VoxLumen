@@ -5,7 +5,9 @@ import static dev.voxlumen.Geometry.*;
 
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
-    static final int FRAMES=56;
+    private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
+    static final int FRAMES=SPECTATOR_SHADOW+1;
+    static int opaqueQuads(int f) { return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0; }
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -46,7 +48,7 @@ final class LightingProbe {
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
         var dst=frame.dynamicUpload.mapped.clear();
         var lights=new LightSet();
-        if(index>=49) {
+        if(index>=49 && index<SOLID_WALL) {
             // A black box isolates the diffuse daylight term from the sky, the
             // sun and emitters. Both triangles share the same left/right ramp.
             scene.putFloat(112,0).putFloat(116,index==50?-1:1).putFloat(120,0)
@@ -56,7 +58,7 @@ final class LightingProbe {
             quad(dst,-3,3,-2,0xff909090,index==54?DYNAMIC:0);
             if(index<53) for(int i=1;i<=2;i++)dst.putInt(i*STRIDE+24,240<<12);
             selfBox(dst,6,index==55?0xff999999:0xff000000,index==55?210<<12:0);
-        } else if(index>=46) {
+        } else if(index>=46 && index<49) {
             // Look straight down. A black shoe surrounds the diffuse origin on the
             // floor. The same geometry as world geometry must still be opaque.
             scene.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
@@ -84,6 +86,23 @@ final class LightingProbe {
                 // The source belongs to the local cell (1,0,0), translated with the BLAS.
                 lights.add(new Light(1.5f,.5f,.5f,1,1,0,0,0),-.5f,-.5f,-1.5f,0);
                 quad(dst,.82f,1.2f,-1.15f,-1,(15<<EMISSION)|(1<<12));
+            }
+        } else if(opaqueQuads(index)>0) {
+            if(index!=SOLID_WALL) scene.putInt(Frame.EFFECTS,scene.getInt(Frame.EFFECTS)|Frame.SPECTATOR);
+            if(index==SPECTATOR_SHADOW) {
+                // The same back face still occludes the sunlight hitting the far wall.
+                scene.putFloat(112,0).putFloat(116,.45f).putFloat(120,.89303f).putFloat(140,1);
+                shadows(scene,0,0);
+                quad(dst,.42f,-.42f,-1,-1,0);
+                quad(dst,-5,5,-3,-1,0);
+            } else {
+                // Camera inside stone. Reversed near wall, front-facing far
+                // wall and two reversed, double-sided surfaces between them.
+                int glow=10<<EMISSION;
+                quad(dst,1.3f,-1.3f,-1,0xff0000ff,glow);
+                quad(dst,-5,5,-3,0xff00ff00,glow);
+                quad(dst,-.6f,-1.8f,-2,0xffff0000,glow|DYNAMIC|CUTOUT);
+                quad(dst,1.8f,.6f,-2,0xffff0000,glow|CUTOUT);
             }
         } else if(index==45) {
             // Equally lit swatches. Overlay RGB is applied after tint, before linearization.
@@ -214,6 +233,16 @@ final class LightingProbe {
                 if(f==46) check(r>40 && r+25<outside,"Missing indirect light or direct shadow under feet");
                 if(f==47) check(r<3 && outside<3,"Brightened a sealed room under the player");
                 if(f==48) check(r<3 && outside>120,"Ignored a visible world entity");
+            }
+            case SOLID_WALL -> check(r>150 && g<15,"Ordinary camera saw through stone");
+            case SPECTATOR -> {
+                check(g>150 && r<15,"Spectator saw the outside of the cave wall");
+                for(int x:new int[]{96,288})
+                    check((b.getInt(4*(108*384+x))>>16&255)>150,"Spectator culled a double-sided surface");
+            }
+            case SPECTATOR_SHADOW -> {
+                int side=b.getInt(4*(108*384+32))&255;
+                check(r<5 && side>150,"Spectator culling changed the wall's shadow");
             }
             case 45 -> {
                 var row=b.slice(108*384*4,384*4).order(b.order()).asIntBuffer();

@@ -253,7 +253,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     front.entry=back.entry=maxT;
     float heat=0.;
     float smokeDistance=maxT,opacity=0.;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
+    // Only a spectator embedded in solid terrain needs to look out through
+    // the back of a cave wall. A section shares one instance across solid,
+    // cutout and refractive geometry, so instance-wide culling is unsafe.
+    bool inspectShell=primary && mask==WORLD_MASK && spectatorView() && all(equal(p,vec3(0)));
+    rayQueryInitializeEXT(q,world,inspectShell?gl_RayFlagsNoOpaqueEXT:gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
     while (rayQueryProceedEXT(q)) {
         float candidate;
         Flame fire;
@@ -261,6 +265,17 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        if(inspectShell && group==0u && scene.objects[id].z!=0u) {
+            // The TLAS only translates the section. FaceBakery's original
+            // corner winding therefore gives the world-facing normal here.
+            Vertex a,b,c;
+            triangle(id,group,prim,a,b,c);
+            vec3 n=cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a));
+            if((a.material&(DYNAMIC|GLASS|CUTOUT))==0u && dot(n,d)>=0.) continue;
+            rayQueryConfirmIntersectionEXT(q);
+            heat=0.;
+            continue;
+        }
         if (acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,
                            rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,
                            p+d*t,d,t,candidate,fire)) {

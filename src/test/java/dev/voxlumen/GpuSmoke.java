@@ -178,6 +178,7 @@ public final class GpuSmoke {
                     x = 0;
                 } else if (lighting) {
                     quads = LightingProbe.mesh(frame, f);
+                    opaque = LightingProbe.opaqueQuads(f);
                     self = LightingProbe.selfQuads();
                     hands = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads - self;
                     x = 0;
@@ -199,7 +200,9 @@ public final class GpuSmoke {
                 // Lighting includes transparent, opaque and particle actors on a
                 // white atlas. Exercise both index lists even on this small fixture.
                 Accel.Structure blas;
-                if (lighting) {
+                // Classified actor lists share IDs from zero. Terrain with a fixed
+                // opaque prefix needs the regular BLAS and its original group offsets.
+                if (lighting && opaque == 0) {
                     long indices = kernels.classifyActors(cmd, frame, textures, quads);
                     blas = accel.rebuild(cmd, frame.actors, false, quads, frame.dynamic.address, indices);
                 } else {
