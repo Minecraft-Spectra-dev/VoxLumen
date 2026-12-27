@@ -26,10 +26,9 @@ vec3 scatteredFlash(vec3 p) {
 }
 
 // The precipitation grid uses the actual biome and roof heights, even when
-// looking out from a dry shelter. Distant weather fog is applied in trace.
+// looking out from a dry shelter. Weather mist stays separate from distance fog.
 float airDensity(vec3 p,float depth) {
-    // Resolve nearby dust in shafts without accumulating a second thick
-    // horizon haze on top of distantFog at long render distances.
+    // Keep nearby dust visible in shafts without adding a generic horizon haze.
     float density=(.0014+.010*exp2(-.125*depth))*scene.air.x;
     if(scene.weather.w>0.) {
         uint c=weatherColumn(p.xz);

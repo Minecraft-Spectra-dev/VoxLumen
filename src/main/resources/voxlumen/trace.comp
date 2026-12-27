@@ -33,10 +33,13 @@ vec3 skyRadiance(vec3 d);
 #include "radiance.glsl"
 #include "path.glsl"
 #include "water_transport.glsl"
-vec3 distantFog(vec3 d) {
-    vec3 fog=skyLight(d,false);
-    if(scene.strikeCount>0u && scene.sky.w>.5)fog+=lightningSky(d);
-    return fog;
+
+// Only actual cloud and precipitation paths scatter light into a terrain ray.
+// Use the broad sky response so a sun disk cannot shine through a solid wall.
+vec3 scatteredSky(vec3 d) {
+    vec3 sky=skyLight(d,false);
+    if(scene.strikeCount>0u && scene.sky.w>.5)sky+=lightningSky(d);
+    return sky;
 }
 
 // Rotate each band relative to the block grid. All coefficients are multiples
@@ -82,13 +85,6 @@ vec3 iceLight(vec3 p,uint mask) {
     return ambient+sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
 }
 
-float fogVisibility(float distance) {
-    return 1.0-smoothstep(.78*scene.forwardFar.w,scene.forwardFar.w,distance);
-}
-// Apply only the part of the fog column not already integrated on the way to the interface.
-float segmentVisibility(float travel,float lengthToHit) {
-    return clamp(fogVisibility(travel+lengthToHit)/max(1e-6,fogVisibility(travel)),0,1);
-}
 // Only integrate the cloud volume between the ray origin and the nearest surface.
 float layerVisibility(vec3 origin,vec3 d,float distance,bool upper) {
     float y=scene.cloudOrigin.z+origin.y;
@@ -182,9 +178,9 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             color=emitted(s)+s.base*lit;
         }
         if(!wet) {
-            float visible=segmentVisibility(travel,s.distance)*cloudVisibility(p,d,s.distance);
+            float visible=cloudVisibility(p,d,s.distance);
             if(medium==IN_AIR)visible*=weatherVisibility(p,d,s.distance);
-            if(visible<1) color=mix(distantFog(d),color,visible);
+            if(visible<1) color=mix(scatteredSky(d),color,visible);
         }
         return accum+atten*color;
     }
@@ -292,11 +288,10 @@ void main() {
         if(underwater && !foreground)
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            float visibility=underwater || ice?1.:segmentVisibility(travel,hit.distance);
-            if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
-            if(!underwater && !ice)visibility*=cloudVisibility(origin,direction,hit.distance);
+            if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,1.,direct,weight);
+            float visibility=underwater || ice ? 1. : cloudVisibility(origin,direction,hit.distance);
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
-            if(visibility<1) direct+=weight*(1-visibility)*distantFog(direction);
+            if(visibility<1) direct+=weight*(1-visibility)*scatteredSky(direction);
             weight*=visibility;
             travel+=hit.distance;
             if(throughPane>0. && medium==IN_AIR)throughPane=travel;

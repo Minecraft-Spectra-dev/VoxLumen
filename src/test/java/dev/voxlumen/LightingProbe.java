@@ -15,7 +15,7 @@ final class LightingProbe {
         View.writeShadows(scene.duplicate().order(scene.order()).position(16*16),width,smooth);
     }
     private static int legacyJump,pcfWidth;
-    private static int base,previousWidth,previousContrast,openWater;
+    private static int base,previousWidth,openWater;
     private static void quad(ByteBuffer b,float x0,float x1,float z,int color,int flags) {
         for(int i=0;i<4;i++) b.putFloat(i==0||i==3?x0:x1).putFloat(i<2?-4:4).putFloat(z)
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
@@ -150,13 +150,12 @@ final class LightingProbe {
             light(lights,1,1,1,1);
             quad(dst,.5f,1.5f,-2,-1,CUTOUT);
         } else if(index<=13) {
-            // The mirror faces the eye. A red wall behind the camera moves through the fog.
+            // The mirror faces the eye. A red wall moves to the limit of the reflected ray.
             scene.putFloat(44,32).putFloat(128,.8f).putFloat(132,.8f).putFloat(136,.8f);
             quad(dst,-5,5,-2,-1,METAL);
             quad(dst,-5,5,index==11?4:index==12?24:27.95f,0xff0000ff,10<<EMISSION);
         } else if(index<=17 || index==25) {
-            // Low viewing angle across water. A dark shore and its reflection must lose
-            // contrast together, including the distance from the camera to the surface.
+            // A dark shore and its reflection stay distinct from open water up to the ray limit.
             scene.putFloat(44,32).putFloat(128,.8f).putFloat(132,.8f).putFloat(136,.8f);
             horizontal(dst,-.65f,-1,WATER|GLASS);
             horizontal(dst,-1.3f,0xff000000,0);
@@ -263,24 +262,14 @@ final class LightingProbe {
                 else check(partial>previousWidth,"Penumbra did not widen");
                 previousWidth=partial;
             }
-            case 11 -> check(r>blue+100,"Near reflection");
-            case 12 -> check(blue>5 && r>blue+15,"Partial reflection fog");
-            case 13 -> check(blue>80 && Math.abs(r-blue)<8,"Far reflection fog");
-            case 14,15,16,17 -> {
+            case 11,12,13 -> check(r>225 && g<4 && blue<4,"Distance tint on mirror reflection");
+            case 14,15,16,17,25 -> {
                 int shore=b.getInt((114*384+192)*4)&255;
                 int water=b.getInt((94*384+192)*4)&255;
                 if(f==14) openWater=water;
-                int contrast=openWater-water;
                 System.out.printf("  Shore %d, reflection %d, open water %d%n",shore,water,openWater);
-                if(f==15) check(shore<4 && contrast>100,"Missing nearby reflection");
-                if(f==16) check(shore>57 && shore<95 && water>40 && water<75 && contrast>previousContrast/2,"Early or missing distance fog");
-                if(f==17) check(shore>140 && Math.abs(contrast)<3,"Distant silhouette in water");
-                previousContrast=contrast;
-            }
-            case 25 -> {
-                int shore=b.getInt((114*384+192)*4)&255;
-                int water=b.getInt((94*384+192)*4)&255;
-                check(shore>120 && shore<180 && water>92 && water<openWater-5,"Late fog or missing reflected fog");
+                if(f==14) check(shore>120 && water>100,"Missing open-water background");
+                else check(shore<4 && water<5 && openWater-water>100,"Distance tint on shore or reflection");
             }
             case 26,27 -> {
                 int left=b.getInt((108*384+191)*4)&255;

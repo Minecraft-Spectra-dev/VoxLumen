@@ -1,6 +1,6 @@
 // Lightning is transient radiance along the *current ray*, not an opaque
-// primitive. It cannot cast a shadow, take over motion vectors or disappear
-// at the terrain fog cutoff. Only the nearest actual surface clips the ray.
+// primitive. It cannot cast a shadow or take over motion vectors. Only the
+// nearest actual surface clips the ray.
 vec3 discharge(vec3 origin,vec3 d,float limit,float travel) {
     vec3 total=vec3(0);
     vec3 inverseRay=mix(vec3(-1),vec3(1),greaterThanEqual(d,vec3(0)))/max(abs(d),vec3(1e-7));
