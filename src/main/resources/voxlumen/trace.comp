@@ -386,6 +386,8 @@ void main() {
         }
         if(segment==0) roughness=metal>0?.12:.90;
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
+        if(scene.mode.y>1u && medium==IN_AIR)
+            direct+=response*.20*diffuseDaylight(hit.skyAccess,n.y);
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
         if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);

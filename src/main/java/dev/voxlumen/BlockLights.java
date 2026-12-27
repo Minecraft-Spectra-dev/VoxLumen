@@ -28,7 +28,8 @@ public final class BlockLights {
         if(id.contains("redstone") && !id.contains("lamp")) return 0xff2714;
         if(id.contains("copper") && !id.contains("bulb")) return 0x42ffb8;
         if(id.contains("sea_lantern") || id.contains("beacon") || id.contains("conduit")) return 0xabfaff;
-        if(id.contains("sculk") || id.contains("glow_lichen") || id.contains("sea_pickle")) return 0x54ffcd;
+        if(id.equals("glow_lichen")) return 0xb9e5d4;
+        if(id.contains("sculk") || id.contains("sea_pickle")) return 0x54ffcd;
         if(id.contains("verdant")) return 0xb6ff99;
         if(id.contains("pearlescent") || id.contains("cherry")) return 0xffaee4;
         if(id.contains("portal") || id.contains("amethyst") || id.contains("obsidian") || id.contains("respawn_anchor")) return 0xb261ff;
@@ -39,7 +40,9 @@ public final class BlockLights {
     }
     static Light source(String name,int level,float x,float y,float z,int mask) {
         int c=color(name);
-        return new Light(x,y,z,level*level*.026f, (c>>16)/255f, ((c>>8)&255)/255f,(c&255)/255f,mask);
+        // A thin patch of lichen covers only a fraction of its host face.
+        float coverage=name.equals("glow_lichen") ? .22f : 1f;
+        return new Light(x,y,z,level*level*.026f*coverage, (c>>16)/255f, ((c>>8)&255)/255f,(c&255)/255f,mask);
     }
     static final class Emitter {
         final int level;

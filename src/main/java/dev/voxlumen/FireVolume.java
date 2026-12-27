@@ -71,18 +71,18 @@ record FireVolume(float x,float y,float z,float rx,float ry,float rz,int flags) 
             if(kind==TORCH || kind==CANDLE || kind==FLAME) { present=true; break; }
         }
         if(!present)return layer;
-        int[] faces=layer.faces(),kept=null;
-        int count=0;
+        int[] faces=layer.faces();
+        BitSet excluded=null;
         for(int i=0;i<faces.length;i+=3) {
             int pos=faces[i],model=faces[i+2];
             int material=instanceMaterial(layer.materials()[model],pos);
             int kind=material&FIRE_KIND;
             if(kind==FLAME) {
                 fires.computeIfAbsent(pos,k->new Bounds(material)).include(layer,model);
-                if(kept==null) { kept=faces.clone();count=i; }
+                if(excluded==null)excluded=new BitSet();
+                excluded.set(i/3);
                 continue;
             }
-            if(kept!=null) { System.arraycopy(faces,i,kept,count,3);count+=3; }
             if(kind!=TORCH && kind!=CANDLE)continue;
             // Projected area of the upward 2x2 texel cap, including tilted
             // wall torches and each candle in a multi-candle model.
@@ -97,10 +97,6 @@ record FireVolume(float x,float y,float z,float rx,float ry,float rz,int flags) 
             float r=candle?.055f:.112f,h=candle?.082f:.18f;
             volumes.add(new FireVolume(x,y+h+(candle?.04f:-.014f),z,r,h,r,(material&~FIRE_KIND)|WICK));
         }
-        if(kept==null)return layer;
-        int[] compact=Arrays.copyOf(kept,count);
-        if(layer instanceof ModelQuads m)return new ModelQuads(compact,m.models(),m.materials());
-        var p=(PackedQuads)layer;
-        return new PackedQuads(compact,p.corners(),p.materials());
+        return excluded==null ? layer : layer.without(excluded);
     }
 }

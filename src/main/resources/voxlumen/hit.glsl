@@ -40,6 +40,7 @@ layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertice
 struct Surface {
     vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
+    float skyAccess;
 };
 const uint NO_OWNER=0x3ffffffu;
 uint ownerOf(uint instance,uint flags) {
@@ -109,7 +110,11 @@ vec4 bannerLayers(uint id,uint material,uint reference,vec2 uv,vec4 cloth) {
     }
     return cloth;
 }
-vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
+float cornerSky(Vertex a,Vertex b,Vertex c,vec3 weights) {
+    uvec3 sky=(uvec3(a.material,b.material,c.material)>>12u)&255u;
+    return min(1.,dot(weights,vec3(sky))/240.);
+}
+vec4 grassLayer(uint id,uint prim,uint material,vec3 weights,float lod,out float skyAccess) {
     // Look up the non-indexed attributes by the absolute quad index in the same section.
     // CPU matching has already aligned the corners, including rotated and mirrored faces.
     Vertices vertices=Vertices(scene.objects[id].xy);
@@ -118,8 +123,11 @@ vec4 grassLayer(uint id,uint prim,uint material,vec2 bary,float lod) {
     Vertex x=vertices.v[base+(odd?2u:0u)];
     Vertex y=vertices.v[base+(odd?3u:1u)];
     Vertex z=vertices.v[base+(odd?0u:2u)];
-    vec4 tint=unpackUnorm4x8(x.color)*(1-bary.x-bary.y)+unpackUnorm4x8(y.color)*bary.x+unpackUnorm4x8(z.color)*bary.y;
-    return texel(0u,interpUv(x,y,z,bary),lod)*tint;
+    // The base's upper bits hold the mask index. Read lighting from the
+    // aligned mask vertices instead, without a second attribute lookup.
+    skyAccess=cornerSky(x,y,z,weights);
+    vec4 tint=unpackUnorm4x8(x.color)*weights.x+unpackUnorm4x8(y.color)*weights.y+unpackUnorm4x8(z.color)*weights.z;
+    return texel(0u,interpUv(x,y,z,weights.yz),lod)*tint;
 }
 // Surface rays and volume shadows can reject most candidates from one material
 // word. Defer vertex attributes until a cutout actually needs an alpha test.
@@ -187,7 +195,10 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     }
 #endif
     float alpha=texel(grass?0u:a.material,uv,0).a*unpackUnorm4x8(a.color).a;
-    if (grass && alpha<.28) alpha=max(alpha,grassLayer(id,prim,a.material,bary,0).a);
+    if (grass && alpha<.28) {
+        float unused;
+        alpha=max(alpha,grassLayer(id,prim,a.material,vec3(1.-bary.x-bary.y,bary),0.,unused).a);
+    }
     return alpha>=.28;
 }
 bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
@@ -301,6 +312,13 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
+    // Bits 12..19 are free only on unlit diffuse terrain. The sky field is
+    // per vertex, unlike material IDs, and is interpolated across both triangles.
+    hit.skyAccess=0.;
+    if(!grass && (hit.flags&(GLASS|WATER|LAVA|ICE|DYNAMIC|(15u<<8)))==0u) {
+        hit.skyAccess=cornerSky(a,b,c,weights);
+        hit.flags&=~(255u<<12);
+    }
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
     if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
@@ -340,7 +358,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         else if(dye==0u && albedo.a<.02) albedo=vec4(.97,.99,1,.04);
     }
     if(grass) {
-        vec4 layer=grassLayer(id,prim,a.material,bc,lod);
+        vec4 layer=grassLayer(id,prim,a.material,weights,lod,hit.skyAccess);
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
         albedo.a+=layer.a*(1-albedo.a);
     }

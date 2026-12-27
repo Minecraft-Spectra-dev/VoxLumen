@@ -9,7 +9,8 @@ import static dev.voxlumen.Geometry.*;
  * empty. Read the finalized stream, including the extra ABGR word at each corner. Store only
  * the six useful words per corner, because the section builder is recycled immediately.
  */
-record PackedQuads(int[] faces, int[] corners, int[] materials) implements Layer {
+record PackedQuads(int[] faces, int[] corners, int[] materials, int[] skylight) implements Layer {
+    PackedQuads(int[] faces,int[] corners,int[] materials) { this(faces,corners,materials,null); }
     private static final int WORDS=6;
     static PackedQuads decode(ByteBuffer source,int count,int faceBytes,int quadBytes,int base,BlockSpriteIndex atlas) {
         if (count<0 || faceBytes<24 || quadBytes<4*WORDS*4 || quadBytes%4!=0)
@@ -41,7 +42,7 @@ record PackedQuads(int[] faces, int[] corners, int[] materials) implements Layer
             }
             materials[i]=material(base,atlas.lookup(u*.25f,v*.25f),0);
         }
-        return new PackedQuads(faces,corners,materials);
+        return new PackedQuads(faces,corners,materials,readSkylight(source,count,faceBytes));
     }
     @Override public float coordinate(int model,int vertex,int axis) {
         return Float.intBitsToFloat(corners[(model*4+vertex)*WORDS+axis]);
@@ -54,13 +55,15 @@ record PackedQuads(int[] faces, int[] corners, int[] materials) implements Layer
         int i=number*3,pos=faces[i],tint=faces[i+1],model=faces[i+2];
         float x=channel(pos),y=channel(pos>>>8),z=channel(pos>>>16);
         int flags=instanceMaterial(materials[model],pos);
+        int sky=skylight==null ? 0 : skylight[number];
         for (int k=0;k<4;k++) {
-            int off=(model*4+((order>>>(k*2))&3))*WORDS;
+            int src=(order>>>(k*2))&3;
+            int off=(model*4+src)*WORDS;
             dst.putFloat(x+Float.intBitsToFloat(corners[off]))
                .putFloat(y+Float.intBitsToFloat(corners[off+1]))
                .putFloat(z+Float.intBitsToFloat(corners[off+2]))
                .putInt(corners[off+3]).putInt(corners[off+4])
-               .putInt(modulate(tint,corners[off+5])).putInt(flags);
+               .putInt(modulate(tint,corners[off+5])).putInt(cornerMaterial(flags,sky,src));
         }
     }
     static int modulate(int a,int b) {

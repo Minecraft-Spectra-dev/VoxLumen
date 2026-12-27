@@ -90,7 +90,13 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         }
         origin=p+BIAS*n;
         bool metal=(hit.flags&METAL)!=0u;
-        light+=weight*hit.base*(metal?.26:1)*directSun(origin,n,true);
+        vec3 exitant=directSun(origin,n,true);
+        if(medium==IN_AIR && scene.sky.w>.5) {
+            float day=daylight()*scene.sun.w;
+            exitant*=mix(vec3(1),vec3(2.12,1.81,1.66),day);
+            if(bounce+1u==scene.mode.y) exitant+=.32*diffuseDaylight(hit.skyAccess,n.y);
+        }
+        light+=weight*hit.base*(metal?.26:1)*exitant;
         if (++bounce>=scene.mode.y) break;
         if (metal) {
             direction=reflect(direction,n);

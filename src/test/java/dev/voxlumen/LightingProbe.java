@@ -5,7 +5,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
-    static final int FRAMES=49;
+    static final int FRAMES=56;
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -46,7 +46,17 @@ final class LightingProbe {
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
         var dst=frame.dynamicUpload.mapped.clear();
         var lights=new LightSet();
-        if(index>=46) {
+        if(index>=49) {
+            // A black box isolates the diffuse daylight term from the sky, the
+            // sun and emitters. Both triangles share the same left/right ramp.
+            scene.putFloat(112,0).putFloat(116,index==50?-1:1).putFloat(120,0)
+                    .putFloat(124,1).putFloat(140,index==52?0:1);
+            scene.putInt(164,index==51?1:2).putInt(168,4<<8);
+            shadows(scene,0,0);
+            quad(dst,-3,3,-2,0xff909090,index==54?DYNAMIC:0);
+            if(index<53) for(int i=1;i<=2;i++)dst.putInt(i*STRIDE+24,240<<12);
+            selfBox(dst,6,index==55?0xff999999:0xff000000,index==55?210<<12:0);
+        } else if(index>=46) {
             // Look straight down. A black shoe surrounds the diffuse origin on the
             // floor. The same geometry as world geometry must still be opaque.
             scene.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
@@ -188,6 +198,16 @@ final class LightingProbe {
         int r=center&255,g=center>>8&255,blue=center>>16&255;
         System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);
         switch(f) {
+            case 49 -> {
+                var row=b.slice(108*384*4,384*4).order(b.order()).asIntBuffer();
+                int left=row.get(32)&255, right=row.get(352)&255;
+                System.out.printf("  Skylight ramp | %d %d %d%n",left,r,right);
+                check(left>0 && r>left+5 && right>r+4 && r>g && g>blue,"Diffuse daylight ramp");
+                for(int x=32;x<352;x++)
+                    check(Math.abs((row.get(x)&255)-(row.get(x+1)&255))<4,"Skylight discontinuity");
+            }
+            case 50,51,52,53,54 -> check(r<3 && g<3 && blue<3,"Unexpected daylight in control "+f);
+            case 55 -> check(r>5 && r>blue,"Missing daylight reflected from nearby surfaces");
             case 46,47,48 -> {
                 int outside=b.getInt(4*(108*384+60))&255;
                 System.out.printf("  Foot contact | center=%d outside=%d%n",r,outside);

@@ -358,6 +358,24 @@ public final class Checks {
         var faces = Geometry.readFaces(b, 2, 24, 2);
         check(Arrays.equals(faces, new int[]{0x004a1826, 0x345678, 0, 0x004a1827, 0x345678, 1}), "Packed face tint or offset");
         check(b.position() == 8, "Changed vanilla buffer position");
+        b.putLong(20,0x00f000f000f000f0L);
+        check(Geometry.readSkylight(b,2,24)==null,"Block light mislabeled as daylight");
+        b.putLong(44,0xf000818052011004L);
+        int[] sky=Geometry.readSkylight(b,2,24);
+        check(Arrays.equals(sky,new int[]{0,0xf0815210}) && b.position()==8,"Lost sky corner samples");
+        for(int i=0;i<4;i++) {
+            int light=sky[1]>>>(8*i)&255;
+            check(Geometry.cornerMaterial(Geometry.CUTOUT,sky[1],i)==(Geometry.CUTOUT|light<<12),"Sky encoding");
+            for(int flags:new int[]{Geometry.GLASS,Geometry.ICE,Geometry.LAVA,Geometry.DYNAMIC,Geometry.WATER,
+                    14<<Geometry.EMISSION | 0x916<<12})
+                check(Geometry.cornerMaterial(flags,sky[1],i)==flags,"Sky overwrote material data");
+        }
+        var packed=new PackedQuads(faces,new int[2*4*6],new int[]{Geometry.CUTOUT,Geometry.CUTOUT},
+                new int[]{0x10203040,sky[1]});
+        var excluded=new BitSet(); excluded.set(0);
+        var subset=packed.without(excluded);
+        check(Arrays.equals(subset.faces(),Arrays.copyOfRange(faces,3,6))
+                && Arrays.equals(subset.skylight(),new int[]{sky[1]}),"Mesh split lost face skylight");
         expectFailure(() -> Geometry.readFaces(b, 2, 24, 1));
         expectFailure(() -> Geometry.readFaces(b, 9, 24, 2));
         expectFailure(() -> Geometry.readFaces(b, 2, 16, 2));
@@ -1059,6 +1077,10 @@ public final class Checks {
         check(Geometry.instanceMaterial(model, layer.faces()[3]) == Geometry.CUTOUT, "Stale emission after off");
         check(new BlockLights.Emitter("light", 7, false).finish(0) != null, "Invisible light");
         check(new BlockLights.Emitter("glowstone", 15, true).finish(0) == null, "Fully buried light");
+        var patch=BlockLights.source("glow_lichen",7,0,0,0,0);
+        var pickle=BlockLights.source("sea_pickle",7,0,0,0,0);
+        check(patch.intensity()>0 && patch.intensity()<pickle.intensity()*.3f &&
+                patch.r()>pickle.r() && patch.g()>patch.r(),"Lichen coverage or tint");
         var set = new LightSet();
         var scene = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
         var held = new HeldLights.Hand();
