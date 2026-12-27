@@ -240,7 +240,7 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || (denoise || ice || exposure || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : System.nanoTime());
                 int genCount = 0;

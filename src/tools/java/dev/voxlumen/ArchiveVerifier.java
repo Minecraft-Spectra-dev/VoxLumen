@@ -208,14 +208,14 @@ public final class ArchiveVerifier {
             require(defaultSet.containsAll(Set.of("upscaler=NATIVE","reconstruction=NATIVE","frameGen=OFF",
                     "frameGenMultiplier=2","reflex=OFF",
                     "samples=2","diagnostics=false","shadowWidth=4","celestialTilt=9",
-                    "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=9",
+                    "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
                     "Missing rain puddle defaults");
             require(defaultSet.contains("volumetricFire=false") && defaultSet.contains("enhancedLava=false"),
                     "Missing saved fire and lava defaults");
             require(defaultSet.containsAll(Set.of("volumetricLighting=true","volumeQuality=0","volumeDistance=64",
-                    "volumeDensity=0","volumeAnisotropy=55","volumeSun=270","volumeMoon=156","volumeLocal=145",
+                    "volumeDensity=100","volumeAnisotropy=55","volumeSun=100","volumeMoon=156","volumeLocal=145",
                     "volumeLightning=100","volumeCloudShadows=100","volumeWater=100")), "Missing saved volumetric defaults");
 
             var descriptor = entries.get("assets/voxlumen/hyperion/settings.json");
@@ -252,7 +252,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 80 && properties.equals(expectedProperties), "Incomplete Hyperion options");
+            require(properties.size() == 85 && properties.equals(expectedProperties), "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",

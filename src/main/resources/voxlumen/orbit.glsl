@@ -12,6 +12,7 @@ vec3 orbitalStars(vec3 d,vec3 light,bool endSky,float space) {
     vec3 star=endSky ? vec3(.5,.52,1.) : vec3(1.,.965,.915);
     float disk=1.-smoothstep(.00035,.00049,a);
     float glow=.015*exp2(-a*35)+.121*exp2(-a*165)+1.54*exp2(-a*1100);
+    if(!endSky)glow*=sunHalo();
     float clear=endSky ? 1. : mix(scene.sun.w,1.,space);
     float visibility=endSky ? .81 : .42*mix(1.-daylight(),1.,space);
     vec3 points=stars(d);
@@ -66,13 +67,14 @@ vec3 orbitalSky(vec3 d,bool endSky) {
     float sun=pow(max(dot(d,light),0.),6.);
     float day=endSky?1.:smoothstep(-.18,.105,light.y+dip*.65);
     float dusk=endSky?0.:smoothstep(-.20,-.045,light.y)*(1.-smoothstep(.015,.155,light.y));
-    vec3 illumination=mix(vec3(.022,.031,.073),vec3(1.),day);
+    vec3 illumination=mix(vec3(.007,.010,.024)*nightBrightness(),vec3(1.),day);
     illumination=mix(illumination,vec3(.91,.32,.20),dusk*(.22+.7*sun));
     vec3 edge=mix(vec3(.52,.71,1.),vec3(1.4,1.24,1.24),.44+.51*sun);
     float air=max(0.,s);
     vec3 scatter=vec3(.048,.173,.46)*exp2(-air*24.)+vec3(.012,.022,.039)*exp2(-air*7.);
     scatter+=edge*exp2(-air*75.);
     if(endSky) scatter*=vec3(.67,.51,.98);
+    else scatter=skyChroma(scatter)*(atmosphereEnabled()?hazeStrength(molecularDensity()):.42);
     vec3 color;
     if(s>=0.) {
         color=orbitalStars(d,light,endSky,space)*smoothstep(.0,.143,s)+scatter*illumination;

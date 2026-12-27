@@ -66,8 +66,8 @@ void streak(vec2 a,vec2 b,float depth,float endDepth,float width,float opacity,u
 #include "snowflake.glsl"
 vec3 dropLight(vec3 p,uint column) {
     float block=float((column>>8)&15u)/15.,sky=float((column>>12)&15u)/15.;
-    float day=daylight()*(1.-.52*scene.weather.y);
-    vec3 light=mix(vec3(.048,.075,.126),vec3(.70,.81,.96),day)*(.34+.66*sky);
+    vec3 day=vec3(.70,.81,.96)*(1.-.52*scene.weather.y);
+    vec3 light=mix(vec3(.017,.026,.043)*nightBrightness(),day,daylight())*(.34+.66*sky);
     light+=vec3(.91,.53,.22)*block*block*block;
     for(uint i=0u;i<scene.strikeCount;i++) {
         vec4 bolt=scene.strikes[i].foot;

@@ -18,7 +18,9 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava,
                      Volumes volumes, Water water, Clouds clouds, Effects effects, Grading grading) {
     public record Effects(boolean adaptiveRendering, boolean precipitation, boolean lightning,
-                          int cloudResolution, int endSkyDetail, int endDragonDarkening) {}
+                          int cloudResolution, int endSkyDetail, int endDragonDarkening,
+                          boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
+                          int nightBrightness) {}
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -163,7 +165,10 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     number(p,"highCloudGap",240,3600),number(p,"highCloudSpeed",0,400)),
             new Effects(enabled(p,"adaptiveRendering"),enabled(p,"precipitation"),
                         enabled(p,"lightning"),number(p,"cloudResolution",50,150),
-                        number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80)),
+                        number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80),
+                        enabled(p,"atmosphere"),number(p,"fogDensity",0,200),
+                        number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
+                        number(p,"nightBrightness",0,200)),
             new Grading(ToneMap.parse(value(p,"toneMap")),
                     AutoExposure.parse(value(p,"autoExposure")),
                     number(p,"exposureTenths",-40,40),
@@ -263,6 +268,11 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     cloudResolution=%d
                     endSkyDetail=%d
                     endDragonDarkening=%d
+                    atmosphere=%s
+                    fogDensity=%d
+                    skySaturation=%d
+                    sunHalo=%d
+                    nightBrightness=%d
                     # ACES, AGX, REINHARD, LINEAR.
                     toneMap=%s
                     # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
@@ -294,6 +304,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             clouds.type,clouds.high,clouds.highType,clouds.highCoverage,clouds.highDensity,clouds.highGap,clouds.highSpeed,
                             effects.adaptiveRendering,effects.precipitation,effects.lightning,
                             effects.cloudResolution,effects.endSkyDetail,effects.endDragonDarkening,
+                            effects.atmosphere,effects.fogDensity,effects.skySaturation,
+                            effects.sunHalo,effects.nightBrightness,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);

@@ -54,8 +54,16 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
 
 // Binding 9. Keep the cached sky at a fixed address as the cloud maps resize.
 const ivec2 SKY_RES=ivec2(128,80);
+// Share the horizon texels between 64 elevation intervals and 15 below it.
+const float SKY_HORIZON=15.;
 const int SKY_BASE=0, CLOUD_BASE=SKY_RES.x*SKY_RES.y;
 
+bool atmosphereEnabled() { return (scene.effects&1u)==0u; }
+float fogDensity() { return 1.+scene.mistGain; }
+float skySaturation() { return 1.+scene.skyGain; }
+float airDensity() { return 1.+scene.airGain; }
+float sunHalo() { return 1.+scene.opticsGain.x; }
+float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }
 float endDragonDarkening() { return scene.environmentGain.y; }
@@ -162,18 +170,22 @@ float endLightScale() { return 1.15*endStarlight(); }
 vec3 endSkyFilter() {
     return endStarlight()*(vec3(1)+vec3(.12,-1.12,.90)*endDragonDarkening());
 }
+// Even at zero local haze, keep a thin upper atmosphere. The old preset
+// shipped with no air volume, and should still have a clear daytime sky.
+float molecularDensity() { return .38+.62*airDensity(); }
 // Optical depth of a clear vertical column. The curvature correction keeps
 // the slant path finite near the horizon; include refraction at the limb.
 vec3 solarBeam(float elevation) {
     float h=max(0.,elevation);
     float mass=1./(h+.026*exp(-18.*h));
-    return exp(-vec3(.059,.137,.267)*max(0.,mass-1.));
+    float density=atmosphereEnabled()?molecularDensity():1.;
+    return exp(-vec3(.059,.137,.267)*(max(0.,mass-1.)*density));
 }
 vec3 sunEnergy() {
     if(inEnd()) return vec3(.56,.45,.84)*endLightScale();
     float h=scene.sun.y;
     // Ground illumination changes sides at the horizon. Fade out before the switch.
-    if(h<=0) return vec3(.093,.146,.248)*smoothstep(0,.21,-h);
+    if(h<=0) return vec3(.032,.048,.079)*(nightBrightness()*smoothstep(0,.21,-h));
     vec3 sunlight=vec3(2.4,2.19,1.85)*solarBeam(h+.012);
     return sunlight*smoothstep(0,.105,h);
 }

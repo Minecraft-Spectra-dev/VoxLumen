@@ -39,10 +39,10 @@ vec4 lowerLayer(vec3 d) {
     float moon=1-smoothstep(-.29,-.155,scene.sun.y);
     vec3 sun=scene.sun.y>-.155?scene.sun.xyz:-scene.sun.xyz;
     float angle=max(0,dot(d,sun));
-    vec3 ambient=mix(vec3(.014,.024,.056),vec3(.54,.61,.73),day);
+    vec3 ambient=mix(vec3(.0045,.0075,.017)*nightBrightness(),vec3(.54,.61,.73),day);
     ambient+=.33*solarBeam(.062+max(scene.sun.y,0.))*dusk*scene.sun.w;
     vec3 beam=vec3(1.62,1.56,1.43)*solarBeam(max(.04,scene.sun.y+.065));
-    beam=beam*smoothstep(-.155,.08,scene.sun.y)+vec3(.05,.078,.145)*moon;
+    beam=beam*smoothstep(-.155,.08,scene.sun.y)+vec3(.016,.025,.046)*(moon*nightBrightness());
     beam*=scene.sun.w;
     beam*=.82+.54*pow(angle,6)+2.3*pow(angle,45);
     vec3 factor=vec3(scene.cloudShape.x,1/depth,scene.cloudShape.x);
@@ -102,7 +102,8 @@ vec4 lowerLayer(vec3 d) {
         trans*=1-intercept;
         if(trans<.009) break;
     }
-    float air=exp(-.14*start/(h+depth))*(1.-.6*smoothstep(3.,7.,start/(h+depth)));
+    float air=atmosphereEnabled()?exp(-.14*airDensity()*start/(h+depth)):1.;
+    air*=1.-.6*smoothstep(3.,7.,start/(h+depth));
     return vec4(radiance*(1-.42*rain),1-trans)*(fade*air);
 }
 
@@ -125,11 +126,12 @@ vec4 upperLayer(vec3 d) {
     float alpha=1.-exp(-mass*highOptical()*dt/depth);
     float sy=scene.sun.y;
     float rim=pow(max(0.,dot(d,scene.sun.xyz)),13.);
-    vec3 light=mix(vec3(.027,.043,.085),vec3(.58,.70,.86),daylight());
+    vec3 light=mix(vec3(.009,.014,.028)*nightBrightness(),vec3(.58,.70,.86),daylight());
     light+=solarBeam(max(.032,sy+.075))*vec3(1.52,1.43,1.27)*(.7+1.4*rim)
             *smoothstep(-.16,.05,sy)*scene.sun.w;
     light*=mix(.56,1.,scene.sun.w)*(1.-.65*scene.weather.y);
-    return vec4(light,1.)*(alpha*fade*exp(-.24*start/base));
+    float air=atmosphereEnabled()?exp(-.24*airDensity()*start/base):1.;
+    return vec4(light,1.)*(alpha*fade*air);
 }
 
 vec4 integrate(vec3 d) {

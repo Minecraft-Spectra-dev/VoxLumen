@@ -16,7 +16,7 @@ final class VolumeProbe {
         MOON, NO_MOON, RED_GLASS, WINDOW, CLOUD, NO_CLOUD_SHADOW,
         LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS,
         WET_OFF, WET_SUN, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
-        FLASH_OFF, FLASH, MUTED_OFF, MUTED
+        FLASH_OFF, FLASH, MUTED_OFF, MUTED, BACKLIT, BACKLIT_HIGH
     }
     static final int FRAMES=Shot.values().length;
     private static final float[] SLITS={-20,-1.65f,-.92f,.35f,1.45f,2.6f,3.18f,4.45f,5.3f,20};
@@ -24,7 +24,7 @@ final class VolumeProbe {
     private static final Vec3 EYE=new Vec3(0,-2.2,0);
     private static final LightningPath BOLT=new LightningPath(817767L,164);
     private static int[] reference;
-    private static double sunlight,water,flash,night,muted,center;
+    private static double sunlight,water,flash,night,muted,center,backlit;
     private static void check(boolean ok,String message) {
         if(!ok)throw new AssertionError("Volumetrics: "+message);
     }
@@ -60,7 +60,7 @@ final class VolumeProbe {
             case NO_AIR -> props.setProperty("volumeDensity","0");
             case NO_SUN -> props.setProperty("volumeSun","0");
             case LOW -> props.setProperty("volumeQuality","0");
-            case HIGH -> props.setProperty("volumeQuality","2");
+            case HIGH, BACKLIT_HIGH -> props.setProperty("volumeQuality","2");
             case NO_CLOUD_SHADOW -> props.setProperty("volumeCloudShadows","0");
             case NO_MOON, WET_MOON_ZERO -> props.setProperty("volumeMoon","0");
             case NO_LAMP, WET_LAMP_ZERO -> props.setProperty("volumeLocal","0");
@@ -80,6 +80,13 @@ final class VolumeProbe {
         if(shot==Shot.PAN)view.putFloat(96,.25f);
         view.position(Frame.HEADER);
         var b=frame.dynamicUpload.mapped.clear();
+        if(shot==Shot.BACKLIT || shot==Shot.BACKLIT_HIGH) {
+            // A dark wall six blocks away, with the sun just above it.
+            // Only the air between eye and wall may contribute radiance.
+            view.putFloat(112,0).putFloat(116,.5f).putFloat(120,-.8660254f);
+            quad(b,0xff000000,0,-24,-4,-6,24,-4,-6,24,1.1f,-6,-24,1.1f,-6);
+            return 1;
+        }
         for(int x=-11;x<11;x++)for(int z=-10;z<1;z++)
             plane(b,-2.2f,x,z+1,x+1,z,((x+z)&1)==0?0xffb1b1b1:0xff999999,1<<EMISSION);
         float top=2.27f;
@@ -181,6 +188,11 @@ final class VolumeProbe {
             // Hidden flashes retain the dim discharge itself.
             case MUTED_OFF -> muted=blue;
             case MUTED -> check(blue==muted && blue<.00001,"Hidden lightning still scattered");
+            case BACKLIT -> {
+                backlit=green;
+                check(green>.0001 && peak<.025,"Clear air washed out a nearby silhouette");
+            }
+            case BACKLIT_HIGH -> check(peak<.025 && Math.abs(green/backlit-1)<.15,"Backlight depends on air quality");
         }
         switch(shot) {
             case OFF, SUN, MOON, RED_GLASS, LAMP, WET_SUN, WET_MOON, WET_LAMP, FLASH ->

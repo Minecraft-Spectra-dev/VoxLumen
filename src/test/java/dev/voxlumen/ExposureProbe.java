@@ -20,7 +20,9 @@ final class ExposureProbe {
         new Shot(1750,0,HISTOGRAM,0), new Shot(1850,0,OFF,0),
         new Shot(1950,15,HISTOGRAM,0),
         new Shot(2050,1,HIGHLIGHT_PRIORITY,0), // isolated hot pixels
-        new Shot(2150,1,OFF,0), new Shot(2250,1,HIGHLIGHT_PRIORITY,0) // small saturated window
+        new Shot(2150,1,OFF,0), new Shot(2250,1,HIGHLIGHT_PRIORITY,0), // small saturated window
+        new Shot(2350,1,CENTER_WEIGHTED,0), new Shot(2450,1,OFF,0), // day, reset
+        new Shot(2550,1,CENTER_WEIGHTED,0), new Shot(2650,1,CENTER_WEIGHTED,10) // night, manual +1
     };
     private static final Config.AutoExposure[] modes=Config.AutoExposure.values();
     private static final int CENTER=shots.length, EDGE=CENTER+modes.length;
@@ -48,6 +50,12 @@ final class ExposureProbe {
         // Invalidate reprojection like a sharp turn. Exposure must still adapt over time.
         var scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(config));
+        // The same dim, emissive card with the sun or moon tangent to it.
+        // Compare with the skyless case above and reset adaptation between runs.
+        if(f>=21 && f<CENTER) {
+            scene.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.SUN_OFFSET,0)
+                    .putFloat(Frame.SUN_OFFSET+4,f==21?1:-1).putFloat(Frame.SUN_OFFSET+8,0);
+        }
         View.writeGrading(scene.position(13*16),config.grading());
         scene.position(Frame.HEADER);
         var dst=frame.dynamicUpload.mapped.clear();
@@ -109,6 +117,10 @@ final class ExposureProbe {
             case 17 -> check(Math.abs(ev[f]+2)<.001,"lower bound");
             case 18 -> check(Math.abs(ev[f]-ev[1])<.02,"hot pixels reduced highlight-priority exposure");
             case 20 -> check(ev[f]<-1 && (src.getInt(8)&255)<247,"small saturated window clipped");
+            case 21 -> check(Math.abs(ev[f]-ev[1])<.02,"daytime auto exposure limited");
+            case 22 -> check(Math.abs(gray[f]-gray[0])<=2,"fixed exposure changed at night");
+            case 23 -> check(Math.abs(ev[f]-1)<.001 && gray[f]<gray[21]-8,"night auto exposure washed out the card");
+            case 24 -> check(Math.abs(ev[f]-ev[23])<.001 && gray[f]>gray[23]+12,"manual night compensation ignored");
         }
     }
     private static void compareModes() {

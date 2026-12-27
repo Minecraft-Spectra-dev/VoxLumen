@@ -107,7 +107,11 @@ void main() {
         // Keep broad highlights below clipping without chasing the sun or isolated hot pixels.
         ev=min(ev,log2(.85/BASE_GAIN)-trimmedMean(.96*total,.99*total));
     }
-    ev=clamp(ev,-2.,2.5);
+    // Keep auto metering from undoing the night sky's illumination drop.
+    // Manual compensation stays independent and skyless worlds retain the
+    // normal adaptation range. Fade the limit in gradually through twilight.
+    float night=scene.sky.w*(1.-smoothstep(-.28,.08,scene.sun.y));
+    ev=clamp(ev,-2.,2.5-1.5*night);
     if(!reset) {
         float old=log2(exposureGain());
         float halfLife=ev>old ? .5 : .15;

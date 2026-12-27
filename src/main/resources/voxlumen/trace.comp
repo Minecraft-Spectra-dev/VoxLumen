@@ -35,7 +35,6 @@ vec3 skyRadiance(vec3 d);
 #include "path.glsl"
 #include "water_transport.glsl"
 
-// Only actual cloud and precipitation paths scatter light into a terrain ray.
 // Use the broad sky response so a sun disk cannot shine through a solid wall.
 vec3 scatteredSky(vec3 d) {
     vec3 sky=skyLight(d,false);
@@ -80,7 +79,8 @@ float waterTopAtExit(vec3 exitPoint,float fill,float previous) {
 }
 
 vec3 iceLight(vec3 p,uint mask) {
-    vec3 ambient=mix(vec3(.003,.006,.013),vec3(.032,.05,.085),daylight()*scene.sky.w);
+    float gain=scene.sky.w>.5?nightBrightness():1.;
+    vec3 ambient=mix(vec3(.003,.006,.013)*gain,vec3(.032,.05,.085),daylight()*scene.sky.w);
     vec3 l=scene.sun.y>=0 ? scene.sun.xyz : -scene.sun.xyz;
     if((scene.sky.w<.5 && !inEnd()) || scene.sun.w<=0 || occludedMask(p,l,min(130.,scene.forwardFar.w),mask)) return ambient;
     return ambient+sunEnergy()*(.14*l.y*scene.sun.w*scene.sun.w*cloudTransmission(p,l));
@@ -180,7 +180,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         }
         if(!wet) {
             float visible=cloudVisibility(p,d,s.distance);
-            if(medium==IN_AIR)visible*=weatherVisibility(p,d,s.distance);
+            if(medium==IN_AIR)visible*=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(p,d,s.distance);
             if(visible<1) color=mix(scatteredSky(d),color,visible);
         }
         return accum+atten*color;
@@ -291,8 +291,9 @@ void main() {
         if(underwater && !foreground)
             throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,1.,direct,weight);
-            float visibility=underwater || ice ? 1. : cloudVisibility(origin,direction,hit.distance);
+            float visibility=medium==IN_AIR?segmentVisibility(travel,hit.distance,hit.skyAccess):1.;
+            if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
+            if(!underwater && !ice)visibility*=cloudVisibility(origin,direction,hit.distance);
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*scatteredSky(direction);
             weight*=visibility;

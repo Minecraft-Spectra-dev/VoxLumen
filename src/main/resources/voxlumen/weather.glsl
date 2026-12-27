@@ -44,7 +44,7 @@ float puddleExposure(vec3 p) {
 // Walk the short local column grid exactly. Counting equally spaced point
 // samples instead produces hard bands across the mist at a dry biome edge.
 float weatherVisibility(vec3 origin,vec3 d,float distance) {
-    if(scene.weather.w==0.)return 1.;
+    if(scene.weather.w==0. || fogDensity()<=0. || airDensity()<=0.)return 1.;
     float range=min(scene.weather.w,distance),t=0.,mist=0.;
     vec2 a=origin.xz+scene.weatherOffset;
     ivec2 cell=ivec2(floor(a)),stepDir=ivec2(sign(d.xz));
@@ -64,7 +64,7 @@ float weatherVisibility(vec3 origin,vec3 d,float distance) {
         else {edge.y+=delta.y;cell.y+=stepDir.y;}
         t=end;
     }
-    return exp(-scene.weather.x*(1.+1.1*scene.weather.y)*mist*min(distance,96.)/max(.001,range));
+    return exp(-scene.weather.x*(1.+1.1*scene.weather.y)*fogDensity()*airDensity()*mist*min(distance,96.)/max(.001,range));
 }
 vec2 rainSlope(vec3 p,float pixel) {
     float rain=rainExposure(p)*(1.-smoothstep(.013,.04,pixel));

@@ -419,7 +419,7 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==80, "Every editable setting is bound once in Hyperion");
+        require(bound.size()==85, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -560,7 +560,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {15, 22, 9, 20, 14};
+                int[] expectedCounts = {15, 23, 9, 24, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -681,7 +681,7 @@ public final class MenuChecks {
                 require(((CycleButton) page(second, 3).list.controls.get(0)).value.equals(true), "reset clouds");
                 require(((CycleButton) page(second, 4).list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
                 require(((CycleButton) page(second, 4).list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
-                double[] resetGrading={49.0/80,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
+                double[] resetGrading={.5,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
                 var resetSliders=page(second,4).list.controls.subList(2,14);
                 for(int n=0;n<resetSliders.size();n++)
                     require(((AbstractSliderButton)resetSliders.get(n)).value==resetGrading[n],
@@ -694,7 +694,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 5 categories, 80 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 85 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

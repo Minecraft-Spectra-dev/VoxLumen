@@ -28,8 +28,9 @@ vec3 scatteredFlash(vec3 p) {
 // The precipitation grid uses the actual biome and roof heights, even when
 // looking out from a dry shelter. Weather mist stays separate from distance fog.
 float airDensity(vec3 p,float depth) {
-    // Keep nearby dust visible in shafts without adding a generic horizon haze.
-    float density=(.0014+.010*exp2(-.125*depth))*scene.air.x;
+    // At unit density a 64-block clear path transmits about 97% of the
+    // surface light. Avoid concentrating a dense fog bank at the camera.
+    float density=(.00040+.00065*exp2(-.125*depth))*scene.air.x;
     if(scene.weather.w>0.) {
         uint c=weatherColumn(p.xz);
         if(c!=0u && p.y>=weatherHeights(c).x)
@@ -52,7 +53,15 @@ void main() {
     vec3 l=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
     float g=scene.air.z;
     float strength=scene.sky.w*scene.sun.w*scene.sun.w;
-    vec3 beam=beamEnergy()*(strength*scatterPhase(dot(l,d),g));
+    // The sky already carries the sun disc and aureole. Bound the part
+    // of the forward lobe added in front of nearby opaque receivers.
+    float forwardScatter=scatterPhase(dot(l,d),g);
+    vec3 beam=beamEnergy()*(strength*forwardScatter/(1.+.38*forwardScatter));
+    if(scene.sun.y<0.)beam*=1.4;
+    // Preserve short shafts seen from a dark interior. Ease out at the
+    // entrance, and avoid a second boost when looking toward the sun.
+    float dark=scene.environmentGain.w>0. ? 1.-smoothstep(0.,4.,float((scene.effects>>4)&3u)) : 0.;
+    float shaft=dark*11./(1.+2.*forwardScatter);
     bool celestial=any(greaterThan(beam,vec3(.00001)));
     Sources sources=sourcesAlong(vec3(0),d,stop);
     // Logarithmic boundaries put the most detail near hands and windows.
@@ -99,11 +108,10 @@ void main() {
             if(scene.strikeCount>0u && scene.volumeLight.z>0.)other+=scatteredFlash(p);
             float attenuation=exp(-density*ds);
             float intercepted=trans*(1.-attenuation);
-            // Give short sunlit intervals enough contrast against a dark room
-            // without bleaching open terrain. Integrate the slope of a soft
-            // shoulder over the interval so quality and light gains stay independent.
+            // Extra contrast belongs to light breaking through shadow. A
+            // completely open sightline never gets the indoor shaft boost.
             float mass=intercepted*luma(visibility);
-            float gain=.48+3.25/((1.+16.*lit)*(1.+16.*(lit+mass)));
+            float gain=1.+max(4.*shadow/max(.00001,shadow+lit),shaft*max(0.,1.-48.*lit));
             light+=intercepted*(beam*visibility*gain+other);
             lit+=mass;
             extra+=intercepted*other;

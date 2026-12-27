@@ -12,6 +12,11 @@ const float MIE=.0038;
 vec3 airAt(float height){
     return vec3(exp(-height/8.),exp(-height/1.2),max(0.,1.-abs(height-25.)/15.));
 }
+// Scale both the incoming solar path and the viewing path. Aerosols
+// follow the local haze control all the way down to zero.
+vec3 scaledColumn(vec3 column){
+    return column*vec3(molecularDensity(),airDensity(),molecularDensity());
+}
 vec3 opacity(vec3 column){
     return RAYLEIGH*column.x+(MIE/.90)*column.y+OZONE*column.z;
 }
@@ -33,7 +38,7 @@ vec3 incident(float h,float proj){
         column+=airAt(max(alt,0.))*(b-a);
         a=b;
     }
-    return exp(-opacity(column))*smoothstep(0.,2.*EARTH*.85,tangent);
+    return exp(-opacity(scaledColumn(column)))*smoothstep(0.,2.*EARTH*.85,tangent);
 }
 vec3 scatter(float y,float mu,float sunY){
     if(sunY<-.32)return vec3(0.);
@@ -45,6 +50,8 @@ vec3 scatter(float y,float mu,float sunY){
     const float g=.78;
     float v=max(.001,1.+g*g-2.*g*mu);
     float mPhase=(1.-g*g)/(4.*PI*v*sqrt(v));
+    // Keep the diffuse haze when the forward-scattering halo is disabled.
+    mPhase=mix(min(mPhase,1./(4.*PI)),mPhase,sunHalo());
     vec3 radiance=vec3(0.),trans=vec3(1.);
     float a=0.;
     for(int i=1;i<=24;i++){
@@ -53,7 +60,7 @@ vec3 scatter(float y,float mu,float sunY){
         float height=sqrt(radius*radius+t*(t+2.*proj))-EARTH;
         float lightProj=radius*sunY+t*mu;
         vec3 sun=incident(height,lightProj);
-        vec3 rho=airAt(height);
+        vec3 rho=scaledColumn(airAt(height));
         vec3 sigma=opacity(rho);
         vec3 source=RAYLEIGH*rho.x*rPhase+MIE*rho.y*mPhase;
         vec3 stepT=exp(-sigma*(b-a));
@@ -69,15 +76,45 @@ vec3 scatter(float y,float mu,float sunY){
     float shadow=.5*EARTH*depression*depression;
     float belt=exp(-shadow/115.)*exp(-y*7.)*exp(-3.6*(1.-mu));
     vec3 tangent=solarBeam(.036+.40*max(sunY,0.));
-    return radiance+tangent*(.34*belt*twilight());
+    return radiance+tangent*(.34*belt*twilight()*hazeStrength(molecularDensity()));
+}
+// Bake the broad sky response once for primary, reflected and diffuse rays.
+// Weather is blended at lookup time so changing rain needs no new table.
+vec3 skyColor(float y,float mu,float sy,float haze) {
+    float day=daylight();
+    vec3 night=mix(vec3(.003,.006,.013),vec3(.010,.016,.029),haze);
+    if(!atmosphereEnabled()) {
+        vec3 simple=mix(vec3(.068,.13,.23),vec3(.245,.315,.41),haze);
+        return skyChroma(mix(night*nightBrightness(),simple,day));
+    }
+    night+=vec3(.012,.020,.039)*exp2(-57.*(1.+mu))*(1.-smoothstep(-.28,-.04,sy));
+    night*=nightBrightness()*hazeStrength(molecularDensity())*(1.-day)*(1.-.78*haze*twilight());
+    // Rayleigh scattering already favors short wavelengths. Use a nearly
+    // neutral response above the horizon and soften only the daylight tint.
+    vec3 response=mix(vec3(6.95,7.25,7.33),vec3(4.30,5.38,6.99),day*haze);
+    vec3 sky=scatter(y,mu,sy)*response;
+    return skyChroma(mix(sky,vec3(luma(sky)),.24*day)+night);
 }
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     vec2 uv=vec2(p)/vec2(SKY_RES-1);
-    // Quadratic spacing resolves the solar aureole and the lowest elevations.
-    float y=uv.y*uv.y,azimuth=1.-2.*uv.x*uv.x;
+    // Quadratic spacing on both sides keeps the horizon continuous when
+    // looking down past the terrain draw distance. Never integrate a path
+    // through the planet. Below the horizon we see distant ground haze.
+    float row=float(p.y)-SKY_HORIZON;
+    float elevation=max(row,0.)/(float(SKY_RES.y-1)-SKY_HORIZON);
+    float below=max(-row,0.)/SKY_HORIZON;
+    float down=below*below;
     float sy=clamp(scene.sun.y,-1.,1.);
+    // A thin angular spread softens the dark tangent of the single-scatter
+    // model under a high sun. Keep the solar terminator fixed at twilight.
+    float spread=.038*smoothstep(.12,.56,sy)*(1.-smoothstep(0.,.42,down));
+    float y=min(1.,length(vec2(elevation*elevation,spread)));
+    float azimuth=1.-2.*uv.x*uv.x;
     float mu=sy*y+sqrt(max(0.,(1.-sy*sy)*(1.-y*y)))*azimuth;
-    vec3 sky=scatter(y,mu,sy);
-    skyMap.pixels[SKY_BASE+p.y*SKY_RES.x+p.x]=uvec2(packHalf2x16(sky.rg),packHalf2x16(vec2(sky.b,0.)));
+    float haze=exp2(-5.1*y);
+    float ground=smoothstep(0.,.65,down);
+    vec3 sky=skyColor(y,mu,sy,haze)*(1.-.30*ground);
+    haze*=1.-.42*ground;
+    skyMap.pixels[SKY_BASE+p.y*SKY_RES.x+p.x]=uvec2(packHalf2x16(sky.rg),packHalf2x16(vec2(sky.b,haze)));
 }

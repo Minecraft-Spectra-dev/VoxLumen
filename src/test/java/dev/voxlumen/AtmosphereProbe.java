@@ -8,7 +8,9 @@ final class AtmosphereProbe {
     private static final String[] ADJUSTMENTS={"baseline","temperature","tint","redGain","greenGain","blueGain",
             "hue","vibrance","shadows","highlights","monochrome"};
     private static final int EXTRA=ADJUSTMENTS.length*2;
-    static final int W=960,H=540,GRADING_FRAMES=9+EXTRA,FRAMES=GRADING_FRAMES+26;
+    static final int W=960,H=540,GRADING_FRAMES=9+EXTRA;
+    private static final int CONTROLS=GRADING_FRAMES+26;
+    static final int FRAMES=CONTROLS+SkyProbe.FRAMES;
     private static final int[] mids=new int[GRADING_FRAMES];
     private static int[] night,clouds,layered,between,above;
     private static int afterglow,nightStars;
@@ -32,6 +34,7 @@ final class AtmosphereProbe {
     }
 
     static int mesh(Frame frame,int f) {
+        if(f>=CONTROLS) return SkyProbe.mesh(frame,f-CONTROLS);
         var scene=frame.sceneUpload.mapped;
         var dst=frame.dynamicUpload.mapped.clear();
         scene.putFloat(108,0).putInt(164,1);
@@ -161,6 +164,11 @@ final class AtmosphereProbe {
     static void pixels(ByteBuffer src,int f) {
         var data=new int[W*H];
         src.asIntBuffer().get(data);
+        if(f>=CONTROLS) {
+            save(f-EXTRA,data);
+            SkyProbe.pixels(data,f-CONTROLS);
+            return;
+        }
         if(f<9) { grading(data,f); return; }
         if(f<GRADING_FRAMES) { checkAdjustment(data,f-9); return; }
         f-=EXTRA;
@@ -172,8 +180,11 @@ final class AtmosphereProbe {
         }
         System.out.printf("Atmosphere %d | horizon %08x upper %08x peaks %d%n",f,horizon,upper,stars);
         switch(f) {
-            case 9 -> check(blue(upper)>red(upper)+55 && blue(upper)>120 && stars==0 &&
-                    blue(horizon)>red(horizon)+42 && red(horizon)<165,"Clear blue day without a white horizon");
+            case 9 -> {
+                int above=blue(upper)-red(upper),below=blue(horizon)-red(horizon);
+                check(above>35 && above<100 && stars==0 && below>12 && below<above
+                        && red(horizon)>red(upper)+25,"Expected a softer blue sky with a lighter, less saturated horizon");
+            }
             case 10 -> check(red(horizon)>blue(horizon)+55 && red(horizon)>205 &&
                     red(horizon)>green(horizon) && green(horizon)>blue(horizon)+30,"Golden sunset without pink cast");
             case 11 -> {

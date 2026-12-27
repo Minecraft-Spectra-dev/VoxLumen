@@ -132,7 +132,10 @@ public final class Checks {
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();
-        check(defaults.equals(new Config.Volumes(true,0,64,0,55,270,156,145,100,100,100)),"Shaft defaults");
+        check(defaults.equals(new Config.Volumes(true,0,64,100,55,100,156,145,100,100,100)),"Shaft defaults");
+        var oldSettings=new Properties();
+        oldSettings.setProperty("volumeSun","270");
+        check(Config.parse(oldSettings).volumes().sun()==270,"Preserve explicit sunlight intensity");
         var p=new Properties();
         for(String name:List.of("Quality","Distance","Density","Anisotropy","Sun","Moon","Local","Lightning","CloudShadows","Water"))
             p.setProperty("volume"+name,"999");
@@ -653,7 +656,7 @@ public final class Checks {
                 previous[j] = value;
             }
         }
-        check(cfg.grading().equals(new Config.Grading(Config.ToneMap.REINHARD,Config.AutoExposure.CENTER_WEIGHTED,9,103,94,0,0,0,0,0,0,100,100,100)),"Current grading defaults");
+        check(cfg.grading().equals(new Config.Grading(Config.ToneMap.REINHARD,Config.AutoExposure.CENTER_WEIGHTED,0,103,94,0,0,0,0,0,0,100,100,100)),"Current grading defaults");
         check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==Config.AutoExposure.CENTER_WEIGHTED.ordinal(),"Default exposure flag");
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }

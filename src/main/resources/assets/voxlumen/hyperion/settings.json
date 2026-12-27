@@ -75,7 +75,8 @@
         {"id": "volumetricFire", "property": "volumetricFire", "type": "toggle", "label": "voxlumen.volumetricFire", "hint": "voxlumen.hint.volumetricFire", "preview": true},
         {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "hint": "voxlumen.hint.enhancedLava", "preview": true},
         {"id": "effects.lightning", "property": "lightning", "type": "toggle", "label": "voxlumen.lightning", "hint": "voxlumen.hint.lightning", "preview": true},
-        {"id": "effects.endDragonDarkening", "property": "endDragonDarkening", "type": "slider", "label": "voxlumen.endDragonDarkening", "hint": "voxlumen.hint.endDragonDarkening", "preview": true, "min": 0, "max": 80, "step": 1, "unit": "%"}
+        {"id": "effects.endDragonDarkening", "property": "endDragonDarkening", "type": "slider", "label": "voxlumen.endDragonDarkening", "hint": "voxlumen.hint.endDragonDarkening", "preview": true, "min": 0, "max": 80, "step": 1, "unit": "%"},
+        {"id": "effects.nightBrightness", "property": "nightBrightness", "type": "slider", "label": "voxlumen.nightBrightness", "hint": "voxlumen.hint.nightBrightness", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [
@@ -127,7 +128,11 @@
         {"id": "clouds.highSpeed", "property": "highCloudSpeed", "type": "slider", "label": "voxlumen.highCloudSpeed", "hint": "voxlumen.hint.highCloudSpeed", "preview": true, "min": 0, "max": 400, "step": 1, "unit": "%"},
         {"id": "effects.precipitation", "property": "precipitation", "type": "toggle", "label": "voxlumen.precipitation", "hint": "voxlumen.hint.precipitation", "preview": true},
         {"id": "effects.cloudResolution", "property": "cloudResolution", "type": "slider", "label": "voxlumen.cloudResolution", "hint": "voxlumen.hint.cloudResolution", "preview": true, "min": 50, "max": 150, "step": 5, "unit": "%"},
-        {"id": "effects.endSkyDetail", "property": "endSkyDetail", "type": "slider", "label": "voxlumen.endSkyDetail", "hint": "voxlumen.hint.endSkyDetail", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+        {"id": "effects.endSkyDetail", "property": "endSkyDetail", "type": "slider", "label": "voxlumen.endSkyDetail", "hint": "voxlumen.hint.endSkyDetail", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.atmosphere", "property": "atmosphere", "type": "toggle", "label": "voxlumen.atmosphere", "hint": "voxlumen.hint.atmosphere", "preview": true},
+        {"id": "effects.fogDensity", "property": "fogDensity", "type": "slider", "label": "voxlumen.fogDensity", "hint": "voxlumen.hint.fogDensity", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.skySaturation", "property": "skySaturation", "type": "slider", "label": "voxlumen.skySaturation", "hint": "voxlumen.hint.skySaturation", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.sunHalo", "property": "sunHalo", "type": "slider", "label": "voxlumen.sunHalo", "hint": "voxlumen.hint.sunHalo", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "grading", "label": "voxlumen.page.grading", "groups": [

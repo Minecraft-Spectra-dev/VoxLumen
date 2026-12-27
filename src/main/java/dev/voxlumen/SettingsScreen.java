@@ -366,6 +366,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("enhancedLava");
                 toggle("lightning");
                 slider("endDragonDarkening", 0, 80, 1, "%");
+                slider("nightBrightness", 0, 200, 1, "%");
             }
             case "water" -> {
                 toggle("waterWaves");
@@ -399,6 +400,10 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("precipitation");
                 slider("cloudResolution", 50, 150, 5, "%");
                 slider("endSkyDetail", 0, 200, 1, "%");
+                toggle("atmosphere");
+                slider("fogDensity", 0, 200, 1, "%");
+                slider("skySaturation", 0, 200, 1, "%");
+                slider("sunHalo", 0, 200, 1, "%");
             }
             case "grading" -> {
                 gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());
