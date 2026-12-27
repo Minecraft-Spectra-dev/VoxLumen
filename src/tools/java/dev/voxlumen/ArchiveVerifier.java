@@ -180,7 +180,7 @@ public final class ArchiveVerifier {
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
-            for (String name : List.of("LibraryDownloadScreen", "LibraryPrompts", "RuntimeLibraries",
+            for (String name : List.of("LibraryDownloadScreen", "LibraryLayout", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
@@ -237,6 +237,10 @@ public final class ArchiveVerifier {
                 for (String key : List.of("upscaler.native", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr",
                         "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
                         "hint.reflex.off", "hint.reflex.on", "hint.reflex.on_boost",
+                        "lib.dialog.title", "lib.dialog.titleManage", "lib.dialog.count", "lib.dialog.source",
+                        "lib.dialog.browse", "lib.dialog.paste", "lib.dialog.openFolder", "lib.dialog.dropHint",
+                        "lib.dialog.downloadApply", "lib.dialog.skipApply", "lib.dialog.background", "lib.dialog.retryApply",
+                        "lib.dialog.partial", "lib.dialog.importRejected", "lib.dialog.applyReady", "lib.dialog.waitApply",
                         "lib.dlss", "lib.dlss_rr", "lib.dlss_fg", "lib.fsr", "lib.fsr_fg")) {
                     require(nonEmptyString(messages, "voxlumen." + key), "Missing setting " + key);
                 }

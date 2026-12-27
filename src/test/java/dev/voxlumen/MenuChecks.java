@@ -13,6 +13,22 @@ import java.lang.invoke.MethodHandles;
  */
 public final class MenuChecks {
     static Config saved;
+    private static final Map<RuntimeLibraries.Pack, RuntimeLibraries.Status> downloads =
+            new EnumMap<>(RuntimeLibraries.Pack.class);
+
+    public static RuntimeLibraries.Status snapshot(RuntimeLibraries.Pack pack) {
+        RuntimeLibraries.Status simulated = downloads.get(pack);
+        return simulated == null ? RuntimeLibraries.snapshot(pack) : simulated;
+    }
+
+    public static void startDownload(RuntimeLibraries.Pack pack) {
+        downloads.put(pack, new RuntimeLibraries.Status(RuntimeLibraries.State.DOWNLOADING, 2048, 8192,
+                pack.resources.getFirst().fileName(), ""));
+    }
+
+    public static void cancelDownload(RuntimeLibraries.Pack pack) {
+        downloads.put(pack, new RuntimeLibraries.Status(RuntimeLibraries.State.CANCELLED, 0, 0, "", ""));
+    }
     public static Config current() { return saved; }
     public static void apply(Config config) { saved = config; }
     public interface FormattedText {
@@ -34,6 +50,7 @@ public final class MenuChecks {
         private final String key;
         public MutableComponent(String value) { this(value, ""); }
         public MutableComponent(String value, String key) { this.value = value; this.key = key; }
+        public MutableComponent withStyle(ChatFormatting style) { return this; }
         public MutableComponent withColor(int color) { return this; }
         public MutableComponent append(Component other) { value += other; return this; }
         @Override public String translationKey() { return key; }
@@ -43,8 +60,21 @@ public final class MenuChecks {
         final int key;
         public KeyEvent(int key) { this.key = key; }
         public int key() { return key; }
+        public boolean isPaste() { return key == 25; }
+    }
+    public enum ChatFormatting { BOLD }
+    public enum GuiPipeline { TEXTURED }
+    public record Identifier(String path) {
+        public static Identifier withDefaultNamespace(String path) { return new Identifier(path); }
     }
     public static class GuiGraphicsExtractor {
+        final org.joml.Matrix3x2fStack pose = new org.joml.Matrix3x2fStack(8);
+        final Set<String> sprites = new HashSet<>();
+        public org.joml.Matrix3x2fStack pose() { return pose; }
+        public void nextStratum() {}
+        public void enableScissor(int x1, int y1, int x2, int y2) {}
+        public void disableScissor() {}
+        public void blitSprite(GuiPipeline p, Identifier id, int x, int y, int width, int height) { sprites.add(id.path()); }
         public void fill(int x1, int y1, int x2, int y2, int color) {}
         public void text(Font f, String s, int x, int y, int color) {}
         public void centeredText(Font f, Component c, int x, int y, int color) {}
@@ -59,6 +89,11 @@ public final class MenuChecks {
         protected Screen() { this(Component.empty()); }
         protected Screen(Component title) { this.title = title; }
         protected void init() {}
+        public void init(int w,int h) { width=w; height=h; rebuildWidgets(); }
+        protected void rebuildWidgets() { widgets.clear(); init(); }
+        public void removed() {}
+        protected static void extractBackgroundScreen(GuiGraphicsExtractor g, Screen parent) {}
+        protected void extractTransparentBackground(GuiGraphicsExtractor g) {}
         public void tick() {}
         public void onClose() {}
         public boolean keyPressed(KeyEvent e) { return false; }
@@ -81,9 +116,17 @@ public final class MenuChecks {
     public static class Gui {
         Screen current;
         public Screen screen() { return current; }
-        public void setScreen(Screen next) { current = next; }
+        public void setScreen(Screen next) {
+            if (current != null && current != next) current.removed();
+            current = next;
+        }
+    }
+    public static class KeyboardHandler {
+        String value = "";
+        public String getClipboard() { return value; }
     }
     public static class Minecraft {
+        public final KeyboardHandler keyboardHandler = new KeyboardHandler();
         static final Minecraft INSTANCE = new Minecraft();
         public static Minecraft getInstance() { return INSTANCE; }
         public LanguageManager getLanguageManager() { return new LanguageManager(); }
@@ -93,7 +136,7 @@ public final class MenuChecks {
         public void execute(Runnable r) { r.run(); }
     }
     public static class LanguageManager { public String getSelected() { return "zh_cn"; } }
-    public static class Window { public int getWidth() { return 3840; } public int getHeight() { return 2160; } }
+    public static class Window { public int getGuiScale() { return 2; } public int getWidth() { return 3840; } public int getHeight() { return 2160; } }
     public abstract static class OptionsSubScreen extends Screen {
         protected OptionsList list = new OptionsList();
         protected HeaderAndFooterLayout layout = new HeaderAndFooterLayout();
@@ -119,23 +162,36 @@ public final class MenuChecks {
         String text = "";
         public boolean active = true;
         private boolean focused;
+        int x,y,w,h;
+        boolean visible=true;
+        public boolean isVisible() { return visible; }
+        public void setVisible(boolean v) { visible=v; }
+        public int getX() { return x; }
+        public int getY() { return y; }
+        public int getWidth() { return w; }
+        public int getHeight() { return h; }
+        public void setWidth(int width) { w=width; }
+        public boolean isHighlighted() { return focused; }
+        public void setRectangle(int width,int height,int x,int y) { this.x=x;this.y=y;w=width;h=height; }
         public void setMessage(Component message) { this.message = message; text = message.toString(); }
         public Component getMessage() { return message; }
         public void setTooltip(Tooltip tooltip) {}
         public boolean isFocused() { return focused; }
         public void setFocused(boolean f) { focused = f; }
     }
-    public static class EditBox extends AbstractWidget {
-        private String value = "";
-        public EditBox(Font font, int x, int y, int w, int h, Component label) { setMessage(label); }
-        public void setMaxLength(int len) {}
-        public void setValue(String v) { this.value = v == null ? "" : v; }
-        public String getValue() { return value; }
-        public void setHint(Component c) {}
-    }
     public static class Button extends AbstractWidget {
         public interface OnPress { void onPress(Button b); }
-        private OnPress action;
+        public interface CreateNarration {}
+        protected static final CreateNarration DEFAULT_NARRATION = null;
+        protected OnPress action;
+        public static class Plain extends Button {
+            protected Plain(int x,int y,int width,int height,Component c,OnPress action,CreateNarration narration) {
+                setRectangle(width,height,x,y);
+                setMessage(c);
+                this.action=action;
+            }
+            protected void extractContents(GuiGraphicsExtractor g) {}
+        }
         public static Builder builder(Component message, OnPress onPress) {
             var builder = new Builder();
             builder.button.setMessage(message); builder.button.action = onPress;
@@ -231,7 +287,7 @@ public final class MenuChecks {
         };
         defineRemapped("/dev/voxlumen/SettingSlider.class", names, false);
         defineRemapped("/dev/voxlumen/LibraryDownloadScreen$1.class", names, false);
-        defineRemapped("/dev/voxlumen/LibraryDownloadScreen$RowLayout.class", names, false);
+        defineRemapped("/dev/voxlumen/LibraryDownloadScreen$DialogButton.class", names, false);
         Class<?> downloadScreenClass = defineRemapped("/dev/voxlumen/LibraryDownloadScreen.class", names, false);
         defineRemapped("/dev/voxlumen/LibraryPrompts$IoRunnable.class", names, false);
         Class<?> promptsClass = defineRemapped("/dev/voxlumen/LibraryPrompts.class", names, false);
@@ -323,16 +379,15 @@ public final class MenuChecks {
             rrPopup.init();
             rrPopup.extractBackground(new GuiGraphicsExtractor());
             rrPopup.extractRenderState(new GuiGraphicsExtractor());
-            require(rrPopup.widgets.size() == 7, "single-tech popup widgets: " + rrPopup.widgets.size());
-            ((CycleButton) rrPopup.widgets.get(0)).next();
+            checkDialog(rrPopup);
+            var source = find(rrPopup, "lib.dialog.source");
+            source.press();
             Path rrDll = dropDir.resolve("nvngx_dlssd.dll");
             Files.write(rrDll, fakePe);
-            ((EditBox) rrPopup.widgets.get(2)).setValue("\"" + rrDll.toString() + "\"");
-            ((Button) rrPopup.widgets.get(4)).press();
-            rrPopup.tick();
-            require(!rrPopup.widgets.get(1).active && RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_RR, tempLibDir),
-                    "DLSS-RR imported via local path in Hyperion popup");
-            ((Button) rrPopup.widgets.get(6)).press();
+            Minecraft.INSTANCE.keyboardHandler.value = "\"" + rrDll + "\"";
+            require(rrPopup.keyPressed(new KeyEvent(25)), "Explicit paste imports a DLL");
+            awaitImport(rrPopup, RuntimeLibraries.Pack.DLSS_RR, tempLibDir);
+            find(rrPopup, "lib.dialog.done").press();
             require(Minecraft.INSTANCE.gui.current == mockHyperionPanel, "Closing popup returned to Hyperion panel");
 
             // 2. Hyperion post-apply hook (works on title screen when PathRenderer is inactive)
@@ -348,12 +403,10 @@ public final class MenuChecks {
             Files.write(dropDir.resolve("amd_fidelityfx_loader_vk.dll"), fakePe);
             Path fgDll = dropDir.resolve("amd_fidelityfx_framegeneration_vk.dll");
             Files.write(fgDll, fakePe);
-            EditBox fgBox = (EditBox) postPopup.widgets.get(2);
-            fgBox.setValue(fgDll.toString());
-            fgBox.setFocused(true);
-            require(postPopup.keyPressed(new KeyEvent(257)), "Enter imported FSR-FG + sibling loader DLL");
-            require(RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR_FG, tempLibDir), "FSR-FG ready after import");
-            ((Button) postPopup.widgets.get(6)).press();
+            checkDialog(postPopup);
+            postPopup.onFilesDrop(List.of(dropDir));
+            awaitImport(postPopup, RuntimeLibraries.Pack.FSR_FG, tempLibDir);
+            find(postPopup, "lib.dialog.done").press();
             require(Minecraft.INSTANCE.gui.current == titleAfterClose, "Post-apply popup returned cleanly");
 
             // 3. Native SettingsScreen Apply popup + Skip & Apply (strict two-level menu)
@@ -369,10 +422,24 @@ public final class MenuChecks {
             applyPopup.init();
             applyPopup.extractBackground(new GuiGraphicsExtractor());
             applyPopup.extractRenderState(new GuiGraphicsExtractor());
-            require(applyPopup.widgets.size() == 8, "native Apply single-tech popup widgets: " + applyPopup.widgets.size());
-            ((Button) applyPopup.widgets.get(6)).press(); // Skip & Apply
+            checkDialog(applyPopup);
+            find(applyPopup, "lib.dialog.downloadApply");
+            find(applyPopup, "lib.dialog.skipApply").press();
             require(root1.closed && saved.upscaler() == Upscaler.Backend.FSR, "Skip & Apply committed");
 
+            var manager = downloadScreenClass.getDeclaredMethod("forManager", Screen.class);
+            manager.setAccessible(true);
+            Screen library = (Screen) manager.invoke(null, root1);
+            Minecraft.INSTANCE.gui.setScreen(library);
+            for (var size : List.of(new int[]{320,240},new int[]{427,240},new int[]{854,480},new int[]{640,360})) {
+                library.init(size[0],size[1]);
+                checkDialog(library);
+            }
+            find(library, "lib.dialog.downloadAll");
+            library.onClose();
+            require(library.minecraft.gui.current == root1, "Manager retained parent");
+
+            testTransfers(downloadScreenClass,root1);
             // 4. Populate all 6 vendor DLLs so full 6-mode sweep runs cleanly across all 5 categories
             for (var pack : RuntimeLibraries.Pack.values()) {
                 for (var res : pack.resources) {
@@ -516,14 +583,117 @@ public final class MenuChecks {
         require(saved.equals(Config.parse(props)),"Esc applied exposure draft");
     }
 
+    private static void testTransfers(Class<?> type, Screen parent) throws Exception {
+        var factory = type.getDeclaredMethod("forApply", Screen.class, List.class, Runnable.class);
+        factory.setAccessible(true);
+        int[] applied = {0};
+        var packs = List.of(RuntimeLibraries.Pack.DLSS_FG, RuntimeLibraries.Pack.FSR);
+        var finished = new RuntimeLibraries.Status(RuntimeLibraries.State.READY,0,0,"","");
+        var dialog = (Screen) factory.invoke(null,parent,packs,(Runnable) () -> applied[0]++);
+        Minecraft.INSTANCE.gui.setScreen(dialog);
+        try {
+            dialog.init(320,240);
+            checkDialog(dialog);
+            require(downloads.isEmpty(), "Displaying missing libraries must not start any downloads");
+            find(dialog,"lib.dialog.downloadApply").press();
+            require(downloads.size() == 2 && applied[0] == 0,"Apply must wait for every download");
+            var graphics = new GuiGraphicsExtractor();
+            dialog.extractRenderState(graphics);
+            require(graphics.sprites.contains("boss_bar/green_progress"),"Use vanilla progress sprites");
+            checkDialog(dialog);
+            find(dialog,"lib.dialog.cancelAll").press();
+            require(downloads.values().stream().allMatch(v -> v.state() == RuntimeLibraries.State.CANCELLED),
+                    "Cancel all downloads");
+            find(dialog,"lib.dialog.retryApply").press();
+            downloads.put(packs.getFirst(), finished);
+            downloads.put(packs.getLast(),new RuntimeLibraries.Status(RuntimeLibraries.State.ERROR,0,0,"","Network error"));
+            dialog.tick();
+            checkDialog(dialog);
+            require(applied[0] == 0,"Do not save a failed download");
+            find(dialog,"lib.dialog.retryApply").press();
+            require(downloads.get(packs.getFirst()).state()==RuntimeLibraries.State.READY,"Retry only missing libraries");
+            downloads.put(packs.getLast(),finished);
+            dialog.tick(); dialog.tick();
+            require(applied[0]==1,"Download & Apply must run exactly once");
+
+            downloads.clear();
+            dialog = (Screen) factory.invoke(null,parent,packs,(Runnable) () -> applied[0]++);
+            Minecraft.INSTANCE.gui.setScreen(dialog);
+            dialog.init(427,240);
+            find(dialog,"lib.dialog.downloadApply").press();
+            find(dialog,"lib.dialog.background").press();
+            require(Minecraft.INSTANCE.gui.current==parent, "Return to the draft during background transfer");
+            for (var p : packs) downloads.put(p,finished);
+            dialog.tick();
+            require(applied[0]==1,"Background completion must never commit an abandoned draft");
+        } finally { downloads.clear(); }
+
+        for (int n=1;n<=5;n++) for (int guiScale : List.of(1,2,3,4,6,9)) {
+            for (boolean skin : new boolean[]{false,true}) for (boolean toolbar : new boolean[]{false,true}) {
+                for (int[] size : List.of(new int[]{320,240},new int[]{427,240},new int[]{800,450},new int[]{1920,1080})) {
+                    LibraryLayout b=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,toolbar);
+                    require(b.px(b.x())>=0 && b.px(b.y())>=0 && b.px(b.x()+b.width())<=size[0] &&
+                            b.px(b.y()+b.height())<=size[1], "Popup fits at all GUI scales");
+                    require(b.row(n-1)+20<=b.toolsY() && b.toolsY()+(toolbar?20:0)<=b.noticeY() &&
+                            b.noticeY()+9<=b.footerY() && b.footerY()+20<=b.y()+b.height(),"Popup rows never collide");
+                }
+            }
+        }
+    }
+
+    private static Button find(Screen dialog, String key) {
+        for (var w : dialog.widgets) {
+            if (w instanceof Button b && b.visible && b.active && w.message.translationKey().equals("voxlumen." + key)) return b;
+        }
+        throw new AssertionError("Missing enabled button " + key + " in " +
+                dialog.widgets.stream().map(w -> w.message.translationKey()).toList());
+    }
+
+    private static void awaitImport(Screen dialog, RuntimeLibraries.Pack pack, Path dir) throws Exception {
+        var end = System.nanoTime() + 5_000_000_000L;
+        while (!dialog.widgets.stream().anyMatch(w -> w.visible && w.active &&
+                w.message.translationKey().equals("voxlumen.lib.dialog.done")) && System.nanoTime() < end) {
+            dialog.tick();
+            Thread.sleep(2);
+        }
+        require(RuntimeLibraries.isInstalled(pack,dir) && (!findImportButton(dialog).visible || findImportButton(dialog).active), "Async import " + pack);
+        checkDialog(dialog);
+    }
+
+    private static AbstractWidget findImportButton(Screen dialog) {
+        return dialog.widgets.stream().filter(w -> w.message.translationKey().equals("voxlumen.lib.dialog.browse"))
+                .findFirst().orElseThrow();
+    }
+
+    private static void checkDialog(Screen dialog) {
+        var g = new GuiGraphicsExtractor();
+        dialog.extractBackground(g);
+        dialog.extractRenderState(g);
+        require(g.sprites.contains("popup/background"), "Use the game's popup background without Hyperion");
+        for (var a : dialog.widgets) {
+            if (!a.visible) continue;
+            require(a.w > 0 && a.h > 0 && a.x >= 0 && a.y >= 0 && a.x + a.w <= dialog.width && a.y + a.h <= dialog.height,
+                    "Offscreen action " + a.message);
+            for (var b : dialog.widgets) {
+                if (a == b || !b.visible) continue;
+                require(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+                        "Overlapping dialog actions " + a.message + "/" + b.message);
+            }
+        }
+    }
+
     private static Class<?> defineRemapped(String resource, Remapper names, boolean mockConfig) throws Exception {
         var writer = new ClassWriter(0);
         ClassVisitor visitor = new ClassRemapper(writer, names);
-        if (mockConfig) {
+        if (mockConfig || resource.endsWith("/LibraryDownloadScreen.class")) {
             visitor = new ClassVisitor(Opcodes.ASM9, visitor) {
                 @Override public MethodVisitor visitMethod(int acc, String n, String descriptor, String sig, String[] exceptions) {
                     return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, n, descriptor, sig, exceptions)) {
                         @Override public void visitMethodInsn(int op, String owner, String m, String desc, boolean itf) {
+                            if (owner.equals("dev/voxlumen/RuntimeLibraries") &&
+                                    (m.equals("startDownload") || m.equals("cancelDownload") || m.equals("snapshot"))) {
+                                owner = "dev/voxlumen/MenuChecks";
+                            }
                             if (owner.equals("dev/voxlumen/Config") && (m.equals("current") || m.equals("apply")))
                                 owner = "dev/voxlumen/MenuChecks";
                             super.visitMethodInsn(op, owner, m, desc, itf);

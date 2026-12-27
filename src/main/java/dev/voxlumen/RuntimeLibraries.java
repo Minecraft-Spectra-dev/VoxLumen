@@ -100,6 +100,8 @@ public final class RuntimeLibraries {
 
     private static final long MIN_DLL_BYTES = 16 * 1024;
     private static final int MAX_REDIRECTS = 5;
+    // FSR upscaling and frame generation ship the same loader.
+    private static final Object SHARED_LOADER = new Object();
     private static final Map<Pack, Status> STATUS = new ConcurrentHashMap<>();
     private static final Map<Pack, Thread> ACTIVE = new ConcurrentHashMap<>();
     private static final Map<Pack, HttpURLConnection> CONNECTIONS = new ConcurrentHashMap<>();
@@ -183,6 +185,17 @@ public final class RuntimeLibraries {
         return List.copyOf(vendors);
     }
 
+    static List<String> missingFiles(Collection<Pack> packs, Path dir) {
+        var missing = new LinkedHashSet<String>();
+        for (Pack pack : packs) {
+            if (isInstalled(pack, dir)) continue;
+            for (var resource : pack.resources) {
+                if (!resource.isInstalled(dir)) missing.add(resource.fileName());
+            }
+        }
+        return List.copyOf(missing);
+    }
+
     static String fileList(Pack pack) {
         return String.join(", ", pack.resources.stream().map(Resource::fileName).toList());
     }
@@ -196,7 +209,7 @@ public final class RuntimeLibraries {
         boolean anyChanged = false;
         for (Pack pack : packs) {
             Status prev = STATUS.get(pack);
-            if (prev != null && prev.state() == State.DOWNLOADING) continue;
+            if (ACTIVE.containsKey(pack) || (prev != null && prev.state() == State.DOWNLOADING)) continue;
             boolean installed = isInstalled(pack, dir);
             if (installed) {
                 if (prev == null || prev.state() != State.READY) {
@@ -204,6 +217,7 @@ public final class RuntimeLibraries {
                     if (prev != null) anyChanged = true;
                 }
             } else if (prev == null || prev.state() == State.READY) {
+                if (prev != null) anyChanged = true;
                 STATUS.put(pack, new Status(State.MISSING, 0, 0, "", ""));
             }
         }
@@ -217,53 +231,119 @@ public final class RuntimeLibraries {
     }
 
     static ImportResult importFiles(List<Path> droppedFiles, Path dir) {
-        var known = new HashMap<String, String>();
-        for (Pack pack : Pack.values()) {
-            for (Resource r : pack.resources) {
-                known.put(r.fileName().toLowerCase(Locale.ROOT), r.fileName());
+        return importSelection(droppedFiles, List.of(Pack.values()), dir, false);
+    }
+
+    static ImportResult importFromPath(String rawPath, Collection<Pack> targetPacks) {
+        return importFromPath(rawPath, targetPacks, directory());
+    }
+
+    static ImportResult importFromPath(String rawPath, Collection<Pack> targetPacks, Path dir) {
+        return importPaths(rawPath == null ? List.of() : rawPath.lines().toList(), targetPacks, dir);
+    }
+
+    /** File picker, clipboard (including Windows Copy as path) and file drops use one batch. */
+    static ImportResult importPaths(Collection<String> inputs, Collection<Pack> packs, Path dir) {
+        var paths = new ArrayList<Path>();
+        var invalid = new ArrayList<String>();
+        for (String raw : inputs) {
+            String value = raw.strip();
+            if (value.length() >= 2 && (value.startsWith("\"") && value.endsWith("\"")
+                    || value.startsWith("'") && value.endsWith("'"))) {
+                value = value.substring(1, value.length() - 1).strip();
+            }
+            if (value.isBlank()) continue;
+            try {
+                paths.add(Path.of(value));
+            } catch (InvalidPathException e) {
+                invalid.add(value);
             }
         }
-        var imported = new ArrayList<String>();
-        var rejected = new ArrayList<String>();
-        if (droppedFiles == null || droppedFiles.isEmpty()) {
-            return new ImportResult(0, List.of(), List.of());
-        }
-        try {
-            Files.createDirectories(dir);
-        } catch (IOException e) {
-            Config.LOG.warn("Cannot create VoxLumen libraries directory {}", dir, e);
-            return new ImportResult(0, List.of(), droppedFiles.stream().map(p -> p.getFileName().toString()).toList());
-        }
-        for (Path src : droppedFiles) {
-            if (src == null || src.getFileName() == null) continue;
-            String rawName = src.getFileName().toString();
-            String canonical = known.get(rawName.toLowerCase(Locale.ROOT));
-            if (canonical == null || !isValidBinary(src)) {
-                rejected.add(rawName);
+        ImportResult result = importSelection(paths, packs, dir, true);
+        if (invalid.isEmpty()) return result;
+        invalid.addAll(result.rejectedFiles());
+        return new ImportResult(result.importedCount(), result.importedFiles(), List.copyOf(invalid));
+    }
+
+    private static ImportResult importSelection(Collection<Path> inputs, Collection<Pack> packs,
+                                                 Path dir, boolean includeCompanions) {
+        if (inputs == null || inputs.isEmpty()) return new ImportResult(0, List.of(), List.of());
+        var wanted = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        for (var pack : packs) for (var resource : pack.resources) wanted.put(resource.fileName(), resource.fileName());
+        var missing = missingFiles(packs, dir);
+        var selected = new LinkedHashMap<String, Path>();
+        var rejected = new LinkedHashSet<String>();
+        for (var input : inputs) {
+            if (input == null) continue;
+            if (Files.isDirectory(input)) {
+                // Inspect this directory only. Never replace an existing library via a sibling.
+                boolean matched = false;
+                try (var files = Files.newDirectoryStream(input)) {
+                    for (var file : files) {
+                        String name = file.getFileName().toString();
+                        if (!wanted.containsKey(name)) continue;
+                        String canonical = wanted.get(name);
+                        if (missing.contains(canonical)) {
+                            selected.putIfAbsent(canonical, file);
+                            matched = true;
+                        }
+                    }
+                } catch (IOException | DirectoryIteratorException ex) {
+                    Config.LOG.warn("Could not read runtime directory", ex);
+                }
+                if (!matched) rejected.add(input.toString());
                 continue;
             }
-            Path target = dir.resolve(canonical);
+            String name = input.getFileName() == null ? input.toString() : input.getFileName().toString();
+            if (!Files.isRegularFile(input)) {
+                rejected.add(name);
+                continue;
+            }
+            if (wanted.containsKey(name)) {
+                selected.put(wanted.get(name), input);
+            } else if (includeCompanions && missing.size() == 1 && isVariantOf(name, missing.getFirst())) {
+                selected.put(missing.getFirst(), input);
+            } else {
+                rejected.add(name);
+                continue;
+            }
+            if (includeCompanions) {
+                for (String file : missing) {
+                    Path sibling = input.resolveSibling(file);
+                    if (!selected.containsKey(file) && Files.isRegularFile(sibling)) selected.put(file, sibling);
+                }
+            }
+        }
+
+        var imported = new ArrayList<String>();
+        for (var entry : selected.entrySet()) {
+            String name = entry.getKey();
+            Path src = entry.getValue();
+            if (!isValidBinary(src)) {
+                rejected.add(src.getFileName().toString());
+                continue;
+            }
             try {
-                if (src.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
-                    imported.add(canonical);
-                    continue;
+                Files.createDirectories(dir);
+                Path target = dir.resolve(name);
+                if (!src.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
+                    Path temp = Files.createTempFile(dir, name + ".", ".part");
+                    try {
+                        Files.copy(src, temp, StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                    } finally {
+                        Files.deleteIfExists(temp);
+                    }
                 }
-                Path temp = Files.createTempFile(dir, canonical + ".", ".part");
-                try {
-                    Files.copy(src, temp, StandardCopyOption.REPLACE_EXISTING);
-                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
-                imported.add(canonical);
-            } catch (IOException e) {
-                Config.LOG.warn("Failed to import runtime library {}", src, e);
-                rejected.add(rawName);
+                imported.add(name);
+            } catch (IOException ex) {
+                rejected.add(name);
+                Config.LOG.warn("Failed to import runtime library {}", name, ex);
             }
         }
         if (!imported.isEmpty()) {
-            for (Pack pack : Pack.values()) {
-                if (isInstalled(pack, dir)) {
+            for (var pack : Pack.values()) {
+                if (!ACTIVE.containsKey(pack) && isInstalled(pack, dir)) {
                     STATUS.put(pack, new Status(State.READY, 0, 0, "", ""));
                 }
             }
@@ -273,109 +353,13 @@ public final class RuntimeLibraries {
         return new ImportResult(imported.size(), List.copyOf(imported), List.copyOf(rejected));
     }
 
-    /**
-     * Imports vendor DLLs from a user-supplied local file or directory path.
-     * Supports:
-     * 1. Directory path: scans for all required DLLs of targetPacks.
-     * 2. Specific DLL file: imports by known name (plus companion sibling DLLs in the same directory),
-     *    or directly into the single missing resource of targetPacks if PE validation passes.
-     */
-    static ImportResult importFromPath(String rawPath, Collection<Pack> targetPacks) {
-        return importFromPath(rawPath, targetPacks, directory());
-    }
-
-    static ImportResult importFromPath(String rawPath, Collection<Pack> targetPacks, Path dir) {
-        if (rawPath == null) return new ImportResult(0, List.of(), List.of());
-        String cleaned = rawPath.trim();
-        if ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
-                || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
-            cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
-        }
-        if (cleaned.isEmpty()) return new ImportResult(0, List.of(), List.of());
-
-        Path input;
-        try {
-            input = Path.of(cleaned);
-        } catch (InvalidPathException e) {
-            return new ImportResult(0, List.of(), List.of(cleaned));
-        }
-        if (!Files.exists(input)) {
-            return new ImportResult(0, List.of(), List.of(cleaned));
-        }
-
-        var wantedNames = new LinkedHashSet<String>();
-        var missingNames = new LinkedHashSet<String>();
-        for (Pack pack : targetPacks) {
-            for (Resource r : pack.resources) {
-                wantedNames.add(r.fileName());
-                if (!r.isInstalled(dir)) missingNames.add(r.fileName());
-            }
-        }
-
-        if (Files.isDirectory(input)) {
-            var candidates = new ArrayList<Path>();
-            try (var stream = Files.list(input)) {
-                var byLower = new HashMap<String, Path>();
-                for (Path p : stream.toList()) {
-                    if (Files.isRegularFile(p) && p.getFileName() != null) {
-                        byLower.put(p.getFileName().toString().toLowerCase(Locale.ROOT), p);
-                    }
-                }
-                for (String wanted : wantedNames) {
-                    Path match = byLower.get(wanted.toLowerCase(Locale.ROOT));
-                    if (match != null) candidates.add(match);
-                }
-            } catch (IOException e) {
-                Config.LOG.warn("Cannot scan directory {}", input, e);
-                return new ImportResult(0, List.of(), List.of(input.toString()));
-            }
-            if (candidates.isEmpty()) {
-                return new ImportResult(0, List.of(), List.of(input.toString()));
-            }
-            return importFiles(candidates, dir);
-        }
-
-        // Regular file: first try matching known filename(s) + companion sibling DLLs in the same folder
-        var batch = new ArrayList<Path>();
-        batch.add(input);
-        Path parent = input.getParent();
-        if (parent != null && Files.isDirectory(parent)) {
-            for (String needed : missingNames) {
-                Path sibling = parent.resolve(needed);
-                if (Files.isRegularFile(sibling) && !sibling.toAbsolutePath().normalize().equals(input.toAbsolutePath().normalize())) {
-                    batch.add(sibling);
-                }
-            }
-        }
-        var res = importFiles(batch, dir);
-        if (res.importedCount() > 0) return res;
-
-        // If user selected a single valid PE file with a non-standard name (e.g. versioned DLL) for a single missing target
-        if (missingNames.size() == 1 && isValidBinary(input)) {
-            String targetName = missingNames.iterator().next();
-            try {
-                Files.createDirectories(dir);
-                Path target = dir.resolve(targetName);
-                Path temp = Files.createTempFile(dir, targetName + ".", ".part");
-                try {
-                    Files.copy(input, temp, StandardCopyOption.REPLACE_EXISTING);
-                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
-                for (Pack pack : Pack.values()) {
-                    if (isInstalled(pack, dir)) {
-                        STATUS.put(pack, new Status(State.READY, 0, 0, "", ""));
-                    }
-                }
-                GENERATION.incrementAndGet();
-                Config.LOG.info("VoxLumen imported {} as {} into {}", input.getFileName(), targetName, dir);
-                return new ImportResult(1, List.of(targetName), List.of());
-            } catch (IOException e) {
-                Config.LOG.warn("Failed to import {} as {}", input, targetName, e);
-            }
-        }
-        return res;
+    private static boolean isVariantOf(String name, String expected) {
+        // Do not treat nvngx_dlssg.dll as a renamed nvngx_dlss.dll, or blindly
+        // install arbitrary clipboard contents under the expected DLL name.
+        String stem = expected.substring(0, expected.length() - 4);
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.startsWith(stem) && lower.endsWith(".dll") && lower.length() > expected.length()
+                && "-_ .".indexOf(lower.charAt(stem.length())) >= 0;
     }
 
     static CompletableFuture<Optional<Path>> pickLocalDllFileAsync(String title, String filterLabel, String initialPath) {
@@ -431,6 +415,30 @@ public final class RuntimeLibraries {
         return sample.resources.getFirst().sources().stream().map(Source::name).toList();
     }
 
+    /** The extra CNB mirror only carries DLSS SR. Keep labels in sync with the selected packs. */
+    static List<String> sourceNames(Vendor vendor, Collection<Pack> packs) {
+        List<String> names = sourceNames(vendor);
+        int n = names.size();
+        for (var pack : packs) {
+            if (pack.vendor != vendor) continue;
+            for (var resource : pack.resources) {
+                n = Math.min(n, resource.sources().size());
+                for (int i = 0; i < n; i++) {
+                    if (!names.get(i).equals(resource.sources().get(i).name())) n = i;
+                }
+            }
+        }
+        return names.subList(0, n);
+    }
+
+    static boolean downloading(Pack pack) { return ACTIVE.containsKey(pack); }
+
+    /** Read the last scan or worker update without opening DLLs in the UI render loop. */
+    static Status snapshot(Pack pack) {
+        Status s = STATUS.get(pack);
+        return s == null ? status(pack) : s;
+    }
+
     static int sourceIndex(Vendor vendor) {
         return vendor == Vendor.NVIDIA ? nvidiaSourceIndex : amdSourceIndex;
     }
@@ -454,7 +462,6 @@ public final class RuntimeLibraries {
     static void startDownload(Pack pack, Path dir) {
         if (ACTIVE.containsKey(pack)) return;
         int preferredSource = sourceIndex(pack.vendor);
-        STATUS.put(pack, new Status(State.DOWNLOADING, 0, 0, pack.resources.getFirst().fileName(), ""));
         Thread thread = new Thread(() -> {
             Thread self = Thread.currentThread();
             try {
@@ -480,6 +487,7 @@ public final class RuntimeLibraries {
         }, "VoxLumen-Download-" + pack.name());
         thread.setDaemon(true);
         if (ACTIVE.putIfAbsent(pack, thread) == null) {
+            STATUS.put(pack, new Status(State.DOWNLOADING, 0, 0, pack.resources.getFirst().fileName(), ""));
             thread.start();
         }
     }
@@ -517,7 +525,14 @@ public final class RuntimeLibraries {
                 if (Thread.currentThread().isInterrupted()) throw new CancelledException();
                 try {
                     STATUS.put(pack, new Status(State.DOWNLOADING, 0, 0, resource.fileName(), ""));
-                    downloadSingle(pack, resource, source, dir);
+                    if (resource.fileName().equals("amd_fidelityfx_loader_vk.dll")) {
+                        synchronized (SHARED_LOADER) {
+                            if (Thread.currentThread().isInterrupted()) throw new CancelledException();
+                            if (!resource.isInstalled(dir)) downloadSingle(pack, resource, source, dir);
+                        }
+                    } else {
+                        downloadSingle(pack, resource, source, dir);
+                    }
                     ok = true;
                     break;
                 } catch (CancelledException c) {

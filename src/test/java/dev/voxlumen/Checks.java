@@ -548,12 +548,33 @@ public final class Checks {
 
             Files.write(dropDir.resolve("amd_fidelityfx_loader_vk.dll"), fakePe);
             Files.write(dropDir.resolve("amd_fidelityfx_framegeneration_vk.dll"), fakePe);
+            var nv = RuntimeLibraries.Vendor.NVIDIA;
+            var amd = RuntimeLibraries.Vendor.AMD;
+            var fsr = RuntimeLibraries.Pack.FSR;
+            var fsrFg = RuntimeLibraries.Pack.FSR_FG;
+            check(RuntimeLibraries.sourceNames(nv, req).size() == 3 &&
+                    RuntimeLibraries.sourceNames(nv, List.of(RuntimeLibraries.Pack.DLSS)).size() == 4,
+                    "Only offer sources carrying the selected NVIDIA files");
+            check(RuntimeLibraries.sourceNames(amd, List.of(fsr, fsrFg)).size() == 2 &&
+                    RuntimeLibraries.missingFiles(List.of(fsr, fsrFg), dir).size() == 3,
+                    "Shared FidelityFX loader only listed once");
+            check(RuntimeLibraries.importFromPath("\"", List.of(fsr), dir).importedCount() == 0,
+                    "Reject incomplete clipboard quote");
+            check(RuntimeLibraries.importFromPath(dropValid.toString(), List.of(fsrFg), dir).importedCount() == 0,
+                    "Do not install unrelated files or siblings");
             var folderImp = RuntimeLibraries.importFromPath("\"" + dropDir.toString() + "\"", List.of(RuntimeLibraries.Pack.FSR_FG), dir);
             check(folderImp.importedCount() == 2 && RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR_FG, dir), "Folder import installed both FSR-FG DLLs");
             Path renamed = dropDir.resolve("nvngx_dlssg_custom_310.dll");
             Files.write(renamed, fakePe);
+            var fgOnly = List.of(RuntimeLibraries.Pack.DLSS_FG);
+            check(RuntimeLibraries.importFromPath(bad.toString(), fgOnly, dir).importedCount() == 0,
+                    "Never rename DLSS SR as frame generation");
             var renamedImp = RuntimeLibraries.importFromPath("\"" + renamed.toString() + "\"", List.of(RuntimeLibraries.Pack.DLSS_FG), dir);
             check(renamedImp.importedCount() == 1 && RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_FG, dir), "Renamed PE imported for single missing DLSS-FG target");
+            String selection = "\"" + dropValid + "\"\r\n" + dropValid + "\n" + dropInvalid;
+            var clipboard = RuntimeLibraries.importFromPath(selection, req, dir);
+            check(clipboard.importedCount() == 1 && clipboard.rejectedFiles().size() == 1,
+                    "Clipboard deduplication and mixed feedback");
             var missingPathImp = RuntimeLibraries.importFromPath(dropDir.resolve("does_not_exist.dll").toString(), List.of(RuntimeLibraries.Pack.FSR), dir);
             check(missingPathImp.importedCount() == 0 && !missingPathImp.rejectedFiles().isEmpty(), "Missing local path rejected");
         } finally {

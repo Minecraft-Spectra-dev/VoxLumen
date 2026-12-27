@@ -1,672 +1,527 @@
 package dev.voxlumen;
 
+import dev.voxlumen.RuntimeLibraries.Pack;
+import dev.voxlumen.RuntimeLibraries.State;
+import dev.voxlumen.RuntimeLibraries.Status;
+import dev.voxlumen.RuntimeLibraries.Vendor;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.CycleButton;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
-/**
- * SR-inspired modal download dialog for missing vendor runtime libraries.
- * Supports:
- * - Single-tech immediate popup (choose download channel, start download, or pick/enter a local DLL or folder path)
- * - Multi-pack popup (used by Apply safety-net and the Runtime Library Manager)
- * - Drag-and-drop DLL import and automatic activation once all required libraries are ready.
- */
+import static dev.voxlumen.SettingsScreen.hint;
+import static dev.voxlumen.SettingsScreen.text;
+
+/** A resource operation, separate from the two-level settings draft. */
 final class LibraryDownloadScreen extends Screen {
-    private record RowLayout(RuntimeLibraries.Pack pack, int x, int y, int w, int h) {}
+    private static final Identifier BACKGROUND = Identifier.withDefaultNamespace("popup/background");
+    private static final Identifier BAR = Identifier.withDefaultNamespace("boss_bar/green_background");
+    private static final Identifier PROGRESS = Identifier.withDefaultNamespace("boss_bar/green_progress");
+    private static final int WHITE = 0xFFFFFFFF, MUTED = 0xFFCCCCCC, OK = 0xFF80E49A, ERROR = 0xFFFF8888;
 
     private final Screen parent;
-    private final List<RuntimeLibraries.Pack> packs;
-    private final Component headerTitle;
-    private final Runnable onReady;
-    private final Runnable onProceed;
-    private final Runnable onDismiss;
-    private final boolean managerMode;
-
-    private final EnumMap<RuntimeLibraries.Pack, Button> actionButtons = new EnumMap<>(RuntimeLibraries.Pack.class);
-    private final List<RowLayout> rows = new ArrayList<>();
-    private EditBox localPathBox;
-    private Button browseButton;
-    private Button importButton;
-    private Button primaryActionButton;
-    private Button proceedButton;
-    private Button closeButton;
-
-    private String savedPathInput = "";
+    private final List<Pack> packs;
+    private final Runnable onReady, onProceed, onDismiss;
+    private final boolean manager;
+    private final Map<Pack, DialogButton> actions = new EnumMap<>(Pack.class);
+    private final Map<Vendor, DialogButton> sources = new EnumMap<>(Vendor.class);
+    private final Map<Pack, Status> states = new EnumMap<>(Pack.class);
+    private DialogButton browse, paste, folder, back, skip, primary;
+    private LibraryLayout box;
+    private HyperionSkin skin;
+    private boolean themed, readyNotified, applyWhenReady;
+    private int ticks;
     private Component feedback;
-    private int feedbackColor = 0xFF86EFAC;
-    private boolean readyNotified;
-    private int panelX, panelY, panelW, panelH, descY, headerBottomY;
-    private int onlineLabelY, dividerY, localLabelY, feedbackY;
-    private int tickCounter;
+    private int feedbackColor;
+    private CompletableFuture<Optional<Path>> picking;
+    private CompletableFuture<RuntimeLibraries.ImportResult> importing;
 
-    /** Immediate popup when selecting a specific technology whose library is missing. */
-    static LibraryDownloadScreen forTechnology(Screen parent, RuntimeLibraries.Pack pack,
-                                               Component techName, Runnable onReady) {
-        return new LibraryDownloadScreen(parent, List.of(pack),
-                SettingsScreen.text("lib.dialog.titleTech", techName), onReady, null, null, false);
+    static LibraryDownloadScreen forTechnology(Screen parent, Pack pack, Component name, Runnable onReady) {
+        return new LibraryDownloadScreen(parent, List.of(pack), text("lib.dialog.titleTech", name), onReady, null, null, false);
     }
 
-    /** Safety-net popup when clicking Apply in native SettingsScreen while libraries are missing. */
-    static LibraryDownloadScreen forApply(Screen parent, List<RuntimeLibraries.Pack> missing, Runnable onProceed) {
-        Component title = missing.size() == 1
-                ? SettingsScreen.text("lib.dialog.titleTech", SettingsScreen.text(missing.getFirst().key()))
-                : SettingsScreen.text("lib.dialog.title");
-        return new LibraryDownloadScreen(parent, missing, title, null, onProceed, null, false);
+    static LibraryDownloadScreen forApply(Screen parent, List<Pack> missing, Runnable onProceed) {
+        return new LibraryDownloadScreen(parent, missing, text("lib.dialog.title"), null, onProceed, null, false);
     }
 
-    /** Post-apply popup triggered when an external settings UI (e.g. Hyperion) saves a config with missing libraries. */
-    static LibraryDownloadScreen forPostApply(Screen parent, List<RuntimeLibraries.Pack> missing, Runnable onDismiss) {
-        Component title = missing.size() == 1
-                ? SettingsScreen.text("lib.dialog.titleTech", SettingsScreen.text(missing.getFirst().key()))
-                : SettingsScreen.text("lib.dialog.title");
-        return new LibraryDownloadScreen(parent, missing, title, null, null, onDismiss, false);
+    static LibraryDownloadScreen forPostApply(Screen parent, List<Pack> missing, Runnable onDismiss) {
+        return new LibraryDownloadScreen(parent, missing, text("lib.dialog.title"), null, null, onDismiss, false);
     }
 
-    /** Full runtime library manager modal. */
     static LibraryDownloadScreen forManager(Screen parent) {
-        return new LibraryDownloadScreen(parent, List.of(RuntimeLibraries.Pack.values()),
-                SettingsScreen.text("lib.dialog.titleManage"), null, null, null, true);
+        return new LibraryDownloadScreen(parent, List.of(Pack.values()), text("lib.dialog.titleManage"), null, null, null, true);
     }
 
-    private LibraryDownloadScreen(Screen parent, List<RuntimeLibraries.Pack> packs, Component title,
-                                  Runnable onReady, Runnable onProceed, Runnable onDismiss, boolean managerMode) {
+    private LibraryDownloadScreen(Screen parent, List<Pack> packs, Component title,
+                                  Runnable onReady, Runnable onProceed, Runnable onDismiss, boolean manager) {
         super(title);
         this.parent = parent;
         this.packs = List.copyOf(packs);
-        this.headerTitle = title;
         this.onReady = onReady;
         this.onProceed = onProceed;
         this.onDismiss = onDismiss;
-        this.managerMode = managerMode;
+        this.manager = manager;
     }
 
-    private boolean isSingleMode() {
-        return packs.size() == 1 && !managerMode;
-    }
-
-    @Override
-    protected void init() {
-        if (localPathBox != null) savedPathInput = localPathBox.getValue();
-        actionButtons.clear();
-        rows.clear();
-        primaryActionButton = null;
-        proceedButton = null;
-        closeButton = null;
+    @Override protected void init() {
+        if (parent != null && (parent.width != width || parent.height != height)) parent.init(width, height);
+        themed = !(parent instanceof SettingsScreen) && HyperionSkin.available();
         RuntimeLibraries.refreshInstalled(packs);
-
-        if (isSingleMode()) {
-            initSingleMode();
-        } else {
-            initMultiMode();
+        actions.clear();
+        sources.clear();
+        states.clear();
+        if (packs.size() > 1) {
+            for (var pack : packs) actions.put(pack, button(() -> toggle(pack), false));
         }
-        refreshState();
-    }
-
-    private void initSingleMode() {
-        RuntimeLibraries.Pack pack = packs.getFirst();
-        boolean compact = height > 0 && height < 290;
-        panelW = Math.min(430, Math.max(310, width - 24));
-        int innerW = panelW - 28;
-        int headerH = compact ? 36 : 42;
-        int cardH = compact ? 38 : 44;
-        int onlineH = compact ? 32 : 36;
-        int dividerH = compact ? 10 : 14;
-        int localH = compact ? 44 : 48;
-        int footerH = compact ? 26 : 30;
-        int gap = compact ? 5 : 8;
-        int desiredH = headerH + gap + cardH + gap + onlineH + dividerH + localH + gap + footerH + 6;
-        panelH = Math.min(desiredH, Math.max(210, height - 12));
-        panelX = (width - panelW) / 2;
-        panelY = Math.max(6, (height - panelH) / 2);
-
-        int innerX = panelX + 14;
-        descY = panelY + (compact ? 22 : 26);
-        headerBottomY = panelY + headerH;
-        int y = headerBottomY + gap;
-
-        // File & progress card (full inner width, no cramped button inside)
-        rows.add(new RowLayout(pack, innerX, y, innerW, cardH));
-        y += cardH + gap;
-
-        // Section 1: Online download channel selector + Start Download button side-by-side
-        onlineLabelY = y;
-        y += compact ? 11 : 13;
-        int dlBtnW = Math.max(96, innerW * 32 / 100);
-        int channelW = innerW - dlBtnW - 6;
-        addVendorSourceButton(pack.vendor, innerX, y, channelW, true);
-        primaryActionButton = addRenderableWidget(Button.builder(singleDownloadLabel(pack), b -> onPackAction(pack))
-                .bounds(innerX + channelW + 6, y, dlBtnW, 20)
-                .tooltip(packTooltip(pack))
-                .build());
-        actionButtons.put(pack, primaryActionButton);
-        y += 20;
-
-        // Divider with "OR"
-        dividerY = y + dividerH / 2;
-        y += dividerH;
-
-        // Section 2: Optional local path EditBox + Browse + Import
-        localLabelY = y;
-        y += compact ? 11 : 13;
-        addLocalPathRow(innerX, y, innerW);
-        feedbackY = y + 23;
-
-        // Footer: Open Folder on left, Action / Close on right
-        int footerY = panelY + panelH - (compact ? 25 : 28);
-        int folderW = 104;
-        addRenderableWidget(Button.builder(SettingsScreen.text("lib.dialog.openFolder"), b -> RuntimeLibraries.openDirectory())
-                .bounds(innerX, footerY, folderW, 20)
-                .tooltip(Tooltip.create(SettingsScreen.hint("lib.openFolder")))
-                .build());
-
-        if (onProceed != null) {
-            int backW = 72;
-            int procW = innerW - folderW - backW - 12;
-            proceedButton = addRenderableWidget(Button.builder(proceedLabel(), b -> onProceed.run())
-                    .bounds(innerX + folderW + 6, footerY, procW, 20)
-                    .build());
-            closeButton = addRenderableWidget(Button.builder(SettingsScreen.text("back"), b -> onClose())
-                    .bounds(innerX + innerW - backW, footerY, backW, 20)
-                    .build());
-        } else {
-            int doneW = 110;
-            closeButton = addRenderableWidget(Button.builder(closeLabel(), b -> onClose())
-                    .bounds(innerX + innerW - doneW, footerY, doneW, 20)
-                    .build());
+        for (var vendor : RuntimeLibraries.vendorsFor(packs)) {
+            sources.put(vendor, button(() -> cycleSource(vendor), false));
         }
+        browse = local("browse", this::chooseFile);
+        paste = local("paste", this::pastePaths);
+        folder = local("openFolder", RuntimeLibraries::openDirectory);
+        back = button(this::onClose, false);
+        skip = onProceed == null ? null : button(onProceed, false);
+        primary = button(this::primaryAction, true);
+        update(true);
     }
 
-    private void initMultiMode() {
-        var vendors = RuntimeLibraries.vendorsFor(packs);
-        boolean compact = height > 0 && height < 340;
-        panelW = Math.min(440, Math.max(320, width - 24));
-        int innerW = panelW - 28;
-        int headerH = compact ? 34 : 40;
-        int sourceH = vendors.isEmpty() ? 0 : 22;
-        int rowH = packs.size() <= 2 ? (compact ? 36 : 40) : (compact ? 28 : 31);
-        int rowGap = packs.size() <= 2 ? 6 : 4;
-        int rowsH = packs.size() * rowH + Math.max(0, packs.size() - 1) * rowGap;
-        int localH = compact ? 42 : 46;
-        int footerH = compact ? 26 : 30;
-        int gap = compact ? 5 : 7;
-        int desiredH = headerH + gap + sourceH + (sourceH > 0 ? gap : 0) + rowsH + gap + localH + gap + footerH + 4;
-        panelH = Math.min(desiredH, Math.max(220, height - 12));
-        panelX = (width - panelW) / 2;
-        panelY = Math.max(6, (height - panelH) / 2);
-
-        int innerX = panelX + 14;
-        descY = panelY + (compact ? 21 : 25);
-        headerBottomY = panelY + headerH;
-        onlineLabelY = -1;
-        dividerY = -1;
-        int y = headerBottomY + gap;
-
-        if (!vendors.isEmpty()) {
-            if (vendors.size() == 1) {
-                addVendorSourceButton(vendors.getFirst(), innerX, y, innerW, false);
-            } else {
-                int half = (innerW - 6) / 2;
-                addVendorSourceButton(vendors.get(0), innerX, y, half, false);
-                addVendorSourceButton(vendors.get(1), innerX + half + 6, y, innerW - half - 6, false);
-            }
-            y += sourceH + gap;
-        }
-
-        int actionW = 76;
-        for (var pack : packs) {
-            rows.add(new RowLayout(pack, innerX, y, innerW, rowH));
-            var btn = Button.builder(multiPackActionLabel(pack), b -> onPackAction(pack))
-                    .bounds(innerX + innerW - actionW - 4, y + (rowH - 20) / 2, actionW, 20)
-                    .tooltip(packTooltip(pack))
-                    .build();
-            actionButtons.put(pack, btn);
-            addRenderableWidget(btn);
-            y += rowH + rowGap;
-        }
-
-        y += gap - rowGap;
-        localLabelY = y;
-        y += compact ? 11 : 12;
-        addLocalPathRow(innerX, y, innerW);
-        feedbackY = y + 23;
-
-        int footerY = panelY + panelH - (compact ? 25 : 28);
-        int g = 5;
-        if (onProceed != null) {
-            int dlW = 92;
-            int backW = 64;
-            int folderW = 90;
-            int procW = innerW - dlW - backW - folderW - g * 3;
-            addRenderableWidget(Button.builder(SettingsScreen.text("lib.dialog.openFolder"), b -> RuntimeLibraries.openDirectory())
-                    .bounds(innerX, footerY, folderW, 20)
-                    .tooltip(Tooltip.create(SettingsScreen.hint("lib.openFolder")))
-                    .build());
-            primaryActionButton = addRenderableWidget(Button.builder(downloadAllLabel(), b -> onDownloadAllClick())
-                    .bounds(innerX + folderW + g, footerY, dlW, 20)
-                    .build());
-            proceedButton = addRenderableWidget(Button.builder(proceedLabel(), b -> onProceed.run())
-                    .bounds(innerX + folderW + g + dlW + g, footerY, procW, 20)
-                    .build());
-            closeButton = addRenderableWidget(Button.builder(SettingsScreen.text("back"), b -> onClose())
-                    .bounds(innerX + innerW - backW, footerY, backW, 20)
-                    .build());
-        } else {
-            int folderW = 104;
-            int dlW = 110;
-            int doneW = innerW - folderW - dlW - g * 2;
-            addRenderableWidget(Button.builder(SettingsScreen.text("lib.dialog.openFolder"), b -> RuntimeLibraries.openDirectory())
-                    .bounds(innerX, footerY, folderW, 20)
-                    .tooltip(Tooltip.create(SettingsScreen.hint("lib.openFolder")))
-                    .build());
-            primaryActionButton = addRenderableWidget(Button.builder(downloadAllLabel(), b -> onDownloadAllClick())
-                    .bounds(innerX + folderW + g, footerY, dlW, 20)
-                    .build());
-            closeButton = addRenderableWidget(Button.builder(closeLabel(), b -> onClose())
-                    .bounds(innerX + folderW + g + dlW + g, footerY, doneW, 20)
-                    .build());
-        }
+    private DialogButton button(Runnable callback, boolean prominent) {
+        return addRenderableWidget(new DialogButton(callback, prominent));
     }
 
-    private void addVendorSourceButton(RuntimeLibraries.Vendor vendor, int x, int y, int w, boolean shortLabel) {
-        var names = RuntimeLibraries.sourceNames(vendor);
-        Integer[] indices = new Integer[names.size()];
-        for (int i = 0; i < indices.length; i++) indices[i] = i;
-        String hintKey = vendor == RuntimeLibraries.Vendor.NVIDIA ? "lib.source.nvidia" : "lib.source.amd";
-        Component label = shortLabel
-                ? SettingsScreen.text("lib.dialog.channel")
-                : SettingsScreen.text(vendor == RuntimeLibraries.Vendor.NVIDIA ? "lib.dialog.channelNv" : "lib.dialog.channelAmd");
-        addRenderableWidget(CycleButton.<Integer>builder(
-                    i -> Component.literal(names.get(i)),
-                    RuntimeLibraries.sourceIndex(vendor))
-                .withValues(indices)
-                .withTooltip(v -> Tooltip.create(SettingsScreen.hint(hintKey)))
-                .create(x, y, w, 20, label, (b, v) -> {
-                    RuntimeLibraries.setSourceIndex(vendor, v);
-                    refreshState();
-                }));
+    private DialogButton local(String key, Runnable callback) {
+        var b = button(callback, false);
+        b.label(text("lib.dialog." + key), hint("lib.dialog." + key));
+        return b;
     }
 
-    private void addLocalPathRow(int x, int y, int w) {
-        int browseW = 64;
-        int importW = 58;
-        int boxW = Math.max(100, w - browseW - importW - 8);
-        localPathBox = new EditBox(font, x, y, boxW, 20, SettingsScreen.text("lib.dialog.localPath"));
-        localPathBox.setMaxLength(512);
-        localPathBox.setValue(savedPathInput);
-        localPathBox.setHint(SettingsScreen.text("lib.dialog.localPlaceholder"));
-        localPathBox.setTooltip(Tooltip.create(SettingsScreen.hint("lib.dialog.localPath")));
-        addRenderableWidget(localPathBox);
-
-        browseButton = addRenderableWidget(Button.builder(SettingsScreen.text("lib.dialog.browse"), b -> onBrowseClick())
-                .bounds(x + boxW + 4, y, browseW, 20)
-                .tooltip(Tooltip.create(SettingsScreen.hint("lib.dialog.browse")))
-                .build());
-        importButton = addRenderableWidget(Button.builder(SettingsScreen.text("lib.dialog.import"), b -> onImportPathClick())
-                .bounds(x + boxW + 4 + browseW + 4, y, importW, 20)
-                .tooltip(Tooltip.create(SettingsScreen.hint("lib.dialog.import")))
-                .build());
+    private void cycleSource(Vendor vendor) {
+        int count = RuntimeLibraries.sourceNames(vendor, packs).size();
+        RuntimeLibraries.setSourceIndex(vendor, (RuntimeLibraries.sourceIndex(vendor) + 1) % count);
+        update(true);
     }
 
-    private void onBrowseClick() {
-        String title = SettingsScreen.text("lib.dialog.pickerTitle").getString();
-        String filter = packs.size() == 1 ? RuntimeLibraries.fileList(packs.getFirst()) + " (*.dll)" : "DLL (*.dll)";
-        String current = localPathBox != null ? localPathBox.getValue() : "";
-        RuntimeLibraries.pickLocalDllFileAsync(title, filter, current).thenAccept(opt -> {
-            if (opt.isPresent()) {
-                String picked = opt.get().toAbsolutePath().toString();
-                minecraft.execute(() -> {
-                    savedPathInput = picked;
-                    if (localPathBox != null) localPathBox.setValue(picked);
-                    applyImportResult(RuntimeLibraries.importFromPath(picked, packs));
-                });
-            }
-        });
+    private void chooseFile() {
+        if (!canImport()) return;
+        picking = RuntimeLibraries.pickLocalDllFileAsync(text("lib.dialog.pickerTitle").getString(), "DLL (*.dll)", "");
+        update(true);
     }
 
-    private void onImportPathClick() {
-        String raw = localPathBox != null ? localPathBox.getValue() : savedPathInput;
-        if (raw == null || raw.isBlank()) {
-            feedback = SettingsScreen.text("lib.dialog.localEmpty");
-            feedbackColor = 0xFFFDE047;
+    private void pastePaths() {
+        if (!canImport()) return;
+        String clipboard = minecraft.keyboardHandler.getClipboard();
+        if (clipboard == null || clipboard.isBlank()) {
+            feedback = text("lib.dialog.emptyClipboard");
+            feedbackColor = ERROR;
             return;
         }
-        applyImportResult(RuntimeLibraries.importFromPath(raw, packs));
+        startImport(clipboard.lines().toList());
     }
 
-    private void applyImportResult(RuntimeLibraries.ImportResult result) {
-        if (result.importedCount() > 0) {
-            feedback = SettingsScreen.text("lib.dialog.imported",
-                    result.importedCount(), String.join(", ", result.importedFiles()));
-            feedbackColor = 0xFF86EFAC;
-        } else {
-            String detail = result.rejectedFiles().isEmpty() ? "" : String.join(", ", result.rejectedFiles());
-            feedback = SettingsScreen.text("lib.dialog.importRejected", detail);
-            feedbackColor = 0xFFFCA5A5;
+    private void startImport(List<String> paths) {
+        if (paths.isEmpty() || !canImport()) return;
+        feedback = null;
+        // The UI thread only polls for completion. Directory scans and file copies may take seconds.
+        importing = CompletableFuture.supplyAsync(() ->
+                RuntimeLibraries.importPaths(paths, packs, RuntimeLibraries.directory()),
+                task -> Thread.ofVirtual().name("VoxLumen-LibraryImport").start(task));
+        update(true);
+    }
+
+    private void finishImport() {
+        var task = importing;
+        importing = null;
+        try {
+            var result = task.join();
+            boolean accepted = result.importedCount() > 0;
+            feedbackColor = accepted ? OK : ERROR;
+            if (!accepted) feedback = text("lib.dialog.importRejected");
+            else if (result.rejectedFiles().isEmpty()) feedback = text("lib.dialog.imported", result.importedCount());
+            else feedback = text("lib.dialog.partial", result.importedCount(), result.rejectedFiles().size());
+        } catch (RuntimeException failure) {
+            Config.LOG.warn("Runtime import failed", failure);
+            feedback = text("lib.dialog.importRejected");
+            feedbackColor = ERROR;
         }
-        refreshState();
+        RuntimeLibraries.refreshInstalled(packs);
+        update(true);
     }
 
-    private boolean allReady() {
-        for (var pack : packs) {
-            if (RuntimeLibraries.status(pack).state() != RuntimeLibraries.State.READY) return false;
-        }
-        return true;
+    @Override public void onFilesDrop(List<Path> paths) {
+        if (paths != null) startImport(paths.stream().map(Path::toString).toList());
     }
 
-    private boolean anyDownloading() {
-        for (var pack : packs) {
-            if (RuntimeLibraries.status(pack).state() == RuntimeLibraries.State.DOWNLOADING) return true;
-        }
-        return false;
-    }
-
-    private Component singleDownloadLabel(RuntimeLibraries.Pack pack) {
-        return switch (RuntimeLibraries.status(pack).state()) {
-            case READY -> SettingsScreen.text("lib.dialog.btn.ready").copy().withColor(0xFF86EFAC);
-            case DOWNLOADING -> SettingsScreen.text("lib.dialog.btn.cancelDownload");
-            case ERROR, CANCELLED -> SettingsScreen.text("lib.dialog.btn.retryDownload");
-            case MISSING -> SettingsScreen.text("lib.dialog.btn.startDownload");
-        };
-    }
-
-    private Component multiPackActionLabel(RuntimeLibraries.Pack pack) {
-        return switch (RuntimeLibraries.status(pack).state()) {
-            case READY -> SettingsScreen.text("lib.dialog.btn.ready");
-            case DOWNLOADING -> SettingsScreen.text("lib.dialog.btn.cancel");
-            case ERROR, CANCELLED -> SettingsScreen.text("lib.dialog.btn.retry");
-            case MISSING -> SettingsScreen.text("lib.dialog.btn.download");
-        };
-    }
-
-    private Tooltip packTooltip(RuntimeLibraries.Pack pack) {
-        var tip = SettingsScreen.hint(pack.key()).copy()
-                .append(Component.literal("\n" + RuntimeLibraries.fileList(pack)))
-                .append(Component.literal("\n"))
-                .append(SettingsScreen.text("lib.source.current", RuntimeLibraries.selectedSourceName(pack.vendor)));
-        var st = RuntimeLibraries.status(pack);
-        if (st.state() == RuntimeLibraries.State.ERROR && !st.errorDetail().isBlank()) {
-            tip.append(Component.literal("\n" + st.errorDetail()));
-        }
-        return Tooltip.create(tip);
-    }
-
-    private Component downloadAllLabel() {
-        if (anyDownloading()) return SettingsScreen.text("lib.dialog.cancelAll");
-        if (allReady()) return SettingsScreen.text("lib.dialog.allReady");
-        return SettingsScreen.text("lib.dialog.downloadAll");
-    }
-
-    private Component proceedLabel() {
-        if (allReady()) return SettingsScreen.text("lib.dialog.applyReady").copy().withColor(0xFF86EFAC);
-        return SettingsScreen.text("lib.dialog.skipApply");
-    }
-
-    private Component closeLabel() {
-        if (managerMode) return SettingsScreen.text("lib.dialog.done");
-        return allReady()
-                ? SettingsScreen.text("lib.dialog.enableDone").copy().withColor(0xFF86EFAC)
-                : SettingsScreen.text("cancel");
-    }
-
-    private void onPackAction(RuntimeLibraries.Pack pack) {
-        var state = RuntimeLibraries.status(pack).state();
-        if (state == RuntimeLibraries.State.DOWNLOADING) {
-            RuntimeLibraries.cancelDownload(pack);
-        } else if (state != RuntimeLibraries.State.READY) {
-            RuntimeLibraries.startDownload(pack);
-        }
-        refreshState();
-    }
-
-    private void onDownloadAllClick() {
-        if (anyDownloading()) {
-            for (var pack : packs) {
-                if (RuntimeLibraries.status(pack).state() == RuntimeLibraries.State.DOWNLOADING) {
-                    RuntimeLibraries.cancelDownload(pack);
-                }
-            }
-        } else {
-            for (var pack : packs) {
-                if (RuntimeLibraries.status(pack).state() != RuntimeLibraries.State.READY) {
-                    RuntimeLibraries.startDownload(pack);
-                }
-            }
-        }
-        refreshState();
-    }
-
-    private void refreshState() {
-        boolean ready = allReady();
-        if (ready && !readyNotified && onReady != null) {
-            readyNotified = true;
-            onReady.run();
-        }
-        if (isSingleMode()) {
-            RuntimeLibraries.Pack pack = packs.getFirst();
-            if (primaryActionButton != null) {
-                primaryActionButton.setMessage(singleDownloadLabel(pack));
-                primaryActionButton.setTooltip(packTooltip(pack));
-                primaryActionButton.active = RuntimeLibraries.status(pack).state() != RuntimeLibraries.State.READY;
-            }
-        } else {
-            for (var entry : actionButtons.entrySet()) {
-                var pack = entry.getKey();
-                var btn = entry.getValue();
-                btn.setMessage(multiPackActionLabel(pack));
-                btn.setTooltip(packTooltip(pack));
-                btn.active = RuntimeLibraries.status(pack).state() != RuntimeLibraries.State.READY;
-            }
-            if (primaryActionButton != null) {
-                primaryActionButton.setMessage(downloadAllLabel());
-                primaryActionButton.active = anyDownloading() || !ready;
-                primaryActionButton.setTooltip(Tooltip.create(SettingsScreen.hint(
-                        anyDownloading() ? "lib.dialog.cancelAll" : "lib.dialog.downloadAll")));
-            }
-        }
-        if (proceedButton != null) {
-            proceedButton.setMessage(proceedLabel());
-            proceedButton.setTooltip(Tooltip.create(SettingsScreen.hint(
-                    ready ? "lib.dialog.applyReady" : "lib.dialog.skipApply")));
-        }
-        if (closeButton != null && onProceed == null) {
-            closeButton.setMessage(closeLabel());
-        }
-    }
-
-    @Override
-    public void tick() {
-        super.tick();
-        if (++tickCounter % 20 == 0) {
-            RuntimeLibraries.refreshInstalled(packs);
-        }
-        refreshState();
-    }
-
-    @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (localPathBox != null && localPathBox.isFocused() && (event.key() == 257 || event.key() == 335)) {
-            onImportPathClick();
+    @Override public boolean keyPressed(KeyEvent event) {
+        if (event.isPaste()) {
+            pastePaths();
             return true;
         }
         return super.keyPressed(event);
     }
 
-    @Override
-    public void onFilesDrop(List<Path> paths) {
-        if (paths != null && !paths.isEmpty() && localPathBox != null) {
-            String first = paths.getFirst().toAbsolutePath().toString();
-            savedPathInput = first;
-            localPathBox.setValue(first);
-        }
-        applyImportResult(RuntimeLibraries.importFiles(paths));
+    private boolean allReady() { return packs.stream().allMatch(p -> states.get(p).state() == State.READY); }
+    private boolean running() { return packs.stream().anyMatch(p -> states.get(p).state() == State.DOWNLOADING); }
+    private boolean localBusy() { return picking != null || importing != null; }
+    private boolean canImport() { return !localBusy() && !running() && packs.stream().noneMatch(RuntimeLibraries::downloading); }
+
+    private void toggle(Pack pack) {
+        feedback = null;
+        applyWhenReady = false;
+        var state = states.get(pack).state();
+        if (state == State.DOWNLOADING) RuntimeLibraries.cancelDownload(pack);
+        else if (!localBusy() && state != State.READY) RuntimeLibraries.startDownload(pack);
+        update(true);
     }
 
-    @Override
-    public void extractBackground(GuiGraphicsExtractor g) {
-        super.extractBackground(g);
-        g.fill(0, 0, width, height, 0x80000000);
-        // Subtle drop shadow
-        g.fill(panelX + 4, panelY + 5, panelX + panelW + 4, panelY + panelH + 5, 0x66000000);
-        // Main dialog card
-        g.fill(panelX, panelY, panelX + panelW, panelY + panelH, 0xF212161E);
-        drawBorder(g, panelX, panelY, panelW, panelH, 0xFF334155);
-        // Top accent strip
-        int accent = allReady() ? 0xFF22C55E : (anyDownloading() ? 0xFF60A5FA : 0xFF3B82F6);
-        g.fill(panelX + 1, panelY + 1, panelX + panelW - 1, panelY + 3, accent);
-        // Header separator
-        g.fill(panelX + 14, headerBottomY, panelX + panelW - 14, headerBottomY + 1, 0xFF243044);
+    private void primaryAction() {
+        if (localBusy()) return;
+        feedback = null;
+        if (allReady()) {
+            if (onProceed != null) onProceed.run();
+            else onClose();
+            return;
+        }
+        boolean cancel = running();
+        applyWhenReady = !cancel && onProceed != null;
+        for (var pack : packs) {
+            var state = states.get(pack).state();
+            if (cancel && state == State.DOWNLOADING) RuntimeLibraries.cancelDownload(pack);
+            if (!cancel && state != State.READY) RuntimeLibraries.startDownload(pack);
+        }
+        update(true);
     }
 
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
-        int innerX = panelX + 14;
-        int innerW = panelW - 28;
-        g.centeredText(font, headerTitle, panelX + panelW / 2, panelY + 10, 0xFFF8FAFC);
-
-        Component sub = isSingleMode()
-                ? SettingsScreen.text("lib.dialog.descSingle")
-                : (managerMode ? SettingsScreen.text("lib.dialog.descManage") : SettingsScreen.text("lib.dialog.desc"));
-        g.centeredText(font, Component.literal(clip(sub.getString(), innerW)), panelX + panelW / 2, descY, 0xFF94A3B8);
-
-        for (var row : rows) {
-            drawPackCard(g, row, isSingleMode());
+    @Override public void tick() {
+        super.tick();
+        if (themed && !HyperionSkin.available()) {
+            rebuildWidgets();
+            return;
         }
-
-        if (onlineLabelY > 0) {
-            g.text(font, SettingsScreen.text("lib.dialog.sectionOnline").getString(), innerX, onlineLabelY, 0xFFCBD5E1);
+        if (picking != null && picking.isDone()) {
+            var task = picking;
+            picking = null;
+            var selection = task.join();
+            if (selection.isPresent()) startImport(List.of(selection.get().toString()));
+            else update(true);
         }
-        if (dividerY > 0) {
-            String orText = SettingsScreen.text("lib.dialog.or").getString();
-            int orW = font == null ? 16 : font.width(orText);
-            int cx = panelX + panelW / 2;
-            g.fill(innerX, dividerY, cx - orW / 2 - 6, dividerY + 1, 0xFF243044);
-            g.fill(cx + orW / 2 + 6, dividerY, innerX + innerW, dividerY + 1, 0xFF243044);
-            g.centeredText(font, Component.literal(orText), cx, dividerY - 4, 0xFF64748B);
-        }
-        if (localLabelY > 0) {
-            g.text(font, clip(SettingsScreen.text("lib.dialog.sectionLocal").getString(), innerW), innerX, localLabelY, 0xFFCBD5E1);
-        }
-        if (feedbackY > 0) {
-            Component hintText = feedback != null ? feedback : SettingsScreen.text("lib.dialog.dropHint");
-            int hintColor = feedback != null ? feedbackColor : 0xFF64748B;
-            g.text(font, clip(hintText.getString(), innerW), innerX, feedbackY, hintColor);
-        }
-
-        super.extractRenderState(g);
-    }
-
-    private void drawPackCard(GuiGraphicsExtractor g, RowLayout row, boolean fullWidth) {
-        var st = RuntimeLibraries.status(row.pack());
-        g.fill(row.x(), row.y(), row.x() + row.w(), row.y() + row.h(), 0xCC1A202C);
-        int border = switch (st.state()) {
-            case READY -> 0xFF22C55E;
-            case DOWNLOADING -> 0xFF3B82F6;
-            case ERROR -> 0xFFEF4444;
-            default -> 0xFF2D3748;
-        };
-        drawBorder(g, row.x(), row.y(), row.w(), row.h(), border);
-
-        int textX = row.x() + 8;
-        int textMaxW = fullWidth ? (row.w() - 16) : (row.w() - 92);
-        boolean tight = row.h() <= 32;
-        String titleStr = SettingsScreen.text(row.pack().key()).getString();
-        String filesStr = RuntimeLibraries.fileList(row.pack());
-        String statusStr = rowStatusText(st);
-        int statusColor = switch (st.state()) {
-            case READY -> 0xFF86EFAC;
-            case DOWNLOADING -> 0xFF93C5FD;
-            case ERROR -> 0xFFFCA5A5;
-            case CANCELLED -> 0xFFFDE047;
-            case MISSING -> 0xFF94A3B8;
-        };
-
-        if (fullWidth) {
-            int statusW = font == null ? 60 : font.width(statusStr);
-            String leftTitle = clip(filesStr, Math.max(40, textMaxW - statusW - 10));
-            g.text(font, leftTitle, textX, row.y() + (tight ? 5 : 7), 0xFFF1F5F9);
-            g.text(font, statusStr, row.x() + row.w() - 8 - statusW, row.y() + (tight ? 5 : 7), statusColor);
-            if (!tight) {
-                String sourceLine = SettingsScreen.text("lib.source.current",
-                        RuntimeLibraries.selectedSourceName(row.pack().vendor)).getString();
-                g.text(font, clip(sourceLine, textMaxW), textX, row.y() + 19, 0xFF64748B);
+        if (importing != null && importing.isDone()) finishImport();
+        if (++ticks % 20 == 0) RuntimeLibraries.refreshInstalled(packs);
+        update(false);
+        if (minecraft.gui.screen() != this) return;
+        if (allReady() && !localBusy()) {
+            if (applyWhenReady) {
+                applyWhenReady = false;
+                onProceed.run();
+            } else if (onReady != null && !readyNotified) {
+                readyNotified = true;
+                onReady.run();
             }
-        } else if (tight) {
-            String line = clip(titleStr + "  ·  " + statusStr, textMaxW);
-            g.text(font, line, textX, row.y() + 5, st.state() == RuntimeLibraries.State.READY ? 0xFF86EFAC : 0xFFF1F5F9);
-        } else {
-            g.text(font, clip(titleStr + "  [" + filesStr + "]", textMaxW), textX, row.y() + 5, 0xFFF1F5F9);
-            g.text(font, clip(statusStr, textMaxW), textX, row.y() + 17, statusColor);
-        }
-
-        int barX = textX;
-        int barH = fullWidth ? 5 : 3;
-        int barY = row.y() + row.h() - (fullWidth ? 9 : 6);
-        int barW = Math.max(20, textMaxW);
-        g.fill(barX, barY, barX + barW, barY + barH, 0xFF283141);
-        if (st.state() == RuntimeLibraries.State.READY) {
-            g.fill(barX, barY, barX + barW, barY + barH, 0xFF22C55E);
-        } else if (st.state() == RuntimeLibraries.State.DOWNLOADING) {
-            if (st.totalBytes() > 0) {
-                int fillW = Math.max(2, Math.round(barW * st.progress()));
-                g.fill(barX, barY, barX + fillW, barY + barH, 0xFF3B82F6);
-            } else {
-                int segW = Math.max(22, barW / 4);
-                int offset = (int) ((System.currentTimeMillis() / 10L) % Math.max(1, barW - segW));
-                g.fill(barX + offset, barY, barX + offset + segW, barY + barH, 0xFF60A5FA);
-            }
-        } else if (st.state() == RuntimeLibraries.State.ERROR) {
-            g.fill(barX, barY, barX + barW, barY + barH, 0x99EF4444);
+        } else if (!running()) {
+            applyWhenReady = false;
         }
     }
 
-    private String rowStatusText(RuntimeLibraries.Status st) {
-        return switch (st.state()) {
-            case READY -> SettingsScreen.text("lib.state.ready").getString();
-            case MISSING -> SettingsScreen.text("lib.dialog.status.missingShort").getString();
-            case CANCELLED -> SettingsScreen.text("lib.dialog.status.cancelledShort").getString();
-            case ERROR -> st.errorDetail().isBlank()
-                    ? SettingsScreen.text("lib.dialog.status.errorShort").getString()
-                    : SettingsScreen.text("lib.dialog.status.errorDetail", st.errorDetail()).getString();
-            case DOWNLOADING -> {
-                if (st.totalBytes() > 0) {
-                    int pct = Math.round(st.progress() * 100f);
-                    yield SettingsScreen.text("lib.dialog.status.progress", pct,
-                            RuntimeLibraries.formatBytes(st.downloadedBytes()),
-                            RuntimeLibraries.formatBytes(st.totalBytes())).getString();
+    private void update(boolean force) {
+        for (var pack : packs) {
+            Status next = RuntimeLibraries.snapshot(pack);
+            Status prev = states.put(pack, next);
+            if (prev == null || next.state() != prev.state() || !next.activeFile().equals(prev.activeFile())
+                    || !next.errorDetail().equals(prev.errorDetail())) force = true;
+        }
+        boolean canImport = canImport();
+        if (!force && primary.active == (!localBusy() && (running() || canImport))) {
+            if (running() && ticks % 5 == 0) {
+                for (var pack : packs) {
+                    if (states.get(pack).state() == State.DOWNLOADING) {
+                        actions.getOrDefault(pack, primary).setTooltip(Tooltip.create(detail(pack)));
+                    }
                 }
-                if (st.downloadedBytes() > 0) {
-                    yield SettingsScreen.text("lib.dialog.status.bytes",
-                            RuntimeLibraries.formatBytes(st.downloadedBytes())).getString();
-                }
-                yield SettingsScreen.text("lib.dialog.status.connecting").getString();
             }
-        };
+            return;
+        }
+        boolean ready = allReady(), busy = running();
+        boolean toolbar = !busy && (!ready || manager || localBusy());
+        box = LibraryLayout.fit(width, height, packs.size(), minecraft.getWindow().getGuiScale(), themed, toolbar);
+        // When downloads are active the progress and cancel actions take priority.
+        // Only vendors still needed for this selection get a source selector.
+        List<DialogButton> tools = new ArrayList<>(4);
+        for (var entry : sources.entrySet()) {
+            var vendor = entry.getKey();
+            var names = RuntimeLibraries.sourceNames(vendor, packs);
+            int source = RuntimeLibraries.sourceIndex(vendor) % names.size();
+            String key = vendor == Vendor.NVIDIA ? "nvidia" : "amd";
+            var b = entry.getValue();
+            boolean needed = packs.stream().anyMatch(p -> p.vendor == vendor && states.get(p).state() != State.READY);
+            b.setVisible(toolbar && needed);
+            b.active = b.isVisible() && !localBusy();
+            if (b.isVisible()) tools.add(b);
+            b.label(text("lib.dialog.source", vendor.name(), text("lib.channel." + key + "." + source)),
+                    hint("lib.source." + key).copy().append(Component.literal("\n" + names.get(source))));
+        }
+        browse.setVisible(toolbar);
+        folder.setVisible(toolbar);
+        paste.setVisible(toolbar && tools.isEmpty());
+        browse.active = toolbar && canImport;
+        folder.active = toolbar;
+        paste.active = paste.isVisible() && canImport;
+        if (toolbar) {
+            tools.add(browse);
+            if (paste.isVisible()) tools.add(paste);
+            tools.add(folder);
+            for (int i = 0; i < tools.size(); i++) {
+                tools.get(i).place(box.column(i, tools.size()), box.toolsY(), box.cellWidth(i, tools.size()));
+            }
+        }
+
+        for (var entry : actions.entrySet()) {
+            var pack = entry.getKey();
+            var state = states.get(pack).state();
+            var b = entry.getValue();
+            b.place(box.right() - box.actionWidth(), box.row(packs.indexOf(pack)) + (box.rowHeight() - 20) / 2, box.actionWidth());
+            b.setVisible(state != State.READY);
+            b.active = !localBusy() && state != State.READY && (state == State.DOWNLOADING || !RuntimeLibraries.downloading(pack));
+            String key = switch (state) {
+                case READY -> "ready";
+                case DOWNLOADING -> "cancel";
+                case CANCELLED, ERROR -> "retry";
+                case MISSING -> "download";
+            };
+            b.label(text("lib.dialog.btn." + key), detail(pack));
+        }
+        back.label(text(busy ? "lib.dialog.background" : "back"), hint(busy ? "lib.dialog.background" : "lib.dialog.back"));
+        boolean offerSkip = skip != null && !busy && !ready;
+        if (skip != null) {
+            skip.setVisible(offerSkip);
+            skip.active = offerSkip && !localBusy();
+            skip.label(text("lib.dialog.skipApply"), hint("lib.dialog.skipApply"));
+        }
+        boolean singleDone = ready && onProceed == null && !localBusy();
+        back.setVisible(!singleDone);
+        back.active = !singleDone;
+        boolean error = states.values().stream().anyMatch(s -> s.state() == State.ERROR || s.state() == State.CANCELLED);
+        String key = ready ? (onProceed == null ? "done" : "applyReady")
+                : busy ? (packs.size() == 1 ? "btn.cancelDownload" : "cancelAll")
+                : onProceed != null ? (error ? "retryApply" : "downloadApply")
+                : packs.size() > 1 ? "downloadAll" : error ? "btn.retryDownload" : "btn.startDownload";
+        Component help = packs.size() == 1 && !ready ? detail(packs.getFirst()) :
+                hint(ready ? (onProceed == null ? "lib.dialog.back" : "lib.dialog.applyReady") :
+                        busy ? "lib.dialog.cancelAll" : onProceed != null ? "lib.dialog.downloadApply" : "lib.dialog.downloadAll");
+        primary.label(text("lib.dialog." + key), help);
+        primary.active = !localBusy() && (busy || canImport);
+        int n = offerSkip ? 3 : 2;
+        back.prominent = busy;
+        primary.prominent = !busy;
+        back.place(busy ? box.column(1, n) : box.left(), box.footerY(), box.cellWidth(0, n));
+        if (offerSkip) skip.place(box.column(1, n), box.footerY(), box.cellWidth(1, n));
+        int w = box.cellWidth(n - 1, n);
+        primary.place(singleDone ? box.x() + (box.width() - w) / 2 : busy ? box.left() : box.right() - w, box.footerY(), w);
     }
 
-    private String clip(String text, int maxW) {
-        if (font == null || font.width(text) <= maxW) return text;
-        int ellipsisW = font.width("…");
-        return font.plainSubstrByWidth(text, Math.max(0, maxW - ellipsisW)) + "…";
+    private Component detail(Pack pack) {
+        var tip = hint(pack.key()).copy().append(Component.literal("\n" + RuntimeLibraries.fileList(pack)));
+        var state = states.get(pack);
+        if (!state.errorDetail().isBlank()) tip.append(Component.literal("\n" + state.errorDetail()).copy().withColor(ERROR));
+        if (state.state() == State.DOWNLOADING) {
+            tip.append(Component.literal("\n" + state.activeFile() + "  " + describe(state)));
+        } else if (packs.size() == 1 && onProceed != null) {
+            tip.append(Component.literal("\n")).append(hint("lib.dialog.downloadApply"));
+        }
+        return tip;
     }
 
-    private static void drawBorder(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
-        g.fill(x, y, x + w, y + 1, color);
-        g.fill(x, y + h - 1, x + w, y + h, color);
-        g.fill(x, y, x + 1, y + h, color);
-        g.fill(x + w - 1, y, x + w, y + h, color);
+    @Override public void removed() {
+        applyWhenReady = false;
+        picking = null;
     }
 
-    @Override
-    public void onClose() {
+    @Override public void onClose() {
+        applyWhenReady = false;
         if (onDismiss != null) onDismiss.run();
         minecraft.gui.setScreen(parent);
+    }
+
+    @Override public void extractBackground(GuiGraphicsExtractor g) {
+        if (parent == null) {
+            super.extractBackground(g);
+        } else {
+            extractBackgroundScreen(g, parent);
+            g.nextStratum();
+            extractTransparentBackground(g);
+        }
+        g.nextStratum();
+    }
+
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        skin = themed ? HyperionSkin.start(g, font) : null;
+        if (themed && skin == null) return; // rebuild at native scale on the next tick
+        g.pose().pushMatrix();
+        try {
+            g.pose().scale(box.scale());
+            drawDialog(g);
+            g.nextStratum();
+            if (skin != null) super.extractRenderState(g);
+        } catch (RuntimeException | LinkageError error) {
+            if (skin == null) throw error;
+            HyperionSkin.disable(error);
+        } finally {
+            g.pose().popMatrix();
+            if (skin != null) {
+                try { skin.finish(); }
+                catch (RuntimeException | LinkageError failure) { HyperionSkin.disable(failure); }
+                skin = null;
+            }
+        }
+        if (!themed) super.extractRenderState(g);
+    }
+
+    private void drawDialog(GuiGraphicsExtractor g) {
+        int center = box.x() + box.width() / 2, top = box.y() + box.padding();
+        int left = box.left(), inner = box.inner();
+        String heading = (!manager && allReady() ? text("lib.dialog.allReady") : title).getString();
+        if (skin != null) {
+            skin.shell(box.x(), box.y(), box.width(), box.height());
+            skin.slice("tile", left, top - 3, 20, 20, skin.accent, .14f);
+            skin.icon("voxlumen", left + 10, top + 7, 18, WHITE);
+            skin.text(heading, left + 26, top + 7, 12f, true, WHITE, inner - 100);
+            long ready = states.values().stream().filter(s -> s.state() == State.READY).count();
+            skin.centered(text("lib.dialog.count", ready, packs.size()).getString(), box.right() - 36, top + 7,
+                    9f, true, skin.light, 72);
+            skin.line(left, box.rowsY() - 3, inner);
+        } else {
+            g.blitSprite(GuiPipeline.TEXTURED, BACKGROUND, box.x(), box.y(), box.width(), box.height());
+            g.centeredText(font, Component.literal(fit(heading, inner)).withStyle(ChatFormatting.BOLD), center, top + 2, WHITE);
+        }
+
+        for (int i = 0; i < packs.size(); i++) drawRow(g, packs.get(i), box.row(i));
+        Component notice = feedback == null ? text("lib.dialog.dropHint") : feedback;
+        int color = feedback == null ? MUTED : feedbackColor;
+        if (localBusy() || running()) {
+            notice = text(picking != null ? "lib.dialog.selecting" : importing != null ? "lib.dialog.importing"
+                    : applyWhenReady ? "lib.dialog.waitApply" : "lib.dialog.wait");
+            color = MUTED;
+        } else if (allReady() && !manager) {
+            notice = text(onProceed == null ? "lib.dialog.installed" : "lib.dialog.confirm");
+            color = OK;
+        } else if (feedback == null && states.values().stream().anyMatch(s -> s.state() == State.ERROR)) {
+            notice = text("lib.dialog.failure");
+            color = ERROR;
+        }
+        if (skin != null) {
+            skin.centered(notice.getString(), center, box.noticeY() + 4, 8.5f, false, color, inner);
+        } else {
+            g.centeredText(font, Component.literal(fit(notice.getString(), inner)), center, box.noticeY(), color);
+        }
+    }
+
+    private void drawRow(GuiGraphicsExtractor g, Pack pack, int y) {
+        var status = states.get(pack);
+        boolean downloading = status.state() == State.DOWNLOADING;
+        int color = switch (status.state()) {
+            case READY -> OK;
+            case ERROR -> ERROR;
+            case DOWNLOADING -> skin == null ? WHITE : skin.light;
+            case CANCELLED -> 0xFFFFDD77;
+            default -> MUTED;
+        };
+        boolean hasAction = !actions.isEmpty() && status.state() != State.READY;
+        int left = box.left(), right = box.right() - (hasAction ? box.actionWidth() + 6 : 0);
+        int offset = downloading ? 3 : 0;
+        int middle = y + box.rowHeight() / 2 - offset;
+        String name = text(pack.key()).getString();
+        String state = hasAction && status.state() == State.MISSING ? "" : describe(status);
+        int limit = (right - left) / 2;
+        if (skin != null) {
+            int space = state.isBlank() ? 0 : downloading ? limit : Math.min(limit, 68);
+            skin.text(name, left + 2, middle, 10f, true, HyperionSkin.TEXT, right - left - space - 6);
+            if (space > 0) skin.centered(state, right - space / 2f, middle, 9f, false, color, space);
+        } else {
+            if (downloading && status.totalBytes() > 0 && font.width(state) + font.width(name) + 8 > right - left) {
+                state = Math.round(status.progress() * 100) + "%";
+            }
+            state = fit(state, right - left - Math.min(font.width(name) + 8, limit));
+            int statusWidth = font.width(state);
+            g.text(font, fit(name, right - left - statusWidth - 8), left, middle - 4, WHITE);
+            g.text(font, state, right - statusWidth, middle - 4, color);
+        }
+        if (downloading) {
+            int w = right - left, barY = middle + 6;
+            boolean known = status.totalBytes() > 0;
+            int amount = known ? Math.round(status.progress() * w) : w / 4;
+            int start = known ? 0 : (int) ((System.nanoTime() / 10_000_000L) % (w - amount));
+            if (skin != null) {
+                skin.rail(left, barY, w, 2.5f, WHITE, .18f);
+                skin.rail(left + start, barY, amount, 2.5f, skin.accent, 1f);
+            } else {
+                g.blitSprite(GuiPipeline.TEXTURED, BAR, left, barY, w, 5);
+                if (amount > 0) {
+                    g.enableScissor(left + start, barY, left + start + amount, barY + 5);
+                    g.blitSprite(GuiPipeline.TEXTURED, PROGRESS, left, barY, w, 5);
+                    g.disableScissor();
+                }
+            }
+        }
+    }
+
+    private String describe(Status s) {
+        return switch (s.state()) {
+            case READY -> text("lib.state.ready").getString();
+            case MISSING -> text("lib.dialog.status.missingShort").getString();
+            case CANCELLED -> text("lib.dialog.status.cancelledShort").getString();
+            case ERROR -> text("lib.dialog.status.errorShort").getString();
+            case DOWNLOADING -> s.totalBytes() > 0 ? text("lib.dialog.status.progress",
+                    Math.round(s.progress() * 100), RuntimeLibraries.formatBytes(s.downloadedBytes()),
+                    RuntimeLibraries.formatBytes(s.totalBytes())).getString()
+                    : s.downloadedBytes() > 0 ? RuntimeLibraries.formatBytes(s.downloadedBytes())
+                    : text("lib.dialog.status.connecting").getString();
+        };
+    }
+
+    private String fit(String value, int width) {
+        if (font.width(value) <= width) return value;
+        return font.plainSubstrByWidth(value, Math.max(0, width - font.width("…"))) + "…";
+    }
+
+    private final class DialogButton extends Button.Plain {
+        private boolean prominent;
+        private float hot;
+        private long lastFrame;
+
+        DialogButton(Runnable action, boolean prominent) {
+            super(0, 0, 1, 1, Component.empty(), button -> action.run(), DEFAULT_NARRATION);
+            this.prominent = prominent;
+        }
+
+        void place(int x, int y, int w) {
+            setRectangle(box.px(x + w) - box.px(x), box.px(y + LibraryLayout.BUTTON) - box.px(y), box.px(x), box.px(y));
+        }
+
+        void label(Component message, Component help) {
+            setMessage(message);
+            setTooltip(Tooltip.create(help));
+        }
+
+        @Override protected void extractContents(GuiGraphicsExtractor g) {
+            if (skin == null) {
+                super.extractContents(g);
+                return;
+            }
+            long now = System.nanoTime();
+            float hover = isHighlighted() && active ? 1f : 0f;
+            hot = !skin.motion || lastFrame == 0 ? hover :
+                    hover + (hot - hover) * (float) Math.exp((lastFrame - now) * 2.2e-8);
+            lastFrame = now;
+            float scale = box.scale();
+            skin.button(getX() / scale, getY() / scale, getWidth() / scale, getHeight() / scale,
+                    getMessage().getString(), prominent, active, hot, isFocused());
+        }
     }
 }
