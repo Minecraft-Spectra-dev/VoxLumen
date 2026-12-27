@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.feature.*;
 import net.minecraft.client.renderer.entity.state.BoatRenderState;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -208,7 +209,12 @@ public final class Dynamic implements VertexConsumer {
         boolean patch=s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask();
         int start=data.position();
         boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
-        begin(patch?WHITE:texture(s.renderType()), CUTOUT | (body?WATER_BODY:0),setup(s.renderType()).vl$useOverlay());
+        int flags=CUTOUT | (body?WATER_BODY:0);
+        // Vanilla supplies full block light while burning. We skip that lightmap,
+        // so give the model a diffuse floor (0.22 in linear space) below the flames.
+        if (!hands && !patch && s.state() instanceof EntityRenderState entity && entity.displayFireAnimation)
+            flags|=3<<EMISSION;
+        begin(patch?WHITE:texture(s.renderType()),flags,setup(s.renderType()).vl$useOverlay());
         pose.last().set(s.pose());
         s.model().setupAnim(s.state());
         var consumer = s.uvMapping() == null ? this : s.uvMapping().wrap(this);

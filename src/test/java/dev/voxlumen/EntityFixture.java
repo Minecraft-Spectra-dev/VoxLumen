@@ -63,6 +63,12 @@ public final class EntityFixture {
         storage.submitModel(model,state,pose,RenderTypes.eyes(texture),0,OverlayTexture.pack(1f,true),-1,null,0);
         capture.consume(storage);
         face(data,normal);
+        for(boolean burning:new boolean[]{true,false}) {
+            state.displayFireAnimation=burning;
+            storage.submitModel(model,state,pose,type,0xf000f0,OverlayTexture.pack(0f,true),-1,null,0);
+            capture.consume(storage);
+            face(data,normal|RED_OVERLAY|(burning?3<<EMISSION:0));
+        }
 
         var info=new BakedQuad.MaterialInfo(null,null,type,type,type,-1,null,4);
         var quad=new BakedQuad(new Vector3f(),new Vector3f(1,0,0),new Vector3f(1,1,0),new Vector3f(0,1,0),
