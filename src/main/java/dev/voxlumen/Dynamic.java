@@ -426,10 +426,9 @@ public final class Dynamic implements VertexConsumer {
     }
     @Override public VertexConsumer setUv2(int u,int v) { return this; }
     @Override public VertexConsumer setLight(int light) {
-        if(vertex>=0 && (mode&PARTICLE)!=0 && (light&0xff00)==PARTICLE_TAG) {
-            int flags=light&(31<<24);
-            if(flags==SPARK?enhancedLava:volumetricFire)
-                data.putInt(vertex+24,mode|flags|(flags==SMOKE?0:15<<EMISSION));
+        if(vertex>=0 && (mode&PARTICLE)!=0) {
+            int flags=particleMaterial(light,volumetricFire,enhancedLava);
+            if(flags!=0) data.putInt(vertex+24,mode|flags);
         }
         return this;
     }

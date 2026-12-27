@@ -395,5 +395,9 @@
   "voxlumen.fillLightStrength": "Indirect fill light",
   "voxlumen.hint.fillLightStrength": "Adjust reflected daylight and cave fill. Corner shading keeps recesses darker than open surfaces. Set to zero to disable fill while retaining traced bounces.",
   "voxlumen.glassTintStrength": "Stained glass transmission",
-  "voxlumen.hint.glassTintStrength": "Tint sunlight and local light passing through stained glass and panes. Zero removes the tint. Tinted glass still blocks light."
+  "voxlumen.hint.glassTintStrength": "Tint sunlight and local light passing through stained glass and panes. Zero removes the tint. Tinted glass still blocks light.",
+  "voxlumen.oreGlow": "Ore glow",
+  "voxlumen.hint.oreGlow": "Use texture colour and brightness to isolate diamond, emerald, gold, lapis and redstone veins. Custom textures can affect detection.",
+  "voxlumen.particleGlow": "Particle glow",
+  "voxlumen.hint.particleGlow": "Keep sparks, fireworks, souls and end rod particles bright in the dark. Ordinary droplets and smoke follow the surrounding light."
 }

@@ -499,6 +499,8 @@ public final class Checks {
             int light=sky[1]>>>(8*i)&255;
             check(Geometry.cornerMaterial(Geometry.CUTOUT,sky[1],i)==(Geometry.CUTOUT|light<<12),"Sky encoding");
             int water=Geometry.GLASS|Geometry.WATER;
+            check(Geometry.cornerMaterial(Geometry.GLOW,sky[1],shades[0],i)==
+                    (Geometry.GLOW|light<<12|(5*i)<<20),"Shadow fill overwrote the ore tag or skylight");
             check(Geometry.cornerMaterial(water,sky[1],shades[0],i)==(water|light<<12),"Fill turned water into a pane join");
             check(Geometry.cornerMaterial(water,sky[1],i)==(water|light<<12),"Water sky encoding");
             for(int flags:new int[]{Geometry.GLASS,Geometry.ICE,Geometry.LAVA,Geometry.DYNAMIC,Geometry.WATER,

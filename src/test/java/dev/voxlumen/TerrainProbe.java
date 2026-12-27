@@ -77,6 +77,7 @@ final class TerrainProbe {
         checkGlassStack();
         checkFlames();
         checkLeafCulling();
+        checkEmission();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
@@ -227,6 +228,32 @@ final class TerrainProbe {
         require(seam.sameRendering(new Terrain(null,null,shifted)),"Equivalent water seam");
         shifted.quads()[1]=.5f;
         require(!seam.sameRendering(new Terrain(null,null,shifted)),"Changed water seam ignored");
+    }
+    private static void checkEmission() {
+        for(String id:List.of("diamond","emerald","lapis","gold","redstone","nether_gold"))
+            for(String prefix:id.equals("nether_gold")?List.of(""):List.of("","deepslate_")) {
+                var ore=lamp("block/"+prefix+id+"_ore");
+                BlockLights.bind(null,ore);
+                for(var layer:List.of(ore,vanilla(ore))) {
+                    int flags=layer.materials()[0];
+                    require(instanceMaterial(flags,layer.faces()[0])==GLOW,"Lost vein tag or false cube light: "+id);
+                    int lit=instanceMaterial(flags,position(4,2,6)|0x89000000);
+                    require(lit==(GLOW|9<<8|0x624<<12) && cornerMaterial(lit,-1,0)==lit,"Activated ore owner");
+                    require(cornerMaterial(flags,0xf01f1e1d,3)==(GLOW|240<<12),"Ore skylight");
+                }
+            }
+        for(String name:List.of("stone","coal_ore","deepslate_coal_ore","diamond_block","nether_quartz_ore"))
+            require((material(0,"block/"+name,0)&GLOW)==0,"False mineral glow: "+name);
+        int bright=0xf000f0;
+        for(boolean enabled:new boolean[]{true,false}) {
+            require(particleMaterial(bright,enabled,enabled)==0,"Ambient light is not emission");
+            require(particleMaterial(particleLight(bright,"glow"),enabled,enabled)==(GLOW|15<<EMISSION),
+                    "Glow depends on fire or lava");
+            require(particleMaterial(particleLight(bright,"smoke"),enabled,enabled)==(enabled?SMOKE:0),
+                    "Smoke cannot emit");
+            require(particleMaterial(particleLight(bright,"lava"),enabled,enabled)==
+                    ((enabled?SPARK:GLOW)|15<<EMISSION),"Lava particle fallback");
+        }
     }
     private static void checkFlames() {
         for(String id:List.of("fire_0","fire_1","campfire_fire","soul_fire_0","soul_fire_1","soul_campfire_fire")) {

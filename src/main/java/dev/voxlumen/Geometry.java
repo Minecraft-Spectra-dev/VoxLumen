@@ -31,8 +31,10 @@ public final class Geometry {
     static final int FIRE_KIND=GLASS|7<<24, FLAME=1<<24, WICK=2<<24, TORCH=3<<24,
             CANDLE=4<<24, LOG=5<<24, LANTERN=6<<24, ITEM_TORCH=7<<24;
     static final int SOUL=1<<27, COPPER=1<<28;
-    // On dynamic particles with no flame kind the same bits identify smoke
-    // and lava droplets. LightCoordsUtil only uses the low byte of each half.
+    // Non-glass, non-flame faces share this tag. PARTICLE distinguishes
+    // luminous sprites from mineral veins, including ores held in the hand.
+    static final int GLOW=3<<27;
+    // LightCoordsUtil only uses the low byte of each half.
     static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
     public static int particleLight(int light,String sprite) {
         // The vanilla particles atlas uses an empty directory prefix.
@@ -42,9 +44,21 @@ public final class Geometry {
             case "copper_fire_flame" -> WICK|COPPER;
             case "lava" -> SPARK;
             case "smoke" -> SMOKE;
+            case "glow" -> GLOW;
             default -> 0;
         };
         return kind==0 || (light&0xff00ff00)!=0 ? light : light|PARTICLE_TAG|kind;
+    }
+    static int particleMaterial(int light,boolean fire,boolean lava) {
+        if((light&0xff00)!=PARTICLE_TAG) return 0;
+        int flags=light&(31<<24);
+        // Preserve animated block-light levels on portals and fireflies. A
+        // bright lightmap alone is never evidence that a particle emits.
+        if(flags==GLOW) return GLOW|((8+((light&255)>>>5))<<EMISSION);
+        if(flags==SMOKE) return fire?SMOKE:0;
+        if(flags!=SPARK && (flags&FIRE_KIND)!=WICK) return 0;
+        // A disabled procedural effect still has its original luminous sprite.
+        return ((flags==SPARK?lava:fire)?flags:GLOW)|(15<<EMISSION);
     }
     private static final List<String> DYES=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black");
@@ -119,7 +133,7 @@ public final class Geometry {
         if(pos>=0) return model;
         if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
-        if(level==0 && (model&GLASS)==0) model&=~(31<<24);
+        if(level==0 && (model&GLASS)==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }
     // Both section encodings store four (block, sky) byte pairs at offset 12.
@@ -344,6 +358,15 @@ public final class Geometry {
             return (flags&~GLASS)|fire|Math.clamp(level,0,15)<<EMISSION;
         }
         flags|=glass(id);
+        // Retain the real block light level and owner. Dark ores get no
+        // cube-shaped emitter in LightSet, only the sampled mineral radiance.
+        switch(id) {
+            case "block/diamond_ore","block/deepslate_diamond_ore",
+                 "block/emerald_ore","block/deepslate_emerald_ore",
+                 "block/lapis_ore","block/deepslate_lapis_ore",
+                 "block/gold_ore","block/deepslate_gold_ore","block/nether_gold_ore",
+                 "block/redstone_ore","block/deepslate_redstone_ore" -> flags|=GLOW;
+        }
         if (id.equals("block/grass_block_side")) flags|=GRASS_BASE;
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;
         if (id.contains("water_still") || id.contains("water_flow") || id.endsWith("/water_overlay")) flags |= WATER | GLASS;

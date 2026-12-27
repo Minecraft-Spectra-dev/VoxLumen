@@ -9,7 +9,7 @@
     "FeaturesMixin", "InstanceMixin", "DeviceAccess", "GameMixin", "LevelMixin",
     "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
     "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin", "ClientLevelMixin", "LightningBoltMixin",
-    "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "FlameAccess", "ParticleMixin", "ExtractorMixin", "CameraMediumMixin",
+    "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "FlameAccess", "DripAccess", "ParticleMixin", "ExtractorMixin", "CameraMediumMixin",
     "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin", "LoadingScreenMixin",
     "SurfaceMixin", "PresentQueueMixin", "QueueSubmitMixin", "MinecraftFpsMixin"
   ],

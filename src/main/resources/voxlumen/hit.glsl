@@ -394,7 +394,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
     if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
-    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && heat==0.)
+    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && (hit.flags&FIRE_KIND)!=0u && heat==0.)
         hit.flags&=~(31u<<24);
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;

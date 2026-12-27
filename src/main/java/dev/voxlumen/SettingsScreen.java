@@ -369,6 +369,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("nightBrightness", 0, 200, 1, "%");
                 slider("fillLightStrength", 0, 200, 1, "%");
                 slider("glassTintStrength", 0, 200, 1, "%");
+                slider("oreGlow", 0, 300, 1, "%");
+                slider("particleGlow", 0, 300, 1, "%");
             }
             case "water" -> {
                 toggle("waterWaves");

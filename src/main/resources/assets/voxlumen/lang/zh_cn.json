@@ -395,5 +395,9 @@
   "voxlumen.fillLightStrength": "间接补光强度",
   "voxlumen.hint.fillLightStrength": "调节天光反射补光和洞穴暗部亮度。洞内按方块四角的遮挡保留明暗层次。0% 关闭补光，保留路径追踪的反射。",
   "voxlumen.glassTintStrength": "彩色玻璃透光染色",
-  "voxlumen.hint.glassTintStrength": "调节光线穿过染色玻璃和玻璃板后的颜色。0% 关闭投影染色，遮光玻璃仍遮光。"
+  "voxlumen.hint.glassTintStrength": "调节光线穿过染色玻璃和玻璃板后的颜色。0% 关闭投影染色，遮光玻璃仍遮光。",
+  "voxlumen.oreGlow": "矿脉发光",
+  "voxlumen.hint.oreGlow": "根据纹理颜色和明度，仅让钻石、绿宝石、金、青金石和红石矿脉发亮。自定义纹理可能改变识别结果。",
+  "voxlumen.particleGlow": "粒子发光",
+  "voxlumen.hint.particleGlow": "让火星、烟花、灵魂、末地烛等发光粒子在暗处仍然可见，普通水滴和烟雾保留环境光照。"
 }

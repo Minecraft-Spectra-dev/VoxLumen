@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean tiles, quality, denoise, ice, lightning, storm, exposure;
-    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat;
+    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
     private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
@@ -98,9 +98,10 @@ public final class GpuSmoke {
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
              var liquid = weather || ice || storm || caustics || volumetric ? new WaterPass(gpu) : null;
-             var radiance = heat || storm || caustics || volumetric ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var radiance = heat || storm || caustics || volumetric || emission ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
-             var atlas = new StorageImage(gpu, heat ? HeatProbe.ATLAS : grass ? 32 : 1, heat ? 32 : grass ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
+             var atlas = new StorageImage(gpu, emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : 1,
+                     heat ? 32 : grass || emission ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
              var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -121,6 +122,7 @@ public final class GpuSmoke {
                 atlas.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 if (f == 0 && heat) HeatProbe.atlas(gpu, cmd, atlas);
+                else if (f == 0 && emission) EmissionProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0 && grass) TerrainProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0) {
                     var clear = VkClearColorValue.calloc(s).float32(s.floats(1, 1, 1, 1));
@@ -182,6 +184,10 @@ public final class GpuSmoke {
                     self = LightingProbe.selfQuads();
                     hands = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads - self;
                     x = 0;
+                } else if (emission) {
+                    quads = EmissionProbe.mesh(frame, f);
+                    opaque = quads - 2;
+                    x = 0;
                 } else if (grass) {
                     var terrain = TerrainProbe.grass(5, 0x39);
                     quads = terrain.quads(); opaque = terrain.opaque();
@@ -240,7 +246,7 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || emission || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : System.nanoTime());
                 int genCount = 0;
@@ -289,6 +295,7 @@ public final class GpuSmoke {
                     continue;
                 }
                 if (grass) { TerrainProbe.grassPixels(readback.mapped); continue; }
+                if (emission) { EmissionProbe.pixels(radiance.mapped, f); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
                 if (tiles) { tileProbe.verify(frame, f, readback.mapped); continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
@@ -918,7 +925,7 @@ public final class GpuSmoke {
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
                 "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
-                "heat", "dlss-heat", "rr-heat", "fsr-heat",
+                "heat", "dlss-heat", "rr-heat", "fsr-heat", "emission",
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
@@ -944,6 +951,7 @@ public final class GpuSmoke {
         water = c.equals("water");
         caustics = c.endsWith("caustics");
         heat = c.endsWith("heat");
+        emission = c.equals("emission");
         volumetric = c.endsWith("volumetric");
         denoise = c.endsWith("denoise");
         atmosphere = c.endsWith("atmosphere");
@@ -960,7 +968,7 @@ public final class GpuSmoke {
         allPresets = c.equals("presets");
         fgBench = c.equals("fg-bench");
 
-        boolean sr = !weather && !lighting && !grass && !lamp && !water
+        boolean sr = !weather && !lighting && !grass && !lamp && !water && !emission
                 && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("orbit") && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
@@ -1033,6 +1041,7 @@ public final class GpuSmoke {
                 require(selected != null, requireNvidia ? "No NVIDIA discrete GPU" : "No discrete Vulkan GPU");
                 if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
                 else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
+                else if (emission) device(instance, selected, false, 384, 216, 3);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);
                 else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);
                 else if (caustics) device(instance, selected, sr, StormProbe.W, StormProbe.H, CausticProbe.FRAMES);

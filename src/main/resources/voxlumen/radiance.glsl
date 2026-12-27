@@ -114,8 +114,28 @@ vec3 directSun(vec3 p,vec3 n,bool indirect) {
     return directSun(p,n,indirect,SCENE_MASK);
 }
 
+bool hasGlowMask(uint flags) { return (flags&(GLASS|(31u<<24)))==(3u<<27); }
+
+// Work in the sampled linear albedo, including pack textures and their mips.
+// Reject low-chroma stone, but keep the pale highlights on bright crystals.
+// Netherrack is saturated red even away from the gold, so red-dominant
+// texels must also be brighter than the host rock.
+float mineralMask(vec3 base) {
+    float peak=max(base.r,max(base.g,base.b));
+    float chroma=peak-min(base.r,min(base.g,base.b));
+    float pigment=smoothstep(.43,.68,chroma/max(.001,peak));
+    float highlight=smoothstep(.78,.95,peak)*smoothstep(.08,.24,chroma);
+    float cutoff=.1+.2*smoothstep(.01,.11,base.r-max(base.g,base.b));
+    return max(pigment,highlight)*smoothstep(cutoff,cutoff+.18,peak);
+}
 vec3 emitted(Surface hit) {
     float e=float((hit.flags>>8)&15u)/15;
+    if(hasGlowMask(hit.flags)) {
+        if((hit.flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE))
+            return hit.base*(particleGlow()*hit.alpha*1.65*e);
+        // Activated redstone retains its block emission, confined to the veins.
+        return hit.base*(mineralMask(hit.base)*(.68*oreGlow()+5.5*e*e));
+    }
     uint kind=hit.flags&FIRE_KIND;
     if(e==0. || kind==CANDLE)return vec3(0);
     if(kind==TORCH || kind==LOG || kind==LANTERN) {
