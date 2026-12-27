@@ -338,6 +338,8 @@ public final class ArchiveVerifier {
             }
             System.out.println("Checked " + classCount + " Java 25 classes / " + clientMixins.size() + " client mixins");
 
+            require(!entries.containsKey("voxlumen/win64/bridge.sha256"),
+                    "Obsolete single-bridge checksum in archive");
             boolean hasBridge = entries.containsKey("voxlumen/win64/voxlumen_ngx.dll");
             if (requireDlss) {
                 require(hasBridge, "Missing native DLSS bridge");

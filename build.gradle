@@ -223,7 +223,12 @@ processResources {
 					file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}
 	}
-	if (withNgx) from 'build/generated/ngx'
+	if (withNgx) {
+		from('build/generated/ngx') {
+			// Older incremental builds left the single-bridge checksum next to ngx.sha256.
+			exclude 'voxlumen/win64/bridge.sha256'
+		}
+	}
 	if (withFfx) from 'build/generated/fsr'
 }
 
