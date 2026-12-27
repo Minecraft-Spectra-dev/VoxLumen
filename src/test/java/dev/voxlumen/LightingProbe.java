@@ -5,7 +5,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
-    static final int FRAMES=46;
+    static final int FRAMES=49;
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -46,7 +46,24 @@ final class LightingProbe {
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
         var dst=frame.dynamicUpload.mapped.clear();
         var lights=new LightSet();
-        if(index<=3) {
+        if(index>=46) {
+            // Look straight down. A black shoe surrounds the diffuse origin on the
+            // floor. The same geometry as world geometry must still be opaque.
+            scene.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
+            scene.putFloat(112,0).putFloat(116,1).putFloat(120,0).putFloat(124,1).putFloat(140,1);
+            scene.putInt(164,2).putInt(168,4<<8);
+            shadows(scene,0,0);
+            horizontal(dst,-1.62f,-1,0);
+            for(int i=0;i<4;i++) dst.putFloat(i*STRIDE+8,i<2?8:-8);
+            if(index==47) selfBox(dst,4,0xff000000,0);
+            int floor=dst.position()/QUAD;
+            selfBox(dst,.22f,0xff000000,DYNAMIC);
+            for(int v=floor*QUAD;v<dst.position();v+=STRIDE)
+                dst.putFloat(v+4,dst.getFloat(v+4)-1.4f);
+            selfCount=index==48?0:6;
+            lights.write(scene);
+            return dst.position()/QUAD-selfCount;
+        } else if(index<=3) {
             quad(dst,-5,5,-3,-1,0);
             light(lights,1,1,0,0);
             light(lights,-1,0,1,0);
@@ -172,6 +189,13 @@ final class LightingProbe {
         int r=center&255,g=center>>8&255,blue=center>>16&255;
         System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);
         switch(f) {
+            case 46,47,48 -> {
+                int outside=b.getInt(4*(108*384+60))&255;
+                System.out.printf("  Foot contact | center=%d outside=%d%n",r,outside);
+                if(f==46) check(r>40 && r+25<outside,"Missing indirect light or direct shadow under feet");
+                if(f==47) check(r<3 && outside<3,"Brightened a sealed room under the player");
+                if(f==48) check(r<3 && outside>120,"Ignored a visible world entity");
+            }
             case 45 -> {
                 var row=b.slice(108*384*4,384*4).order(b.order()).asIntBuffer();
                 int normal=row.get(32), hurt=row.get(96), partial=row.get(160), white=row.get(224);

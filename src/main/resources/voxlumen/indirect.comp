@@ -123,6 +123,12 @@ void main() {
     // Dynamic direct light is already in the material guide. Dense planar lighting
     // stays in the shared 2x2 pass. Other static light is added before FP16 packing.
     vec3 nearby=dynamicHit || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);
+    // At ground contact the diffuse origin can be INSIDE the hidden leg mesh.
+    // Let the first diffuse ray see the same floor surroundings as the eye.
+    // Keep the self mask for sun, local shadows, reflections and later bounces.
+    bool underfoot=!dynamicHit && n.y>.5 && offset.y<0. && offset.y>-2.25
+                   && dot(offset.xz,offset.xz)<1.;
+    uint diffuseMask=underfoot ? WORLD_MASK : rayMask;
     vec3 indirect=vec3(0);
     uint quality=scene.mode.z&255u;
     uint paths=spp;
@@ -134,7 +140,7 @@ void main() {
         uint ordinal=((scene.mode.x&65535u)*paths+i)&65535u;
         seed=(index*9781u)^0xa3c59ac3u;
         vec3 d=bounceDirection(n,ordinal,(scene.mode.z&255u)!=0u);
-        vec3 path=indirectPath(offset,d,ordinal,1u,medium,rayMask);
+        vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;
