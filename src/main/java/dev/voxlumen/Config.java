@@ -104,10 +104,15 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         return settings;
     }
     public static Config parse(Properties p) {
-        // 0.1.2 forced Ultra Performance on by default. Preserve an explicit native choice.
-        var mode = Reconstruction.parse(p.getProperty("reconstruction",
-            "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance")) ? "NATIVE" : BUNDLED.getProperty("reconstruction")));
-        var upscaler = Upscaler.Backend.parse(mode == Reconstruction.NATIVE ? p.getProperty("upscaler") : value(p,"upscaler"), mode);
+        // A fresh profile never requires a vendor runtime. Retain old preset-only
+        // files, the legacy checkbox and explicitly selected reconstruction methods.
+        String algorithm = p.getProperty("upscaler");
+        String preset = p.getProperty("reconstruction");
+        var mode = Reconstruction.parse(preset != null ? preset : value(p, "reconstruction"));
+        if (preset == null && (Upscaler.Backend.parse(algorithm, mode) != Upscaler.Backend.NATIVE ||
+                (algorithm == null && Boolean.parseBoolean(p.getProperty("dlssUltraPerformance", "").strip()))))
+            mode = Reconstruction.QUALITY;
+        var upscaler = Upscaler.Backend.parse(algorithm, mode);
         var fg = FrameGen.Backend.parse(value(p,"frameGen"));
         int fgMult = number(p,"frameGenMultiplier",2,4);
         var reflex = Reflex.Mode.parse(value(p,"reflex"));

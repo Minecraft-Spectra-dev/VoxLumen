@@ -199,7 +199,8 @@ public final class ArchiveVerifier {
                     "Missing current water controls");
             require(defaultSet.contains("causticStrength=85") && defaultSet.contains("causticDispersion=100"),
                     "Missing caustic and dispersion defaults");
-            require(defaultSet.containsAll(Set.of("frameGen=DLSS_FG","frameGenMultiplier=2","reflex=ON_BOOST",
+            require(defaultSet.containsAll(Set.of("upscaler=NATIVE","reconstruction=NATIVE","frameGen=OFF",
+                    "frameGenMultiplier=2","reflex=OFF",
                     "samples=2","diagnostics=false","shadowWidth=4","celestialTilt=9",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=9",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");

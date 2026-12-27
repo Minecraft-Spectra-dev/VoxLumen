@@ -503,7 +503,7 @@ public final class Checks {
         var p = new Properties();
         p.setProperty("bounces", "99");
         var bad = Config.parse(p);
-        check(bad.reconstruction() == Reconstruction.QUALITY && bad.bounces() == 5, "Config clamping");
+        check(bad.reconstruction() == Reconstruction.NATIVE && bad.bounces() == 5, "Config clamping");
         var cfg = Config.parse(new Properties());
         check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
@@ -537,8 +537,16 @@ public final class Checks {
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
         check(!cfg.volumetricFire() && !cfg.enhancedLava(),"Current fire and lava defaults");
-        check(cfg.frameGen()==FrameGen.Backend.DLSS_FG && cfg.frameGenMultiplier()==2
-                && cfg.reflex()==Reflex.Mode.ON_BOOST && cfg.samples()==2,"Saved NVIDIA defaults");
+        check(cfg.frameGen()==FrameGen.Backend.OFF && cfg.frameGenMultiplier()==2
+                && cfg.reflex()==Reflex.Mode.OFF && cfg.samples()==2 && RuntimeLibraries.requiredFor(cfg).isEmpty()
+                && cfg.upscaler()==Upscaler.Backend.NATIVE && cfg.reconstruction()==Reconstruction.NATIVE,
+                "Native defaults without vendor libraries");
+        var oldProfile = new Properties();
+        oldProfile.setProperty("upscaler", "FSR");
+        check(Config.parse(oldProfile).reconstruction() == Reconstruction.QUALITY, "Explicit algorithm");
+        oldProfile.clear();
+        oldProfile.setProperty("reconstruction", "BALANCED");
+        check(Config.parse(oldProfile).upscaler() == Upscaler.Backend.DLSS, "Legacy preset-only profile");
         check(!cfg.diagnostics() && cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
         check(cfg.clouds().equals(new Config.Clouds(true,2,40,148,31,1808,1980,100,4,0,0,true,1,24,15,2380,221)),
                 "Two-layer cloud defaults");

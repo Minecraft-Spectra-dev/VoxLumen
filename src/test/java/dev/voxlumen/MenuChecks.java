@@ -472,6 +472,7 @@ public final class MenuChecks {
             clearPrompts.invoke(null);
             var needsFsr = (Properties) props.clone();
             needsFsr.setProperty("upscaler", "FSR");
+            needsFsr.setProperty("reconstruction", "QUALITY");
             needsFsr.setProperty("frameGen", "OFF");
             saved = Config.parse(needsFsr); // FSR upscaler is missing even with bundled DLSS SR
             var root1 = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
@@ -630,10 +631,10 @@ public final class MenuChecks {
                 require(page(second, 4).list.controls.get(8).text.endsWith(grading.hue() + "°"), "hue units");
                 require(page(second, 4).list.controls.get(13).text.endsWith(grading.blueGain() + "%"), "gain units");
                 second.layout.footer.buttons.get(0).press();
-                require(((CycleButton) page(second, 0).list.controls.get(0)).value == Upscaler.Backend.DLSS, "reset upscaler");
-                require(((CycleButton) page(second, 0).list.controls.get(1)).value == Reconstruction.QUALITY, "reset");
-                require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.DLSS_FG, "reset frameGen");
-                require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.ON_BOOST, "reset reflex");
+                require(((CycleButton) page(second, 0).list.controls.get(0)).value == Upscaler.Backend.NATIVE, "reset upscaler");
+                require(((CycleButton) page(second, 0).list.controls.get(1)).value == Reconstruction.NATIVE, "reset");
+                require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
+                require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.OFF, "reset reflex");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(0)).value == .04, "reset width");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(1)).value == 1, "reset PCF");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == 89.0/160.0, "reset tilt");
@@ -789,8 +790,9 @@ public final class MenuChecks {
                 "Quality section order");
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
                 fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
-        require(mult.active && fg.value==FrameGen.Backend.DLSS_FG && mult.value.equals(2),"Default DLSS-FG 2x");
-        fg.next(); fg.next();
+        require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE, "Native defaults");
+        algorithm.next();
+        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.QUALITY, "First DLSS choice");
         require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
         fg.next(); mult.next(); mult.next();
         require(mult.active && mult.value.equals(4), "DLSS can select 4x");
@@ -828,8 +830,10 @@ public final class MenuChecks {
         returned.onClose();
         root.layout.footer.buttons.getFirst().press();
         var reset=page(root,0);
-        require(((CycleButton)reset.list.controls.get(2)).value==FrameGen.Backend.DLSS_FG
+        require(((CycleButton)reset.list.controls.get(2)).value==FrameGen.Backend.OFF
                 && ((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset restores the default generation profile");
+        require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.NATIVE, "Reset returns to Native");
+        ((CycleButton)reset.list.controls.get(1)).next();
         require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.DLSS,"Reset clears hidden algorithm");
         reset.onClose();
         root.onClose();

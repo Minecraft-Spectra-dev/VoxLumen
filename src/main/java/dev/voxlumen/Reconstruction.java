@@ -29,7 +29,7 @@ public enum Reconstruction {
     static Reconstruction parse(String s) {
         if (s != null) try { return valueOf(s.strip().toUpperCase(Locale.ROOT)); }
         catch (IllegalArgumentException ignored) {}
-        return QUALITY;
+        return NATIVE;
     }
 
     RenderSize estimate(int w, int h) {
