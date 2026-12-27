@@ -367,7 +367,7 @@ public final class MenuChecks {
                 var messages = com.google.gson.JsonParser.parseReader(new java.io.InputStreamReader(stream,
                         java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
                 for (String key : props.stringPropertyNames()) {
-                    if (Set.of("reconstruction", "toneMap", "terrainMiB", "dynamicQuads").contains(key)) continue;
+                    if (Set.of("reconstruction", "toneMap").contains(key)) continue;
                     for (String prefix : List.of("voxlumen.", "voxlumen.hint."))
                         require(messages.has(prefix + key) && !messages.get(prefix + key).getAsString().isBlank(),
                                 language + " missing " + prefix + key);
@@ -419,7 +419,7 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==72, "Every editable setting is bound once in Hyperion");
+        require(bound.size()==77, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -560,7 +560,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {12, 20, 9, 17, 14};
+                int[] expectedCounts = {15, 21, 9, 18, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -617,6 +617,11 @@ public final class MenuChecks {
                         && grading.vibrance() == 40 * i - 100, "color adjustments");
                 require(grading.redGain() == 40 * i && grading.greenGain() == 40 * i && grading.blueGain() == 40 * i, "RGB sliders");
                 require(saved.samples() != original.samples() && saved.denoise() != original.denoise(), "quality");
+                require(saved.memoryMiB()==128+128*Math.round(31*i/5.) && saved.dynamicQuads()==1024+1024*Math.round(127*i/5.),
+                        "GPU budget sliders");
+                require(saved.effects().adaptiveRendering()!=original.effects().adaptiveRendering()
+                        && saved.effects().lightning()!=original.effects().lightning()
+                        && saved.effects().precipitation()!=original.effects().precipitation(), "Rendering and weather controls");
                 require(saved.leafCulling()!=original.leafCulling(), "Toggle adjacent leaf faces");
                 var committed = saved;
                 var second = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
@@ -687,8 +692,8 @@ public final class MenuChecks {
             reset.addOptions(); reset.addFooter();
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
-            require(saved.equals(Config.parse(props)), "restore without changing external budgets");
-            System.out.println("  Settings PASS: 5 categories, 71 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
+            System.out.println("  Settings PASS: 5 categories, 77 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

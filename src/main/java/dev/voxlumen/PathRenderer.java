@@ -15,7 +15,8 @@ public final class PathRenderer implements AutoCloseable {
     private Config config;
     private final Accel accel;
     private final Kernels kernels;
-    private final Dynamic dynamic;
+    private Dynamic dynamic;
+    private int dynamicBudget, terrainBudget;
     private final ArrayDeque<Frame> available = new ArrayDeque<>();
     private final ArrayList<Frame> frames = new ArrayList<>();
     private Scene scene;
@@ -36,7 +37,9 @@ public final class PathRenderer implements AutoCloseable {
         config = cfg;
         accel = new Accel(gpu);
         kernels = new Kernels(gpu);
-        dynamic = new Dynamic(cfg.dynamicQuads());
+        dynamicBudget = cfg.dynamicQuads();
+        terrainBudget = cfg.memoryMiB();
+        dynamic = new Dynamic(dynamicBudget);
     }
 
     public void draw(Minecraft minecraft, boolean showOutline) {
@@ -55,9 +58,19 @@ public final class PathRenderer implements AutoCloseable {
             config = updated;
             previous = null;
         }
+        // A live slider preview must not rebuild the world or reallocate in-flight buffers.
+        boolean resizeTerrain = false;
+        if ((dynamicBudget != config.dynamicQuads() || terrainBudget != config.memoryMiB()) && Config.isApplied(config)) {
+            if (dynamicBudget != config.dynamicQuads()) {
+                dynamicBudget = config.dynamicQuads();
+                dynamic = new Dynamic(dynamicBudget);
+            }
+            resizeTerrain = terrainBudget != config.memoryMiB();
+            terrainBudget = config.memoryMiB();
+        }
         // Sky reload is a resource event. A world change can also happen at
         // matching coordinates and must never validate the old radiance/meter.
-        if (scene == null || minecraft.level != world || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
+        if (scene == null || resizeTerrain || minecraft.level != world || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
             world = minecraft.level;
             area = level.viewArea();
             if (scene != null) gpu.later(scene::close);
@@ -65,9 +78,16 @@ public final class PathRenderer implements AutoCloseable {
             if (images != null) images.resetExposure();
             previous = null;
         }
+        // Only retired slots are eligible for replacement. A GPU submission can still
+        // refer to other entries in frames until the encoder returns them to available.
+        while (!available.isEmpty() && available.getFirst().dynamicUpload.bytes != dynamicBudget * Geometry.QUAD) {
+            var old = available.removeFirst();
+            frames.remove(old);
+            old.close();
+        }
         if (available.isEmpty()) {
             if (frames.size() >= 8) throw new IllegalStateException("More than eight in-flight renders without retirement");
-            var frame = new Frame(gpu, accel, kernels.descriptors, config.dynamicQuads());
+            var frame = new Frame(gpu, accel, kernels.descriptors, dynamicBudget);
             frames.add(frame);
             available.add(frame);
         }
@@ -135,7 +155,7 @@ public final class PathRenderer implements AutoCloseable {
         view.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, dynamic.handStart());
         var state3d = state.levelRenderState;
         var weather = ((Weather.Link) state3d.cameraRenderState).vl$weather();
-        frame.lightning = weather.lightning;
+        frame.lightning = config.effects().lightning() ? weather.lightning : null;
         frame.puddles = config.rainPuddles() ? weather.puddles : null;
         var contacts = minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot() : null;
         double seconds = (state3d.gameTime + (double) state3d.worldPartialTicks) / 20;

@@ -365,5 +365,15 @@
   "voxlumen.lib.dialog.pickerFailed": "Picker failed. Drop files or press Ctrl+V.",
   "voxlumen.lib.dialog.folderFailed": "Could not open .fabric/voxlumen/libs.",
   "voxlumen.lib.dialog.importedOne": "1 file imported",
-  "voxlumen.shaders.preparing": "Preparing ray tracing shaders (%s/%s). This takes a moment after installing or updating."
+  "voxlumen.shaders.preparing": "Preparing ray tracing shaders (%s/%s). This takes a moment after installing or updating.",
+  "voxlumen.terrainMiB": "Terrain memory",
+  "voxlumen.hint.terrainMiB": "GPU memory budget for terrain meshes and acceleration structures. Applying reloads nearby terrain. Low values can leave gaps.",
+  "voxlumen.dynamicQuads": "Dynamic quad limit",
+  "voxlumen.hint.dynamicQuads": "Quads per frame for entities, held items and particles. A higher limit prevents missing geometry at the cost of GPU memory.",
+  "voxlumen.adaptiveRendering": "Adaptive sampling",
+  "voxlumen.hint.adaptiveRendering": "At native resolution with strong denoising, prioritise changed areas and rotate updates elsewhere. Turn off for full tracing every frame.",
+  "voxlumen.precipitation": "Rain and snow",
+  "voxlumen.hint.precipitation": "Draw rain streaks, snowflakes and splashes. Weather, clouds and wet surfaces remain independent.",
+  "voxlumen.lightning": "Lightning",
+  "voxlumen.hint.lightning": "Draw bolts and light the scene. The game’s reduced-flash accessibility setting still applies."
 }

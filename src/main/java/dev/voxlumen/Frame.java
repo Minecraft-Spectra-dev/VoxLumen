@@ -11,7 +11,10 @@ final class Frame implements AutoCloseable {
     // Samples use bits 8..10. Zero flags retain the enhanced materials.
     static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
-    static final int VOLUME_OFFSET=WATER_OFFSET+WATER_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
+    // Effect offsets are fixed for all world programs. Zero denotes the default gain.
+    static final int EFFECTS=WATER_OFFSET+WATER_BYTES, EFFECT_BYTES=64;
+    static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8;
+    static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;

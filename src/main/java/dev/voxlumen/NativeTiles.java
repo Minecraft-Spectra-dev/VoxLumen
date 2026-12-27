@@ -42,7 +42,7 @@ final class NativeTiles {
         // A failed SR evaluation leaves the smaller input allocated for spatial
         // reconstruction. Output workgroups cannot index that input's tile list.
         // Indirect dispatch emits batches of 32 within the guaranteed X limit.
-        if(w<=0 || h<=0 || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12) ||
+        if((view.getInt(Frame.EFFECTS)&Frame.NO_ADAPTIVE)!=0 || w<=0 || h<=0 || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12) ||
                 (long)Math.ceilDiv(w,8)*Math.ceilDiv(h,8)>65535L*32 ||
                 view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() || view.getFloat(OLD_UPSCALING)!=0 ||
                 (flags&255)!=2 || view.getInt(Frame.PATH_DEPTH_OFFSET)<2 ||

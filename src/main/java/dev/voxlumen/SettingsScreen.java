@@ -338,6 +338,9 @@ public final class SettingsScreen extends OptionsSubScreen {
                 pair(sliderButton("bounces", 1, 5, 1, ""), sliderButton("radius", 3, 32, 1, ""));
                 pair(sliderButton("sectionsPerFrame", 1, 32, 1, ""), toggleButton("diagnostics"));
                 toggle("leafCulling");
+                slider("terrainMiB", 128, 4096, 128, " MiB");
+                slider("dynamicQuads", 1024, 131072, 1024, "");
+                toggle("adaptiveRendering");
                 syncQuality();
             }
             case "lighting" -> {
@@ -361,6 +364,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("volumeCloudShadows",0,100,1,"%");
                 toggle("volumetricFire");
                 toggle("enhancedLava");
+                toggle("lightning");
             }
             case "water" -> {
                 toggle("waterWaves");
@@ -391,6 +395,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("highCloudDensity", 0, 200, 1, "%");
                 slider("highCloudGap", 240, 3600, 20, "");
                 slider("highCloudSpeed", 0, 400, 1, "%");
+                toggle("precipitation");
             }
             case "grading" -> {
                 gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());
@@ -420,8 +425,6 @@ public final class SettingsScreen extends OptionsSubScreen {
         }
         reset = row.addChild(Button.builder(text("reset"), b -> {
             var defaults = Config.defaults().properties();
-            defaults.remove("terrainMiB");
-            defaults.remove("dynamicQuads");
             draft.putAll(defaults);
             rememberedQuality = null;
             files.clear();

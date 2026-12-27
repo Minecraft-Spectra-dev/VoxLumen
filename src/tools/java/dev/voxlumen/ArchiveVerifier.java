@@ -248,7 +248,11 @@ public final class ArchiveVerifier {
                     }
                 }
             }
-            require(properties.size() == 72 && properties.contains("leafCulling"), "Incomplete Hyperion options");
+            var expectedProperties = new HashSet<String>();
+            for (String line : defaults) {
+                if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
+            }
+            require(properties.size() == 77 && properties.equals(expectedProperties), "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",
@@ -297,7 +301,7 @@ public final class ArchiveVerifier {
                     if (line.isEmpty() || line.startsWith("#")) continue;
                     int eq = line.indexOf('=');
                     String key = eq >= 0 ? line.substring(0, eq) : line;
-                    if (Set.of("terrainMiB", "dynamicQuads", "reconstruction", "toneMap", "autoExposure").contains(key)) continue;
+                    if (Set.of("reconstruction", "toneMap", "autoExposure").contains(key)) continue;
                     require(nonEmptyString(messages, "voxlumen." + key)
                             && nonEmptyString(messages, "voxlumen.hint." + key), "Missing setting " + key);
                 }

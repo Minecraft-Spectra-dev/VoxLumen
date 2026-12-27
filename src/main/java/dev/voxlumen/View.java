@@ -155,6 +155,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         writeShadows(out, cfg.shadowWidth(), cfg.sunShadowSmoothing());
         // Scene fills this span after it knows which liquid surfaces are resident.
         for (int i = 0; i < Frame.WATER_BYTES; i += 8) out.putLong(0);
+        writeEffects(out, cfg);
         Volumetrics.write(out, cfg.volumes());
         var cloud = cfg.clouds();
         double wind = seconds * cloud.speed() * .01;
@@ -180,6 +181,15 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         boolean active = sky && orbit < 1 && cloud.enabled() && cloud.density() > 0 && cloud.coverage() > 0;
         out.putFloat((float) frequency).putFloat(cloud.detail())
            .putFloat(active ? 320 + 192 * cloud.quality() : 0).putFloat(10 + 6 * cloud.quality());
+    }
+
+    static void writeEffects(ByteBuffer out, Config cfg) {
+        var e=cfg.effects();
+        int flags=e.adaptiveRendering() ? 0 : Frame.NO_ADAPTIVE;
+        out.putInt(flags).putFloat(0).putFloat(0).putFloat(0);
+        out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
+        out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
+        out.putFloat(0).putFloat(0).putFloat(0).putFloat(0);
     }
 
     boolean underWater() { return medium == CameraMedium.WATER; }
@@ -231,6 +241,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (out.position()!=Frame.VIEW_BYTES) throw new IllegalStateException("Wrong GPU view layout");
         ((Weather.Link)state.cameraRenderState).vl$weather().write(out,state.weatherRenderState,eye,
                 state.gameTime,state.worldPartialTicks,sun);
+        if (!cfg.effects().precipitation()) out.putFloat(Frame.WEATHER_OFFSET + 12, 0);
         return !accept;
     }
 

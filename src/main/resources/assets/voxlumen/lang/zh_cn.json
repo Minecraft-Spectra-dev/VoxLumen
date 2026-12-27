@@ -365,5 +365,15 @@
   "voxlumen.lib.dialog.pickerFailed": "无法选取文件，请拖入 DLL 或按 Ctrl+V 粘贴路径",
   "voxlumen.lib.dialog.folderFailed": "无法打开 .fabric/voxlumen/libs 文件夹",
   "voxlumen.lib.dialog.importedOne": "已导入 1 个文件",
-  "voxlumen.shaders.preparing": "正在准备光追着色器（%s/%s），首次使用或更新后需要稍等"
+  "voxlumen.shaders.preparing": "正在准备光追着色器（%s/%s），首次使用或更新后需要稍等",
+  "voxlumen.terrainMiB": "地形显存预算",
+  "voxlumen.hint.terrainMiB": "地形网格和加速结构的显存上限。应用后重新载入附近地形，过低可能缺块。",
+  "voxlumen.dynamicQuads": "动态面数上限",
+  "voxlumen.hint.dynamicQuads": "每帧为实体、手持物和粒子预留的四边形数量。提高上限可避免物体缺失，但会占用更多显存。",
+  "voxlumen.adaptiveRendering": "自适应采样",
+  "voxlumen.hint.adaptiveRendering": "原生模式配合强降噪时，优先重算变化区域，其他像素轮流更新。关闭后每帧完整追踪。",
+  "voxlumen.precipitation": "显示雨雪",
+  "voxlumen.hint.precipitation": "绘制雨丝、雪花和飞溅水花。天气、云层及潮湿地面仍独立变化。",
+  "voxlumen.lightning": "闪电与电光",
+  "voxlumen.hint.lightning": "绘制闪电并让它照亮场景。保留原版减弱闪光的辅助功能。"
 }
