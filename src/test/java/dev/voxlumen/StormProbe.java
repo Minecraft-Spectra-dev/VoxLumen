@@ -119,6 +119,43 @@ final class StormProbe {
         } catch(IOException e) { throw new UncheckedIOException(e); }
     }
     private static void check(boolean ok,String message) { if(!ok)throw new AssertionError(message); }
+    // In the fixed snow shot all backdrop red values are below 105. Measure
+    // connected silhouettes rather than accepting a field of moving pinpoints
+    // or enlarged, solid discs. Edge-on slivers don't count as open crystals.
+    private static void checkCrystals(int[] data) {
+        var seen=new java.util.BitSet(data.length);
+        var queue=new java.util.ArrayDeque<Integer>();
+        int open=0,total=0,large=0,covered=0;
+        for(int start=0;start<data.length;start++) {
+            if((data[start]&255)<110 || seen.get(start))continue;
+            seen.set(start);
+            queue.add(start);
+            int left=W,right=0,low=H,high=0,area=0;
+            while(!queue.isEmpty()) {
+                int p=queue.removeFirst(),x=p%W,y=p/W;
+                left=Math.min(left,x);right=Math.max(right,x);
+                low=Math.min(low,y);high=Math.max(high,y);
+                area++;
+                for(int v=Math.max(0,y-1);v<=Math.min(H-1,y+1);v++)
+                for(int u=Math.max(0,x-1);u<=Math.min(W-1,x+1);u++) {
+                    int q=v*W+u;
+                    if((data[q]&255)<110 || seen.get(q))continue;
+                    seen.set(q);
+                    queue.add(q);
+                }
+            }
+            total++;
+            covered+=area;
+            int w=right-left+1,h=high-low+1;
+            if(Math.max(w,h)>=10 && Math.min(w,h)>=6) {
+                large++;
+                if(area<.60*w*h)open++;
+            }
+        }
+        System.out.printf("Snow | %d silhouettes, %d large, %d open, %d covered pixels%n",total,large,open,covered);
+        check(open>=24 && open*2>large && large*10>total,"Lost snowflake size or branching");
+        check(covered>W*H/300 && covered<W*H/30,"Snow is too sparse or obscures the scene");
+    }
     private static long[] before;
     // DLSS exposure adaptation and reconstruction may vary even after a reset.
     // Read the actual HDR direct term to isolate just the rain-induced change.
@@ -146,6 +183,7 @@ final class StormProbe {
         captures.put(shot,data);
         for(int c:data)check((c>>>24)==255,"Storm alpha");
         save(shot,data,mode);
+        if(shot==Shot.SNOW || shot==Shot.SNOW_LATER)checkCrystals(data);
         checkRings(shot,guides);
         System.out.printf("Storm %s | center %08x | changed %d%n",shot,data[H/2*W+W/2],delta(Shot.DRY,shot));
         if(f!=FRAMES-1)return;
