@@ -45,7 +45,7 @@ final class CloudHistory {
         for(int i=0;i<3;i++) if(Math.abs(current[i]-prev[i])>.0005f) return false;
         // Limit wind + camera displacement in noise lattice units.
         float dx=current[4]-prev[4], dz=current[5]-prev[5];
-        float limit=current[13]>4 ? .0015f : .0025f;
+        float limit=current[13]>4 ? .00125f : .0018f;
         return dx*dx+dz*dz<=limit*limit;
     }
 }

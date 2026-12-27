@@ -19,6 +19,25 @@ vec3 stars(vec3 d) {
     vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
     return tint*(.31+2.16*bright)*falloff*(size*size/variance);
 }
+vec3 skyRadiance(vec3 d){
+    float y=clamp(d.y,0.,1.);
+    float cosAzimuth=dot(d.xz,scene.sun.xz)*inversesqrt(max(1e-12,dot(d.xz,d.xz)*dot(scene.sun.xz,scene.sun.xz)));
+    vec2 uv=sqrt(clamp(vec2(.5-.5*cosAzimuth,y),vec2(0),vec2(1)))*vec2(SKY_RES-1);
+    ivec2 base=min(ivec2(uv),SKY_RES-2);
+    vec2 f=uv-vec2(base);
+    int i=SKY_BASE+base.y*SKY_RES.x+base.x;
+    vec3 scatter=mix(mix(cloudTexel(i),cloudTexel(i+1),f.x),
+                     mix(cloudTexel(i+SKY_RES.x),cloudTexel(i+SKY_RES.x+1),f.x),f.y).rgb;
+    float day=daylight(), haze=exp2(-5.1*y);
+    vec3 night=mix(vec3(.010,.019,.052),vec3(.027,.049,.097),haze);
+    float mu=clamp(dot(scene.sun.xyz,d),-1.,1.);
+    night+=vec3(.032,.056,.119)*exp2(-57.*(1.+mu))*(1.-smoothstep(-.28,-.04,scene.sun.y));
+    vec3 response=mix(vec3(5.8,7.2,10.2),vec3(3.30,5.25,8.95),day*haze);
+    vec3 color=scatter*response+night*((1.-day)*(1.-.78*haze*twilight()));
+    vec3 overcast=mix(vec3(.009,.014,.027),vec3(.23,.272,.332),day)*(.66+.34*haze);
+    vec3 storm=mix(vec3(.004,.007,.017),vec3(.075,.103,.15),day)*(.46+.54*haze);
+    return mix(mix(overcast,color,scene.sun.w),storm,scene.weather.y);
+}
 vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
@@ -26,7 +45,7 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     float mu=dot(scene.sun.xyz,d);
     float horizon=smoothstep(-.007,.007,d.y);
     float clear=scene.sun.w*scene.sun.w*horizon;
-    vec3 disc=mix(vec3(10.0,2.35,.34),vec3(11,9.1,6.9),smoothstep(0,.31,scene.sun.y));
+    vec3 disc=vec3(11.,9.1,6.9)*solarBeam(scene.sun.y+.026);
     color+=disc*(clear*smoothstep(.99947,.99960,mu));
     if(waterReflection && scene.sun.y>0.) {
         float glint=12.*exp2(-1420.*max(0.,1.-mu))+.39*exp2(-104.*max(0.,1.-mu));

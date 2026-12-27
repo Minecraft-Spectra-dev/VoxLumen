@@ -146,6 +146,7 @@ final class AtmosphereProbe {
         if(f<9) { grading(data,f); return; }
         if(f<GRADING_FRAMES) { checkAdjustment(data,f-9); return; }
         f-=EXTRA;
+        if(f!=20 && f!=22)save(f,data);
         int horizon=data[(H/2+3)*W+W/2], upper=data[(H-5)*W+W/4];
         int stars=0;
         for(int i=(H*2/3)*W+1;i<(H-1)*W-1;i++) {
@@ -155,10 +156,11 @@ final class AtmosphereProbe {
         switch(f) {
             case 9 -> check(blue(upper)>red(upper)+55 && blue(upper)>120 && stars==0 &&
                     blue(horizon)>red(horizon)+42 && red(horizon)<165,"Clear blue day without a white horizon");
-            case 10 -> check(red(horizon)>blue(horizon)+55 && red(horizon)>205,"Sunset warmth");
+            case 10 -> check(red(horizon)>blue(horizon)+55 && red(horizon)>205 &&
+                    red(horizon)>green(horizon) && green(horizon)>blue(horizon)+30,"Golden sunset without pink cast");
             case 11 -> {
                 afterglow=red(horizon);
-                check(afterglow>blue(horizon)+65 && stars<10,"Afterglow or premature stars");
+                check(afterglow>blue(horizon)+65 && green(horizon)>blue(horizon)+18 && stars<10,"Afterglow or premature stars");
             }
             case 12 -> check(red(horizon)+45<afterglow,"Opposite horizon equally bright");
             case 13 -> check(red(horizon)<afterglow-40 && red(horizon)>60,"Twilight fading");
@@ -174,6 +176,17 @@ final class AtmosphereProbe {
             case 19,21 -> clouds=data;
             case 20,22 -> banding(clouds,data);
         }
+    }
+    private static void save(int f,int[] data) {
+        var image=new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+            int c=data[y*W+x];
+            image.setRGB(x,H-y-1,(red(c)<<16)|(green(c)<<8)|blue(c));
+        }
+        try {
+            var dir=java.nio.file.Files.createDirectories(java.nio.file.Path.of("build/gpu-test/atmosphere"));
+            javax.imageio.ImageIO.write(image,"png",dir.resolve("sky-"+f+".png").toFile());
+        } catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}
     }
     private static void banding(int[] actual,int[] reference) {
         double sum=0,energy=0,coherent=0;

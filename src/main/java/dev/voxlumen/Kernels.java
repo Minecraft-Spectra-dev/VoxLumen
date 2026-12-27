@@ -10,7 +10,8 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric;
+    private final long volumetric, atmosphere;
+    private float lastSunY=Float.NaN, lastAltitude;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
@@ -45,6 +46,7 @@ final class Kernels implements AutoCloseable {
         precipitation = gpu.pipeline(layout, "precipitation");
         upscale = gpu.pipeline(layout, "upscale");
         volumetric = gpu.pipeline(layout, "volumetric");
+        atmosphere = gpu.pipeline(layout, "atmosphere");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
     }
@@ -379,6 +381,17 @@ final class Kernels implements AutoCloseable {
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
         var scratch = bind(cmd, frame, tlas, views, images, odd, bounce, radius > 0);
+        // Sky view is parameterized relative to the sun. Camera rotation and
+        // solar azimuth are free, and the table is independent of cloud cover.
+        float sunY=view.getFloat(Frame.SUN_OFFSET+4), altitude=view.getFloat(Frame.VIEW_BYTES-56);
+        if (replaced) lastSunY=Float.NaN;
+        if (view.getFloat(Frame.SKY_OFFSET+12) >= .5f &&
+                (reset || sunY!=lastSunY || Math.abs(altitude-lastAltitude)>1)) {
+            dispatch(cmd, atmosphere, Volumetrics.SKY_WIDTH, Volumetrics.SKY_HEIGHT);
+            next(cmd);
+            lastSunY=sunY;
+            lastAltitude=altitude;
+        }
         int stride = cloudHistory.stride(view, reset || replaced);
         if (stride > 0) {
             float y = view.getFloat(Frame.VIEW_BYTES - 56), bottom = view.getFloat(Frame.VIEW_BYTES - 48);
@@ -460,6 +473,7 @@ final class Kernels implements AutoCloseable {
     public void close() {
         water.close();
         emptyWater.close();
+        vkDestroyPipeline(gpu.d, atmosphere, null);
         vkDestroyPipeline(gpu.d, clouds, null);
         vkDestroyPipeline(gpu.d, volumetric, null);
         if (weatherMap != null) weatherMap.close();

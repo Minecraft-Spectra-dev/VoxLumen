@@ -26,6 +26,7 @@ public final class MockFrame {
                     accel.begin();
                     accel.ensureIndices(null,i==2 ? 8193 : 72);
                     frame.sceneUpload.mapped.putInt(144,width).putInt(148,height).putFloat(44,120);
+                    frame.sceneUpload.mapped.putFloat(Frame.SKY_OFFSET+12,i>0?1:0);
                     frame.sceneUpload.mapped.position(13*16);
                     var settings=Config.defaults().properties();
                     if(i==1)settings.setProperty("volumetricLighting","false");

@@ -1013,7 +1013,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1038,6 +1038,7 @@ public final class Checks {
             check(compute && local, name + " dispatch shape");
             check(ray == Set.of("trace", "trace_orbit", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
+                case "atmosphere" -> Set.of(1, 9);
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);

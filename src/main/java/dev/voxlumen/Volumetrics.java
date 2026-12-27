@@ -2,11 +2,12 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 
-/** The air grid follows both cloud hemispheres in binding 9. Each cell is RGBA16F. */
+/** The air grid follows both cloud hemispheres and the sky view table in binding 9. Each cell is RGBA16F. */
 final class Volumetrics {
     private Volumetrics() {}
     static final int AIR=Frame.VOLUME_OFFSET, LIGHT=AIR+16, GRID=LIGHT+16;
-    static final int CLOUD_PIXELS=2*Kernels.MAX_SKY*Kernels.MAX_SKY;
+    static final int SKY_WIDTH=128, SKY_HEIGHT=80;
+    static final int CLOUD_PIXELS=2*Kernels.MAX_SKY*Kernels.MAX_SKY+SKY_WIDTH*SKY_HEIGHT;
 
     static void write(ByteBuffer out,Config.Volumes v) {
         float gain=v.enabled()?.01f:0;

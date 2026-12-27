@@ -8,14 +8,16 @@ import static dev.voxlumen.Geometry.*;
 
 /** Real Vulkan output. The lower half sees water reflecting a row of emissive pillars. */
 final class WeatherProbe {
-    static final int FRAMES=37;
+    static final int FRAMES=38;
     private static final int W=384,H=216;
     private static final int[][] output=new int[FRAMES][W*H];
 
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
+        boolean aboveClear=f==37;
+        if(aboveClear)f=16;
         var properties=new Properties();
         properties.setProperty("waterWaves",Boolean.toString(f>=1 && f<=5 || f>=28));
-        properties.setProperty("volumetricClouds",Boolean.toString(f>=6 && f<28));
+        properties.setProperty("volumetricClouds",Boolean.toString(!aboveClear && f>=6 && f<28));
         if(f==28 || f==29)properties.setProperty("waveDetail",f==28?"0":"2");
         if(f==30 || f==31)properties.setProperty("waveScale",f==30?"35":"275");
         if(f==32)properties.setProperty("waveStrength","175");
@@ -72,7 +74,8 @@ final class WeatherProbe {
             case 12 -> check(changed(6,12,108,H)>1000,"Wind did not advect clouds");
             case 13,14 -> check(changed(0,f,108,H)>1000,"Cloud quality "+f);
             case 15 -> check(changed(0,f,108,H)>1000,"Inside cloud layer");
-            case 16 -> check(changed(0,f,108,H)==0,"Clouds above upper boundary");
+            // Keep the altitude-dependent atmospheric path identical.
+            case 37 -> check(changed(16,f,108,H)==0,"Clouds above upper boundary");
             case 18 -> check(Arrays.equals(output[6],output[f]),"Cloud restart");
             case 29 -> check(changed(28,29,0,108)>400 && changed(28,29,108,H)==0,"Spectrum detail");
             case 31 -> check(changed(30,31,0,108)>400 && changed(30,31,108,H)==0,"Wavelength control");

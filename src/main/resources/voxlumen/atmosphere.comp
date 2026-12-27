@@ -1,0 +1,83 @@
+#version 460
+#include "common.glsl"
+#include "atmosphere.glsl"
+layout(set=0,binding=9,std430) writeonly buffer SkyMap { uvec2 pixels[]; } skyMap;
+
+// Spherical single scattering plus a diffuse multiple-scattering approximation.
+// The wavelengths share the same ray geometry, but have different extinction.
+const float EARTH=6371., TOP=85.;
+const vec3 RAYLEIGH=vec3(.00580,.01356,.03310);
+const vec3 OZONE=vec3(.00065,.00188,.000085);
+const float MIE=.0038;
+vec3 airAt(float height){
+    return vec3(exp(-height/8.),exp(-height/1.2),max(0.,1.-abs(height-25.)/15.));
+}
+vec3 opacity(vec3 column){
+    return RAYLEIGH*column.x+(MIE/.90)*column.y+OZONE*column.z;
+}
+float exitDistance(float h,float proj){
+    float c=(TOP-h)*(2.*EARTH+TOP+h);
+    return sqrt(proj*proj+c)-proj;
+}
+vec3 incident(float h,float proj){
+    // A negative projection places the tangent point ahead of the sample.
+    float tangent=h*(2.*EARTH+h)-min(proj,0.)*min(proj,0.);
+    if(tangent<0.)return vec3(0.);
+    float distance=exitDistance(h,proj);
+    vec3 column=vec3(0.);
+    float a=0.;
+    for(int i=1;i<=10;i++){
+        float u=float(i)*.1,b=distance*u*u;
+        float t=.5*(a+b);
+        float alt=sqrt((EARTH+h)*(EARTH+h)+t*(t+2.*proj))-EARTH;
+        column+=airAt(max(alt,0.))*(b-a);
+        a=b;
+    }
+    return exp(-opacity(column))*smoothstep(0.,2.*EARTH*.85,tangent);
+}
+vec3 scatter(float y,float mu,float sunY){
+    if(sunY<-.32)return vec3(0.);
+    // orbit.glsl thins the remaining sky above the lower atmosphere.
+    float h=clamp((scene.cloudOrigin.z-60.)*.001,.02,8.);
+    float radius=EARTH+h,proj=radius*y;
+    float distance=exitDistance(h,proj);
+    float rPhase=3./(16.*PI)*(1.+mu*mu);
+    const float g=.78;
+    float v=max(.001,1.+g*g-2.*g*mu);
+    float mPhase=(1.-g*g)/(4.*PI*v*sqrt(v));
+    vec3 radiance=vec3(0.),trans=vec3(1.);
+    float a=0.;
+    for(int i=1;i<=24;i++){
+        float u=float(i)/24.,b=distance*u*u;
+        float t=.5*(a+b);
+        float height=sqrt(radius*radius+t*(t+2.*proj))-EARTH;
+        float lightProj=radius*sunY+t*mu;
+        vec3 sun=incident(height,lightProj);
+        vec3 rho=airAt(height);
+        vec3 sigma=opacity(rho);
+        vec3 source=RAYLEIGH*rho.x*rPhase+MIE*rho.y*mPhase;
+        vec3 stepT=exp(-sigma*(b-a));
+        vec3 indirect=mix(sun,vec3(1.),smoothstep(.08,.50,sunY));
+        vec3 diffuse=vec3(.019,.030,.049)*indirect*(.16+.84*daylight());
+        radiance+=trans*(sun*source+diffuse*sigma)*(1.-stepT)/max(sigma,vec3(1e-8));
+        trans*=stepT;
+        a=b;
+    }
+    // The upper atmosphere beyond the local terminator remains illuminated.
+    // Approximate inward scattering from this belt as the shadow rises.
+    float depression=max(0.,-sunY);
+    float shadow=.5*EARTH*depression*depression;
+    float belt=exp(-shadow/115.)*exp(-y*7.)*exp(-3.6*(1.-mu));
+    vec3 tangent=solarBeam(.036+.40*max(sunY,0.));
+    return radiance+tangent*(.34*belt*twilight());
+}
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv=vec2(p)/vec2(SKY_RES-1);
+    // Quadratic spacing resolves the solar aureole and the lowest elevations.
+    float y=uv.y*uv.y,azimuth=1.-2.*uv.x*uv.x;
+    float sy=clamp(scene.sun.y,-1.,1.);
+    float mu=sy*y+sqrt(max(0.,(1.-sy*sy)*(1.-y*y)))*azimuth;
+    vec3 sky=scatter(y,mu,sy);
+    skyMap.pixels[SKY_BASE+p.y*SKY_RES.x+p.x]=uvec2(packHalf2x16(sky.rg),packHalf2x16(vec2(sky.b,0.)));
+}

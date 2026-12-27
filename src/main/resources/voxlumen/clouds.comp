@@ -40,8 +40,8 @@ vec4 integrate(vec3 d) {
     vec3 sun=scene.sun.y>-.155?scene.sun.xyz:-scene.sun.xyz;
     float angle=max(0,dot(d,sun));
     vec3 ambient=mix(vec3(.014,.024,.056),vec3(.55,.69,.92),day);
-    ambient+=vec3(.185,.062,.109)*dusk*scene.sun.w;
-    vec3 beam=mix(vec3(1.77,.32,.081),vec3(1.62,1.56,1.43),smoothstep(-.025,.36,scene.sun.y));
+    ambient+=.33*solarBeam(.062+max(scene.sun.y,0.))*dusk*scene.sun.w;
+    vec3 beam=vec3(1.62,1.56,1.43)*solarBeam(max(.04,scene.sun.y+.065));
     beam=beam*smoothstep(-.155,.08,scene.sun.y)+vec3(.05,.078,.145)*moon;
     beam*=scene.sun.w;
     beam*=.82+.54*pow(angle,6)+2.3*pow(angle,45);
@@ -53,7 +53,7 @@ vec4 integrate(vec3 d) {
     float span=end-start;
     float cells=span*length(dv*vec3(1,1.38,1));
     float detail=smoothstep(10,22,float(steps));
-    float budget=float(steps)*clamp(mix(.40,.62,detail)*cells,1.0,mix(2.7,3.5,detail));
+    float budget=float(steps)*clamp(mix(.40,.78,detail)*cells,1.0,mix(2.7,4.2,detail));
     float dt=span/budget;
     float footprint=cells/budget;
     float octaves=clamp(mix(1.25,2.5,detail)-log2(max(.0001,footprint)),1.0,scene.cloudShape.y);

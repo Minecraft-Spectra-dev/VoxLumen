@@ -26,6 +26,7 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "lightning.glsl"
 #ifdef ORBITAL_SKY
 vec3 stars(vec3 d);
+vec3 skyRadiance(vec3 d);
 #include "end_ring.glsl"
 #include "orbit.glsl"
 #endif
