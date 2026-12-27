@@ -78,6 +78,7 @@ final class TerrainProbe {
         checkFlames();
         checkLeafCulling();
         checkEmission();
+        checkOpaqueOwners();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
@@ -143,6 +144,27 @@ final class TerrainProbe {
                 new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
         require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
+    }
+    private static void checkOpaqueOwners() {
+        require(ownerBit(4095)==1<<27 && ownerBit(3)==ownerBit(4095) && ownerBit(21)==1<<31,
+                "Opaque owner hash or sign bit");
+        int[] cells={position(15,15,15),position(5,1,0),position(0,0,0)};
+        var emitters=new BlockLights.Emitter[4096];
+        emitters[4095]=new BlockLights.Emitter("lava",15,false);
+        emitters[21]=new BlockLights.Emitter("lava",15,false);
+        var lava=layer(new int[]{3,3,3},cells,new int[]{-1,-1,-1},"block/lava_still",IDENTITY,0);
+        BlockLights.bind(emitters,lava);
+        var lamps=List.of(emitters[4095].finish(4095),emitters[21].finish(21));
+        for(var variant:List.of(lava,vanilla(lava))) {
+            var terrain=new Terrain(variant,null,null,lamps);
+            require(terrain.opaqueOwners()==(ownerBit(4095)|ownerBit(21)),"Lava owner or unlit sibling");
+            require(new Terrain(null,variant,null,lamps).opaqueOwners()==0,"Nonopaque surface marked as solid");
+        }
+        var fire=layer(new int[]{5},new int[]{cells[0]},new int[]{-1},"block/fire_0",IDENTITY,0);
+        BlockLights.bind(emitters,fire);
+        var flames=new Terrain(fire,null,null,lamps);
+        require(flames.forFire(false).opaqueOwners()==ownerBit(4095) && flames.opaqueOwners()==0,
+                "Fire volume retained a retired solid owner");
     }
     private static void checkLeafCulling() {
         int a=position(2,3,4),b=position(3,3,4),c=position(4,3,4);

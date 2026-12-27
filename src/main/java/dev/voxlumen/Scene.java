@@ -26,7 +26,7 @@ final class Scene implements AutoCloseable {
     private record Candidate(RenderSection section, SectionMesh mesh, Geometry.Terrain terrain, double score) {}
     private record Upload(Entry entry, Accel.Build build) {}
     private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas,
-                         Geometry.Terrain terrain,WaterMap.Tile water) {
+                         Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners) {
         void free() { blas.close(); slice.release(); }
     }
     Scene(Gpu gpu, Accel accel, Config config) {
@@ -74,7 +74,7 @@ final class Scene implements AutoCloseable {
                 // replacement already checked the section node. Keep the BLAS,
                 // water map and accumulated light when only the snapshot changed.
                 if(entry.terrain.sameRendering(desired))
-                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water));
+                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water,entry.opaqueOwners));
                 else queue(section,mesh,desired,d);
             }
         }
@@ -157,7 +157,7 @@ final class Scene implements AutoCloseable {
             boolean reuseWater=old!=null && old.source==c.mesh;
             if(!reuseWater && old!=null && old.water!=null)water.map.remove(old.node);
             var tile=reuseWater?old.water:water.map.insert(node,t.translucent());
-            var entry=new Entry(node,c.mesh,slice,blas,t,tile);
+            var entry=new Entry(node,c.mesh,slice,blas,t,tile,t.opaqueOwners());
             resident.put(c.section,entry);
             if(old!=null)gpu.later(old::free);
             tiles.reset();
@@ -196,7 +196,7 @@ final class Scene implements AutoCloseable {
             var pos=section.getRenderOrigin();
             if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
             float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
-            frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z);
+            frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
                 for(var light:entry.terrain.lights()) lights.add(light,x,y,z,frame.count()-1);
             }

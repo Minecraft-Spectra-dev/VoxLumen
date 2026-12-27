@@ -126,11 +126,14 @@ final class Frame implements AutoCloseable {
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {
+        add(blas,vertices,opaque,mask,x,y,z,-1); // No terrain metadata. Keep the conservative path.
+    }
+    void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z,int opaqueOwners) {
         int id=count();
         if (id>=MAX_INSTANCES || sceneUpload.mapped.position()!=HEADER+id*16)
             throw new IllegalStateException("Instance table overflow or misaligned header");
         Accel.writeInstance(instances.mapped,id,mask,blas.address,x,y,z);
-        sceneUpload.mapped.putLong(vertices).putInt(opaque).putInt(0);
+        sceneUpload.mapped.putLong(vertices).putInt(opaque).putInt(opaqueOwners);
     }
     public void close() {
         if (timestamps!=0) vkDestroyQueryPool(gpu.d,timestamps,null);

@@ -242,6 +242,9 @@ public final class Geometry {
         return -1;
     }
 
+    // Shared with hit.glsl. Collisions only request the slower exact owner test.
+    static int ownerBit(int cell) { return 1 << ((cell * 0x9e3779b9) >>> 27); }
+
     public record Terrain(Layer solid, Layer cutout, Layer translucent, List<Light> lights, GrassSides grass,
                           List<FireVolume> fires,Terrain original) {
         public Terrain(Layer solid,Layer cutout,Layer translucent) {
@@ -285,6 +288,21 @@ public final class Geometry {
         public int opaque() { return grass!=null ? grass.opaque : solid==null ? 0 : solid.count(); }
         public int quads() { return (grass!=null ? grass.count : records())+FireVolume.FACES*fires.size(); }
         public int storageBytes() { return Math.multiplyExact(records()+FireVolume.FACES*fires.size(),QUAD); }
+        // Only solid contributes to the opaque BLAS prefix. Pairing grass can
+        // remove faces, never add any. Use the final fire/leaf variant, so
+        // procedural flames in the transparent suffix need no special case.
+        int opaqueOwners() {
+            if(solid==null || lights.isEmpty())return 0;
+            int[] faces=solid.faces(),materials=solid.materials();
+            int mask=0;
+            for(int i=0;i<faces.length && mask!=-1;i+=3) {
+                int pos=faces[i];
+                if(pos<0 && (pos&0x0f000000)==0)continue; // Bound, unlit block.
+                int flags=instanceMaterial(materials[faces[i+2]],pos);
+                if((flags&(15<<EMISSION))!=0)mask|=ownerBit((flags>>>12)&4095);
+            }
+            return mask;
+        }
         public void write(ByteBuffer dst) {
             int start=dst.position();
             if(grass!=null) grass.writeVisible(dst,solid,cutout,translucent);

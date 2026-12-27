@@ -255,14 +255,24 @@ vec3 glassTransmission(vec3 tint) {
     return strength==1.?tint:pow(tint,vec3(strength));
 }
 
+// Matches Geometry.ownerBit. A point source only needs to override hardware
+// opacity if its own triangles may be opaque. Cutouts still reach ownerOf.
+// Compute once per light, outside the soft-shadow loop.
+uint shadowFlags(uint owner) {
+    uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
+    if(owner!=NO_OWNER) {
+        uint bit=1u<<(((owner&4095u)*0x9e3779b9u)>>27u);
+        if((scene.objects[owner>>12].w&bit)!=0u)flags|=gl_RayFlagsNoOpaqueEXT;
+    }
+    return flags;
+}
+
 // One unordered shadow query, shared by surface lights and participating
 // media. Glass is not a committed hit: a wall or cutout behind it must still
 // be able to block the entire beam. Geometry-only probes skip the tint.
-vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color) {
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags) {
     if(limit<2*BIAS)return vec3(1);
     rayQueryEXT q;
-    uint flags=gl_RayFlagsTerminateOnFirstHitEXT;
-    if(owner!=NO_OWNER) flags|=gl_RayFlagsNoOpaqueEXT;
     rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     vec3 tint=vec3(1);
     while (rayQueryProceedEXT(q)) {
@@ -289,13 +299,13 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color) {
     return glassTransmission(tint);
 }
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask) {
-    return beamFilter(p,d,limit,owner,mask,true);
+    return beamFilter(p,d,limit,owner,mask,true,shadowFlags(owner));
 }
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint mask) {
-    return beamFilter(p,d,limit,NO_OWNER,mask,true);
+    return beamFilter(p,d,limit,NO_OWNER,mask,true,gl_RayFlagsTerminateOnFirstHitEXT);
 }
 bool occludedMask(vec3 p,vec3 d,float limit,uint mask) {
-    return beamFilter(p,d,limit,NO_OWNER,mask,false).r==0.;
+    return beamFilter(p,d,limit,NO_OWNER,mask,false,gl_RayFlagsTerminateOnFirstHitEXT).r==0.;
 }
 
 float solidDistance(vec3 p,vec3 d,float limit,uint mask) {

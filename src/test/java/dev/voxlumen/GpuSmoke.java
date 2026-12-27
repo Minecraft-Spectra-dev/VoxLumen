@@ -228,7 +228,8 @@ public final class GpuSmoke {
                     build.record(cmd, blas, frame.dynamic.address);
                 }
                 int mask = (water && f >= WaterProbe.BODY_FIRST ? 1 | WaterPass.ACTOR_MASK : 1) | WaterPass.STATIC_MASK;
-                frame.add(blas, frame.dynamic.address, opaque, mask, x, y, z);
+                frame.add(blas, frame.dynamic.address, opaque, mask, x, y, z,
+                        lighting ? LightingProbe.opaqueOwners(f) : -1);
                 if (self > 0) {
                     long selfAddress = frame.dynamic.address + (long) quads * Geometry.QUAD;
                     var body = accel.rebuild(cmd, frame.self, false, self, selfAddress);

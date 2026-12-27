@@ -77,6 +77,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         float radius=min(.2*r,scene.shadow.z);
         int taps=blur==0u || d2>49 ? 1 : int[](1,3,4,7)[blur];
         uint owner=tag>>6;
+        uint flags=shadowFlags(owner);
         // Held lights in first person sit inside the player's collision sphere (<= 0.25 blocks
         // from the eye). Exclude the self-player BLAS so the player's head does not trap them.
         uint lightMask=(owner==NO_OWNER && dot(emitter.xyz,emitter.xyz)<.1) ? WORLD_MASK : rayMask;
@@ -89,7 +90,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
             if(progressiveRendering())sampleId=int(((h>>16u)+scene.mode.x*1265u)&2047u);
             vec3 ray=delta+diskOffset(dir,sampleId,progressiveRendering()?2048:32,radius);
             float len=length(ray);
-            vec3 visible=beamFilter(p,ray/len,len-BIAS,owner,lightMask);
+            vec3 visible=beamFilter(p,ray/len,len-BIAS,owner,lightMask,true,flags);
             return color*energy*max(dot(n,dir),0)*visible/(d2+.65);
         }
         if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) taps=min(taps,3);
@@ -97,7 +98,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         for(int k=0;k<taps;k++) {
             vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
             float dist=max(.0001,length(ray));
-            visible+=beamFilter(p,ray/dist,dist-BIAS,owner,lightMask);
+            visible+=beamFilter(p,ray/dist,dist-BIAS,owner,lightMask,true,flags);
         }
         return color.rgb*energy*max(dot(n,dir),0)*visible/(float(taps)*(d2+.65));
     }

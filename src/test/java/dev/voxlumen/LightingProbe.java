@@ -6,9 +6,22 @@ import static dev.voxlumen.Geometry.*;
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
     private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
-    static int opaqueQuads(int f) { return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0; }
     private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
-    static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, FRAMES=GLASS_FIRST+GlassProbe.FRAMES;
+    static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, OWNER_FIRST=GLASS_FIRST+GlassProbe.FRAMES;
+    static final int FRAMES=OWNER_FIRST+4;
+    static int opaqueQuads(int f) {
+        if(f>=OWNER_FIRST)return f==OWNER_FIRST+1 ? 1 : 2;
+        return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0;
+    }
+    static int opaqueOwners(int f) {
+        if(f<OWNER_FIRST)return -1;
+        return switch(f-OWNER_FIRST) {
+            case 0 -> ownerBit(4095); // Same opaque cell.
+            case 1 -> 0;              // Own shell in cutout group.
+            case 2 -> ownerBit(3);    // Hash collision, unrelated emitter.
+            default -> ownerBit(21);  // An ordinary opaque blocker.
+        };
+    }
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -45,6 +58,20 @@ final class LightingProbe {
     }
     static int mesh(Frame frame,int index) {
         selfCount=0;
+        if(index>=OWNER_FIRST) {
+            var scene=frame.sceneUpload.mapped;
+            scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
+            shadows(scene,0,0);
+            var lights=new LightSet();
+            lights.add(new Light(15.5f,15.5f,15.5f,1,1,0,0,0),-14.5f,-15.5f,-16.5f,0);
+            lights.write(scene);
+            var dst=frame.dynamicUpload.mapped.clear();
+            quad(dst,-5,5,-3,-1,0);
+            int step=index-OWNER_FIRST;
+            int cell=step<2 ? 4095 : step==2 ? 3 : 21;
+            quad(dst,.72f,1.13f,-1.15f,-1,(step==1?CUTOUT:0)|(15<<EMISSION)|(cell<<12));
+            return 2;
+        }
         if(index>=GLASS_FIRST)return GlassProbe.mesh(frame,index-GLASS_FIRST);
         if(index>=FILL_FIRST)return FillProbe.mesh(frame,index-FILL_FIRST);
         ByteBuffer scene=frame.sceneUpload.mapped;
@@ -216,6 +243,12 @@ final class LightingProbe {
     }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static void pixels(ByteBuffer b,int f) {
+        if(f>=OWNER_FIRST) {
+            int lit=b.getInt(4*(108*384+192))&255;
+            System.out.printf("Point owner %d | center %d%n",f-OWNER_FIRST,lit);
+            check(f<OWNER_FIRST+2 ? lit>80 : lit<5,"Point light lost owner or leaked through blocker");
+            return;
+        }
         if(f>=GLASS_FIRST) {
             GlassProbe.pixels(b,f-GLASS_FIRST);
             return;
