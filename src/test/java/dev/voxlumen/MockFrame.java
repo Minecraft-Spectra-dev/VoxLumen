@@ -31,6 +31,7 @@ public final class MockFrame {
                     if(i==1)settings.setProperty("volumetricLighting","false");
                     View.writeAtmosphere(frame.sceneUpload.mapped,new net.minecraft.world.phys.Vec3(0,i==2?850:64,0),
                             1234.5,Config.parse(settings),i>0);
+                    frame.sceneUpload.mapped.putFloat(Frame.EFFECTS+24,i==1?-1:0).putFloat(Frame.EFFECTS+28,i==1?-1:0);
                     frame.sceneUpload.mapped.putInt(Frame.PATH_DEPTH_OFFSET,i==0?1:3);
                     frame.sceneUpload.mapped.putInt(Frame.FLAGS_OFFSET,2 | (i==2?Config.AutoExposure.HISTOGRAM.ordinal()<<Frame.EXPOSURE_SHIFT:0));
                     LightSet.writeCount(frame.sceneUpload.mapped,i==2?8:i==1?7:0);

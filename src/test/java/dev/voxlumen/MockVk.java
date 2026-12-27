@@ -30,7 +30,7 @@ public final class MockVk {
     public static void finish() {
         retire();
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
-        require(dispatches==19 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
+        require(dispatches==23 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
         require(queryIndex==2 && queryCount==2,"Timing remained enabled after closing diagnostics");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
@@ -167,6 +167,8 @@ public final class MockVk {
                 require(samples!=normals && sizes.get(samples)==sizes.get(current)+16+NativeTiles.metadataBytes(width,height),
                         "Exposure and native tile schedule outside the weather clear");
                 weatherScratch=normals;
+                long glareBytes=8L*Math.ceilDiv(width,8)*Math.ceilDiv(height,8);
+                require(sizes.get(normals)>=(copies==2?4L*width*height:0)+glareBytes,"Lens scratch overlaps weather");
                 require(old!=current && normals!=current && (copies==0)==(normals==old),"History and indirect scratch");
                 sets++;
             }
@@ -186,9 +188,9 @@ public final class MockVk {
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");
                 int program=switch(copies) {
-                    case 0 -> new int[]{1,4,7}[phase]; // direct only, resolve, display
+                    case 0 -> new int[]{1,4,10,11,7}[phase]; // direct only, resolve, lens effects, display
                     case 1 -> new int[]{9,0,1,2,4,7}[phase]; // add clouds and indirect
-                    default -> new int[]{9,0,8,1,2,3,4,5,6,7}[phase]; // also run scattering, dense lighting, metering and precipitation
+                    default -> new int[]{9,0,8,1,2,3,4,5,6,10,11,7}[phase]; // also run scattering, dense lighting, metering and precipitation
                 };
                 require(bound==programs.get(program),"Dispatch order");
                 require(phase==0 || computeBarrier,"Missing inter-dispatch visibility");
@@ -199,6 +201,8 @@ public final class MockVk {
                 if (program==0) require((int)a[1]==64 && (int)a[2]==64*copies,"Cloud hemisphere count");
                 if (program==9) require((int)a[1]==16 && (int)a[2]==10,"Sky view extent");
                 if (program==8) require((int)a[1]==27 && (int)a[2]==17,"Air volume extent");
+                if (program==10) require((int)a[1]==(copies==2?11:5) && (int)a[2]==(copies==2?50:23),"Glare tile reduction");
+                if (program==11) require((int)a[1]==(copies==2?11:5) && (int)a[2]==(copies==2?7:3),"Glare convolution");
                 if (program==6) require(dropletsReady && (int)a[1]==23*9 && (int)a[2]==23,"Precipitation order or extent");
                 phase++;
                 computeBarrier=copyBarrier=false;
@@ -233,7 +237,7 @@ public final class MockVk {
                 noiseUploads++;
             }
             case "vkCmdCopyImage" -> {
-                require(phase==new int[]{3,6,10}[copies] && copyBarrier,"Copy before last dispatch or visibility barrier");
+                require(phase==new int[]{5,6,12}[copies] && copyBarrier,"Copy before last dispatch or visibility barrier");
                 phase=0;
                 var r=((VkImageCopy.Buffer)a[5]).get(0);
                 require((long)a[3]==702 && (int)a[2]==VK_IMAGE_LAYOUT_GENERAL && (int)a[4]==VK_IMAGE_LAYOUT_GENERAL

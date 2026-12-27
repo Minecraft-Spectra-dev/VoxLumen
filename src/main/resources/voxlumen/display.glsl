@@ -40,13 +40,29 @@ vec3 adjustChroma(vec3 t) {
     gain=min(gain,min((1-y)/max(up,1e-6),y/max(down,1e-6)));
     return clamp(y+c*gain,0,1);
 }
-// Rain and snow have their own shutter interval. Blend after reconstruction so
-// DLSS and diffuse history never accumulate today's drops at yesterday's depth.
-layout(set=0,binding=13,std430) readonly buffer Precipitation { uint pixels[]; } weatherLayer;
+vec3 cameraGlare(uvec2 p) {
+    uvec2 size=glareSize();
+    uint count=size.x*size.y;
+    uint offset=glareBase()+count;
+    // At the SSBO limit the precipitation layer takes precedence.
+    if(offset+count>uint(layers.pixels.length())) return vec3(0);
+    vec2 q=((vec2(p)+.5)*vec2(scene.dims.xy)/vec2(scene.dims.zw)-scene.jitter.xy)/8.-.5;
+    q=clamp(q,vec2(0),vec2(size-1u));
+    uvec2 a=uvec2(q),b=min(a+1u,size-1u);
+    vec2 f=fract(q);
+    uint row0=offset+size.x*a.y,row1=offset+size.x*b.y;
+    uvec4 codes=uvec4(layers.pixels[row0+a.x],layers.pixels[row0+b.x],
+                      layers.pixels[row1+a.x],layers.pixels[row1+b.x]);
+    if(all(equal(codes,uvec4(0)))) return vec3(0);
+    return mix(mix(unpackGlare(codes.x),unpackGlare(codes.y),f.x),
+               mix(unpackGlare(codes.z),unpackGlare(codes.w),f.x),f.y);
+}
 // Both native and reconstructed HDR enter here. Minecraft draws the GUI afterwards.
 vec3 displayColor(uvec2 p,vec3 linear) {
+    if(lensFlare()>0. || bloomStrength()>0.) linear+=cameraGlare(p);
+    // Blend precipitation after reconstruction, outside the diffuse history.
     if(scene.weather.w>0.) {
-        vec4 drop=unpackUnorm4x8(weatherLayer.pixels[p.y*scene.dims.z+p.x]);
+        vec4 drop=unpackUnorm4x8(layers.pixels[p.y*scene.dims.z+p.x]);
         linear=mix(linear,4.*drop.rgb*drop.rgb,drop.a);
     }
     float gain=BASE_GAIN*(1+scene.grading.y);

@@ -419,7 +419,7 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==91, "Every editable setting is bound once in Hyperion");
+        require(bound.size()==93, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -560,7 +560,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {16, 28, 9, 24, 14};
+                int[] expectedCounts = {16, 28, 9, 24, 16};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -694,7 +694,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 5 categories, 91 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 93 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

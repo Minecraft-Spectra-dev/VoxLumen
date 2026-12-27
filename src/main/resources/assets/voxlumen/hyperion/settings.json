@@ -168,7 +168,9 @@
         {"id": "grading.vibrance", "property": "vibrance", "type": "slider", "label": "voxlumen.vibrance", "hint": "voxlumen.hint.vibrance", "preview": true, "min": -100, "max": 100, "step": 1, "unit": "%"},
         {"id": "grading.redGain", "property": "redGain", "type": "slider", "label": "voxlumen.redGain", "hint": "voxlumen.hint.redGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "grading.greenGain", "property": "greenGain", "type": "slider", "label": "voxlumen.greenGain", "hint": "voxlumen.hint.greenGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
-        {"id": "grading.blueGain", "property": "blueGain", "type": "slider", "label": "voxlumen.blueGain", "hint": "voxlumen.hint.blueGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+        {"id": "grading.blueGain", "property": "blueGain", "type": "slider", "label": "voxlumen.blueGain", "hint": "voxlumen.hint.blueGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.lensFlare", "property": "lensFlare", "type": "slider", "label": "voxlumen.lensFlare", "hint": "voxlumen.hint.lensFlare", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.bloomStrength", "property": "bloomStrength", "type": "slider", "label": "voxlumen.bloomStrength", "hint": "voxlumen.hint.bloomStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]}
   ]

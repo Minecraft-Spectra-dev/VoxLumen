@@ -426,6 +426,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("redGain",0,200,1,"%");
                 slider("greenGain",0,200,1,"%");
                 slider("blueGain",0,200,1,"%");
+                slider("lensFlare", 0, 200, 1, "%");
+                slider("bloomStrength", 0, 200, 1, "%");
             }
             default -> throw new IllegalStateException(page);
         }

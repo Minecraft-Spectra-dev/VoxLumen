@@ -35,7 +35,8 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip",
+            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
+                "glare_source", "glare", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
 
     private ArchiveVerifier() {}
@@ -252,7 +253,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 91 && properties.equals(expectedProperties), "Incomplete Hyperion options");
+            require(properties.size() == 93 && properties.equals(expectedProperties), "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",

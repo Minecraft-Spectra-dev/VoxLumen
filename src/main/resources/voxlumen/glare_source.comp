@@ -1,0 +1,51 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+#include "cache.glsl"
+#define WRITE_GLARE
+#include "glare.glsl"
+
+// Direct radiance already includes clouds, transmissive surfaces, volume
+// attenuation and the first visible hit. Ignore noisy bounce samples. Raise
+// the knee on diffuse whites so a pale wall in sunlight isn't a light source.
+vec3 brightPart(uvec4 guide) {
+    vec2 br=unpackHalf2x16(guide.y);
+    vec3 c=vec3(unpackHalf2x16(guide.x),br.x);
+    float peak=max(c.r,max(c.g,c.b));
+    if(peak<=1.25) return vec3(0);
+    vec2 gb=unpackHalf2x16(guide.z);
+    float hot=max(0.,peak-1.25-1.2*max(br.y,max(gb.x,gb.y)));
+    return c*(min(10.,hot*hot/(hot+.6))/peak);
+}
+
+// Eight neighbouring tiles per workgroup. Each lane accumulates one
+// column. Read contiguous rows and reduce only once per 64 source pixels.
+shared vec3 columns[64];
+void main() {
+    uvec2 cell=uvec2(8u*gl_WorkGroupID.x+gl_LocalInvocationID.y,gl_WorkGroupID.y);
+    uint x=8u*cell.x+gl_LocalInvocationID.x;
+    uint lane=gl_LocalInvocationIndex;
+    bool valid=cell.x<glareSize().x;
+    bool cached=valid && retainedTile(cell);
+    vec3 sum=vec3(0);
+    if(!cached && x<scene.dims.x) {
+        uint end=min(scene.dims.y,8u*cell.y+8u);
+        for(uint y=8u*cell.y;y<end;y++) sum+=brightPart(guides.data[y*scene.dims.x+x]);
+    }
+    columns[lane]=sum;
+    barrier();
+    if(!valid || gl_LocalInvocationID.x!=0u) return;
+    uint index=cell.y*glareSize().x+cell.x;
+    // The compacted trace queue stores addresses in xy. Its zw lanes are
+    // indexed in screen order and survive queue regeneration.
+    uint slot=queueIndex()+1u+index;
+    uint source;
+    if(cached) source=noisy.data[slot].w;
+    else {
+        for(uint i=1u;i<8u;i++) sum+=columns[lane+i];
+        source=packGlare(sum*(1./(64.*10.)));
+        if((scene.mode.z&(CACHE_SEED|CACHE_REUSE))!=0u) noisy.data[slot].w=source;
+    }
+    layers.pixels[glareBase()+index]=source;
+}

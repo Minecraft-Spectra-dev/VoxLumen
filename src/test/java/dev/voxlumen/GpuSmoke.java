@@ -16,7 +16,7 @@ import static dev.voxlumen.Gpu.check;
 /** Explicit opt-in, off-screen Vulkan test. Never run by Gradle build or ordinary offline checks. */
 public final class GpuSmoke {
     private static int errors;
-    private static boolean progressive, tiles, quality, denoise, ice, lightning, storm, exposure;
+    private static boolean progressive, tiles, quality, denoise, ice, lightning, storm, exposure, glare;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission, portal;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -40,7 +40,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
-        if (tiles || progressive) return 0;
+        if (tiles || progressive || glare) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -93,6 +93,7 @@ public final class GpuSmoke {
         if (pipelines) PipelineProbe.run(d);
         var stats = new FrameStats();
         var tileProbe = tiles ? new TileProbe() : null;
+        var tileCache = tiles ? tileProbe.tiles : glare && !sr ? new NativeTiles() : null;
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
@@ -146,6 +147,8 @@ public final class GpuSmoke {
                 } else if (portal) {
                     quads = portals.mesh(frame, f);
                     x = 0;
+                } else if (glare) {
+                    quads = GlareProbe.mesh(frame, f, sr);
                 } else if (heat) {
                     quads = HeatProbe.mesh(frame, f);
                     opaque = HeatProbe.opaque;
@@ -249,12 +252,14 @@ public final class GpuSmoke {
                             currentView.forward(), currentView.tanX(), currentView.tanY(), scene.getFloat(176),
                             scene.getFloat(180), size, CameraMedium.AIR, 0);
                 }
-                frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : null);
+                // Isolate the optical controls from probes with exact radiance or colour targets.
+                if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
+                frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : tileCache);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || emission || portal || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || emission || portal || (denoise || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : System.nanoTime());
                 int genCount = 0;
@@ -311,6 +316,11 @@ public final class GpuSmoke {
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
                 if (tiles) { tileProbe.verify(frame, f, readback.mapped, radiance.mapped); continue; }
                 if (progressive) { accumulation.verify(frame, image, f, readback.mapped); continue; }
+                if (glare) {
+                    require(!sr || image.upscaler.active(), "No real upscaler in glare test");
+                    GlareProbe.pixels(frame, readback.mapped, f, w, h, sr);
+                    continue;
+                }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
@@ -794,7 +804,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return tiles || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat || portal;
+        return tiles || glare || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || water || ice || storm || lightning || caustics || volumetric || heat || portal;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -942,6 +952,7 @@ public final class GpuSmoke {
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
+                "glare", "dlss-glare", "rr-glare", "fsr-glare",
                 "storm", "dlss-storm", "ultra-storm", "rr-storm", "rr-ultra-storm", "fsr-storm",
                 "lightning", "dlss-lightning", "ultra-lightning", "rr-lightning", "fsr-lightning");
         if (args.length != 1 || !validCases.contains(args[0]))
@@ -961,6 +972,7 @@ public final class GpuSmoke {
 
         tiles = c.equals("native-tiles");
         progressive = c.equals("progressive");
+        glare = c.endsWith("glare");
         ice = c.equals("ice") || c.equals("dlss-ice");
         water = c.equals("water");
         caustics = c.endsWith("caustics");
@@ -983,18 +995,18 @@ public final class GpuSmoke {
         allPresets = c.equals("presets");
         fgBench = c.equals("fg-bench");
 
-        boolean sr = !progressive && !weather && !lighting && !grass && !lamp && !water && !emission && !portal
+        boolean sr = !progressive && !c.equals("glare") && !weather && !lighting && !grass && !lamp && !water && !emission && !portal
                 && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
                 && !c.equals("orbit") && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
         boolean full = c.equals("4k");
 
         switch (c) {
-            case "dlss-rr", "rr-orbit", "rr-heat", "rr-storm", "rr-lightning", "rr-exposure" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
+            case "dlss-rr", "rr-orbit", "rr-heat", "rr-storm", "rr-lightning", "rr-exposure", "rr-glare" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
             case "rr-ultra-storm" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; }
-            case "dlss-orbit", "dlss-heat", "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics", "dlss-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
+            case "dlss-orbit", "dlss-heat", "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics", "dlss-volumetric", "dlss-glare" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
             case "dlaa-exposure", "dlaa-volumetric" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.DLAA; }
-            case "fsr", "fsr-caustics", "fsr-orbit", "fsr-heat", "fsr-exposure", "fsr-storm", "fsr-lightning", "fsr-volumetric" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "fsr", "fsr-caustics", "fsr-orbit", "fsr-heat", "fsr-exposure", "fsr-storm", "fsr-lightning", "fsr-volumetric", "fsr-glare" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
             case "native-dlss-fg", "native-fsr-fg" -> {
                 upscalerBackend = Upscaler.Backend.NATIVE;
                 mode = Reconstruction.NATIVE;
@@ -1058,6 +1070,7 @@ public final class GpuSmoke {
                 else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
                 else if (emission) device(instance, selected, false, 384, 216, 3);
                 else if (progressive) device(instance, selected, false, ProgressiveProbe.W, ProgressiveProbe.H, ProgressiveProbe.FRAMES);
+                else if (glare) device(instance, selected, sr, sr ? 960 : GlareProbe.W, sr ? 540 : GlareProbe.H, GlareProbe.FRAMES);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);
                 else if (portal) device(instance, selected, false, StormProbe.W, StormProbe.H, PortalProbe.FRAMES);
                 else if (volumetric) device(instance, selected, sr, StormProbe.W, StormProbe.H, VolumeProbe.FRAMES);

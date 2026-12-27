@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere, coverage, refresh, airPrimary;
+    private final long volumetric, atmosphere, coverage, refresh, airPrimary, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
     private final Gpu.Buffer emptyWater;
@@ -47,6 +47,8 @@ final class Kernels implements AutoCloseable {
         upscale = gpu.pipeline(layout, "upscale");
         volumetric = gpu.pipeline(layout, "volumetric");
         atmosphere = gpu.pipeline(layout, "atmosphere");
+        glareSource = gpu.pipeline(layout, "glare_source");
+        glare = gpu.pipeline(layout, "glare");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
         coverage = gpu.pipeline(layout, "coverage");
@@ -170,6 +172,7 @@ final class Kernels implements AutoCloseable {
         Gpu.Buffer means;
         private ProgressiveHistory integration;
         private boolean allocationFailed;
+        private final int glareBytes, layerBytes;
         final int width, height, pixelBytes, exposureOffset, queueOffset;
         private long lastExposureNanos;
         private int lastExposureMode;
@@ -211,6 +214,10 @@ final class Kernels implements AutoCloseable {
             if (Math.max(frameBytes + 16, outBytes) > gpu.maxStorage)
                 throw new IllegalArgumentException("VoxLumen: framebuffer exceeds maxStorageBufferRange");
             pixelBytes = (int) outBytes;
+            // Two packed RGB planes at 1/8 scale fit inside the inactive normals buffer
+            // at native resolution. Precipitation owns the leading output-sized range.
+            glareBytes = 8 * Math.ceilDiv(input.width(), 8) * Math.ceilDiv(input.height(), 8);
+            layerBytes = outBytes + glareBytes <= gpu.maxStorage ? pixelBytes + glareBytes : pixelBytes;
             // Per-pixel samples, exposure meter, tile metadata, indirect dispatch
             // command and work list. Devices near their SSBO limit keep the
             // original allocation and use the full-frame path instead.
@@ -243,7 +250,7 @@ final class Kernels implements AutoCloseable {
             // Indirect lighting finishes before precipitation starts. Reuse its normals
             // for the output-resolution weather layer, never the live RR input samples.
             // Without bounces or with RR, the old history is also scratch after resolve.
-            if ((!bounce || isRayReconstruction()) && (!wet || previousHistory.bytes >= pixelBytes)) {
+            if ((!bounce || isRayReconstruction()) && (!wet || previousHistory.bytes >= layerBytes)) {
                 return previousHistory;
             }
             return normals();
@@ -251,7 +258,7 @@ final class Kernels implements AutoCloseable {
 
         private Gpu.Buffer normals() {
             if (pathNormals == null) {
-                pathNormals = gpu.buffer(Math.max(exposureOffset, pixelBytes), Gpu.STORAGE | Gpu.COPY);
+                pathNormals = gpu.buffer(Math.max(exposureOffset, layerBytes), Gpu.STORAGE | Gpu.COPY);
             }
             return pathNormals;
         }
@@ -585,6 +592,16 @@ final class Kernels implements AutoCloseable {
             dispatch(cmd, precipitation, span * (lanes + 1) * 8, span * 8);
             next(cmd);
         }
+        // Read visible HDR sources after resolve but before reconstruction. Their
+        // contribution never enters history, the exposure meter or the vanilla HUD.
+        boolean optics = view.getFloat(Frame.EFFECTS + 24) > -1 || view.getFloat(Frame.EFFECTS + 28) > -1;
+        if (optics && scratch.bytes - (radius > 0 ? images.pixelBytes : 0) >= images.glareBytes) {
+            int columns = Math.ceilDiv(size.width(), 8);
+            dispatch(cmd, glareSource, columns, size.height());
+            next(cmd);
+            dispatch(cmd, glare, columns, Math.ceilDiv(size.height(), 8));
+            next(cmd);
+        }
         frame.mark(cmd, FrameStats.Stage.METER_WEATHER);
         int signature = view.getInt(Lightning.SIGNATURE);
         boolean sr = images.upscaler != null && images.upscaler.record(cmd, frame, viewState,
@@ -622,6 +639,8 @@ final class Kernels implements AutoCloseable {
     public void close() {
         water.close();
         if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
+        vkDestroyPipeline(gpu.d, glare, null);
+        vkDestroyPipeline(gpu.d, glareSource, null);
         vkDestroyPipeline(gpu.d, coverage, null);
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);

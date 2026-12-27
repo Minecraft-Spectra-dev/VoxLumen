@@ -66,6 +66,8 @@ float sunHalo() { return 1.+scene.opticsGain.x; }
 float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool progressiveRendering() { return (scene.effects&8u)!=0u; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
+float lensFlare() { return 1.+scene.opticsGain.z; }
+float bloomStrength() { return 1.+scene.opticsGain.w; }
 float oreGlow() { return 1.+scene.materialGain.x; }
 float particleGlow() { return 1.+scene.materialGain.y; }
 float portalGlow() { return 1.+scene.materialGain.z; }

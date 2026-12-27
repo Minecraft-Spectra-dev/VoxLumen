@@ -1,0 +1,77 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
+#define WRITE_GLARE
+#include "glare.glsl"
+
+vec3 source(ivec2 p) {
+    if(any(greaterThanEqual(uvec2(p),glareSize()))) return vec3(0);
+    return 10.*unpackGlare(layers.pixels[glareBase()+uint(p.y)*glareSize().x+uint(p.x)]);
+}
+vec3 crossSum(ivec2 p,int r) {
+    return source(p+ivec2(r,0))+source(p-ivec2(r,0))+
+           source(p+ivec2(0,r))+source(p-ivec2(0,r));
+}
+
+// Two out-of-focus lens reflections lie on the line through the optical
+// centre. Suppress broad bright fields instead of mirroring entire windows.
+vec3 ghost(vec2 q) {
+    // A quadratic B-spline softens the reflected silhouette without snapping
+    // to discrete source cells as the camera moves.
+    ivec2 p=ivec2(floor(q+.5));
+    vec2 f=q-vec2(p);
+    vec2 a=.5*(.5-f)*(.5-f),b=.75-f*f,c=.5*(.5+f)*(.5+f);
+    vec3 core=vec3(0);
+    for(int i=-1;i<=1;i++) {
+        ivec2 at=p+ivec2(0,i);
+        vec3 row=a.x*source(at-ivec2(1,0))+b.x*source(at)+c.x*source(at+ivec2(1,0));
+        core+=row*(i==0?b.y:i<0?a.y:c.y);
+    }
+    int r=max(3,int(scene.dims.y/220u));
+    vec3 contrast=max(vec3(0),core-.25*crossSum(p,r));
+    return contrast*smoothstep(.25,1.6,max(contrast.r,max(contrast.g,contrast.b)));
+}
+
+void main() {
+    uvec2 size=glareSize(),cell=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(cell,size))) return;
+    ivec2 p=ivec2(cell);
+    vec3 glow=vec3(0);
+    if(bloomStrength()>0.) {
+        vec3 corners=source(p+1)+source(p-1)+source(p+ivec2(-1,1))+source(p+ivec2(1,-1));
+        // A normalized, soft two-scale kernel. Keep a bright object's own
+        // hue and avoid spreading energetic highlights across the whole frame.
+        vec3 blur=.20*source(p)+.115*crossSum(p,1)+.045*corners+.04*crossSum(p,2);
+        glow+=blur*(.054*bloomStrength());
+    }
+    if(lensFlare()>0.) {
+        int radius=clamp(int(scene.dims.y/180u),3,12);
+        vec3 streak=vec3(0);
+        for(int i=1;i<=radius;i++) {
+            float w=1.-float(i)/float(radius+1);
+            streak+=w*(source(p-ivec2(i,0))+source(p+ivec2(i,0)));
+        }
+        vec2 centre=(.5*vec2(scene.dims.xy)-scene.jitter.xy)/8.-.5;
+        vec2 d=vec2(p)-centre;
+        vec3 reflections=ghost(centre-1.75*d)*vec3(.004,.009,.007)
+                        +ghost(centre-.78*d)*vec3(.005,.0026,.0016);
+        glow+=lensFlare()*(reflections+vec3(.019,.022,.026)*streak/float(radius));
+    }
+    uint code=packGlare(glow);
+    uint index=cell.y*size.x+cell.x;
+    layers.pixels[glareBase()+size.x*size.y+index]=code;
+
+    // A moving light can change glare over a retained surface. Mark only
+    // the display tiles reached by bilinear reconstruction, including when
+    // a source disappears. Ray tracing and resolve have already finished.
+    if((scene.mode.z&(CACHE_SEED|CACHE_REUSE))!=0u) {
+        uint slot=queueIndex()+1u+index;
+        bool changed=(scene.mode.z&CACHE_REUSE)!=0u && noisy.data[slot].z!=code;
+        noisy.data[slot].z=code;
+        if(changed) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+            uvec2 tile=uvec2(p+ivec2(x,y));
+            if(all(lessThan(tile,size))) atomicOr(noisy.data[tileIndex(tile)].z,2u);
+        }
+    }
+}

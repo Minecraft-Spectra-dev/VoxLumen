@@ -403,5 +403,9 @@
   "voxlumen.portalGlow": "Portal emission",
   "voxlumen.hint.portalGlow": "Control emission from Nether portals, End portals and End gateways. Zero keeps the visible portal patterns.",
   "voxlumen.progressive": "Progressive rendering",
-  "voxlumen.hint.progressive": "Keep tracing and averaging fresh indirect samples while still. Restarts on camera or scene changes. Uses 16 extra bytes per input pixel."
+  "voxlumen.hint.progressive": "Keep tracing and averaging fresh indirect samples while still. Restarts on camera or scene changes. Uses 16 extra bytes per input pixel.",
+  "voxlumen.lensFlare": "Lens flare",
+  "voxlumen.hint.lensFlare": "Visible sun and intense lights create streaks and lens reflections. Occluded lights produce no flare. Zero turns it off.",
+  "voxlumen.bloomStrength": "Bloom",
+  "voxlumen.hint.bloomStrength": "Soften the edges of bright sources. Zero turns off bloom without affecting atmospheric halos or lens flare."
 }

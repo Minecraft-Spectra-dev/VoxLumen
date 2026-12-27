@@ -403,5 +403,9 @@
   "voxlumen.portalGlow": "传送门发光",
   "voxlumen.hint.portalGlow": "调节下界传送门、末地传送门和末地折跃门的发光强度。0% 保留门面图案。",
   "voxlumen.progressive": "持续累积渲染",
-  "voxlumen.hint.progressive": "固定视角时每帧追踪新样本，持续平均间接光以减少噪点。移动和场景变化后重新累积。按当前分辨率每像素额外使用 16 字节显存。"
+  "voxlumen.hint.progressive": "固定视角时每帧追踪新样本，持续平均间接光以减少噪点。移动和场景变化后重新累积。按当前分辨率每像素额外使用 16 字节显存。",
+  "voxlumen.lensFlare": "镜头炫光",
+  "voxlumen.hint.lensFlare": "让画面内的太阳和强光源产生横向光芒与镜头反射。遮挡光源后效果消失，0% 关闭。",
+  "voxlumen.bloomStrength": "泛光强度",
+  "voxlumen.hint.bloomStrength": "为明亮的发光区域添加柔和光晕。0% 关闭，不影响大气光晕和镜头炫光。"
 }

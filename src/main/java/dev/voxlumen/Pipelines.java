@@ -21,6 +21,7 @@ import static org.lwjgl.vulkan.VK12.*;
 public final class Pipelines {
     /** The slowest program comes last, so the progress moves early on. */
     static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "local", "resolve", "exposure", "precipitation",
+            "glare_source", "glare",
             "upscale", "clouds", "volumetric", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_normals",
             "water_focus", "water_filter", "water_volume", "air_primary", "trace", "trace_orbit");
     private static final int MAGIC = 0x564c5043, HASH = 32, HEADER = 4 + HASH * 2;

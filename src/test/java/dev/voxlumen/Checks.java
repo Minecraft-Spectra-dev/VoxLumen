@@ -1367,7 +1367,8 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
+                "glare_source", "glare", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1412,6 +1413,8 @@ public final class Checks {
                 case "native_finish" -> Set.of(1, 2, 4, 6, 7, 8, 13);
                 case "fg_flip" -> Set.of(0, 1);
                 case "precipitation" -> Set.of(1, 4, 6, 8, 13);
+                case "glare_source" -> Set.of(1, 4, 8, 13);
+                case "glare" -> Set.of(1, 4, 13);
                 case "exposure" -> Set.of(1, 4, 6, 8, 12);
                 case "upscale" -> Set.of(1, 4, 6, 7, 8, 13);
                 default -> throw new AssertionError("Missing shader layout check for " + name);

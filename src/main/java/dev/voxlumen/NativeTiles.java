@@ -15,7 +15,8 @@ final class NativeTiles {
     private int skyPeriod=8;
 
     static long metadataBytes(int w,int h) {
-        // Tile state, indirect dispatch header, and one screen address per tile.
+        // Tile state, indirect dispatch header, and a work list. Each uvec4
+        // holds an address in xy and screen-ordered lens history in zw.
         return 16L + 32L*Math.ceilDiv(w,8)*Math.ceilDiv(h,8);
     }
 
