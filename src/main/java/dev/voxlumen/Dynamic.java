@@ -5,6 +5,9 @@ import net.minecraft.client.model.geom.builders.UVPair;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.voxlumen.mixin.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.model.object.banner.BannerFlagModel;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.feature.*;
@@ -21,6 +24,7 @@ import net.minecraft.client.resources.model.sprite.SpriteGetter;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.GameType;
 import org.joml.Matrix4f;
 import java.nio.ByteBuffer;
@@ -37,6 +41,7 @@ public final class Dynamic implements VertexConsumer {
     private final Map<Matrix4f,List<ModelFeatureRenderer.Submit<?>>> banners = new LinkedHashMap<>();
     private final QuadInstance instance = new QuadInstance();
     private final FlameFeatureRenderer flames=new FlameFeatureRenderer();
+    private final SignGlyphs glyphs=new SignGlyphs();
     private final PoseStack pose = new PoseStack();
     private final int limit;
     private ByteBuffer data;
@@ -94,7 +99,7 @@ public final class Dynamic implements VertexConsumer {
             self.setUseImprovedTransparency(true);
         }
         ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage,self);
-        consume(storage);
+        consume(storage,client.font);
         worldQuads = data.position()/QUAD;
         if (self != null) consume(self);
         handStart = data.position()/QUAD;
@@ -117,6 +122,9 @@ public final class Dynamic implements VertexConsumer {
         hands=false;
     }
     void consume(SubmitNodeStorage storage) {
+        consume(storage,null);
+    }
+    void consume(SubmitNodeStorage storage,Font font) {
         int instanceStart = data.position();
         storage.drainPhases(phase -> phase.sortInto((submit, ordered) -> {
             if (data.remaining() < QUAD || data.position() >= limit * QUAD) { reportLimit(); return; }
@@ -126,6 +134,10 @@ public final class Dynamic implements VertexConsumer {
                     banners.computeIfAbsent(model.pose().pose(), key -> new ArrayList<>()).add(model);
                 else model(model);
             }
+            else if (font!=null && submit instanceof TextFeatureRenderer.Submit text
+                    && text.displayMode()==Font.DisplayMode.POLYGON_OFFSET
+                    && text.content() instanceof TextFeatureRenderer.Content.Text)
+                glyphs.lines.add(text);
             else if (submit instanceof FlameFeatureRenderer.Submit flame) flame(flame);
             else if (submit instanceof LeashFeatureRenderer.Submit leash) leash(leash);
             else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
@@ -142,6 +154,7 @@ public final class Dynamic implements VertexConsumer {
         }));
         for (var layers : banners.values()) banner(layers,instanceStart);
         banners.clear();
+        if(!glyphs.lines.isEmpty()) glyphs.draw(font);
     }
     // Vanilla submits the unpainted cloth, dye and up to 16 patterns in separate
     // ordered phases. Trace just the dyed cloth so coplanar triangles never race.
@@ -179,6 +192,42 @@ public final class Dynamic implements VertexConsumer {
         for(int offset=start;offset<data.position();offset+=2*STRIDE) {
             data.putInt(offset+24,data.getInt(offset+24)|BANNER_LAYERS);
             data.putInt(offset+STRIDE+20,reference);
+        }
+    }
+    private final class SignGlyphs implements Font.GlyphVisitor {
+        private final List<TextFeatureRenderer.Submit> lines=new ArrayList<>();
+        private final Matrix4f transform=new Matrix4f();
+        private int light;
+
+        void draw(Font font) {
+            // Draw all ink before spending up to eight more quads per glyph on outlines.
+            for(int pass=0;pass<2;pass++) for(var submit:lines) {
+                var line=(TextFeatureRenderer.Content.Text)submit.content();
+                if(pass==1 && line.outlineColor()==0) continue;
+                if(data.remaining()<QUAD) { reportLimit(); break; }
+                transform.set(submit.pose());
+                light=submit.lightCoords();
+                if(pass==0) {
+                    // Replace polygon offset with a fraction of a font pixel along
+                    // local +Z, which points outwards on both sides of the sign.
+                    if(line.outlineColor()!=0) transform.translate(0,0,.04f);
+                    font.prepareText(line.string(),line.x(),line.y(),line.color(),line.dropShadow(),
+                            false,line.backgroundColor()).visit(this);
+                } else {
+                    font.prepare8xTextOutline(line.string(),line.x(),line.y(),line.outlineColor()).visit(this);
+                }
+            }
+            lines.clear();
+            vertex=-1;
+        }
+        @Override public void acceptRenderable(TextRenderable glyph) {
+            if(data.remaining()<QUAD) { reportLimit(); return; }
+            int slot=texture(glyph.renderType(Font.DisplayMode.POLYGON_OFFSET));
+            if(slot==WHITE) return;
+            int format=glyph.guiPipeline()==GuiPipeline.TEXT_GRAYSCALE ? SIGN_MASK : SIGN_COLOR;
+            // A level of 7 gives about unit linear radiance without adding a block light.
+            begin(slot,CUTOUT|format|(light==LightCoordsUtil.FULL_BRIGHT ? 7<<EMISSION : 0),false);
+            glyph.render(transform,Dynamic.this,light,false);
         }
     }
     private void reportLimit() {

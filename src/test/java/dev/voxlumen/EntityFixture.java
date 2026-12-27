@@ -1,7 +1,17 @@
 package dev.voxlumen;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.font.GlyphInfo;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GlyphSource;
+import net.minecraft.client.gui.font.GlyphRenderTypes;
+import net.minecraft.client.gui.font.glyphs.BakedSheetGlyph;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.util.RandomSource;
 import net.minecraft.client.resources.metadata.animation.FrameSize;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.object.banner.BannerFlagModel;
@@ -94,6 +104,7 @@ public final class EntityFixture {
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
         banners(capture,data,texture);
+        signs(capture,data,texture);
         originalFlames(capture,data);
         flames(capture,data);
         leashes(capture,data);
@@ -138,6 +149,57 @@ public final class EntityFixture {
         capture.consume(storage);
         check(data.position()==0,"Stale banner layers");
         System.out.println("  Banner dye, ordered patterns, triangle references, capacity fallback and retirement PASS");
+    }
+    private static void signs(Dynamic capture,ByteBuffer data,Identifier atlas) {
+        var color=new BakedSheetGlyph(GlyphInfo.simple(6),GlyphRenderTypes.createForColorTexture(atlas),
+                null,0,.25f,0,.5f,0,5,0,8);
+        var mask=new BakedSheetGlyph(GlyphInfo.simple(9),GlyphRenderTypes.createForGrayscaleTexture(atlas),
+                null,.5f,1,0,.5f,0,8,0,8);
+        var source=new GlyphSource() {
+            public BakedSheetGlyph getGlyph(int code) { return code<128?color:mask; }
+            public BakedSheetGlyph getRandomGlyph(RandomSource random,int code) { return getGlyph(code); }
+        };
+        var font=new Font(new Font.Provider() {
+            public GlyphSource glyphs(FontDescription description) { return source; }
+            public BakedSheetGlyph effect() { return color; }
+        });
+        var storage=new SubmitNodeStorage();
+        storage.setUseImprovedTransparency(true);
+        var pose=new PoseStack();
+        var text=FormattedCharSequence.forward("A\u4e2d",Style.EMPTY);
+        int flags=CUTOUT|DYNAMIC|(63<<TEXTURE);
+        for(var mode:Font.DisplayMode.values()) {
+            storage.submitText(pose,1,2,text,false,mode,0,0xff123456,0,0);
+            capture.consume(storage,font);
+            if(mode==Font.DisplayMode.POLYGON_OFFSET) {
+                check(data.position()==2*QUAD && data.getInt(24)==(flags|SIGN_COLOR)
+                        && data.getInt(QUAD+24)==(flags|SIGN_MASK),"Sign atlas or glyph count");
+                check(data.getInt(20)==0xff563412 && data.getFloat(QUAD+12)==.5f
+                        && data.getFloat(QUAD)-data.getFloat(0)==6,"Sign dye, UV or advance");
+            } else check(data.position()==0,"Non-sign label included");
+            data.clear();
+        }
+        for(int side:new int[]{1,-1}) {
+            pose.last().pose().scaling(1,-1,side);
+            storage.submitText(pose,0,0,text,false,Font.DisplayMode.POLYGON_OFFSET,
+                    LightCoordsUtil.FULL_BRIGHT,0xffccaa55,0,0xff224466);
+            capture.consume(storage,font);
+            check(data.position()==18*QUAD && data.getInt(24)==(flags|SIGN_COLOR|7<<EMISSION),
+                    "Missing luminous sign or eight-way outline");
+            check(data.getInt(20)==0xff55aacc && data.getInt(2*QUAD+20)==0xff664422
+                    && side*(data.getFloat(8)-data.getFloat(2*QUAD+8))>0,"Ink behind outline");
+            data.clear();
+        }
+        data.limit(2*QUAD);
+        storage.submitText(pose,0,0,text,false,Font.DisplayMode.POLYGON_OFFSET,
+                LightCoordsUtil.FULL_BRIGHT,0xffccaa55,0,0xff224466);
+        capture.consume(storage,font);
+        check(data.position()==2*QUAD && data.getInt(QUAD+20)==0xff55aacc,"Outline displaced ink");
+        data.clear();
+        storage.submitText(pose,0,0,FormattedCharSequence.EMPTY,false,Font.DisplayMode.POLYGON_OFFSET,0,-1,0,0);
+        capture.consume(storage,font);
+        check(data.position()==0,"Stale sign text");
+        System.out.println("  Sign layout, grayscale, dye, outline depth, budget and label filtering PASS");
     }
     private static void leashes(Dynamic capture,ByteBuffer data) {
         var storage=new SubmitNodeStorage();

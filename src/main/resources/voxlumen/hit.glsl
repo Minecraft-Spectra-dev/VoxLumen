@@ -6,6 +6,7 @@ const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
 const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SELF_MASK;
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
+const uint SIGN_MASK=29u<<12, SIGN_COLOR=30u<<12;
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, ICE=1u<<29, SEALED=1u<<30;
 const uint LAVA=1u<<31;
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
@@ -63,7 +64,13 @@ vec3 positionOf(Vertex a) { return vec3(a.x,a.y,a.z); }
 vec4 texel(uint material,vec2 uv,float lod) {
     uint slot=(material&DYNAMIC)!=0u ? (material>>17)&127u : 0u;
     if (slot>=64u) return vec4(1);
-    return textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,lod);
+    vec4 pixel=textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,lod);
+    // Minecraft stores grayscale glyph coverage in R8, colored glyphs in RGBA8.
+    return (material&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|SIGN_MASK) ? vec4(1,1,1,pixel.r) : pixel;
+}
+bool signInk(uint material) {
+    uint tag=material&(DYNAMIC|OVERLAY_MASK);
+    return tag==(DYNAMIC|SIGN_MASK) || tag==(DYNAMIC|SIGN_COLOR);
 }
 // Accel.Inputs builds triangle-only BLASes. Every candidate is a triangle,
 // and both the material probe and full fetch use the same indexed quad.
@@ -147,6 +154,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
         return false;
     }
     if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
+    if(shadow && signInk(material)) return false;
 #ifdef STATIC_ONLY
     if((material&DYNAMIC)!=0u) return false;
 #endif
@@ -336,7 +344,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
         albedo.a+=layer.a*(1-albedo.a);
     }
-    if(banner) {
+    if(signInk(hit.flags)) {
+        hit.flags&=~OVERLAY_MASK;
+    } else if(banner) {
         albedo=bannerLayers(id,hit.flags,b.color,interpUv(a,b,c,bc),albedo);
         hit.flags&=~OVERLAY_MASK;
     } else if((hit.flags&DYNAMIC)!=0u && ((a.material|b.material|c.material)&OVERLAY_MASK)!=0u) {
