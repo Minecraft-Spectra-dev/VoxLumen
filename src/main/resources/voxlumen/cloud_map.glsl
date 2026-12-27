@@ -9,7 +9,7 @@ vec4 cloudTexel(int id) {
 vec4 cloudAt(vec3 d) {
     int side=int(scene.cloudShape.z);
     float y=scene.cloudOrigin.z;
-    float base=scene.cloudLayer.x, top=base+scene.cloudLayer.y;
+    float base=scene.cloudLayer.x, top=cloudCeiling();
     if(side==0 || (d.y<=0 && y<=base) || (d.y>=0 && y>=top)) return vec4(0);
     vec2 q=d.xz/max(1e-6,dot(abs(d),vec3(1)));
     vec2 texel=(vec2(q.x+q.y,q.x-q.y)*.5+.5)*side-.5;
@@ -26,6 +26,7 @@ vec4 cloudAt(vec3 d) {
 float cloudTransmission(vec3 p,vec3 l,float strength){
     if(scene.cloudShape.z<=0. || strength<=0.)return 1.;
     float height=scene.cloudLayer.x+scene.cloudLayer.y*.4-scene.cloudOrigin.z;
+    if(height<=p.y && scene.highCloud.w>0.) height=scene.cloudProfile.x+.5*scene.cloudProfile.y-scene.cloudOrigin.z;
     return height>p.y ? 1.-strength*cloudAt(l*(height-p.y)+p*l.y).a:1.;
 }
 float cloudTransmission(vec3 p,vec3 l){return cloudTransmission(p,l,scene.cloudOrigin.w);}

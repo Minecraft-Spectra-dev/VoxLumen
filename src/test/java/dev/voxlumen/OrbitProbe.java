@@ -21,11 +21,12 @@ final class OrbitProbe {
             default -> false;
         };
         boolean sky=!end && shot!=Shot.NETHER;
+        int start=Config.defaults().clouds().ceiling()+640;
         double h=switch(shot) {
-            case START -> 1780;
-            case ENTER -> 1781;
-            case EXIT -> 8979;
-            case FULL -> 8980;
+            case START -> start;
+            case ENTER -> start+1;
+            case EXIT -> start+7199;
+            case FULL -> start+7200;
             case MID -> 40000;
             default -> end || shot==Shot.GROUND?75:100000;
         };

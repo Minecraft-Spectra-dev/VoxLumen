@@ -9,9 +9,9 @@ final class AtmosphereProbe {
     private static final String[] ADJUSTMENTS={"baseline","temperature","tint","redGain","greenGain","blueGain",
             "hue","vibrance","shadows","highlights","monochrome"};
     private static final int EXTRA=ADJUSTMENTS.length*2;
-    static final int W=960,H=540,GRADING_FRAMES=9+EXTRA,FRAMES=GRADING_FRAMES+14;
+    static final int W=960,H=540,GRADING_FRAMES=9+EXTRA,FRAMES=GRADING_FRAMES+26;
     private static final int[] mids=new int[GRADING_FRAMES];
-    private static int[] night,clouds;
+    private static int[] night,clouds,layered,between,above;
     private static int afterglow,nightStars;
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
 
@@ -54,6 +54,8 @@ final class AtmosphereProbe {
         f-=EXTRA;
         float height=switch(f) {
             case 9,19,20,21,22 -> .65f;
+            case 23,24,25,26,27,28,29,30,31,32,33 -> .42f;
+            case 34 -> .052f;
             case 10 -> .057f;
             case 11,12 -> -.081f;
             case 13 -> -.217f;
@@ -63,7 +65,7 @@ final class AtmosphereProbe {
             .putFloat(124,f==16?0:1).putFloat(140,f==17?0:1);
         var props=new Properties();
         if(f==18) props.setProperty("cloudCoverage","100");
-        if(f>=19) {
+        if(f>=19 && f<=22) {
             props.setProperty("cloudCoverage","33");
             props.setProperty("cloudDensity","153");
             props.setProperty("cloudNoiseDensity","85");
@@ -72,12 +74,29 @@ final class AtmosphereProbe {
             props.setProperty("cloudDetail","5");
             props.setProperty("cloudQuality","2");
             props.setProperty("cloudShadows","0");
+        }
+        if(f>=23 && f<=28) {
+            props.setProperty("cloudCoverage","30");
+            props.setProperty("cloudDensity","59");
+            props.setProperty("cloudNoiseDensity","64");
+            props.setProperty("cloudHeight","1032");
+            props.setProperty("cloudQuality","2");
+            if(f==25) props.setProperty("highClouds","false");
+            if(f==26) props.setProperty("cloudType","1");
+            if(f==27) props.setProperty("cloudType","2");
+            if(f==28) props.setProperty("highCloudType","1");
+        }
+        if(f==31) props.setProperty("highClouds","false");
+        if(f==33) props.setProperty("volumetricClouds","false");
+        if(f>=19 && (f<30 || f>=34)) {
             float c=(float)Math.cos(Math.toRadians(14)),s=(float)Math.sin(Math.toRadians(14));
             scene.putFloat(12,.84f).putFloat(20,c).putFloat(24,s).putFloat(28,.42f)
                 .putFloat(36,s).putFloat(40,-c);
         }
-        View.writeAtmosphere(scene,new Vec3(.5,70,.5),f>20?191:3,Config.parse(props),f>=18);
-        if(f==20 || f==22) scene.putFloat(Frame.VIEW_BYTES-20,192);
+        int y=switch(f) { case 30,31 -> 1520; case 32,33 -> 3100; default -> 70; };
+        if(f>=23) scene.putFloat(112,.74f).putFloat(120,-(float)Math.sqrt(1-height*height-.74f*.74f));
+        View.writeAtmosphere(scene,new Vec3(.5,y,.5),f==21 || f==22?191:3,Config.parse(props),f>=18);
+        if(f==20 || f==22 || f==24) scene.putFloat(Frame.VIEW_BYTES-20,192);
         scene.position(Frame.HEADER);
         // Keep a valid acceleration structure out of the primary view.
         for(int i=0;i<4;i++) dst.putFloat(i==0||i==3?-1:1).putFloat(i<2?-1:1).putFloat(3)
@@ -175,7 +194,21 @@ final class AtmosphereProbe {
             case 18 -> check(stars<nightStars/2,"Dense clouds did not obscure stars");
             case 19,21 -> clouds=data;
             case 20,22 -> banding(clouds,data);
+            case 23 -> layered=data;
+            case 24 -> banding(layered,data);
+            case 25,26,27,28 -> check(difference(layered,data,H/2,H)>5000,"Missing cloud type "+f);
+            case 30 -> between=data;
+            case 31 -> check(difference(between,data,H/2,H)>5000 && difference(between,data,0,H/2)==0,
+                    "High clouds occupy the wrong hemisphere between layers");
+            case 32 -> above=data;
+            case 33 -> check(difference(above,data,H/2,H)==0 && difference(above,data,0,H/2)>5000,
+                    "Clouds missing below the upper ceiling");
         }
+    }
+    private static int difference(int[] a,int[] b,int lo,int hi) {
+        int changed=0;
+        for(int i=lo*W;i<hi*W;i++) if(Math.abs(red(a[i])-red(b[i]))>3) changed++;
+        return changed;
     }
     private static void save(int f,int[] data) {
         var image=new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_RGB);

@@ -90,9 +90,10 @@ float segmentVisibility(float travel,float lengthToHit) {
     return clamp(fogVisibility(travel+lengthToHit)/max(1e-6,fogVisibility(travel)),0,1);
 }
 // Only integrate the cloud volume between the ray origin and the nearest surface.
-float cloudVisibility(vec3 origin,vec3 d,float distance) {
+float layerVisibility(vec3 origin,vec3 d,float distance,bool upper) {
     float y=scene.cloudOrigin.z+origin.y;
-    float bottom=scene.cloudLayer.x, thickness=scene.cloudLayer.y;
+    vec2 layer=upper ? scene.cloudProfile.xy : scene.cloudLayer.xy;
+    float bottom=layer.x, thickness=layer.y;
     float endY=y+d.y*distance;
     if(scene.cloudShape.z==0 || max(y,endY)<=bottom || min(y,endY)>=bottom+thickness) return 1;
     float start=0,end=distance;
@@ -107,11 +108,18 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     float density=0;
     for(int i=0;i<steps;i++) {
         vec3 point=origin+d*(start+dt*(i+.5));
-        vec2 coord=scene.cloudOrigin.xy+point.xz*scene.cloudShape.x;
-        density+=densityAt(vec3(coord.x,(scene.cloudOrigin.z+point.y-bottom)/thickness,coord.y),
+        vec2 coord=upper ? scene.highCloud.xy+point.xz/1800. : scene.cloudOrigin.xy+point.xz*scene.cloudShape.x;
+        vec3 pos=vec3(coord.x,(scene.cloudOrigin.z+point.y-bottom)/thickness,coord.y);
+        density+=upper ? highDensity(pos,dt/900.) : densityAt(pos,
                           int(scene.cloudShape.y),min(1,scene.cloudLayer.z+rain*.28+scene.weather.y*.075));
     }
-    return exp(-scene.cloudLayer.w*(7.2+rain*2+scene.weather.y*3.)*density*dt/thickness);
+    return exp(-(upper ? highOptical() : lowOptical())*density*dt/thickness);
+}
+float cloudVisibility(vec3 origin,vec3 d,float distance) {
+    if(scene.cloudShape.z<=0.) return 1.;
+    float trans=layerVisibility(origin,d,distance,false);
+    if(scene.highCloud.w>0.) trans*=layerVisibility(origin,d,distance,true);
+    return trans;
 }
 vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater,out float hitDist) {
     vec3 accum=vec3(0),atten=vec3(1);

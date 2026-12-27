@@ -35,7 +35,7 @@ final class Kernels implements AutoCloseable {
             Gpu.check(vkCreateSampler(gpu.d, si, null, out), "cloud noise sampler");
             noiseSampler = out.get(0);
         }
-        noise = new StorageImage(gpu, 64, 64, 64, VK_FORMAT_R8_UNORM,
+        noise = new StorageImage(gpu, CloudNoise.SIZE, CloudNoise.SIZE, CloudNoise.SIZE, VK_FORMAT_R8G8B8A8_UNORM,
                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         clouds = gpu.pipeline(layout, "clouds");
         trace = gpu.pipeline(layout, "trace");
@@ -75,14 +75,13 @@ final class Kernels implements AutoCloseable {
 
     private void initializeNoise(VkCommandBuffer cmd) {
         if (noiseReady) return;
-        var staging = gpu.upload(64 * 64 * 64, Gpu.UPLOAD);
-        var random = new java.util.SplittableRandom(0x56b10c);
-        while (staging.mapped.hasRemaining()) staging.mapped.putInt(random.nextInt());
+        var staging = gpu.upload(CloudNoise.BYTES, Gpu.UPLOAD);
+        CloudNoise.fill(staging.mapped);
         try (var s = MemoryStack.stackPush()) {
             noise.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             var region = VkBufferImageCopy.calloc(1, s);
             region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-            region.imageExtent().set(64, 64, 64);
+            region.imageExtent().set(CloudNoise.SIZE, CloudNoise.SIZE, CloudNoise.SIZE);
             vkCmdCopyBufferToImage(cmd, staging.handle, noise.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
             noise.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
@@ -395,7 +394,10 @@ final class Kernels implements AutoCloseable {
         int stride = cloudHistory.stride(view, reset || replaced);
         if (stride > 0) {
             float y = view.getFloat(Frame.VIEW_BYTES - 56), bottom = view.getFloat(Frame.VIEW_BYTES - 48);
-            boolean inside = y > bottom && y < bottom + view.getFloat(Frame.VIEW_BYTES - 44);
+            float ceiling = view.getFloat(Frame.HIGH_CLOUD + 12) > 0
+                    ? view.getFloat(Frame.HIGH_CLOUD + 16) + view.getFloat(Frame.HIGH_CLOUD + 20)
+                    : bottom + view.getFloat(Frame.VIEW_BYTES - 44);
+            boolean inside = y > bottom && y < ceiling;
             dispatch(cmd, clouds, side / stride, (inside ? side * 2 : side) / stride);
             next(cmd);
         }

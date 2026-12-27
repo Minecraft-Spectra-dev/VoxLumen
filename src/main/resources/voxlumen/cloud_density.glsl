@@ -7,20 +7,68 @@ float noiseAt(vec3 p) {
     vec3 coord=floor(p)+f*f*(3-2*f);
     return textureLod(sampler3D(volume,linearRepeat),(coord+.5)/64,0).r;
 }
+
+// p.xz repeats after 256 cells. All horizontal transforms preserve that period.
+// The weather field is constant up a column. Only the lobes vary through it.
 float densityAt(vec3 p,float octaves,float cover) {
-    float h=p.y;
-    if(h<=0 || h>=1) return 0;
-    float envelope=smoothstep(0,.16,h)*(1-smoothstep(.34,1,h));
-    vec3 q=vec3(p.x,h*1.38+12.3,p.z);
-    float field=noiseAt(q);
-    float amp=.58;
-    for(int i=1;i<octaves;i++) {
-        // Integer shear and permutation preserve the 64-cell period in both axes.
-        q=vec3(q.z*2+q.x,q.x*2-q.z,q.y*2+q.x)+vec3(3.7,15.4,7.9);
-        float shape=noiseAt(q);
-        field+=amp*min(1.0,octaves-float(i))*(.22-abs(shape-.5));
-        amp*=.61;
+    float h=p.y, type=scene.cloudProfile.z;
+    if(h<=0. || h>=1.) return 0.;
+    float bank=float(type==1.), tower=float(type==2.);
+    float height=h*(1.+.85*bank);
+    float foot=1.-smoothstep(.0,.24,height);
+    float cap=smoothstep(.27+.17*tower,.99,height);
+    float profile=.42*foot+(.48-.11*tower)*cap;
+    vec2 xz=p.xz+vec2(.12,.05)*h;
+    float region=noiseAt(vec3(mat2(.5,.25,-.25,.5)*xz,18.));
+    float humid=noiseAt(vec3(mat2(1.,-.75,.75,1.)*xz,27.));
+    float weather=mix(region,humid,.29);
+    float base=1.18*(weather-.555)+.74*(cover-.5)+.07*bank-.035*tower-profile;
+    if(base<-.34 || height>=1.) return 0.;
+
+    // The three nearest-feature channels share one filtered lookup. A slow
+    // distortion keeps the cell axes and regularly spaced rows out of the sky.
+    vec3 q=vec3(xz.x,height*(1.95-.67*tower),xz.y);
+    q+=vec3(.27*humid,1.2*weather,.24*region);
+    vec3 lobes=textureLod(sampler3D(volume,linearRepeat),q*.25+vec3(.1,.35,.42),0.).gba-.48;
+    float edge=base+lobes.x*.395+lobes.y*.22*clamp(octaves-1.,0.,1.);
+    if(edge<-.145) return 0.;
+    float skin=1.-smoothstep(.07,.28,edge);
+    float detail=lobes.z*.13*clamp(octaves-2.,0.,1.);
+    if(octaves>3. && skin>0.) {
+        vec3 small=textureLod(sampler3D(volume,linearRepeat),q.zxy*1.75+.21,0.).gba-.48;
+        detail+=dot(small*vec3(.11,.05,.022),clamp(octaves-vec3(3,4,5),0.,1.));
     }
-    float edge=1.13-cover*1.08+.32*(1-envelope);
-    return smoothstep(edge-.025,edge+.145,field)*envelope;
+    float body=smoothstep(-.035,.13,edge+detail*skin);
+    return body*smoothstep(.0,.12,height)*(1.-smoothstep(.83,1.,height));
+}
+
+float lowOptical() {
+    return scene.cloudLayer.w*(8.4+(1.-scene.sun.w)*2.+scene.weather.y*3.);
+}
+
+// A sheared sheet of ice crystals with crosswind curls. Positions in the
+// upper field wrap every 64 cells independently of low cloud scale and wind.
+float highDensity(vec3 p,float footprint) {
+    float h=p.y;
+    if(h<=0. || h>=1.) return 0.;
+    float veil=scene.cloudProfile.w;
+    vec2 xz=p.xz+vec2(.063,-.028)*h;
+    float bank=noiseAt(vec3(xz,3.));
+    float area=noiseAt(vec3(mat2(2,1,-1,2)*xz,51.));
+    float field=mix(bank,area,.36)+scene.highCloud.z-.99+.14*veil;
+    if(field<-.34) return 0.;
+    // Bend multiple scales together. Integer rotations retain the periodic boundary.
+    vec2 q=mat2(2,1,-1,2)*xz;
+    float curl=noiseAt(vec3(mat2(2,-1,1,2)*q,31.));
+    q+=vec2(.42*area,.53*bank+.18*area+.067*curl);
+    float ridge=noiseAt(vec3(q*vec2(2,3),12.));
+    float wisps=noiseAt(vec3(q*vec2(3,8)+.32*ridge,24.));
+    float fine=noiseAt(vec3(q*vec2(5,17)+.39*wisps,44.));
+    vec3 pass=1.-smoothstep(vec3(.35),vec3(1.2),footprint*vec3(3,8,17));
+    float streak=.5+dot(vec3(.41,.37,.22)*pass,vec3(ridge,wisps,fine)-.5);
+    float ice=smoothstep(-.16,.38,field+(.74-.54*veil)*(streak-.5));
+    return ice*(.45+streak)*smoothstep(.0,.34,h)*(1.-smoothstep(.54,1.,h));
+}
+float highOptical() {
+    return scene.highCloud.w*(.35+.46*scene.cloudProfile.w)*min(1.,scene.cloudLayer.w*1.4);
 }

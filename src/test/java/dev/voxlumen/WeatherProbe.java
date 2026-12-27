@@ -35,7 +35,7 @@ final class WeatherProbe {
         scene.putFloat(108,0).putInt(164,1).putInt(168,1<<8);
         scene.position(13*16);
         double time=f==36?3.35:f>=28?3:f>=18 ? 3+Math.min(f-18,4)/60.0 : f==2 || f==4 || f==11 || f==12 ? 26:3;
-        var eye=new Vec3(.5,f==15?850:f==16?1400:64,.5);
+        var eye=new Vec3(.5,f==15?850:f==16?3000:64,.5);
         View.writeAtmosphere(scene,eye,time,cfg,f!=17 && f!=26);
         water.prepare(frame,eye,size,time,cfg.water(),false,true,false,null);
         scene.position(Frame.HEADER);

@@ -5,8 +5,8 @@ import java.nio.ByteBuffer;
 /** Four interleaved sets of directions share one world-space cloud map. */
 final class CloudHistory {
     private static final int SUN=Frame.SUN_OFFSET, MODE=10*16, ORIGIN=Frame.VIEW_BYTES-64;
-    private final float[][] last=new float[4][17];
-    private final float[] current=new float[17];
+    private final float[] current=new float[25];
+    private final float[][] last=new float[4][current.length];
     private boolean ready,wasLit;
 
     // The shader uses the frame number modulo four to select the same texels.
@@ -22,6 +22,7 @@ final class CloudHistory {
         for(int i=0;i<4;i++) current[i]=scene.getFloat(SUN+i*4);
         for(int i=0;i<12;i++) current[i+4]=scene.getFloat(ORIGIN+i*4);
         current[16]=scene.getFloat(Frame.WEATHER_OFFSET+4);
+        for(int i=0;i<8;i++) current[17+i]=scene.getFloat(Frame.HIGH_CLOUD+4*i);
         int phase=scene.getInt(MODE)&3;
         boolean full=reset || !ready || lit || wasLit;
         wasLit=lit;
@@ -40,12 +41,13 @@ final class CloudHistory {
 
     private boolean compatible(float[] prev) {
         // Keep weather, altitude, layer parameters and quality identical.
-        for(int i=6;i<current.length;i++) if(current[i]!=prev[i]) return false;
+        for(int i=6;i<current.length;i++) if((i<17 || i>=19) && current[i]!=prev[i]) return false;
         if(current[3]!=prev[3] || (current[1]>-.155f)!=(prev[1]>-.155f)) return false;
         for(int i=0;i<3;i++) if(Math.abs(current[i]-prev[i])>.0005f) return false;
         // Limit wind + camera displacement in noise lattice units.
         float dx=current[4]-prev[4], dz=current[5]-prev[5];
         float limit=current[13]>4 ? .00125f : .0018f;
-        return dx*dx+dz*dz<=limit*limit;
+        float ux=current[17]-prev[17], uz=current[18]-prev[18];
+        return dx*dx+dz*dz<=limit*limit && ux*ux+uz*uz<=.0009f*.0009f;
     }
 }

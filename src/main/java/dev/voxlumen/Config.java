@@ -56,7 +56,13 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         }
     }
     public record Clouds(boolean enabled, int quality, int coverage, int density, int noiseDensity,
-                         int height, int thickness, int speed, int detail, int shadows) {}
+                         int height, int thickness, int speed, int detail, int shadows, int type,
+                         boolean high, int highType, int highCoverage, int highDensity, int highGap, int highSpeed) {
+        int upperBase() { return height + thickness + highGap; }
+        int upperDepth() { return highType == 0 ? 240 : 380; }
+        boolean upperVisible() { return enabled && high && highCoverage > 0 && highDensity > 0 && coverage > 0 && density > 0; }
+        int ceiling() { return high ? upperBase() + upperDepth() : height + thickness; }
+    }
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
     private static volatile Config active;
     static Path path() { return FabricLoader.getInstance().getConfigDir().resolve("voxlumen.properties"); }
@@ -127,7 +133,10 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     number(p,"cloudDensity",100,0,300),number(p,"cloudNoiseDensity",100,25,400),
                     number(p,"cloudHeight",700,96,3000),number(p,"cloudThickness",440,40,2000),
                     number(p,"cloudSpeed",100,0,400),number(p,"cloudDetail",4,1,6),
-                    number(p,"cloudShadows",25,0,100)),
+                    number(p,"cloudShadows",25,0,100),number(p,"cloudType",0,0,2),
+                    Boolean.parseBoolean(p.getProperty("highClouds","true")),number(p,"highCloudType",0,0,1),
+                    number(p,"highCloudCoverage",48,0,100),number(p,"highCloudDensity",45,0,200),
+                    number(p,"highCloudGap",1440,240,3600),number(p,"highCloudSpeed",140,0,400)),
             new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),
                     AutoExposure.parse(p.getProperty("autoExposure","OFF")),
                     number(p,"exposureTenths",0,-40,40),
@@ -202,6 +211,13 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     cloudSpeed=%d
                     cloudDetail=%d
                     cloudShadows=%d
+                    cloudType=%d
+                    highClouds=%s
+                    highCloudType=%d
+                    highCloudCoverage=%d
+                    highCloudDensity=%d
+                    highCloudGap=%d
+                    highCloudSpeed=%d
                     # ACES, AGX, REINHARD, LINEAR.
                     toneMap=%s
                     # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
@@ -230,6 +246,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             water.causticStrength,water.causticDispersion,
                             clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
+                            clouds.type,clouds.high,clouds.highType,clouds.highCoverage,clouds.highDensity,clouds.highGap,clouds.highSpeed,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);

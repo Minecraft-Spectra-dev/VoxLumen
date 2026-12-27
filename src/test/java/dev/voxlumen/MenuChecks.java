@@ -400,7 +400,7 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==64, "Every editable setting is bound once in Hyperion");
+        require(bound.size()==71, "Every editable setting is bound once in Hyperion");
         for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
@@ -537,7 +537,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {11, 20, 9, 10, 14};
+                int[] expectedCounts = {11, 20, 9, 17, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -575,6 +575,11 @@ public final class MenuChecks {
                 require(saved.water().interactionStrength() == 60 * i, "interaction range");
                 require(saved.clouds().enabled() != original.clouds().enabled() && saved.clouds().noiseDensity() == 25 + i * 75, "noise");
                 require(saved.clouds().coverage() == 20 * i && saved.clouds().shadows() == 20 * i, "cloud controls");
+                var clouds=saved.clouds();
+                require(clouds.high()!=original.clouds().high() && clouds.type()==(original.clouds().type()+1)%3
+                        && clouds.highType()!=original.clouds().highType(),"Cloud types and upper switch");
+                require(clouds.highCoverage()==20*i && clouds.highDensity()==40*i && clouds.highSpeed()==80*i
+                        && clouds.highGap()==240+20*Math.round(168*i/5f),"Upper cloud sliders");
                 require(saved.water().causticStrength() == 20 * i && saved.water().causticDispersion() == 40 * i,
                         "caustic and dispersion ranges");
                 require(saved.volumes().equals(new Config.Volumes(!original.volumes().enabled(),
@@ -654,7 +659,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.parse(props)), "restore without changing external budgets");
-            System.out.println("  Settings PASS: 5 categories, 64 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 71 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

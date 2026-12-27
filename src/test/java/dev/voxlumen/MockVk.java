@@ -54,8 +54,9 @@ public final class MockVk {
                 case "vkCreateImage" -> {
                     var info=(VkImageCreateInfo)a[1];
                     if (info.imageType()==VK_IMAGE_TYPE_3D) {
-                        require(info.extent().depth()==64 && info.format()==VK_FORMAT_R8_UNORM,"Noise volume");
-                        sizes.put(id,64L*64*64);
+                        require(info.extent().width()==64 && info.extent().height()==64 && info.extent().depth()==64
+                                && info.format()==VK_FORMAT_R8G8B8A8_UNORM,"Noise volume");
+                        sizes.put(id,64L*64*64*4);
                     } else {
                         require(info.imageType()==VK_IMAGE_TYPE_2D && info.extent().depth()==1
                                 && info.format()==VK_FORMAT_R32_UINT && info.tiling()==VK_IMAGE_TILING_OPTIMAL
@@ -223,7 +224,7 @@ public final class MockVk {
             case "vkCmdCopyBufferToImage" -> {
                 var r=((VkBufferImageCopy.Buffer)a[4]).get(0);
                 require((int)a[3]==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && r.imageExtent().depth()==64
-                        && sizes.get((Long)a[1])==262144,"Noise transfer");
+                        && sizes.get((Long)a[1])==64L*64*64*4,"Noise transfer");
                 noiseUploads++;
             }
             case "vkCmdCopyImage" -> {

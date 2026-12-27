@@ -297,6 +297,7 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "clouds" -> {
                 toggle("volumetricClouds");
                 choice("cloudQuality", "quality", 0, 1, 2);
+                choice("cloudType", "cloudType", 0, 1, 2);
                 slider("cloudCoverage", 0, 100, 1, "%");
                 slider("cloudDensity", 0, 300, 1, "%");
                 slider("cloudNoiseDensity", 25, 400, 1, "%");
@@ -305,6 +306,12 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("cloudThickness", 40, 2000, 5, "");
                 slider("cloudSpeed", 0, 400, 1, "%");
                 slider("cloudShadows", 0, 100, 1, "%");
+                toggle("highClouds");
+                choice("highCloudType", "highCloudType", 0, 1);
+                slider("highCloudCoverage", 0, 100, 1, "%");
+                slider("highCloudDensity", 0, 200, 1, "%");
+                slider("highCloudGap", 240, 3600, 20, "");
+                slider("highCloudSpeed", 0, 400, 1, "%");
             }
             case "grading" -> {
                 gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());

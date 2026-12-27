@@ -82,7 +82,7 @@ public final class Checks {
             p.setProperty("volumeQuality",Integer.toString(quality));
             p.setProperty("volumeMoon","50");
             Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
-            check(view.position()==Frame.ORBIT && view.getFloat(Volumetrics.LIGHT)==.5f,"Moon or grid layout");
+            check(view.position()==Frame.HIGH_CLOUD && view.getFloat(Volumetrics.LIGHT)==.5f,"Moon or grid layout");
             view.putFloat(Frame.SKY_OFFSET+12,0);
             Volumetrics.plan(view,1<<27);
             check(view.getLong(Volumetrics.GRID)==0,"No light should skip grid");
@@ -109,7 +109,8 @@ public final class Checks {
         int o=Frame.ORBIT, side=Frame.VIEW_BYTES-24;
         var cfg=Config.defaults();
         var c=cfg.clouds();
-        int start=c.height()+c.thickness()+640;
+        int start=c.ceiling()+640;
+        check(c.upperVisible() && start==3460,"Default cloud ceiling");
         float last=0;
         for(int i=0;i<=16;i++) {
             var rise=atmosphere(start+450*i,900,cfg,true,false);
@@ -144,6 +145,21 @@ public final class Checks {
         check(atmosphere(5000,0,Config.parse(p),true,false).getFloat(o+12)==0,"Orbit started inside high cloud layer");
     }
     private static void testCloudHistory() {
+        var noise=ByteBuffer.allocate(CloudNoise.BYTES);
+        CloudNoise.fill(noise);
+        var source=new java.util.SplittableRandom(0x56b10c);
+        int[] variation=new int[4];
+        for(int i=0;i<noise.capacity();i+=16) {
+            int r=source.nextInt();
+            for(int j=0;j<4;j++) {
+                int p=i+j*4;
+                check(noise.get(p)==(byte)(r>>>(8*j)),"Cloud texture changed the shared value noise");
+                int next=(p&~255)|((p+4)&255);
+                for(int channel=1;channel<=3;channel++)
+                    variation[channel]+=Math.abs((noise.get(p+channel)&255)-(noise.get(next+channel)&255));
+            }
+        }
+        check(variation[1]>0 && variation[1]<variation[2] && variation[2]<variation[3],"Missing billow scales");
         var history=new CloudHistory();
         var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
         int origin=Frame.VIEW_BYTES-64;
@@ -175,6 +191,16 @@ public final class Checks {
         check(history.stride(scene.putFloat(origin+40,0),false)==0,"Disabled clouds");
         check(history.stride(scene.putFloat(origin+40,704),false)==1,"Re-enabled clouds");
         check(history.stride(scene,true)==1,"Camera reset");
+        scene.putFloat(Frame.HIGH_CLOUD+12,.45f);
+        check(history.stride(scene,false)==1,"Enabled high clouds");
+        scene.putFloat(Frame.HIGH_CLOUD,.00015f);
+        check(history.stride(scene,false)==2,"Gradual high drift");
+        scene.putFloat(Frame.HIGH_CLOUD+24,2);
+        check(history.stride(scene,false)==1,"Low cloud type change");
+        scene.putFloat(Frame.HIGH_CLOUD+28,1);
+        check(history.stride(scene,false)==1,"Upper cloud type change");
+        scene.putFloat(Frame.HIGH_CLOUD+16,2960);
+        check(history.stride(scene,false)==1,"Upper cloud height change");
     }
     private static void testWeather() {
         var data=ByteBuffer.allocate(Frame.HEADER+16).order(ByteOrder.nativeOrder());
@@ -595,7 +621,7 @@ public final class Checks {
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0,
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
-                        new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42),
+                        new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
                                 16, -38, -42, 17, 164, 47, 82, 121, 99));
                 setting.write(path);
@@ -1065,7 +1091,8 @@ public final class Checks {
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
             if(name.equals("trace") || name.equals("trace_orbit")) {
                 check(offsets.contains(PuddleMap.META) && offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
-                check(offsets.contains(Frame.ORBIT) && offsets.contains(Frame.ORBIT+16),name+" orbit and cloud offsets");
+                check(offsets.contains(Frame.HIGH_CLOUD) && offsets.contains(Frame.HIGH_CLOUD+16) &&
+                        offsets.contains(Frame.ORBIT) && offsets.contains(Frame.ORBIT+16),name+" orbit and cloud offsets");
             }
             if (bindings.contains(12)) check(offsets.containsAll(Set.of(WaterPass.COLUMNS, WaterPass.MASKS,
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,

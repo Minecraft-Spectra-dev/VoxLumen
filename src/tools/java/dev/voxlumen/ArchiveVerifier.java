@@ -238,7 +238,10 @@ public final class ArchiveVerifier {
                     }
                 }
             }
-            require(properties.size() == 64, "Incomplete Hyperion options");
+            require(properties.size() == 71, "Incomplete Hyperion options");
+            require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","highCloudType=0",
+                    "highCloudCoverage=48","highCloudDensity=45","highCloudGap=1440","highCloudSpeed=140")),
+                    "Missing two-layer cloud defaults");
             require(names.contains("dev/voxlumen/HyperionPanel.class") && names.contains("dev/voxlumen/compat/HyperionPanelMixin.class")
                     && names.contains("voxlumen.hyperion.mixins.json"), "Missing optional Hyperion integration");
             require(mod.getAsJsonArray("mixins").asList().stream()
