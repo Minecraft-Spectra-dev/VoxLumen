@@ -98,7 +98,7 @@ public final class GpuSmoke {
              var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
              var liquid = weather || ice || storm || caustics || volumetric ? new WaterPass(gpu) : null;
-             var radiance = heat || storm || caustics || volumetric || emission ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var radiance = tiles || heat || storm || caustics || volumetric || emission ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
              var portals = portal ? new PortalProbe() : null;
              var atlas = new StorageImage(gpu, emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : 1,
@@ -261,7 +261,9 @@ public final class GpuSmoke {
                 }
                 frame.end(cmd);
                 if (exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd, image.samples, image.exposureOffset, readback, 12, Float.BYTES);
-                if (radiance != null && (!heat || HeatProbe.switching(f))) Gpu.copy(cmd, image.guides, 0, radiance, 0, radiance.bytes);
+                if (tiles) {
+                    if (f >= TileProbe.PAN) Gpu.copy(cmd, image.samples, 0, radiance, 0, radiance.bytes);
+                } else if (radiance != null && (!heat || HeatProbe.switching(f))) Gpu.copy(cmd, image.guides, 0, radiance, 0, radiance.bytes);
                 if (water) probe.copy(cmd);
                 boolean fullImage = fullImage();
                 var copy = VkBufferImageCopy.calloc(fullImage ? 1 : 3, s);
@@ -303,7 +305,7 @@ public final class GpuSmoke {
                 if (emission) { EmissionProbe.pixels(radiance.mapped, f); continue; }
                 if (portal) { portals.pixels(readback.mapped, f); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
-                if (tiles) { tileProbe.verify(frame, f, readback.mapped); continue; }
+                if (tiles) { tileProbe.verify(frame, f, readback.mapped, radiance.mapped); continue; }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }

@@ -12,11 +12,24 @@ bool retainedTile(uvec2 tile) {
 uint queueIndex() {
     return tileIndex(uvec2(0u,(scene.dims.y+7u)/8u));
 }
-uvec2 scheduledPixel(){
-    if((scene.mode.z&CACHE_REUSE)==0u)return gl_GlobalInvocationID.xy;
+#ifdef WRITE_TILE_QUEUE
+void appendTile(uvec2 tile) {
+    // Keep the X dimension of the indirect dispatch below the device
+    // limit, even when every pixel needs the full optical path.
+    uint queue=queueIndex();
+    uint slot=atomicAdd(noisy.data[queue].w,1u);
+    if((slot&31u)==0u)atomicAdd(noisy.data[queue].x,1u);
+    noisy.data[queue+1u+slot].xy=tile;
+}
+#endif
+uvec2 queuedPixel() {
     uint slot=gl_WorkGroupID.x*gl_NumWorkGroups.y+gl_WorkGroupID.y;
     uint queue=queueIndex();
     // The padded tail has no valid pixel, even on a partial 8x8 edge.
     if(slot>=noisy.data[queue].w)return uvec2(0x7fffffffu);
     return noisy.data[queue+1u+slot].xy*8u+gl_LocalInvocationID.xy;
+}
+uvec2 scheduledPixel(){
+    if((scene.mode.z&CACHE_REUSE)==0u)return gl_GlobalInvocationID.xy;
+    return queuedPixel();
 }

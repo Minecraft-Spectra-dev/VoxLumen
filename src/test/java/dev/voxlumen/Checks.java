@@ -45,6 +45,7 @@ public final class Checks {
         testCloudHistory();
         testOrbit();
         testNativeTiles();
+        testAirPrimary();
         testVolumes();
         testWeather();
         LightningChecks.run();
@@ -130,6 +131,42 @@ public final class Checks {
         plan.plan(scene.putInt(152,7680),Integer.MAX_VALUE);
         check(scene.getInt(Frame.FLAGS_OFFSET)==source,"Spatial fallback must not reuse smaller tile metadata");
         check(NativeTiles.metadataBytes(383,215)==16+32*48*27,"Partial tile allocation");
+    }
+    private static void testAirPrimary() {
+        var view=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        view.putInt(144,3840).putInt(148,2160).putInt(152,3840).putInt(156,2160);
+        view.putFloat(44,160).putInt(Frame.PATH_DEPTH_OFFSET,2).putFloat(Frame.SHADOW_OFFSET+12,1);
+        view.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.VIEW_BYTES-24,1024);
+        view.putFloat(Frame.VIEW_BYTES-56,80).putFloat(Frame.VIEW_BYTES-48,700).putFloat(Frame.VIEW_BYTES-44,440);
+        view.putFloat(Frame.HIGH_CLOUD+12,1).putFloat(Frame.HIGH_CLOUD+16,1650).putFloat(Frame.HIGH_CLOUD+20,140);
+        var plan=new NativeTiles();
+        int source=2|(1<<8);
+        for(int i=0;i<5;i++) {
+            view.putInt(Frame.FLAGS_OFFSET,source).putFloat(108,i==0?0:1);
+            plan.plan(view,Integer.MAX_VALUE);
+            int flags=view.getInt(Frame.FLAGS_OFFSET);
+            boolean split=(flags&NativeTiles.AIR_PRIMARY)!=0;
+            check(split==((flags&(NativeTiles.SEED|NativeTiles.REUSE))==0),"Exclusive primary queue "+i);
+        }
+        plan.reset();
+        plan.plan(view.putInt(Frame.FLAGS_OFFSET,source).putFloat(Frame.VIEW_BYTES-4,7),Integer.MAX_VALUE);
+        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.AIR_PRIMARY)!=0,"Sparse illumination is handled by indirect");
+        view.putFloat(Frame.VIEW_BYTES-4,0);
+        for(int[] diff:new int[][] {
+                {172,CameraMedium.ICE.ordinal()}, {Frame.EFFECTS,2}, {Frame.EFFECTS,4}, {Frame.EFFECTS,8},
+                {Frame.SKY_OFFSET+12,0}, {Frame.VIEW_BYTES-4,Float.floatToIntBits(8)}, {Frame.VIEW_BYTES-8,1},
+                {Frame.WEATHER_OFFSET+12,Float.floatToIntBits(10)}, {PuddleMap.META,4},
+                {Frame.SHADOW_OFFSET+12,0}, {Frame.VIEW_BYTES-56,Float.floatToIntBits(655)},
+                {Frame.ORBIT+12,Float.floatToIntBits(.25f)}, {Frame.VIEW_BYTES-56,Float.floatToIntBits(1680)},
+                {Lightning.COUNT,1}}) {
+            int old=view.getInt(diff[0]);
+            view.putInt(Frame.FLAGS_OFFSET,source).putInt(diff[0],diff[1]);
+            plan.reset();
+            plan.plan(view,Integer.MAX_VALUE);
+            check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.AIR_PRIMARY)==0,
+                    "Full optical path required for "+Arrays.toString(diff));
+            view.putInt(diff[0],old);
+        }
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();
@@ -1295,7 +1332,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "indirect", "local", "resolve", "exposure", "precipitation", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1318,13 +1355,14 @@ public final class Checks {
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
-            check(ray == Set.of("trace", "trace_orbit", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_orbit", "air_primary", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
@@ -1343,7 +1381,7 @@ public final class Checks {
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
-            if (Set.of("trace", "trace_orbit", "volumetric", "water_volume").contains(name))
+            if (Set.of("trace", "trace_orbit", "air_primary", "volumetric", "water_volume").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);

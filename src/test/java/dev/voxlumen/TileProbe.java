@@ -7,8 +7,10 @@ import static dev.voxlumen.Geometry.*;
 /** A moving colored occluder on a fixed plane. Exercise odd edges, history
  * rotation, motion, disappearance and block replacement without screenshots. */
 final class TileProbe {
-    static final int W=383, H=215, ANIMATED=45, FRAMES=ANIMATED+7;
-    final NativeTiles tiles=new NativeTiles();
+    static final int PAN=45, PRIMARY=PAN;
+    static final int W=383, H=215, ANIMATED=PRIMARY+8, FRAMES=ANIMATED+7;
+    NativeTiles tiles=new NativeTiles();
+    private final int[] reference=new int[W*H];
 
     private static int left(int frame) {
         if (frame<5 || frame>=27) return -100;
@@ -39,6 +41,7 @@ final class TileProbe {
             quad(out,-7,7,-4,0xff000000,0);
             return 4;
         }
+        if(f>=PRIMARY)return primaryScene(frame,out,f-PRIMARY);
         frame.worldQuads=1;
         frame.sceneUpload.mapped.putFloat(108,f==0 || f==35 ? 0:1);
         if (f==31) tiles.reset();
@@ -48,7 +51,7 @@ final class TileProbe {
         return 2;
     }
 
-    void verify(Frame frame,int f,ByteBuffer pixels) {
+    void verify(Frame frame,int f,ByteBuffer pixels,ByteBuffer samples) {
         if(f>=ANIMATED) {
             int step=f-ANIMATED, shift=(step&1)*8;
             if(step>=3 && (frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0)
@@ -62,6 +65,10 @@ final class TileProbe {
             return;
         }
         int flags=frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET);
+        if(f>=PRIMARY) {
+            comparePrimary(flags,pixels,f-PRIMARY);
+            return;
+        }
         if((flags&NativeTiles.TRACK)==0 || ((flags&NativeTiles.REUSE)!=0)!=(f>=3 && (f<31 || f==34 || f>=38)))
             throw new AssertionError("Native cache invalidation at "+f+" flags "+flags);
         int l=left(f);
@@ -71,6 +78,64 @@ final class TileProbe {
             if(((c>>>channel)&255)<210 || (c&0xffffff&~(255<<channel))!=0)
                 throw new AssertionError("Stale native tile frame "+f+" pixel "+x+","+y+" color "+Integer.toHexString(c));
         }
-        if(f==ANIMATED-1) System.out.println("Native cache PASS: "+(W*H*ANIMATED)+" moving, uncovered and reset pixels");
+        if(f==PAN-1) System.out.println("Native cache PASS: "+(W*H*PAN)+" moving, uncovered and reset pixels");
+    }
+
+    private static void panel(ByteBuffer out,float x0,float x1,float z,int rgba,int flags) {
+        for(int i=0;i<4;i++)out.putFloat(i==0 || i==3 ? x0 : x1)
+                .putFloat(i<2?-5:5).putFloat(z).putFloat(0).putFloat(0)
+                .putInt(rgba).putInt(cornerMaterial(flags,0xf0f04040,i));
+    }
+
+    // Render the exact same camera, random sequence and fresh history twice.
+    // Exercise zero queued tiles, mixed optics and a completely full queue
+    // with both a partial last 8x8 tile and a partial last dispatch batch.
+    private int primaryScene(Frame frame,ByteBuffer out,int step) {
+        tiles=(step&1)==0?null:new NativeTiles();
+        var view=frame.sceneUpload.mapped;
+        view.putFloat(108,0).putInt(160,17).putFloat(Frame.SHADOW_OFFSET+12,1);
+        view.putFloat(Frame.VIEW_BYTES-56,70);
+        frame.worldQuads=0;
+        switch(step/2) {
+            case 0 -> {
+                panel(out,-3,2,-4,0xff70a3d4,0);
+                panel(out,2,3,-4,0xffdfe95c,GLOW);
+            }
+            case 1 -> {
+                panel(out,-9,9,-6,0xffb0beb0,0);
+                panel(out,-2.1f,-.82f,-3,0xffa3abcd,GLASS|(15<<GLASS_COLOR));
+                panel(out,-.36f,.47f,-3,0xff9a8f85,METAL);
+                panel(out,.74f,1.38f,-2,0xff4aacf0,DYNAMIC|CUTOUT|(12<<EMISSION));
+                panel(out,1.45f,1.8f,-2,0x00ffffff,DYNAMIC|CUTOUT);
+            }
+            case 2 -> panel(out,-6,6,-4,0xff8474e0,DYNAMIC|CUTOUT);
+            case 3 -> {
+                var lights=new LightSet();
+                lights.add(new Light(-1,.5f,-1,4,1,.65f,.3f,0),0,0,0);
+                lights.add(new Light(1,-1,-1,3,.25f,.7f,1,0),0,0,0);
+                lights.write(view);
+                panel(out,-7,7,-5,0xff979797,0);
+                panel(out,-.9f,.9f,-2.5f,0xffe87f47,GLASS|(12<<GLASS_COLOR));
+            }
+            default -> throw new AssertionError("Unexpected primary probe step "+step);
+        }
+        return out.position()/QUAD;
+    }
+
+    private void comparePrimary(int flags,ByteBuffer pixels,int step) {
+        boolean split=(step&1)!=0;
+        if(((flags&NativeTiles.AIR_PRIMARY)!=0)!=split)
+            throw new AssertionError("Primary shader selection at step "+step+" flags "+flags);
+        for(int i=0;i<W*H;i++) {
+            int c=pixels.getInt(4*i);
+            if((c>>>24)!=255)throw new AssertionError("Missing primary pixel "+i);
+            if(!split)reference[i]=c;
+            else for(int s=0;s<24;s+=8) {
+                int diff=((c>>>s)&255)-((reference[i]>>>s)&255);
+                if(Math.abs(diff)>1)throw new AssertionError("Primary mismatch step "+step+
+                        " pixel "+i%W+","+i/W+" expected "+Integer.toHexString(reference[i])+" got "+Integer.toHexString(c));
+            }
+        }
+        if(step==7)System.out.println("Primary split PASS: "+(W*H*4)+" reference pixels, empty, mixed, full and locally lit");
     }
 }

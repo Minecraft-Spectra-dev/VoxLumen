@@ -4,6 +4,7 @@
 #include "common.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history;
+#define WRITE_TILE_QUEUE
 #include "cache.glsl"
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Mesh { float words[]; };
 layout(push_constant) uniform Params { uvec2 address; uint count; uint mode; } pc;
@@ -102,13 +103,6 @@ void main(){
     // contain a contact shadow even if no primary ray hit the actor itself.
     bool projected=noisy.data[scene.dims.x*scene.dims.y].w==scene.mode.x || hand || actor;
     bool refresh=projected || (state.w>>31)!=0u || ((scene.mode.x+(key>>16))&(period-1u))==0u;
-    // Emit indirect work in groups of 32 to stay within the device limit
-    // on the X dimension. No CPU readback or per-tile driver calls.
-    if(refresh) {
-        uint queue=queueIndex();
-        uint slot=atomicAdd(noisy.data[queue].w,1u);
-        if((slot&31u)==0u)atomicAdd(noisy.data[queue].x,1u);
-        noisy.data[queue+1u+slot].xy=t;
-    }
+    if(refresh)appendTile(t);
     noisy.data[id]=uvec4(0,refresh?0u:state.y,refresh?1u:0u,projected?0x80000000u:refresh?0u:state.w+1u);
 }

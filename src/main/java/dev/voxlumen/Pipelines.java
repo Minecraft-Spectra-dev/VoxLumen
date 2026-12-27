@@ -22,7 +22,7 @@ public final class Pipelines {
     /** The slowest program comes last, so the progress moves early on. */
     static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "local", "resolve", "exposure", "precipitation",
             "upscale", "clouds", "volumetric", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_normals",
-            "water_focus", "water_filter", "water_volume", "trace", "trace_orbit");
+            "water_focus", "water_filter", "water_volume", "air_primary", "trace", "trace_orbit");
     private static final int MAGIC = 0x564c5043, HASH = 32, HEADER = 4 + HASH * 2;
     private static final int MAX_BYTES = 256 << 20;
     private static volatile Pipelines current;

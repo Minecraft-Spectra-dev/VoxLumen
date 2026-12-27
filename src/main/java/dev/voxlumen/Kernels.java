@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere, coverage, refresh;
+    private final long volumetric, atmosphere, coverage, refresh, airPrimary;
     private float lastSunY=Float.NaN, lastAltitude;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
@@ -51,6 +51,7 @@ final class Kernels implements AutoCloseable {
         coverage = gpu.pipeline(layout, "coverage");
         refresh = gpu.pipeline(layout, "refresh");
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
+        airPrimary = gpu.pipeline(layout, "air_primary");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -377,8 +378,8 @@ final class Kernels implements AutoCloseable {
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
     }
 
-    private void paths(VkCommandBuffer cmd, long pipeline, Images images, int flags) {
-        if ((flags & NativeTiles.REUSE) == 0) {
+    private void paths(VkCommandBuffer cmd, long pipeline, Images images, boolean queued) {
+        if (!queued) {
             dispatch(cmd, pipeline, images.input.width(), images.input.height());
         } else {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -389,6 +390,12 @@ final class Kernels implements AutoCloseable {
     static void next(VkCommandBuffer cmd) {
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    }
+
+    private static void queueReady(VkCommandBuffer cmd) {
+        Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
 
     void record(VkCommandBuffer cmd, Frame frame, Accel.Structure tlas, long[] views, Images images,
@@ -449,9 +456,10 @@ final class Kernels implements AutoCloseable {
         }
         frame.mark(cmd, FrameStats.Stage.VOLUME);
         boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
-        if ((flags & (NativeTiles.SEED | NativeTiles.REUSE)) != 0) {
+        boolean split = (flags & NativeTiles.AIR_PRIMARY) != 0;
+        if (split || (flags & (NativeTiles.SEED | NativeTiles.REUSE)) != 0) {
             try (var s = MemoryStack.stackPush()) {
-                if ((flags & NativeTiles.REUSE) != 0) {
+                if (split || (flags & NativeTiles.REUSE) != 0) {
                     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, 0, 2));
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, refresh);
                     vkCmdDispatch(cmd, 1, 1, 1);
@@ -465,18 +473,23 @@ final class Kernels implements AutoCloseable {
                     vkCmdDispatch(cmd, Math.ceilDiv(frame.worldQuads, 4), 1, 1);
                     next(cmd);
                 }
-                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, frame.skyPeriod, 1));
-                dispatch(cmd, refresh, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8));
-                Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                        VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                if (split) {
+                    dispatch(cmd, airPrimary, size.width(), size.height());
+                } else {
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, frame.skyPeriod, 1));
+                    dispatch(cmd, refresh, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8));
+                }
+                queueReady(cmd);
             }
         }
-        paths(cmd, orbital ? orbitalTrace : trace, images, flags);
+        // Only the complex primary rays consume this queue. After a split,
+        // indirect lighting still runs on every pixel, including fast hits.
+        boolean reuse = (flags & NativeTiles.REUSE) != 0;
+        paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
         next(cmd);
         frame.mark(cmd, FrameStats.Stage.TRACE);
         if (bounce) {
-            paths(cmd, indirect, images, flags);
+            paths(cmd, indirect, images, reuse);
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);
@@ -551,6 +564,7 @@ final class Kernels implements AutoCloseable {
         water.close();
         vkDestroyPipeline(gpu.d, coverage, null);
         vkDestroyPipeline(gpu.d, refresh, null);
+        vkDestroyPipeline(gpu.d, airPrimary, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
         vkDestroyPipeline(gpu.d, clouds, null);

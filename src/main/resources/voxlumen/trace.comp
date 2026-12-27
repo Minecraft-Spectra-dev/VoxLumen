@@ -35,6 +35,7 @@ vec3 skyRadiance(vec3 d);
 #include "radiance.glsl"
 #include "portal.glsl"
 #include "path.glsl"
+#include "primary.glsl"
 #include "water_transport.glsl"
 
 // Use the broad sky response so a sun disk cannot shine through a solid wall.
@@ -58,12 +59,6 @@ float puddleFilm(vec2 position,float facing,float travel) {
                   +.35*banks*(1.-smoothstep(.27,1.3,footprint))
                   +.17*edges*(1.-smoothstep(.08,.56,footprint));
     return smoothstep(.39,.64,field)*(.055+.56*pow(1.-facing,5.));
-}
-bool outline(vec3 p) {
-    if (scene.selected.w==0) return false;
-    vec3 delta=abs(p-scene.selected.xyz-vec3(.5));
-    if (any(greaterThan(delta,vec3(.502)))) return false;
-    return dot(step(vec3(.486),delta),vec3(1))>=2;
 }
 
 // A submerged block is not the surface of the lake. Recover the water
@@ -120,19 +115,6 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     float trans=layerVisibility(origin,d,distance,false);
     if(scene.highCloud.w>0.) trans*=layerVisibility(origin,d,distance,true);
     return trans;
-}
-// Local, non-directional fill uses the baked corner occlusion of the
-// visible receiver. Optical paths attenuate the receiver's contribution
-// with the same Fresnel, absorption and tint as any other surface light.
-vec3 shadowFill(Surface hit,float travel) {
-    if(scene.sky.w<.5 || scene.mode.w!=IN_AIR || fillLightStrength()<=0.)return vec3(0);
-    float shade=hit.shade;
-    if((hit.flags&DYNAMIC)!=0u && (hit.flags&(PARTICLE|GLASS|15u<<8))==0u && scene.environmentGain.w>0.)
-        shade=.51+.24*hit.normal.y;
-    if(shade<=0.)return vec3(0);
-    float depth=1./(1.+.00042*travel*travel);
-    float diffuse=shade*(.35+.65*shade)*(.92+.13*hit.normal.y);
-    return vec3(.058,.066,.079)*(depth*diffuse*fillLightStrength());
 }
 vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,float waterSky,bool waterReflection,uint mask,float minT,bool nearWater,out float hitDist) {
     vec3 accum=vec3(0),atten=vec3(1);
@@ -230,9 +212,11 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
 }
 
 void main() {
-    ivec2 pixel=ivec2(scheduledPixel());
+    bool retry=(scene.mode.z&AIR_PRIMARY)!=0u;
+    ivec2 pixel=ivec2(retry?queuedPixel():scheduledPixel());
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
+    if(retry && noisy.data[index].w!=RETRY_PRIMARY)return;
     uvec4 pathOrigin=uvec4(0);
     vec3 origin=vec3(0),direction=rayDirection(pixel);
     vec3 direct=vec3(0),response=vec3(0),indirect=vec3(0),weight=vec3(1);
@@ -246,8 +230,7 @@ void main() {
     vec2 wetGuide=vec2(0);
     uvec4 waterPath=uvec4(0);
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
-    bool foreground=all(greaterThanEqual(uvec2(pixel),scene.handRange&65535u))
-                 && all(lessThan(uvec2(pixel),scene.handRange>>16));
+    bool foreground=handPixel(pixel);
     bool reflected=false;
     uint fireGuide=0u;
     float travel=0,minT=BIAS;
@@ -492,11 +475,8 @@ void main() {
         direct+=weight*fallback;
     }
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
-    if((packed&EDGE_BIT)!=0u) { direct*=.22; response*=.22; }
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
-    if (any(isnan(direct)) || any(isinf(direct))) direct=vec3(0);
-    if (any(isnan(response)) || any(isinf(response))) response=vec3(0);
-    uvec4 guide=guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
+    uvec4 guide=primaryGuide(direct,response,packed);
     // RR needs guide.w for hit distance and roughness, so use its otherwise
     // unused FP16 visibility lane for the depth behind a clear pane.
     if(rrMode && scene.weather.w>0.) comparison=throughPane;

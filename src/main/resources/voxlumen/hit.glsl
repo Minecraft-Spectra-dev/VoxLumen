@@ -146,6 +146,15 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
                     vec3 ray,float t,out float density,out Flame fire) {
     density=0.;
     fire.flags=0u;
+#ifdef AIR_PRIMARY_PASS
+    // Fire bounds and particle sprites can contribute even when there is
+    // no committed surface. The optical pass must see the entire original ray.
+    if(!shadow && !pairedGrass(material) &&
+            ((material&(SEALED|DYNAMIC))!=0u || (material&FIRE_KIND)==WICK)) {
+        needsFullTrace=true;
+        return false;
+    }
+#endif
     if((material&(GLASS|SEALED))==SEALED && !pairedGrass(material)) {
 #ifdef TRACE_FIRE
         if(!shadow) {

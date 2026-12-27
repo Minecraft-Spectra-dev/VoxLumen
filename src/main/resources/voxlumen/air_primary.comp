@@ -1,0 +1,91 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "atmosphere.glsl"
+#include "weather.glsl"
+#include "water.glsl"
+#define AIR_PRIMARY_PASS
+bool needsFullTrace=false;
+#include "hit.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#define WRITE_TILE_QUEUE
+#include "cache.glsl"
+layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
+layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
+#include "cloud_map.glsl"
+#include "air.glsl"
+#include "optics.glsl"
+#include "shadow.glsl"
+#include "lightning.glsl"
+#include "radiance.glsl"
+#include "path.glsl"
+#include "primary.glsl"
+
+// NativeTiles.airPrimary excludes dense lighting, rain, lightning and
+// intersections with the cloud layer. A static first hit with bounces
+// evaluates its sparse local lights in indirect.comp, as in trace.comp.
+// Keep the optical stack out of this shader to save registers.
+bool shadeAir(ivec2 pixel,uint index) {
+    if(handPixel(pixel))return false;
+    vec3 ray=rayDirection(pixel);
+    Surface hit;
+    bool found=traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit);
+    if(needsFullTrace || (found && ((hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
+                                  (hit.flags&PORTAL_KIND)==NETHER_PORTAL)))return false;
+
+    float distanceToHit=found?hit.distance:scene.forwardFar.w;
+    float visibility=found?segmentVisibility(0.,distanceToHit,hit.skyAccess):0.;
+    vec3 direct=vec3(0),response=vec3(0),weight=vec3(1);
+    throughAir(pixel,0.,distanceToHit,visibility,direct,weight);
+    uint packed=SKY_BIT;
+    float depth=scene.forwardFar.w,comparison=-1.,irradiance=0.;
+    uvec4 origin=uvec4(0);
+    if(!found)direct+=weight*skyLight(ray,true);
+    else {
+        if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
+        if(visibility>0.) {
+            depth=distanceToHit;
+            vec3 p=ray*depth,n=hit.normal;
+            packed=encodeNormal(n);
+            if(outline(p))packed|=EDGE_BIT;
+            weight*=visibility;
+            direct+=weight*emitted(hit);
+            response=weight*hit.base;
+            direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
+            vec3 offset=p+n*BIAS;
+            comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
+            uint flags=PATH_ACTIVE|(axisAligned(packed)?PATH_PLANAR:0u)
+                    |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
+            origin=uvec4(floatBitsToUint(offset),flags);
+            normals.data[index]=vec4(n,hit.skyAccess);
+        }
+    }
+    origins.data[index]=origin;
+    uvec4 guide=primaryGuide(direct,response,packed);
+    guide.w=floatBitsToUint(irradiance);
+    guides.data[index]=guide;
+    noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
+    if((scene.water.x&WATER_SCATTER)!=0u && representative(pixel))
+        sea.paths[pathIndex(pixel/REDUCTION)]=uvec4(0);
+    return true;
+}
+
+shared uint retryTile;
+void main() {
+    if(gl_LocalInvocationIndex==0u)retryTile=0u;
+    barrier();
+    ivec2 pixel=ivec2(gl_GlobalInvocationID.xy);
+    if(all(lessThan(pixel,ivec2(scene.dims.xy)))) {
+        uint index=addressOf(pixel);
+        if(!shadeAir(pixel,index)) {
+            noisy.data[index].w=RETRY_PRIMARY;
+            atomicOr(retryTile,1u);
+        }
+    }
+    barrier();
+    if(gl_LocalInvocationIndex==0u && retryTile!=0u)appendTile(gl_WorkGroupID.xy);
+}
