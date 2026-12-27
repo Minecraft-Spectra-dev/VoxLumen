@@ -45,7 +45,8 @@
         {"id": "bounces", "property": "bounces", "type": "slider", "label": "voxlumen.bounces", "hint": "voxlumen.hint.bounces", "preview": true, "min": 1, "max": 5, "step": 1, "unit": ""},
         {"id": "radius", "property": "radius", "type": "slider", "label": "voxlumen.radius", "hint": "voxlumen.hint.radius", "preview": true, "min": 3, "max": 32, "step": 1, "unit": ""},
         {"id": "sectionsPerFrame", "property": "sectionsPerFrame", "type": "slider", "label": "voxlumen.sectionsPerFrame", "hint": "voxlumen.hint.sectionsPerFrame", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
-        {"id": "diagnostics", "property": "diagnostics", "type": "toggle", "label": "voxlumen.diagnostics", "hint": "voxlumen.hint.diagnostics", "preview": true}
+        {"id": "diagnostics", "property": "diagnostics", "type": "toggle", "label": "voxlumen.diagnostics", "hint": "voxlumen.hint.diagnostics", "preview": true},
+        {"id": "leafCulling", "property": "leafCulling", "type": "toggle", "label": "voxlumen.leafCulling", "hint": "voxlumen.hint.leafCulling", "preview": true}
       ]}
     ]},
     {"id": "lighting", "label": "voxlumen.page.lighting", "groups": [

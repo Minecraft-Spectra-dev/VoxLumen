@@ -16,6 +16,8 @@ public final class BlockLights {
     public interface Link {
         List<Light> vl$lights();
         void vl$setLights(List<Light> lights);
+        LeafFaces vl$leaves();
+        void vl$setLeaves(LeafFaces leaves);
     }
     static int cell(int packed) {
         return Math.round(channel(packed)) | Math.round(channel(packed>>>8))<<4 | Math.round(channel(packed>>>16))<<8;
@@ -96,13 +98,25 @@ public final class BlockLights {
         var origin=section.origin();
         var at=new BlockPos.MutableBlockPos();
         Emitter[] emitters=null;
+        LeafFaces leaves=null;
+        BlockState previous=null;
+        boolean isLeaf=false;
         for(int k=0;k<4096;k++) {
             var state=region.getBlockState(at.set(origin.getX()+(k&15),origin.getY()+((k>>4)&15),origin.getZ()+(k>>8)));
+            if(state!=previous) {
+                isLeaf=LeafFaces.leaf(state);
+                previous=state;
+            }
+            if(isLeaf) {
+                if(leaves==null)leaves=new LeafFaces();
+                leaves.capture(k,origin,at,region);
+            }
             int level=state.getLightEmission();
             if(level<=0) continue;
             if(emitters==null) emitters=new Emitter[4096];
             emitters[k]=new Emitter(name(state),Math.min(15,level),state.isSolidRender());
         }
+        ((Link)(Object)results).vl$setLeaves(leaves);
         for(var mesh:results.renderedLayers.values()) bind(emitters,((LayerLink)mesh).vl$get());
         if(emitters==null) return List.of();
         var out=new ArrayList<Light>();

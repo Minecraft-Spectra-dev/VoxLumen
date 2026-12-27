@@ -12,7 +12,7 @@ import java.util.*;
 public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      FrameGen.Backend frameGen, int frameGenMultiplier, Reflex.Mode reflex,
                      int denoise, int samples, int bounces,
-                     int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics,
+                     int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
                      boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava,
@@ -130,6 +130,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
             number(p,"radius",3,32),number(p,"terrainMiB",128,4096),
             number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"),
+            enabled(p,"leafCulling"),
             enabled(p,"stainedGlassTexture"),
             enabled(p,"handLighting"),
             enabled(p,"firstPersonPlayer"),
@@ -203,6 +204,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     terrainMiB=%d
                     dynamicQuads=%d
                     diagnostics=%s
+                    leafCulling=%s
                     stainedGlassTexture=%s
                     handLighting=%s
                     firstPersonPlayer=%s
@@ -270,7 +272,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     blueGain=%d
                     """.formatted(upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
-                            diagnostics,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            diagnostics,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,

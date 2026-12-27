@@ -61,16 +61,21 @@ final class Scene implements AutoCloseable {
             } else {
                 // Keep the previous BLAS visible until its replacement fits
                 // the normal per-frame upload and section budgets.
-                var base=((Geometry.SectionLink)entry.source).vl$terrain();
+                var base=((Geometry.SectionLink)entry.source).vl$terrain(config.leafCulling());
                 var desired=base.forFire(config.volumetricFire());
-                if(desired!=entry.terrain)queue(section,entry.source,desired,d);
+                if(desired==entry.terrain)continue;
+                // A section filled entirely with leaves can have no external faces.
+                if(desired.quads()==0) {
+                    it.remove();
+                    retire(entry);
+                } else queue(section,entry.source,desired,d);
             }
         }
         for (var section:renderer.visibleSections()) {
             if (resident.containsKey(section)) continue;
             var mesh=section.getSectionMesh();
             if (!(mesh instanceof Geometry.SectionLink link)) continue;
-            Geometry.Terrain terrain=link.vl$terrain();
+            Geometry.Terrain terrain=link.vl$terrain(config.leafCulling());
             if (terrain==null) continue;
             if (terrain.quads()==0) {
                 var pos=section.getRenderOrigin();
@@ -137,7 +142,7 @@ final class Scene implements AutoCloseable {
             Gpu.copy(cmd,staging,offset,slice.buffer(),slice.offset(),dataBytes);
             var blas=accel.new Structure(slice.buffer(),slice.offset()+asOffset,build.bytes,false);
             long node=c.section.getSectionNode();
-            // Switching fire layouts leaves the water columns unchanged.
+            // Switching fire or leaf layouts leaves the water columns unchanged.
             var tile=old==null?water.map.insert(node,t.translucent()):old.water;
             var entry=new Entry(node,c.mesh,slice,blas,t,tile);
             resident.put(c.section,entry);

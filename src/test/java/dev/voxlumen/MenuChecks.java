@@ -400,8 +400,8 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==71, "Every editable setting is bound once in Hyperion");
-        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
+        require(bound.size()==72, "Every editable setting is bound once in Hyperion");
+        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
 
@@ -540,7 +540,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {11, 20, 9, 17, 14};
+                int[] expectedCounts = {12, 20, 9, 17, 14};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -597,6 +597,7 @@ public final class MenuChecks {
                         && grading.vibrance() == 40 * i - 100, "color adjustments");
                 require(grading.redGain() == 40 * i && grading.greenGain() == 40 * i && grading.blueGain() == 40 * i, "RGB sliders");
                 require(saved.samples() != original.samples() && saved.denoise() != original.denoise(), "quality");
+                require(saved.leafCulling()!=original.leafCulling(), "Toggle adjacent leaf faces");
                 var committed = saved;
                 var second = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
                 second.addOptions(); second.addFooter();
@@ -635,6 +636,8 @@ public final class MenuChecks {
                 require(((CycleButton) page(second, 0).list.controls.get(1)).value == Reconstruction.NATIVE, "reset");
                 require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
                 require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.OFF, "reset reflex");
+                require(page(second,0).list.controls.stream().anyMatch(w->w instanceof CycleButton c &&
+                        c.name.translationKey().equals("voxlumen.leafCulling") && Boolean.FALSE.equals(c.value)), "Reset leaf culling");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(0)).value == .04, "reset width");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(1)).value == 1, "reset PCF");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == 89.0/160.0, "reset tilt");

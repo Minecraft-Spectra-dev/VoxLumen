@@ -53,7 +53,10 @@ public final class Geometry {
         Layer vl$get();
         void vl$set(Layer layer);
     }
-    public interface SectionLink { Terrain vl$terrain(); }
+    public interface SectionLink {
+        Terrain vl$terrain(boolean leafCulling);
+        default Terrain vl$terrain() { return vl$terrain(false); }
+    }
 
     // Store compact instances and shared model references on the CPU. Expand straight into
     // the mapped upload ring only when this section enters the GPU cache.

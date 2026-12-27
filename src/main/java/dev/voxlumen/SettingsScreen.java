@@ -259,6 +259,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 pair(choiceButton("denoise", "strength", 0, 1, 2), choiceButton("samples", "", 1, 2, 4));
                 pair(sliderButton("bounces", 1, 5, 1, ""), sliderButton("radius", 3, 32, 1, ""));
                 pair(sliderButton("sectionsPerFrame", 1, 32, 1, ""), toggleButton("diagnostics"));
+                toggle("leafCulling");
                 syncQuality();
             }
             case "lighting" -> {

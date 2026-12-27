@@ -194,6 +194,8 @@
   "voxlumen.hint.sectionsPerFrame": "Lower values can reduce stuttering while moving, but terrain takes longer to appear.",
   "voxlumen.diagnostics": "Performance log",
   "voxlumen.hint.diagnostics": "Log world FPS, successful presents per second, P99 frame time and GPU time by rendering stage.",
+  "voxlumen.leafCulling": "Cull adjacent leaf faces",
+  "voxlumen.hint.leafCulling": "Remove faces between neighboring leaves to reduce ray tracing work. Canopies may look thinner and cast lighter shadows. Turn off to follow the vanilla leaves setting.",
   "voxlumen.shadowWidth": "Shadow transition width",
   "voxlumen.hint.shadowWidth": "Set the penumbra width for sunlight, moonlight and nearby lights. 0% gives hard edges. Wider transitions can cost more GPU time.",
   "voxlumen.sunShadowSmoothing": "Sun and moon shadow smoothing",

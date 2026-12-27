@@ -67,11 +67,12 @@ final class TerrainProbe {
             }
             models[i]=new BakedQuad(pos[0],pos[1],pos[2],pos[3],uv[0],uv[1],uv[2],uv[3],null,null);
         }
-        return new ModelQuads(packed.faces().clone(),models,packed.materials());
+        return new ModelQuads(packed.faces().clone(),models,packed.materials(),packed.skylight());
     }
     static void checkCpu() {
         checkIceBoundaries();
         checkFlames();
+        checkLeafCulling();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
@@ -132,6 +133,47 @@ final class TerrainProbe {
                 new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
         require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
+    }
+    private static void checkLeafCulling() {
+        int a=position(2,3,4),b=position(3,3,4),c=position(4,3,4);
+        var leaves=new LeafFaces();
+        leaves.add(2,3,4);
+        leaves.add(3,3,4);
+        // The two leaves, a neighboring non-leaf and a partial decoration use the same custom sprite.
+        var canopy=(PackedQuads)layer(new int[]{0,1,0,1,0,1,1},new int[]{a,a,b,b,c,a,a+1},
+                new int[]{GREEN,GREEN,DRY,DRY,-1,-1,-1},"block/custom",IDENTITY,CUTOUT);
+        canopy.corners()[5*24]=Float.floatToIntBits(.75f);
+        int[] sky={0x11223344,0x22334455,0x33445566,0x44556677,0x55667788,0x66778899,0x778899aa};
+        canopy=new PackedQuads(canopy.faces(),canopy.corners(),canopy.materials(),sky);
+        BlockLights.bind(null,canopy);
+        var water=layer(new int[]{1},new int[]{a},new int[]{-1},"block/water_still",IDENTITY,GLASS);
+        var flame=lamp("block/fire_0");
+        for(var layer:List.of(canopy,vanilla(canopy))) {
+            var full=new Terrain(flame,layer,water);
+            var culled=leaves.cull(full);
+            require(culled.cutout().count()==5 && full.cutout().count()==7 &&
+                    culled.translucent()==water && culled.fires().size()==1 &&
+                    culled.forFire(false).quads()==full.forFire(false).quads()-2,"Leaf, fire or water layout");
+            var bytes=ByteBuffer.allocate(culled.storageBytes()).order(ByteOrder.nativeOrder());
+            culled.write(bytes);
+            require(bytes.position()==bytes.capacity(),"Incorrect culled upload capacity");
+            var expected=ByteBuffer.allocate(5*QUAD).order(ByteOrder.nativeOrder());
+            for(int face:new int[]{0,3,4,5,6})layer.writeQuad(expected,face,IDENTITY);
+            require(expected.flip().equals(bytes.flip().limit(5*QUAD)),"Leaf culling changed visible UVs, skylight, tints or order");
+        }
+        int[][] offsets={{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
+        for(int side=0;side<6;side++) {
+            int[] d=offsets[side];
+            int x=d[0]>0?15:0,y=d[1]>0?15:0,z=d[2]>0?15:0;
+            var border=new LeafFaces();
+            border.add(x,y,z);
+            var face=layer(new int[]{side},new int[]{position(x,y,z)},new int[]{GREEN},"block/custom",IDENTITY,0);
+            var mesh=new Terrain(face,null,null);
+            require(border.cull(mesh)==mesh,"Outer leaf face removed "+side);
+            border.add(x+d[0],y+d[1],z+d[2]);
+            var empty=border.cull(mesh);
+            require(empty.quads()==0 && empty.storageBytes()==0 && empty.opaque()==0,"Section border leaf "+side);
+        }
     }
     private static void checkFlames() {
         for(String id:List.of("fire_0","fire_1","campfire_fire","soul_fire_0","soul_fire_1","soul_campfire_fire")) {

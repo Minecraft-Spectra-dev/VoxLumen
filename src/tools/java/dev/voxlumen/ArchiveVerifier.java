@@ -194,6 +194,7 @@ public final class ArchiveVerifier {
             require(defaultsRaw != null, "Missing default.properties");
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
             Set<String> defaultSet = new HashSet<>(defaults);
+            require(defaultSet.contains("leafCulling=false"), "Leaf culling must default to off");
             require(defaultSet.contains("waveStrength=107") && defaultSet.contains("interactionStrength=209")
                     && defaultSet.contains("waveScale=130") && defaultSet.contains("waveDetail=2"),
                     "Missing current water controls");
@@ -242,7 +243,7 @@ public final class ArchiveVerifier {
                     }
                 }
             }
-            require(properties.size() == 71, "Incomplete Hyperion options");
+            require(properties.size() == 72 && properties.contains("leafCulling"), "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",

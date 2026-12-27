@@ -507,6 +507,7 @@ public final class Checks {
         var cfg = Config.parse(new Properties());
         check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
+        check(!cfg.leafCulling(),"Leaf culling must be opt-in for existing worlds");
         var legacy = new Properties();
         for (int i = 0; i <= 3; i++) for (boolean enabled : List.of(false, true)) {
             legacy.setProperty("shadowBlur", Integer.toString(i));
@@ -663,7 +664,8 @@ public final class Checks {
                 var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
                 int mult = 2 + (type.ordinal() % 3);
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
-                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true, true, false,
+                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true,
+                        (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0,
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
