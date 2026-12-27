@@ -52,7 +52,7 @@ final class IceProbe {
                 // Only exposed water may follow the wave phase. The two bottom
                 // faces below are two alternatives for the same location.
                 var eye=net.minecraft.world.phys.Vec3.ZERO;
-                var cfg=Config.defaults();
+                var cfg=Config.parse(ProbeSettings.baseline());
                 double time=i%2==0?0:3.75;
                 View.writeAtmosphere(s.duplicate().order(s.order()).position(13*16),eye,time,cfg,false);
                 water.prepare(frame,eye,size,time,cfg.water(),false,true,true,null);

@@ -11,7 +11,6 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
-import java.util.Properties;
 import static dev.voxlumen.Geometry.*;
 
 /** Matched, unjittered captures isolate subpixel precipitation from camera and reconstruction noise. */
@@ -57,7 +56,7 @@ final class StormProbe {
             var c=new ColumnInstance(x,z,lo,75,0,0,0xf00000);
             (snow || shot==Shot.BORDER && x>0 ? weather.snowColumns : weather.rainColumns).add(c);
         }
-        var settings=new Properties();
+        var settings=ProbeSettings.baseline();
         settings.setProperty("volumetricClouds",Boolean.toString(sky || lake));
         settings.setProperty("cloudSpeed","0");
         settings.setProperty("denoise","0");

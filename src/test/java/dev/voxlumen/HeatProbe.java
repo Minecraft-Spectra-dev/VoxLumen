@@ -65,7 +65,7 @@ final class HeatProbe {
         v.putLong(176,0).putLong(184,0);
         var eye=new Vec3(0,33.5,0);
         v.position(13*16);
-        View.writeAtmosphere(v,eye,0,Config.parse(new Properties()),false);
+        View.writeAtmosphere(v,eye,0,Config.parse(ProbeSettings.baseline()),false);
         Weather.writeColumns(v,new WeatherRenderState(),eye,shot==Shot.LATER?16:0,0,0,false);
         if(shot==Shot.WRAP)v.putFloat(Frame.WEATHER_OFFSET+8,1024);
         v.position(Frame.HEADER);
@@ -85,7 +85,7 @@ final class HeatProbe {
     }
 
     private static int switches(ByteBuffer b,ByteBuffer v,Shot shot) {
-        var p=new Properties();
+        var p=ProbeSettings.baseline();
         p.setProperty("volumetricFire",String.valueOf(shot!=Shot.FIRE_OFF && shot!=Shot.BOTH_OFF));
         p.setProperty("enhancedLava",String.valueOf(shot!=Shot.LAVA_OFF && shot!=Shot.BOTH_OFF));
         var config=Config.parse(p);
@@ -111,7 +111,7 @@ final class HeatProbe {
         v.putFloat(32,-x/2).putFloat(36,-y/2).putFloat(40,-z/2);
         v.putInt(164,1).putFloat(128,0).putFloat(132,0).putFloat(136,0);
         v.position(13*16);
-        View.writeAtmosphere(v,new Vec3(x,y,z),0,Config.parse(new Properties()),false);
+        View.writeAtmosphere(v,new Vec3(x,y,z),0,Config.parse(ProbeSettings.baseline()),false);
         Weather.writeColumns(v,new WeatherRenderState(),new Vec3(x,y,z),0,0,0,false);
         v.position(Frame.HEADER);
         opaque=0;

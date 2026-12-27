@@ -36,7 +36,7 @@ final class WaterProbe implements AutoCloseable {
     }
     int prepare(Frame frame,RenderSize size,int index){
         var scene=frame.sceneUpload.mapped;
-        Volumetrics.write(scene.position(Frame.VOLUME_OFFSET),Config.defaults().volumes());
+        Volumetrics.write(scene.position(Frame.VOLUME_OFFSET),Config.parse(ProbeSettings.baseline()).volumes());
         scene.position(Frame.HEADER);
         if(index>=RAFT_FIRST)return raftEdge(frame,size,index-RAFT_FIRST);
         if(index>=BOAT_FIRST)return boat(frame,size,index-BOAT_FIRST);
@@ -68,7 +68,7 @@ final class WaterProbe implements AutoCloseable {
         if(cfg.speed()==0)data.putInt(164,1); // Compare only deterministic transport while frozen.
         if(index>=26) {
             data.position(13*16);
-            View.writeAtmosphere(data,eye,3.,Config.defaults(),true);
+            View.writeAtmosphere(data,eye,3.,Config.parse(ProbeSettings.baseline()),true);
             data.position(Frame.HEADER);
             var emitters=new LightSet();
             for(int i=0;i<10;i++)
@@ -117,7 +117,7 @@ final class WaterProbe implements AutoCloseable {
         if(variant==0)pass.map.invalidate();
         boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
         if(changed)WaterChecks.patch(pass.map,false,false);
-        var settings=Config.defaults().properties();
+        var settings=ProbeSettings.baseline();
         settings.setProperty("waterWaves","false");
         pass.prepare(frame,eye,size,6+variant,Config.parse(settings).water(),changed,true,true,null);
         return 3;

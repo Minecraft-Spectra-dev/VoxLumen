@@ -233,7 +233,10 @@ public final class EntityFixture {
         System.out.println("  Leash attachment, slack, vertical and coincident ends PASS");
     }
     private static void flames(Dynamic capture,ByteBuffer data) {
-        capture.reset(data,null,Config.defaults());
+        var settings=Config.defaults().properties();
+        settings.setProperty("volumetricFire","true");
+        var volumetric=Config.parse(settings);
+        capture.reset(data,null,volumetric);
         var state=new LivingEntityRenderState();
         state.boundingBoxHeight=1.8f;
         var storage=new SubmitNodeStorage();
@@ -258,11 +261,11 @@ public final class EntityFixture {
         }
         var first=data.flip().asReadOnlyBuffer();
         var second=ByteBuffer.allocate(64*QUAD).order(ByteOrder.nativeOrder());
-        capture.reset(second,null,Config.defaults());
+        capture.reset(second,null,volumetric);
         storage.submitFlame(pose,state,new Quaternionf());
         capture.consume(storage);
         check(first.equals(second.flip()),"Entity fire turned with the camera");
-        capture.reset(data,null,Config.defaults());
+        capture.reset(data,null,volumetric);
         capture.consume(storage);
         check(data.position()==0,"Fire persisted after the last submit");
         System.out.println("  Entity flame volume, bounds, camera invariance and retirement PASS");

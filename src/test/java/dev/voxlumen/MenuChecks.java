@@ -421,6 +421,7 @@ public final class MenuChecks {
             Screen mockHyperionPanel = new Screen(Component.literal("Hyperion VoxPanel"));
             Minecraft.INSTANCE.gui.setScreen(mockHyperionPanel);
             var pRr = saved.properties();
+            pRr.setProperty("frameGen", "OFF");
             pRr.setProperty("upscaler", "DLSS_RR");
             pRr.setProperty("reconstruction", "QUALITY");
             Config rrCfg = Config.parse(pRr);
@@ -471,6 +472,7 @@ public final class MenuChecks {
             clearPrompts.invoke(null);
             var needsFsr = (Properties) props.clone();
             needsFsr.setProperty("upscaler", "FSR");
+            needsFsr.setProperty("frameGen", "OFF");
             saved = Config.parse(needsFsr); // FSR upscaler is missing even with bundled DLSS SR
             var root1 = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
             root1.addOptions(); root1.addFooter();
@@ -630,27 +632,30 @@ public final class MenuChecks {
                 second.layout.footer.buttons.get(0).press();
                 require(((CycleButton) page(second, 0).list.controls.get(0)).value == Upscaler.Backend.DLSS, "reset upscaler");
                 require(((CycleButton) page(second, 0).list.controls.get(1)).value == Reconstruction.QUALITY, "reset");
-                require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
-                require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.ON, "reset reflex");
-                require(((AbstractSliderButton) page(second, 1).list.controls.get(0)).value == .67, "reset width");
+                require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.DLSS_FG, "reset frameGen");
+                require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.ON_BOOST, "reset reflex");
+                require(((AbstractSliderButton) page(second, 1).list.controls.get(0)).value == .04, "reset width");
                 require(((AbstractSliderButton) page(second, 1).list.controls.get(1)).value == 1, "reset PCF");
-                require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == .5, "reset tilt");
+                require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == 89.0/160.0, "reset tilt");
                 require(((CycleButton) page(second, 1).list.controls.get(6)).value.equals(true)
                         && ((AbstractSliderButton) page(second, 1).list.controls.get(7)).value == 1, "reset puddles");
                 var heat = page(second, 1).list.controls;
-                require(((CycleButton)heat.get(18)).value.equals(true) && ((CycleButton)heat.get(19)).value.equals(true),
+                require(((CycleButton)heat.get(18)).value.equals(false) && ((CycleButton)heat.get(19)).value.equals(false),
                         "Reset fire and lava");
-                require(page(second, 2).list.controls.get(3).text.endsWith("100%"), "reset interaction");
+                require(page(second, 2).list.controls.get(3).text.endsWith("209%"), "reset interaction");
                 var defaultsWater = page(second, 2).list.controls;
                 require(((AbstractSliderButton) defaultsWater.get(6)).value == .85 &&
                         ((AbstractSliderButton) defaultsWater.get(7)).value == .5, "reset caustics and dispersion");
                 require(((CycleButton) page(second, 1).list.controls.get(8)).value.equals(true)
                         && page(second, 2).list.controls.get(8).text.endsWith("100%"), "reset volumetric lighting");
                 require(((CycleButton) page(second, 3).list.controls.get(0)).value.equals(true), "reset clouds");
-                require(((CycleButton) page(second, 4).list.controls.get(0)).value == Config.ToneMap.ACES, "reset tone mapper");
-                require(((CycleButton) page(second, 4).list.controls.get(1)).value == Config.AutoExposure.OFF, "reset auto exposure");
-                for (var slider : page(second, 4).list.controls.subList(2, 14))
-                    require(((AbstractSliderButton) slider).value == .5, "reset grading " + slider.text);
+                require(((CycleButton) page(second, 4).list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
+                require(((CycleButton) page(second, 4).list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
+                double[] resetGrading={49.0/80,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
+                var resetSliders=page(second,4).list.controls.subList(2,14);
+                for(int n=0;n<resetSliders.size();n++)
+                    require(((AbstractSliderButton)resetSliders.get(n)).value==resetGrading[n],
+                            "reset grading "+resetSliders.get(n).text);
                 second.layout.footer.buttons.get(1).press();
                 require(second.closed && committed == saved, "cancel");
             }
@@ -766,7 +771,7 @@ public final class MenuChecks {
         }
         draft.onClose();
         var reopened=page(cancel,4);
-        require(((CycleButton)reopened.list.controls.get(1)).value==Config.AutoExposure.HISTOGRAM
+        require(((CycleButton)reopened.list.controls.get(1)).value==Config.AutoExposure.SPOT
                 && reopened.list.controls.get(2).text.endsWith("4.0 EV"),"Esc lost exposure draft");
         reopened.onClose();
         cancel.onClose();
@@ -784,7 +789,9 @@ public final class MenuChecks {
                 "Quality section order");
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
                 fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
-        require(!mult.active, "No multiplier when generation is disabled");
+        require(mult.active && fg.value==FrameGen.Backend.DLSS_FG && mult.value.equals(2),"Default DLSS-FG 2x");
+        fg.next(); fg.next();
+        require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
         fg.next(); mult.next(); mult.next();
         require(mult.active && mult.value.equals(4), "DLSS can select 4x");
         fg.next();
@@ -821,8 +828,8 @@ public final class MenuChecks {
         returned.onClose();
         root.layout.footer.buttons.getFirst().press();
         var reset=page(root,0);
-        ((CycleButton)reset.list.controls.get(2)).next();
-        require(((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset clears hidden DLSS multiplier");
+        require(((CycleButton)reset.list.controls.get(2)).value==FrameGen.Backend.DLSS_FG
+                && ((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset restores the default generation profile");
         require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.DLSS,"Reset clears hidden algorithm");
         reset.onClose();
         root.onClose();

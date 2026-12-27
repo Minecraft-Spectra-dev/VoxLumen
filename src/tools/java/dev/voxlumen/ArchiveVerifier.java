@@ -194,19 +194,22 @@ public final class ArchiveVerifier {
             require(defaultsRaw != null, "Missing default.properties");
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
             Set<String> defaultSet = new HashSet<>(defaults);
-            require(defaultSet.contains("waveStrength=100") && defaultSet.contains("interactionStrength=100"),
-                    "Missing independent wave controls");
+            require(defaultSet.contains("waveStrength=107") && defaultSet.contains("interactionStrength=209")
+                    && defaultSet.contains("waveScale=130") && defaultSet.contains("waveDetail=2"),
+                    "Missing current water controls");
             require(defaultSet.contains("causticStrength=85") && defaultSet.contains("causticDispersion=100"),
                     "Missing caustic and dispersion defaults");
-            require(defaultSet.contains("autoExposure=OFF") && defaultSet.contains("exposureTenths=0"),
-                    "Missing neutral exposure defaults");
+            require(defaultSet.containsAll(Set.of("frameGen=DLSS_FG","frameGenMultiplier=2","reflex=ON_BOOST",
+                    "samples=2","diagnostics=false","shadowWidth=4","celestialTilt=9",
+                    "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=9",
+                    "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
                     "Missing rain puddle defaults");
-            require(defaultSet.contains("volumetricFire=true") && defaultSet.contains("enhancedLava=true"),
-                    "Missing independent fire and lava defaults");
-            require(defaultSet.containsAll(Set.of("volumetricLighting=true","volumeQuality=1","volumeDistance=64",
-                    "volumeDensity=100","volumeAnisotropy=55","volumeSun=100","volumeMoon=100","volumeLocal=100",
-                    "volumeLightning=100","volumeCloudShadows=100","volumeWater=100")), "Missing volumetric defaults");
+            require(defaultSet.contains("volumetricFire=false") && defaultSet.contains("enhancedLava=false"),
+                    "Missing saved fire and lava defaults");
+            require(defaultSet.containsAll(Set.of("volumetricLighting=true","volumeQuality=0","volumeDistance=64",
+                    "volumeDensity=0","volumeAnisotropy=55","volumeSun=270","volumeMoon=156","volumeLocal=145",
+                    "volumeLightning=100","volumeCloudShadows=100","volumeWater=100")), "Missing saved volumetric defaults");
 
             var descriptor = entries.get("assets/voxlumen/hyperion/settings.json");
             require(descriptor != null, "Missing optional Hyperion menu descriptor");
@@ -239,9 +242,10 @@ public final class ArchiveVerifier {
                 }
             }
             require(properties.size() == 71, "Incomplete Hyperion options");
-            require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","highCloudType=0",
-                    "highCloudCoverage=48","highCloudDensity=45","highCloudGap=1440","highCloudSpeed=140")),
-                    "Missing two-layer cloud defaults");
+            require(defaultSet.containsAll(Set.of("cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
+                    "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
+                    "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",
+                    "highCloudGap=2380","highCloudSpeed=221")), "Missing saved two-layer cloud defaults");
             require(names.contains("dev/voxlumen/HyperionPanel.class") && names.contains("dev/voxlumen/compat/HyperionPanelMixin.class")
                     && names.contains("voxlumen.hyperion.mixins.json"), "Missing optional Hyperion integration");
             require(mod.getAsJsonArray("mixins").asList().stream()

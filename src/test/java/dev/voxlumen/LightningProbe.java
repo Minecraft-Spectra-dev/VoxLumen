@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import net.minecraft.world.phys.Vec3;
 import java.nio.ByteBuffer;
-import java.util.Properties;
 import static dev.voxlumen.Geometry.*;
 import static dev.voxlumen.StormProbe.*;
 
@@ -22,7 +21,7 @@ final class LightningProbe {
         Shot shot=Shot.values()[f];
         boolean ground=shot==Shot.LIT_GROUND || shot==Shot.DARK_GROUND || shot==Shot.QUIET_GROUND;
         boolean near=ground || shot==Shot.NEAR || shot==Shot.GLASS_VIEW || shot==Shot.OPAQUE;
-        var settings=new Properties();
+        var settings=ProbeSettings.baseline();
         settings.setProperty("cloudHeight","184");
         settings.setProperty("cloudThickness","200");
         settings.setProperty("cloudSpeed","0");

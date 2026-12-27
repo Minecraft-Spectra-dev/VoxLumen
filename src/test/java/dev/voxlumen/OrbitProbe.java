@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Properties;
 import net.minecraft.world.phys.Vec3;
 
 /** Offscreen sky probes use a level camera. Row zero is the bottom of the view. */
@@ -21,7 +20,7 @@ final class OrbitProbe {
             default -> false;
         };
         boolean sky=!end && shot!=Shot.NETHER;
-        int start=Config.defaults().clouds().ceiling()+640;
+        int start=Config.parse(ProbeSettings.baseline()).clouds().ceiling()+640;
         double h=switch(shot) {
             case START -> start;
             case ENTER -> start+1;
@@ -35,7 +34,7 @@ final class OrbitProbe {
             case LOOP -> 3603;
             default -> 3;
         };
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         props.setProperty("cloudSpeed","0");
         props.setProperty("shadowWidth","0");
         if(shot==Shot.NO_CLOUDS || shot==Shot.CLEAR_END) props.setProperty("volumetricClouds","false");

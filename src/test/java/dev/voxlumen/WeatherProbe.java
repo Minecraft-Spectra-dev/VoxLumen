@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Properties;
 import net.minecraft.world.phys.Vec3;
 import static dev.voxlumen.Geometry.*;
 
@@ -15,7 +14,7 @@ final class WeatherProbe {
     static int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
         boolean aboveClear=f==37;
         if(aboveClear)f=16;
-        var properties=new Properties();
+        var properties=ProbeSettings.baseline();
         properties.setProperty("waterWaves",Boolean.toString(f>=1 && f<=5 || f>=28));
         properties.setProperty("volumetricClouds",Boolean.toString(!aboveClear && f>=6 && f<28));
         if(f==28 || f==29)properties.setProperty("waveDetail",f==28?"0":"2");

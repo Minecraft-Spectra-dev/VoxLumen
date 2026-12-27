@@ -4,7 +4,6 @@ import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import net.minecraft.world.phys.Vec3;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Properties;
 import static dev.voxlumen.StormProbe.*;
 
 /** The camera has no nearby rain particles. A road eight blocks below it
@@ -18,7 +17,7 @@ final class PuddleProbe {
 
     static int mesh(Frame frame,int f) {
         Shot shot=Shot.values()[f];
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         props.setProperty("volumetricClouds","false");
         var view=frame.sceneUpload.mapped;
         view.putFloat(44,144).putFloat(96,0).putFloat(108,0).putFloat(124,0)

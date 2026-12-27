@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import org.lwjgl.system.MemoryStack;
 import java.util.Arrays;
-import java.util.Properties;
 
 /** Real descriptor, memory, pipeline and build-info packing against a non-rendering driver double. */
 public final class MockFrame {
@@ -28,7 +27,7 @@ public final class MockFrame {
                     frame.sceneUpload.mapped.putInt(144,width).putInt(148,height).putFloat(44,120);
                     frame.sceneUpload.mapped.putFloat(Frame.SKY_OFFSET+12,i>0?1:0);
                     frame.sceneUpload.mapped.position(13*16);
-                    var settings=Config.defaults().properties();
+                    var settings=ProbeSettings.baseline();
                     if(i==1)settings.setProperty("volumetricLighting","false");
                     View.writeAtmosphere(frame.sceneUpload.mapped,new net.minecraft.world.phys.Vec3(0,i==2?850:64,0),
                             1234.5,Config.parse(settings),i>0);

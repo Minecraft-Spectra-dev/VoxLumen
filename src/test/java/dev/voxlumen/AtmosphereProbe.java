@@ -3,7 +3,6 @@ package dev.voxlumen;
 import net.minecraft.world.phys.Vec3;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Properties;
 
 final class AtmosphereProbe {
     private static final String[] ADJUSTMENTS={"baseline","temperature","tint","redGain","greenGain","blueGain",
@@ -16,7 +15,7 @@ final class AtmosphereProbe {
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
 
     private static Config.Grading adjustment(int i) {
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         String key=ADJUSTMENTS[i/2];
         int sign=i%2==0?-1:1;
         if(key.equals("monochrome")) {
@@ -63,7 +62,7 @@ final class AtmosphereProbe {
         };
         scene.putFloat(112,0).putFloat(116,height).putFloat(120,(float)Math.sqrt(1-height*height)*(f==12?1:-1))
             .putFloat(124,f==16?0:1).putFloat(140,f==17?0:1);
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         if(f==18) props.setProperty("cloudCoverage","100");
         if(f>=19 && f<=22) {
             props.setProperty("cloudCoverage","33");

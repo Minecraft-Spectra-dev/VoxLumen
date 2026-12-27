@@ -76,13 +76,13 @@ final class CausticProbe {
         if(changed)patch(water.map,shot==Shot.FROZEN,shot==Shot.REPEAT?6:0);
         if(shot==Shot.SCROLL)require(water.map.moveX==4,"Missing cache recenter");
         var cfg=switch(shot){
-            case LONG_WAVES -> new Config.Water(true,107,130,100,2,209);
+            case LONG_WAVES -> Config.defaults().water();
             case PAUSED,SCROLL,REPEAT -> new Config.Water(true,100,100,0,1,100);
             case STILL -> new Config.Water(false,100,100,100,1,100);
             case MONO -> new Config.Water(true,100,100,100,1,100,85,0);
             case OFF -> new Config.Water(true,100,100,100,1,100,0,100);
             case LOW_SUN -> new Config.Water(true,200,25,100,2,100,100,200);
-            default -> Config.defaults().water();
+            default -> new Config.Water(true,100,100,100,1,100);
         };
         double seconds=8.+Math.max(0,index-Shot.OFF.ordinal())*.17;
         water.prepare(frame,eye,size,seconds,cfg,changed,true,below,null);

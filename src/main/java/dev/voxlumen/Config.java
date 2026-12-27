@@ -92,62 +92,89 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         active = value;
         LibraryPrompts.onExternalApply(previous, value);
     }
+    // The JAR, a new installation, missing fields and both menus share one preset.
+    private static final Properties BUNDLED = loadDefaults();
+    private static Properties loadDefaults() {
+        var settings = new Properties();
+        try (var in = Config.class.getResourceAsStream("/voxlumen/default.properties")) {
+            settings.load(Objects.requireNonNull(in, "Missing VoxLumen preset"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return settings;
+    }
     public static Config parse(Properties p) {
         // 0.1.2 forced Ultra Performance on by default. Preserve an explicit native choice.
         var mode = Reconstruction.parse(p.getProperty("reconstruction",
-            "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance")) ? "NATIVE" : "QUALITY"));
-        var upscaler = Upscaler.Backend.parse(p.getProperty("upscaler"), mode);
-        var fg = FrameGen.Backend.parse(p.getProperty("frameGen"));
-        int fgMult = number(p, "frameGenMultiplier", 2, 2, 4);
-        var reflex = Reflex.Mode.parse(p.getProperty("reflex"));
-        int spp = number(p, "samples", 1, 1, 4);
-        // In 0.1.6 the PCF switch had no effect at the hard-shadow preset.
-        int oldWidth=number(p,"shadowBlur",2,0,3);
-        boolean oldPcf=oldWidth!=0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
-        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",2,0,2),spp==3?2:spp,
-            number(p,"bounces",2,1,5),number(p,"sectionsPerFrame",6,1,32),
-            number(p,"radius",10,3,32),number(p,"terrainMiB",1024,128,4096),
-            number(p,"dynamicQuads",32768,1024,131072), Boolean.parseBoolean(p.getProperty("diagnostics","true")),
-            Boolean.parseBoolean(p.getProperty("stainedGlassTexture","false")),
-            Boolean.parseBoolean(p.getProperty("handLighting","true")),
-            Boolean.parseBoolean(p.getProperty("firstPersonPlayer","true")),
-            number(p,"shadowWidth",(oldWidth*100+1)/3,0,100),
-            number(p,"sunShadowSmoothing",oldPcf?100:0,0,100),number(p,"celestialTilt",0,-80,80),
-            Boolean.parseBoolean(p.getProperty("rainPuddles","true").strip()),
-            number(p,"puddleDistance",32,1,32),
-            Boolean.parseBoolean(p.getProperty("volumetricFire","true").strip()),
-            Boolean.parseBoolean(p.getProperty("enhancedLava","true").strip()),
-            new Volumes(Boolean.parseBoolean(p.getProperty("volumetricLighting","true").strip()),
-                    number(p,"volumeQuality",1,0,2),number(p,"volumeDistance",64,8,192),
-                    number(p,"volumeDensity",100,0,300),number(p,"volumeAnisotropy",55,0,90),
-                    number(p,"volumeSun",100,0,300),number(p,"volumeMoon",100,0,300),
-                    number(p,"volumeLocal",100,0,300),number(p,"volumeLightning",100,0,300),
-                    number(p,"volumeCloudShadows",100,0,100),number(p,"volumeWater",100,0,300)),
-            new Water(Boolean.parseBoolean(p.getProperty("waterWaves","true")),
-                    number(p,"waveStrength",100,0,200),number(p,"waveScale",100,25,400),
-                    number(p,"waveSpeed",100,0,300),number(p,"waveDetail",1,0,2),
-                    number(p,"interactionStrength",100,0,300),number(p,"causticStrength",85,0,100),
-                    number(p,"causticDispersion",100,0,200)),
-            new Clouds(Boolean.parseBoolean(p.getProperty("volumetricClouds","true")),
-                    number(p,"cloudQuality",1,0,2),number(p,"cloudCoverage",55,0,100),
-                    number(p,"cloudDensity",100,0,300),number(p,"cloudNoiseDensity",100,25,400),
-                    number(p,"cloudHeight",700,96,3000),number(p,"cloudThickness",440,40,2000),
-                    number(p,"cloudSpeed",100,0,400),number(p,"cloudDetail",4,1,6),
-                    number(p,"cloudShadows",25,0,100),number(p,"cloudType",0,0,2),
-                    Boolean.parseBoolean(p.getProperty("highClouds","true")),number(p,"highCloudType",0,0,1),
-                    number(p,"highCloudCoverage",48,0,100),number(p,"highCloudDensity",45,0,200),
-                    number(p,"highCloudGap",1440,240,3600),number(p,"highCloudSpeed",140,0,400)),
-            new Grading(ToneMap.parse(p.getProperty("toneMap","ACES")),
-                    AutoExposure.parse(p.getProperty("autoExposure","OFF")),
-                    number(p,"exposureTenths",0,-40,40),
-                    number(p,"contrast",100,50,150),number(p,"saturation",100,0,200),
-                    number(p,"shadows",0,-100,100),number(p,"highlights",0,-100,100),
-                    number(p,"temperature",0,-100,100),number(p,"tint",0,-100,100),
-                    number(p,"hue",0,-180,180),number(p,"vibrance",0,-100,100),
-                    number(p,"redGain",100,0,200),number(p,"greenGain",100,0,200),number(p,"blueGain",100,0,200)));
+            "false".equalsIgnoreCase(p.getProperty("dlssUltraPerformance")) ? "NATIVE" : BUNDLED.getProperty("reconstruction")));
+        var upscaler = Upscaler.Backend.parse(mode == Reconstruction.NATIVE ? p.getProperty("upscaler") : value(p,"upscaler"), mode);
+        var fg = FrameGen.Backend.parse(value(p,"frameGen"));
+        int fgMult = number(p,"frameGenMultiplier",2,4);
+        var reflex = Reflex.Mode.parse(value(p,"reflex"));
+        int spp = number(p,"samples",1,4);
+        int width = number(p,"shadowWidth",0,100);
+        int smoothing = number(p,"sunShadowSmoothing",0,100);
+        // Only migrate an existing preset. The old medium preset must not mask a missing slider.
+        if (p.getProperty("shadowBlur") != null || p.getProperty("pcfShadows") != null) {
+            int oldWidth = number(p,"shadowBlur",2,0,3);
+            boolean oldPcf = oldWidth != 0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
+            if (p.getProperty("shadowBlur") != null) width = number(p,"shadowWidth",(oldWidth*100+1)/3,0,100);
+            smoothing = number(p,"sunShadowSmoothing",oldPcf?100:0,0,100);
+        }
+        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",0,2),spp==3?2:spp,
+            number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
+            number(p,"radius",3,32),number(p,"terrainMiB",128,4096),
+            number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"),
+            enabled(p,"stainedGlassTexture"),
+            enabled(p,"handLighting"),
+            enabled(p,"firstPersonPlayer"),
+            width,smoothing,number(p,"celestialTilt",-80,80),
+            enabled(p,"rainPuddles"),
+            number(p,"puddleDistance",1,32),
+            enabled(p,"volumetricFire"),
+            enabled(p,"enhancedLava"),
+            new Volumes(enabled(p,"volumetricLighting"),
+                    number(p,"volumeQuality",0,2),number(p,"volumeDistance",8,192),
+                    number(p,"volumeDensity",0,300),number(p,"volumeAnisotropy",0,90),
+                    number(p,"volumeSun",0,300),number(p,"volumeMoon",0,300),
+                    number(p,"volumeLocal",0,300),number(p,"volumeLightning",0,300),
+                    number(p,"volumeCloudShadows",0,100),number(p,"volumeWater",0,300)),
+            new Water(enabled(p,"waterWaves"),
+                    number(p,"waveStrength",0,200),number(p,"waveScale",25,400),
+                    number(p,"waveSpeed",0,300),number(p,"waveDetail",0,2),
+                    number(p,"interactionStrength",0,300),number(p,"causticStrength",0,100),
+                    number(p,"causticDispersion",0,200)),
+            new Clouds(enabled(p,"volumetricClouds"),
+                    number(p,"cloudQuality",0,2),number(p,"cloudCoverage",0,100),
+                    number(p,"cloudDensity",0,300),number(p,"cloudNoiseDensity",25,400),
+                    number(p,"cloudHeight",96,3000),number(p,"cloudThickness",40,2000),
+                    number(p,"cloudSpeed",0,400),number(p,"cloudDetail",1,6),
+                    number(p,"cloudShadows",0,100),number(p,"cloudType",0,2),
+                    enabled(p,"highClouds"),number(p,"highCloudType",0,1),
+                    number(p,"highCloudCoverage",0,100),number(p,"highCloudDensity",0,200),
+                    number(p,"highCloudGap",240,3600),number(p,"highCloudSpeed",0,400)),
+            new Grading(ToneMap.parse(value(p,"toneMap")),
+                    AutoExposure.parse(value(p,"autoExposure")),
+                    number(p,"exposureTenths",-40,40),
+                    number(p,"contrast",50,150),number(p,"saturation",0,200),
+                    number(p,"shadows",-100,100),number(p,"highlights",-100,100),
+                    number(p,"temperature",-100,100),number(p,"tint",-100,100),
+                    number(p,"hue",-180,180),number(p,"vibrance",-100,100),
+                    number(p,"redGain",0,200),number(p,"greenGain",0,200),number(p,"blueGain",0,200)));
+    }
+    private static String value(Properties p, String key) {
+        return p.getProperty(key, BUNDLED.getProperty(key));
+    }
+    private static boolean enabled(Properties p, String key) {
+        return Boolean.parseBoolean(value(p,key).strip());
+    }
+    private static int number(Properties p, String key, int lo, int hi) {
+        return number(p, key, Integer.parseInt(BUNDLED.getProperty(key)), lo, hi);
     }
     private static int number(Properties p, String key, int def, int lo, int hi) {
-        try { return Math.clamp(Integer.parseInt(p.getProperty(key, "").strip()), lo, hi); }
+        String raw = p.getProperty(key);
+        if (raw == null) return def;
+        try { return Math.clamp(Integer.parseInt(raw.strip()), lo, hi); }
         catch (NumberFormatException ex) { return def; }
     }
     private String serialized() {

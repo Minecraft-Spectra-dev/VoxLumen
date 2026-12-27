@@ -1,7 +1,6 @@
 package dev.voxlumen;
 
 import java.nio.ByteBuffer;
-import java.util.Properties;
 import static dev.voxlumen.Config.AutoExposure.*;
 import static dev.voxlumen.Geometry.*;
 
@@ -41,7 +40,7 @@ final class ExposureProbe {
     }
     static int mesh(Frame frame,int f) {
         var shot=shot(f);
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         props.setProperty("autoExposure",shot.mode.name());
         props.setProperty("exposureTenths",Integer.toString(shot.tenths));
         props.setProperty("toneMap","LINEAR");

@@ -66,7 +66,7 @@ public final class Checks {
     }
     private static void testVolumes() {
         var defaults=Config.defaults().volumes();
-        check(defaults.equals(new Config.Volumes(true,1,64,100,55,100,100,100,100,100,100)),"Shaft defaults");
+        check(defaults.equals(new Config.Volumes(true,0,64,0,55,270,156,145,100,100,100)),"Shaft defaults");
         var p=new Properties();
         for(String name:List.of("Quality","Distance","Density","Anisotropy","Sun","Moon","Local","Lightning","CloudShadows","Water"))
             p.setProperty("volume"+name,"999");
@@ -75,6 +75,7 @@ public final class Checks {
         check(Config.parse(p).volumes().equals(new Config.Volumes(true,0,8,0,0,0,0,0,0,0,0)),"Shaft minima");
         p.replaceAll((k,v)->"bad");
         check(Config.parse(p).volumes().equals(defaults),"Malformed shaft numbers");
+        p.setProperty("volumeDensity","100"); // Exercise the nonzero air grid independently of the preset.
         var view=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
         view.putInt(144,3840).putInt(148,2160).putFloat(44,48);
         view.putFloat(Frame.SUN_OFFSET+4,-.65f).putFloat(Frame.SUN_OFFSET+12,1);
@@ -110,7 +111,7 @@ public final class Checks {
         var cfg=Config.defaults();
         var c=cfg.clouds();
         int start=c.ceiling()+640;
-        check(c.upperVisible() && start==3460,"Default cloud ceiling");
+        check(c.upperVisible() && start==7188,"Default cloud ceiling");
         float last=0;
         for(int i=0;i<=16;i++) {
             var rise=atmosphere(start+450*i,900,cfg,true,false);
@@ -486,7 +487,7 @@ public final class Checks {
         var bad = Config.parse(p);
         check(bad.reconstruction() == Reconstruction.QUALITY && bad.bounces() == 5, "Config clamping");
         var cfg = Config.parse(new Properties());
-        check(cfg.celestialTilt() == 0 && cfg.shadowWidth() == 67 && cfg.sunShadowSmoothing() == 100
+        check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
         var legacy = new Properties();
         for (int i = 0; i <= 3; i++) for (boolean enabled : List.of(false, true)) {
@@ -511,13 +512,32 @@ public final class Checks {
                 previous[j] = value;
             }
         }
-        check(cfg.grading().equals(new Config.Grading(Config.ToneMap.ACES,0,100,100)),"Legacy grading defaults");
-        check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==0,"Legacy exposure changed");
+        check(cfg.grading().equals(new Config.Grading(Config.ToneMap.REINHARD,Config.AutoExposure.CENTER_WEIGHTED,9,103,94,0,0,0,0,0,0,100,100,100)),"Current grading defaults");
+        check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==Config.AutoExposure.CENTER_WEIGHTED.ordinal(),"Default exposure flag");
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
-        check(cfg.volumetricFire() && cfg.enhancedLava(),"Fire and lava in legacy configs");
+        check(!cfg.volumetricFire() && !cfg.enhancedLava(),"Current fire and lava defaults");
+        check(cfg.frameGen()==FrameGen.Backend.DLSS_FG && cfg.frameGenMultiplier()==2
+                && cfg.reflex()==Reflex.Mode.ON_BOOST && cfg.samples()==2,"Saved NVIDIA defaults");
+        check(!cfg.diagnostics() && cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
+        check(cfg.clouds().equals(new Config.Clouds(true,2,40,148,31,1808,1980,100,4,0,0,true,1,24,15,2380,221)),
+                "Two-layer cloud defaults");
+        for (String key : defaults.stringPropertyNames()) {
+            var partial = (Properties)defaults.clone();
+            partial.remove(key);
+            check(Config.parse(partial).equals(cfg),"Missing field did not inherit preset: "+key);
+        }
+        var explicit = new Properties();
+        explicit.setProperty("frameGen","OFF");
+        explicit.setProperty("reflex","ON");
+        explicit.setProperty("samples","1");
+        explicit.setProperty("autoExposure","OFF");
+        var manual = Config.parse(explicit);
+        check(manual.frameGen()==FrameGen.Backend.OFF && manual.reflex()==Reflex.Mode.ON && manual.samples()==1 &&
+                manual.grading().autoExposure()==Config.AutoExposure.OFF && manual.clouds().equals(cfg.clouds()),
+                "Existing manual overrides");
         for(int mask=0;mask<4;mask++) {
             var effects=new Properties();
             effects.setProperty("volumetricFire",(mask&1)==0?"true":" false ");
@@ -525,7 +545,7 @@ public final class Checks {
             var settings=Config.parse(effects);
             check(settings.volumetricFire()==((mask&1)==0) && settings.enhancedLava()==((mask&2)==0),
                     "Independent heat settings "+mask);
-            check((View.flags(settings)^View.flags(cfg))==(mask<<14),"Heat bits overlap other settings "+mask);
+            check((View.flags(settings)^View.flags(cfg))==((mask^3)<<14),"Heat bits overlap other settings "+mask);
         }
         for (double delta : new double[]{-.1, 0., .004, .016, .033, .1, .2}) {
             int bits = View.fireDelta(delta);
@@ -540,9 +560,10 @@ public final class Checks {
         puddles.setProperty("puddleDistance","1024");
         check(Config.parse(puddles).puddleDistance()==32,"Puddle maximum");
         var display=ByteBuffer.allocate(3*16).order(ByteOrder.nativeOrder());
-        View.writeGrading(display,cfg.grading());
+        View.writeGrading(display,new Config.Grading(Config.ToneMap.ACES,0,100,100));
         check(display.position()==3*16,"Display parameters ABI");
         for(int i=0;i<display.position();i+=4) check(display.getFloat(i)==0,"Neutral display parameter "+i);
+        p.setProperty("autoExposure","OFF");
         p.setProperty("toneMap","unknown");
         p.setProperty("exposureTenths","78");
         p.setProperty("saturation","-32");
@@ -556,12 +577,12 @@ public final class Checks {
         for(var mode:Config.AutoExposure.values()) {
             p.setProperty("autoExposure"," "+mode.name().toLowerCase(Locale.ROOT)+" ");
             var setting=Config.parse(p);
-            check(setting.grading().autoExposure()==mode && (View.flags(setting)^View.flags(cfg))==(mode.ordinal()<<Frame.EXPOSURE_SHIFT),
+            check(setting.grading().autoExposure()==mode && (View.flags(setting)^View.flags(cfg))==((mode.ordinal()^cfg.grading().autoExposure().ordinal())<<Frame.EXPOSURE_SHIFT),
                     "Exposure flag interferes with other settings "+mode);
         }
         View.writeGrading(display.clear(),auto.grading());
         check(display.getFloat(4)==15,"Manual +4 EV must still apply in auto mode");
-        p.remove("autoExposure");
+        p.setProperty("autoExposure","OFF");
         p.setProperty("toneMap"," AgX ");
         check(Config.parse(p).grading().toneMap()==Config.ToneMap.AGX,"Case insensitive tone map");
         p.setProperty("temperature","222");
@@ -593,12 +614,12 @@ public final class Checks {
         check(Config.parse(p).reconstruction() == Reconstruction.NATIVE && Config.parse(p).upscaler() == Upscaler.Backend.NATIVE,
                 "Retain native setting");
         p.setProperty("waveStrength", "0");
-        check(Config.parse(p).water().interactionStrength() == 100, "Old config missing interaction setting");
+        check(Config.parse(p).water().interactionStrength() == 209, "Missing settings adopt the saved defaults");
         p.setProperty("interactionStrength", "321");
         check(Config.parse(p).water().interactionStrength() == 300 && Config.parse(p).water().strength() == 0, "Wind independence");
         p.setProperty("interactionStrength", "-10");
         check(Config.parse(p).water().interactionStrength() == 0, "Interaction off");
-        check(cfg.water().causticStrength()==85 && cfg.water().causticDispersion()==100,"Legacy caustic defaults");
+        check(cfg.water().causticStrength()==85 && cfg.water().causticDispersion()==100,"Caustic defaults");
         p.setProperty("causticStrength","-1");
         p.setProperty("causticDispersion","225");
         check(Config.parse(p).water().causticStrength()==0 && Config.parse(p).water().causticDispersion()==200,

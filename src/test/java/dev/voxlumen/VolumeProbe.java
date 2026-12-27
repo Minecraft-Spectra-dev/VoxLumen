@@ -3,7 +3,6 @@ package dev.voxlumen;
 import net.minecraft.world.phys.Vec3;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Properties;
 
 import static dev.voxlumen.Geometry.*;
 import static dev.voxlumen.StormProbe.*;
@@ -43,7 +42,7 @@ final class VolumeProbe {
         };
         boolean quiet=shot==Shot.MUTED || shot==Shot.MUTED_OFF;
         boolean bolt=shot==Shot.FLASH || shot==Shot.FLASH_OFF || quiet;
-        var props=new Properties();
+        var props=ProbeSettings.baseline();
         props.setProperty("volumetricClouds",Boolean.toString(shot==Shot.CLOUD || shot==Shot.NO_CLOUD_SHADOW));
         props.setProperty("cloudCoverage","100");
         props.setProperty("cloudDensity","300");
