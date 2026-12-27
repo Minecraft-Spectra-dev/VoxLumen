@@ -118,7 +118,20 @@ float cloudVisibility(vec3 origin,vec3 d,float distance) {
     if(scene.highCloud.w>0.) trans*=layerVisibility(origin,d,distance,true);
     return trans;
 }
-vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,bool waterReflection,uint mask,float minT,bool nearWater,out float hitDist) {
+// Local, non-directional fill uses the baked corner occlusion of the
+// visible receiver. Optical paths attenuate the receiver's contribution
+// with the same Fresnel, absorption and tint as any other surface light.
+vec3 shadowFill(Surface hit,float travel) {
+    if(scene.sky.w<.5 || scene.mode.w!=IN_AIR || fillLightStrength()<=0.)return vec3(0);
+    float shade=hit.shade;
+    if((hit.flags&DYNAMIC)!=0u && (hit.flags&(PARTICLE|GLASS|15u<<8))==0u && scene.environmentGain.w>0.)
+        shade=.51+.24*hit.normal.y;
+    if(shade<=0.)return vec3(0);
+    float depth=1./(1.+.00042*travel*travel);
+    float diffuse=shade*(.35+.65*shade)*(.92+.13*hit.normal.y);
+    return vec3(.058,.066,.079)*(depth*diffuse*fillLightStrength());
+}
+vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,float waterSky,bool waterReflection,uint mask,float minT,bool nearWater,out float hitDist) {
     vec3 accum=vec3(0),atten=vec3(1);
     nearWater=nearWater || medium==IN_WATER || top!=DRY;
     float distAccum=0.;
@@ -132,13 +145,13 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         if(scene.strikeCount!=0u && medium==IN_AIR)
             accum+=atten*discharge(p,d,found?s.distance:1e5,travel);
         if (!found) {
-            vec3 bg=wet?waterAmbient():skyLight(d,true,waterReflection && hop==0);
+            vec3 bg=wet?waterAmbient(p,top,waterSky):skyLight(d,true,waterReflection && hop==0);
             return accum+atten*bg;
         }
         vec3 hitPos=p+d*s.distance;
         if (wet) {
             vec3 trans=extinctionOver(s.distance);
-            accum+=atten*waterAmbient()*(1.-trans);
+            accum+=atten*waterAmbient(p,top,waterSky)*(1.-trans);
             atten*=trans;
         } else if (medium==IN_ICE) {
             atten*=exp(-iceExtinction*s.distance);
@@ -158,8 +171,11 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
                 d=normalize(r);
                 p=hitPos-s.normal*eps;
                 medium=next;
-                if(medium==IN_WATER)top=water?scene.tide.z+hitPos.y:waterTopAtExit(p,s.waterline,top);
-                if(medium==IN_AIR)top=DRY;
+                if(medium==IN_WATER) {
+                    top=water?scene.tide.z+hitPos.y:waterTopAtExit(p,s.waterline,top);
+                    if(water)waterSky=s.skyAccess;
+                }
+                if(medium==IN_AIR){top=DRY;waterSky=0.;}
                 float tint=iceFace?.26*s.alpha:water?.05:clamp(s.alpha*.68,.03,.65);
                 atten*=mix(vec3(1),sqrt(s.base),tint);
             }
@@ -175,8 +191,11 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             vec3 hit=hitPos+s.normal*BIAS;
             vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
             if(!wet)lit+=lightningLight(hit,s.normal,mask);
-            lit+=skyLight(s.normal,false)*(.06+.18*max(s.normal.y,0));
-            color=emitted(s)+s.base*lit;
+            // A reflected cave ceiling cannot illuminate a dark pool merely
+            // because its normal points into the sky environment.
+            float access=scene.sky.w>.5 ? skyReach(s.skyAccess) : 1.;
+            if(access>0.)lit+=skyLight(s.normal,false)*(access*(.06+.18*max(s.normal.y,0)));
+            color=emitted(s)+s.base*(lit+shadowFill(s,travel+s.distance));
         }
         if(!wet) {
             float visible=cloudVisibility(p,d,s.distance);
@@ -185,7 +204,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         }
         return accum+atten*color;
     }
-    vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient() : skyLight(d,false);
+    vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient(p,top,waterSky) : skyLight(d,false);
     return accum+atten*fallback;
 }
 
@@ -201,7 +220,7 @@ void main() {
     uint medium=scene.mode.w;
     vec3 iceFill=medium==IN_ICE ? iceLight(origin,WORLD_MASK) : vec3(0);
     vec3 frost=vec3(.4,.62,1);
-    float top=scene.tide.w,surfaceSpeed=0.;
+    float top=scene.tide.w,surfaceSpeed=0.,waterSky=0.;
     bool waterSurface=false,reactive=false;
     vec2 wetGuide=vec2(0);
     uvec4 waterPath=uvec4(0);
@@ -264,7 +283,7 @@ void main() {
         if(!found) {
             if(ice) direct+=weight*frost*iceFill;
             else if(underwater)
-                throughWater(origin,direction,scene.forwardFar.w,top,recordPath,direct,weight,wetGuide,waterPath);
+                throughWater(origin,direction,scene.forwardFar.w,top,waterSky,recordPath,direct,weight,wetGuide,waterPath);
             else {
                 direct+=weight*skyLight(direction,true);
                 if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
@@ -289,7 +308,7 @@ void main() {
             weight*=t;
         }
         if(underwater && !foreground)
-            throughWater(origin,direction,hit.distance,top,recordPath,direct,weight,wetGuide,waterPath);
+            throughWater(origin,direction,hit.distance,top,waterSky,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
             float visibility=medium==IN_AIR?segmentVisibility(travel,hit.distance,hit.skyAccess):1.;
             if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
@@ -359,7 +378,7 @@ void main() {
             if (segment==0 || reflectedWeight>0.) {
                 float rDist;
                 direct+=weight*reflectedWeight*reflectedLight(foreground?vec3(0):p+eps*n,reflect(direction,optical),
-                                               travel,index,medium,top,water,foreground ? WORLD_MASK : SCENE_MASK,
+                                               travel,index,medium,top,waterSky,water,foreground ? WORLD_MASK : SCENE_MASK,
                                                foreground?BIAS:eps*.25,nearWater,rDist);
                 if(segment==0) specHitDist=rDist;
                 weight*=1.-reflectedWeight;
@@ -369,8 +388,11 @@ void main() {
             direction=normalize(r);
             // Total internal reflection above keeps the incident medium.
             medium=next;
-            if(medium==IN_WATER)top=water?scene.tide.z+p.y:waterTopAtExit(origin,hit.waterline,top);
-            if(medium==IN_AIR)top=DRY;
+            if(medium==IN_WATER) {
+                top=water?scene.tide.z+p.y:waterTopAtExit(origin,hit.waterline,top);
+                if(water)waterSky=hit.skyAccess;
+            }
+            if(medium==IN_AIR){top=DRY;waterSky=0.;}
             if(water || iceFace) {
                 if(iceFace)weight*=mix(vec3(1),sqrt(hit.base),.26*hit.alpha);
                 else if(medium==IN_WATER)weight*=mix(vec3(1),sqrt(hit.base),.09);
@@ -390,8 +412,10 @@ void main() {
         }
         if(segment==0) roughness=metal>0?.12:.90;
         response=weight*hit.base*(1.-metal-film)*(1.-.24*wet);
-        if(scene.mode.y>1u && medium==IN_AIR)
-            direct+=response*.13*diffuseDaylight(hit.skyAccess,n.y);
+        bool dryReceiver=medium==IN_AIR && segment==0;
+        vec3 fill=shadowFill(hit,travel);
+        if(scene.mode.y>1u && dryReceiver)fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
+        direct+=response*fill;
         if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
         if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
             comparison=sunVisibility(offset,n,false,true,SCENE_MASK,irradiance);
@@ -409,7 +433,7 @@ void main() {
         if(metal>0. || film>.006) {
             vec3 specular=metal*mix(vec3(1),hit.base,.68)+vec3(film);
             float mDist=0.;
-            direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,false,rayMask,BIAS,false,mDist);
+            direct+=weight*specular*reflectedLight(offset,reflect(direction,n),travel,index,medium,top,waterSky,false,rayMask,BIAS,false,mDist);
             if(segment==0) specHitDist=mDist;
         }
         if (scene.mode.y>1u) {
@@ -417,7 +441,7 @@ void main() {
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
                     |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
             pathOrigin=uvec4(floatBitsToUint(offset),flags);
-            normals.data[index]=vec4(n,hit.skyAccess);
+            normals.data[index]=vec4(n,dryReceiver?hit.skyAccess:-1.);
         }
         if(dynamicHit) direct+=response*nearby;
         else indirect+=nearby;
@@ -427,7 +451,7 @@ void main() {
     if (scene.mode.y>1u) origins.data[index]=pathOrigin;
     if (!finished) {
         vec3 fallback=medium==IN_ICE?frost*iceFill:
-                medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient():
+                medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient(origin,top,waterSky):
                 skyLight(direction,false);
         direct+=weight*fallback;
     }

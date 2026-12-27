@@ -43,14 +43,15 @@ void main(){
         float fetch=mod(sea.columns[block][layer+2],2.);
         float sky=1.;
         if(occludedMask(center,vec3(0,1,0),min(80.,scene.forwardFar.w),8u)) {
-            sky=.035;
+            sky=0.;
             for(int i=0;i<4;i++){
                 vec2 axis=(i&1)==0?vec2(.8,.0):vec2(.0,.8);
                 if(i>1)axis=-axis;
                 if(!occludedMask(center,vec3(axis.x,.6,axis.y),min(64.,scene.forwardFar.w),8u))sky+=.16;
             }
         }
-        float exposure=fetch*sky*smoothstep(.07,2.8,depth);
+        // Keep the sheltered wind floor separate from light visibility.
+        float exposure=fetch*min(1.,sky+.035)*smoothstep(.07,2.8,depth);
         sea.shore[block+AREA*layer]=vec2(depth,uintBitsToFloat(packHalf2x16(vec2(exposure,sky))));
     }
     if((scene.water.x&WATER_SUN)==0u)return;

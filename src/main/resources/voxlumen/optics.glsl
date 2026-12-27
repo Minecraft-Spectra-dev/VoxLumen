@@ -14,10 +14,6 @@ vec3 extinctionOver(float distanceM){return exp(-extinction*max(0.,distanceM));}
 float sunStrength(){
     return scene.sun.w*scene.sun.w;
 }
-vec3 waterAmbient() {
-    float day=smoothstep(-.1,.35,scene.sun.y)*scene.sky.w;
-    return vec3(.006,.066,.102)*(.084+.916*day*mix(.48,1.,scene.sun.w));
-}
 float lightTap(ivec2 p,float top,float t,vec2 q,vec3 plane) {
     if(!inside(p,LIGHT))return 0.;
     int j=layerAt(p/LIGHT_SUB,top);

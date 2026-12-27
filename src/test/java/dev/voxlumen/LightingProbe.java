@@ -6,8 +6,9 @@ import static dev.voxlumen.Geometry.*;
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
     private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
-    static final int FRAMES=SPECTATOR_SHADOW+1;
     static int opaqueQuads(int f) { return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0; }
+    private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
+    static final int FRAMES=FILL_FIRST+FillProbe.FRAMES;
     private static int selfCount;
     static int selfQuads() { return selfCount; }
     private static final int[] fullHands=new int[384*216];
@@ -29,7 +30,7 @@ final class LightingProbe {
         for(int i=0;i<4;i++) b.putFloat(i==0||i==3?-8:8).putFloat(y).putFloat(i<2?0:-40)
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
     }
-    private static void selfBox(ByteBuffer b,float r,int color,int flags) {
+    static void selfBox(ByteBuffer b,float r,int color,int flags) {
         float[][] faces={
             {-r,-r,-r, r,-r,-r, r,r,-r, -r,r,-r},
             {-r,-r, r, r,-r, r, r,r, r, -r,r, r},
@@ -44,6 +45,7 @@ final class LightingProbe {
     }
     static int mesh(Frame frame,int index) {
         selfCount=0;
+        if(index>=FILL_FIRST)return FillProbe.mesh(frame,index-FILL_FIRST);
         ByteBuffer scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
         var dst=frame.dynamicUpload.mapped.clear();
@@ -213,6 +215,7 @@ final class LightingProbe {
     }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static void pixels(ByteBuffer b,int f) {
+        if(f>=FILL_FIRST){FillProbe.pixels(b,f-FILL_FIRST);return;}
         int center=b.getInt(4*(108*384+192));
         int r=center&255,g=center>>8&255,blue=center>>16&255;
         System.out.printf("Lighting probe %d | RGB %d %d %d%n",f,r,g,blue);

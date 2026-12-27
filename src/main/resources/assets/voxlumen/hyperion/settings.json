@@ -76,7 +76,8 @@
         {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "hint": "voxlumen.hint.enhancedLava", "preview": true},
         {"id": "effects.lightning", "property": "lightning", "type": "toggle", "label": "voxlumen.lightning", "hint": "voxlumen.hint.lightning", "preview": true},
         {"id": "effects.endDragonDarkening", "property": "endDragonDarkening", "type": "slider", "label": "voxlumen.endDragonDarkening", "hint": "voxlumen.hint.endDragonDarkening", "preview": true, "min": 0, "max": 80, "step": 1, "unit": "%"},
-        {"id": "effects.nightBrightness", "property": "nightBrightness", "type": "slider", "label": "voxlumen.nightBrightness", "hint": "voxlumen.hint.nightBrightness", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+        {"id": "effects.nightBrightness", "property": "nightBrightness", "type": "slider", "label": "voxlumen.nightBrightness", "hint": "voxlumen.hint.nightBrightness", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.fillLightStrength", "property": "fillLightStrength", "type": "slider", "label": "voxlumen.fillLightStrength", "hint": "voxlumen.hint.fillLightStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "water", "label": "voxlumen.page.water", "groups": [

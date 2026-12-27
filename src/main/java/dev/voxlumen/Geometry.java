@@ -67,6 +67,7 @@ public final class Geometry {
         int[] faces();
         int[] materials();
         int[] skylight();
+        short[] shade();
         float coordinate(int model,int vertex,int axis);
         default int count() { return faces().length/3; }
         default int tint(int face) { return faces()[face*3+1]|0xff000000; }
@@ -82,14 +83,16 @@ public final class Geometry {
                 return new JoinedLayer(j.base.without(excluded),j.quads,j.tints);
             int count=count()-excluded.cardinality();
             int[] compact=new int[3*count], sky=skylight()==null ? null : new int[count];
+            short[] ambient=shade()==null ? null : new short[count];
             for(int i=0,k=0;i<count();i++) if(!excluded.get(i)) {
                 System.arraycopy(faces(),3*i,compact,3*k,3);
                 if(sky!=null)sky[k]=skylight()[i];
+                if(ambient!=null)ambient[k]=shade()[i];
                 k++;
             }
-            if(this instanceof ModelQuads m)return new ModelQuads(compact,m.models,m.materials,sky);
+            if(this instanceof ModelQuads m)return new ModelQuads(compact,m.models,m.materials,sky,ambient);
             var packed=(PackedQuads)this;
-            return new PackedQuads(compact,packed.corners(),packed.materials(),sky);
+            return new PackedQuads(compact,packed.corners(),packed.materials(),sky,ambient);
         }
     }
     /** Appends generated vertical water boundary lips without copying the section's base mesh. */
@@ -97,6 +100,7 @@ public final class Geometry {
         public int[] faces() { return base.faces(); }
         public int[] materials() { return base.materials(); }
         public int[] skylight() { return base.skylight(); }
+        public short[] shade() { return base.shade(); }
         public float coordinate(int model,int vertex,int axis) { return base.coordinate(model,vertex,axis); }
         public int count() { return base.count()+tints.length; }
         public void writeQuad(ByteBuffer dst,int number,int order) {
@@ -131,14 +135,43 @@ public final class Geometry {
         }
         return result;
     }
-    // Static, non-emissive diffuse faces have no light owner or medium data.
-    static int cornerMaterial(int flags,int sky,int corner) {
-        if((flags&(DYNAMIC|GLASS|WATER|LAVA|ICE|15<<EMISSION))!=0 ||
-                (flags&(GRASS_BASE|GRASS_OVERLAY))==(GRASS_BASE|GRASS_OVERLAY))return flags;
-        return flags|((sky>>>(8*corner))&255)<<12;
+    // Vanilla and Indigo both pack the four corner brightness bytes at +8.
+    // Preserve their directional shading and occlusion only in deep shadow.
+    // One nibble per corner fits the unused material bits on dry terrain.
+    static short[] readShade(ByteBuffer src,int count,int stride,int[] sky) {
+        short[] result=null;
+        for(int i=0,p=src.position()+8;i<count;i++,p+=stride) {
+            int light=sky==null ? 0 : sky[i];
+            if((light&0x80808080)==0x80808080)continue;
+            int packed=0;
+            for(int k=0;k<4;k++) {
+                int access=(light>>>(8*k))&255;
+                if(access>=64)continue;
+                int value=src.get(p+k)&255;
+                int shade=(value*15*(64-access)+255*32)/(255*64);
+                packed|=shade<<(4*k);
+            }
+            if(packed==0)continue;
+            if(result==null)result=new short[count];
+            result[i]=(short)packed;
+        }
+        return result;
     }
-    record ModelQuads(int[] faces, BakedQuad[] models, int[] materials, int[] skylight) implements Layer {
-        ModelQuads(int[] faces,BakedQuad[] models,int[] materials) { this(faces,models,materials,null); }
+    // Free liquid faces have no owner or encoded waterline either. Their
+    // skylight is used beyond the local surface-visibility cache, not as emission.
+    static int cornerMaterial(int flags,int sky,int corner) {
+        return cornerMaterial(flags,sky,0,corner);
+    }
+    static int cornerMaterial(int flags,int sky,int shade,int corner) {
+        int medium=flags&(GLASS|WATER);
+        if((flags&(DYNAMIC|LAVA|ICE|SEALED|15<<EMISSION))!=0 ||
+                (medium!=0 && medium!=(GLASS|WATER)) ||
+                (flags&(GRASS_BASE|GRASS_OVERLAY))==(GRASS_BASE|GRASS_OVERLAY))return flags;
+        int fill=medium==0 ? (shade>>>(4*corner))&15 : 0;
+        return flags|((sky>>>(8*corner))&255)<<12|fill<<20;
+    }
+    record ModelQuads(int[] faces, BakedQuad[] models, int[] materials, int[] skylight, short[] shade) implements Layer {
+        ModelQuads(int[] faces,BakedQuad[] models,int[] materials) { this(faces,models,materials,null,null); }
         public float coordinate(int model,int vertex,int axis) {
             return models[model].position(vertex).get(axis);
         }
@@ -149,13 +182,14 @@ public final class Geometry {
             BakedQuad quad=models[index];
             int flags=instanceMaterial(materials[index],p);
             int sky=skylight==null ? 0 : skylight[number];
+            int ambient=shade==null ? 0 : shade[number];
             for(int k=0;k<4;k++) {
                 int src=(order>>>(k*2))&3;
                 Vector3fc v=quad.position(src);
                 long uv=quad.packedUV(src);
                 dst.putFloat(x+v.x()).putFloat(y+v.y()).putFloat(z+v.z())
                     .putFloat(UVPair.unpackU(uv)).putFloat(UVPair.unpackV(uv))
-                    .putInt(tint).putInt(cornerMaterial(flags,sky,src));
+                    .putInt(tint).putInt(cornerMaterial(flags,sky,ambient,src));
             }
         }
     }
@@ -220,7 +254,7 @@ public final class Geometry {
             if(a instanceof JoinedLayer x && b instanceof JoinedLayer y)
                 return Arrays.equals(x.quads,y.quads) && Arrays.equals(x.tints,y.tints) && sameLayer(x.base,y.base);
             if(!Arrays.equals(a.faces(),b.faces()) || !Arrays.equals(a.materials(),b.materials()) ||
-                    !Arrays.equals(a.skylight(),b.skylight()))return false;
+                    !Arrays.equals(a.skylight(),b.skylight()) || !Arrays.equals(a.shade(),b.shade()))return false;
             if(a instanceof PackedQuads x && b instanceof PackedQuads y)return Arrays.equals(x.corners(),y.corners());
             return a instanceof ModelQuads x && b instanceof ModelQuads y && Arrays.equals(x.models,y.models);
         }
@@ -255,7 +289,9 @@ public final class Geometry {
         for (int i=0; i<materials.length; i++) {
             materials[i]=material(base,models.get(i),atlas);
         }
-        return new ModelQuads(faces,models.toArray(BakedQuad[]::new),materials,readSkylight(src,count,stride));
+        int[] sky=readSkylight(src,count,stride);
+        return new ModelQuads(faces,models.toArray(BakedQuad[]::new),materials,sky,
+                base==GLASS ? null : readShade(src,count,stride,sky));
     }
 
     static int material(int base,BakedQuad quad,BlockSpriteIndex atlas) {

@@ -488,19 +488,31 @@ public final class Checks {
         b.putLong(44,0xf000818052011004L);
         int[] sky=Geometry.readSkylight(b,2,24);
         check(Arrays.equals(sky,new int[]{0,0xf0815210}) && b.position()==8,"Lost sky corner samples");
+        var corners=ByteBuffer.allocate(8+2*32).order(ByteOrder.nativeOrder()).position(8);
+        corners.putInt(16,0xffaa5500).putInt(48,-1);
+        short[] shades=Geometry.readShade(corners,2,32,new int[]{0,0xf0402000});
+        check(Arrays.equals(shades,new short[]{(short)0xfa50,0x008f}) && corners.position()==8,
+                "Corner occlusion or skylight fade lost in a strided buffer");
+        check(Geometry.readShade(corners,2,32,new int[]{0x40404040,0xf0f0f0f0})==null,
+                "Daylit sections should not allocate cave shading");
         for(int i=0;i<4;i++) {
             int light=sky[1]>>>(8*i)&255;
             check(Geometry.cornerMaterial(Geometry.CUTOUT,sky[1],i)==(Geometry.CUTOUT|light<<12),"Sky encoding");
+            int water=Geometry.GLASS|Geometry.WATER;
+            check(Geometry.cornerMaterial(water,sky[1],shades[0],i)==(water|light<<12),"Fill turned water into a pane join");
+            check(Geometry.cornerMaterial(water,sky[1],i)==(water|light<<12),"Water sky encoding");
             for(int flags:new int[]{Geometry.GLASS,Geometry.ICE,Geometry.LAVA,Geometry.DYNAMIC,Geometry.WATER,
+                    water|Geometry.SEALED,Geometry.GLASS|Geometry.FULL_GLASS|56<<12,
                     14<<Geometry.EMISSION | 0x916<<12})
-                check(Geometry.cornerMaterial(flags,sky[1],i)==flags,"Sky overwrote material data");
+                check(Geometry.cornerMaterial(flags,sky[1],shades[0],i)==flags,"Fill overwrote material data");
         }
         var packed=new PackedQuads(faces,new int[2*4*6],new int[]{Geometry.CUTOUT,Geometry.CUTOUT},
-                new int[]{0x10203040,sky[1]});
+                new int[]{0x10203040,sky[1]},shades);
         var excluded=new BitSet(); excluded.set(0);
         var subset=packed.without(excluded);
         check(Arrays.equals(subset.faces(),Arrays.copyOfRange(faces,3,6))
-                && Arrays.equals(subset.skylight(),new int[]{sky[1]}),"Mesh split lost face skylight");
+                && Arrays.equals(subset.skylight(),new int[]{sky[1]})
+                && Arrays.equals(subset.shade(),new short[]{shades[1]}),"Mesh split lost corner lighting");
         expectFailure(() -> Geometry.readFaces(b, 2, 24, 1));
         expectFailure(() -> Geometry.readFaces(b, 9, 24, 2));
         expectFailure(() -> Geometry.readFaces(b, 2, 16, 2));

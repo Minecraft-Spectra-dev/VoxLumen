@@ -79,11 +79,14 @@ vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
 }
 vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
 
-// The section light engine propagates a low-frequency sky signal through
-// openings. Use it for diffuse daylight only, with less fill below overhangs.
+// Suppress the weakest propagated skylight step, then fade in smoothly
+// to prevent interpolated corner values from lighting a whole dark face.
+float skyReach(float access) {
+    return access*access*(1.5-.5*access)*smoothstep(1./15.,2./15.,access);
+}
+// A low-frequency estimate of the daylight lost at the diffuse path limit.
 vec3 diffuseDaylight(float access,float up) {
-    float reach=access*mix(.37,1.,access);
-    float amount=reach*daylight()*scene.sky.w*mix(.24,1.,scene.sun.w);
+    float amount=skyReach(access)*daylight()*scene.sky.w*mix(.24,1.,scene.sun.w)*fillLightStrength();
     vec3 tint=mix(vec3(1.,.48,.29),vec3(1.,.77,.65),access);
     return tint*(amount*(1.+.82*min(0.,up)));
 }

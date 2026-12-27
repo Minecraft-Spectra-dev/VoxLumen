@@ -69,7 +69,7 @@ final class TerrainProbe {
             }
             models[i]=new BakedQuad(pos[0],pos[1],pos[2],pos[3],uv[0],uv[1],uv[2],uv[3],null,null);
         }
-        return new ModelQuads(packed.faces().clone(),models,packed.materials(),packed.skylight());
+        return new ModelQuads(packed.faces().clone(),models,packed.materials(),packed.skylight(),packed.shade());
     }
     static void checkCpu() {
         checkReplacement();
@@ -210,6 +210,14 @@ final class TerrainProbe {
         packed.faces()[1]^=1;
         var relit=new PackedQuads(packed.faces(),packed.corners(),packed.materials(),new int[]{0xf0f0f0f0,0});
         require(!original.sameRendering(new Terrain(relit,copy.cutout(),null)),"Changed corner sky light ignored");
+        var cave=new PackedQuads(packed.faces(),packed.corners(),packed.materials(),null,new short[]{(short)0xf951,0});
+        require(!original.sameRendering(new Terrain(cave,copy.cutout(),null)),"Changed corner occlusion ignored");
+        for(var layer:List.of(cave,vanilla(cave))) {
+            var buffer=ByteBuffer.allocate(QUAD).order(ByteOrder.nativeOrder());
+            layer.writeQuad(buffer,0,0x1b);
+            for(int k=0;k<4;k++)
+                require((buffer.getInt(k*STRIDE+24)>>>20&15)==(0x159f>>>(4*k)&15),"Rotated corner occlusion");
+        }
         var lamp=new Light(0,1,2,1,1,1,1,0);
         require(!original.sameRendering(new Terrain(copy.solid(),copy.cutout(),null,List.of(lamp))),"Changed emitter ignored");
         var lip=new JoinedLayer(packed,new float[12],new int[]{-1});

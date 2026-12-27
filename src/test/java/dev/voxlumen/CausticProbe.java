@@ -179,7 +179,7 @@ final class CausticProbe {
             }
             case LONG_WAVES -> require(sd>.24 && peak<6 && peak>1.20,"Poor long-wave focus");
             case STILL,FROZEN,NIGHT -> require(sd<.05,"Wave pattern on still water, under ice or at night");
-            case SHADE -> require(peak<.02,"Light leaked under a roof");
+            case SHADE -> require(peak<.0001,"Light leaked under a roof");
             case LOW_SUN -> require(mean>.1 && peak<32,"Invalid low-angle caustics");
         }
     }

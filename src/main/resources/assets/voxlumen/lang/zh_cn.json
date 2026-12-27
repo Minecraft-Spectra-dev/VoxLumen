@@ -391,5 +391,7 @@
   "voxlumen.sunHalo": "太阳光晕",
   "voxlumen.hint.sunHalo": "调节太阳周围由大气散射形成的辉光。与镜头炫光分开控制。",
   "voxlumen.nightBrightness": "夜间亮度",
-  "voxlumen.hint.nightBrightness": "调整主世界的月光和夜空亮度。发光方块和手动曝光补偿保持不变。"
+  "voxlumen.hint.nightBrightness": "调整主世界的月光和夜空亮度。发光方块和手动曝光补偿保持不变。",
+  "voxlumen.fillLightStrength": "间接补光强度",
+  "voxlumen.hint.fillLightStrength": "调节天光反射补光和洞穴暗部亮度。洞内按方块四角的遮挡保留明暗层次。0% 关闭补光，保留路径追踪的反射。"
 }

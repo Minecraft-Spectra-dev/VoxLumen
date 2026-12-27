@@ -73,18 +73,28 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     return surfaceSun(p,n,wet,top,SCENE_MASK);
 }
 
+// Scattering redistributes available light. Near the eye use the cached
+// sky probes, then fade to the actual water face's interpolated skylight.
+// A sealed pool can still receive local lights through water_volume.comp.
+vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
+    if(scene.sky.w<.5 || top==DRY)return vec3(0);
+    float visible=skyReach(surfaceAccess);
+    if((scene.water.x&LOCAL_WATER)!=0u) {
+        vec2 local=origin.xz+scene.tide.xy;
+        float w=apron(local);
+        if(w>0.)visible=mix(visible,surfaceSky(local,top),w);
+    }
+    float depth=max(0.,top-scene.tide.z-origin.y-3.);
+    float illumination=mix(.024*nightBrightness(),1.,daylight())*mix(.48,1.,scene.sun.w);
+    return vec3(.006,.066,.102)*(visible*illumination*exp(-.072*depth));
+}
+
 // Integrate all wet segments. Keep the first visible one for the spatially
 // varying shaft pass, and never extend absorption into air or transparent glass.
-void throughWater(vec3 origin,vec3 direction,float len,float top,bool representativeRay,
+void throughWater(vec3 origin,vec3 direction,float len,float top,float surfaceAccess,bool representativeRay,
                   inout vec3 direct,inout vec3 weight,inout vec2 guide,inout uvec4 path) {
     vec3 trans=extinctionOver(len);
-    vec3 fog=waterAmbient();
-    if(top==DRY)fog*=.085;
-    else if((scene.water.x&LOCAL_WATER)!=0u) {
-        vec2 local=origin.xz+scene.tide.xy;
-        fog*=mix(1.,.14+.86*surfaceSky(local,top),apron(local));
-        fog*=.09+.91*exp(-.072*max(0.,top-scene.tide.z-origin.y-3.));
-    }
+    vec3 fog=waterAmbient(origin,top,surfaceAccess);
     direct+=weight*fog*(1.-trans);
     if((scene.water.x&WATER_SCATTER)!=0u && guide.x==0. && len>.012 &&
        (top!=DRY || (scene.lightCount>0. && scene.volumeLight.y>0.))) {
@@ -157,7 +167,7 @@ void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     vec3 foamN=normalize(mix(vec3(0,1,0),n,.48));
     vec3 samplePos=p+vec3(0,.006,0);
     float sky=surfaceSky(local,y);
-    vec3 light=sky*(vec3(.006,.011,.021)+vec3(.20,.27,.33)*daylight()*scene.sky.w);
+    vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
     if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;
     float surfaceRatio=whiteFoam/max(.001,whiteFoam+subsurface);

@@ -20,7 +20,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
     public record Effects(boolean adaptiveRendering, boolean precipitation, boolean lightning,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
-                          int nightBrightness) {}
+                          int nightBrightness, int fillLightStrength) {}
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -168,7 +168,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                         number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80),
                         enabled(p,"atmosphere"),number(p,"fogDensity",0,200),
                         number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
-                        number(p,"nightBrightness",0,200)),
+                        number(p,"nightBrightness",0,200),number(p,"fillLightStrength",0,200)),
             new Grading(ToneMap.parse(value(p,"toneMap")),
                     AutoExposure.parse(value(p,"autoExposure")),
                     number(p,"exposureTenths",-40,40),
@@ -273,6 +273,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     skySaturation=%d
                     sunHalo=%d
                     nightBrightness=%d
+                    fillLightStrength=%d
                     # ACES, AGX, REINHARD, LINEAR.
                     toneMap=%s
                     # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
@@ -305,7 +306,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             effects.adaptiveRendering,effects.precipitation,effects.lightning,
                             effects.cloudResolution,effects.endSkyDetail,effects.endDragonDarkening,
                             effects.atmosphere,effects.fogDensity,effects.skySaturation,
-                            effects.sunHalo,effects.nightBrightness,
+                            effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,
                             grading.vibrance,grading.redGain,grading.greenGain,grading.blueGain);

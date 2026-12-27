@@ -40,7 +40,7 @@ layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertice
 struct Surface {
     vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
-    float skyAccess;
+    float skyAccess,shade;
 };
 const uint NO_OWNER=0x3ffffffu;
 uint ownerOf(uint instance,uint flags) {
@@ -327,12 +327,22 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
-    // Bits 12..19 are free only on unlit diffuse terrain. The sky field is
-    // per vertex, unlike material IDs, and is interpolated across both triangles.
+    // Geometry.cornerMaterial shares bits 12..19 between diffuse sky access
+    // and free water surfaces. Strip them before decoding solid interfaces.
     hit.skyAccess=0.;
-    if(!grass && (hit.flags&(GLASS|WATER|LAVA|ICE|DYNAMIC|(15u<<8)))==0u) {
+    hit.shade=0.;
+    uint mediumFlags=hit.flags&(GLASS|WATER);
+    if(!grass && (hit.flags&(LAVA|ICE|DYNAMIC|SEALED|(15u<<8)))==0u &&
+       (mediumFlags==0u || mediumFlags==(GLASS|WATER))) {
         hit.skyAccess=cornerSky(a,b,c,weights);
         hit.flags&=~(255u<<12);
+        if(mediumFlags==0u) {
+            // The same wall can be seen directly or in a pool's reflection.
+            // Programs that never read shade eliminate this interpolation.
+            uvec3 corners=(uvec3(a.material,b.material,c.material)>>20)&15u;
+            hit.shade=dot(weights,vec3(corners))*(1./15.);
+            hit.flags&=~(15u<<20);
+        }
     }
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
