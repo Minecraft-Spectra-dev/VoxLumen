@@ -1396,6 +1396,13 @@ public final class Checks {
         }
         check(Geometry.glass("glass") == Geometry.GLASS && Geometry.glass("spyglass") == 0, "Clear glass");
         check(Geometry.glass("tinted_glass") == (Geometry.GLASS | 17 << 24), "Tinted glass");
+        for(String prefix:List.of("","exposed_","weathered_","oxidized_"))
+            check(Geometry.material(Geometry.CUTOUT,"block/"+prefix+"copper_grate",0)==(Geometry.CUTOUT|Geometry.GRATE),
+                    "One-sided copper grate "+prefix);
+        check(Geometry.material(Geometry.CUTOUT,"block/iron_bars",0)==Geometry.CUTOUT,"Double-sided bars");
+        check(Geometry.material(0,"block/copper_grate",0)==Geometry.GRATE,"Packed grate atlas lookup");
+        check(Geometry.material(Geometry.CUTOUT|Geometry.DYNAMIC,"block/copper_grate",0)==(Geometry.CUTOUT|Geometry.DYNAMIC),
+                "Held grate is not an End portal");
         int[] corners = new int[24];
         for (int i = 0; i < 4; i++) {
             corners[6 * i] = Float.floatToIntBits(i == 0 || i == 3 ? .15f : .35f);

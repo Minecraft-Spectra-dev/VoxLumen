@@ -14,6 +14,7 @@ const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
 const uint SOUL=1u<<27, COPPER=1u<<28;
 const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|(31u<<24);
 const uint END_PORTAL=DYNAMIC|(1u<<27), NETHER_PORTAL=2u<<27;
+const uint GRATE=1u<<27;
 #ifdef TRACE_PORTALS
 vec3 endPortalSurface(uint starSlot,uint skySlot,vec3 ray);
 #endif
@@ -218,6 +219,10 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     bool grass=pairedGrass(a.material);
+    // A grate is a single outward-facing cutout shell. Testing its far
+    // face a second time would close most holes, including in shadows.
+    if(!grass && portal==GRATE && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
+        return false;
     vec2 uv=interpUv(a,b,c,bary);
 #ifdef TRACE_FIRE
     uint effect=a.material&PARTICLE_KIND;
@@ -244,13 +249,10 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     }
     return alpha>=.28;
 }
-bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
+bool acceptShadow(uint material,uint id,uint group,uint prim,vec2 bary,vec3 ray) {
     float density;
     Flame fire;
-    return acceptMaterial(material,id,group,prim,bary,shadow,primary,point,vec3(0),0.,density,fire);
-}
-bool acceptHit(uint id,uint group,uint prim,vec2 bary,bool shadow,bool primary,vec3 point) {
-    return acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,bary,shadow,primary,point);
+    return acceptMaterial(material,id,group,prim,bary,true,false,vec3(0),ray,0.,density,fire);
 }
 
 uint shadowDye(uint material) {
@@ -315,7 +317,7 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
             }
             continue;
         }
-        if(acceptMaterial(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
+        if(acceptShadow(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),d))
             rayQueryConfirmIntersectionEXT(q);
     }
     if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT)return vec3(0);
@@ -337,10 +339,10 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
-        if (acceptHit(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
-                      rayQueryGetIntersectionGeometryIndexEXT(q,false),
-                      rayQueryGetIntersectionPrimitiveIndexEXT(q,false),
-                      rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
+        uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
+        uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
+        uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        if(acceptShadow(candidateMaterial(id,group,prim),id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),d))
             rayQueryConfirmIntersectionEXT(q);
     }
     return rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT

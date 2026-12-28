@@ -39,6 +39,8 @@ public final class Geometry {
     static final int GLOW=3<<27;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
     static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
+    // End portals are dynamic. On static cutouts this tag marks the front-only grate shell.
+    static final int GRATE=1<<27;
     // On dynamic particles with no flame kind the same bits identify smoke
     // and lava droplets. LightCoordsUtil only uses the low byte of each half.
     static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
@@ -387,6 +389,7 @@ public final class Geometry {
             return (flags&~GLASS)|fire|Math.clamp(level,0,15)<<EMISSION;
         }
         flags|=glass(id);
+        if(id.endsWith("copper_grate") && (flags&DYNAMIC)==0)flags|=GRATE;
         // Retain the real block light level and owner. Dark ores get no
         // cube-shaped emitter in LightSet, only the sampled mineral radiance.
         switch(id) {

@@ -9,6 +9,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.IceBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.TransparentBlock;
+import net.minecraft.world.level.block.WaterloggedTransparentBlock;
 import net.minecraft.world.level.block.SlimeBlock;
 import net.minecraft.world.level.material.FluidIds;
 import java.util.Arrays;
@@ -73,8 +74,10 @@ public final class WaterBoundary {
         return GLASS|solid|((code*7)<<12);
     }
     public static boolean glassBlock(Block block){
-        // Panes have a real fluid volume in their own cell when waterlogged.
-        return block instanceof TransparentBlock || block instanceof SlimeBlock;
+        // Grates (waxed and weathering) are TransparentBlock subclasses, but
+        // their cutout faces and the fluid in their holes are separate surfaces.
+        return block instanceof SlimeBlock ||
+                (block instanceof TransparentBlock && !(block instanceof WaterloggedTransparentBlock));
     }
     static int glassCell(String id) {
         return GLASS_BLOCK|((glass(id)>>>GLASS_COLOR)<<5);

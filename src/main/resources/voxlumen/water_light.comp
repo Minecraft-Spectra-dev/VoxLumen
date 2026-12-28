@@ -21,7 +21,7 @@ float clearance(vec3 p,vec3 d,float limit,bool trackDye){
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
         uint material=candidateMaterial(id,group,prim);
         if(trackDye && shadowDye(material)!=0u)dyed=true;
-        if(acceptMaterial(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),true,false,vec3(0)))
+        if(acceptShadow(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),d))
             rayQueryConfirmIntersectionEXT(q);
     }
     float depth=rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT?

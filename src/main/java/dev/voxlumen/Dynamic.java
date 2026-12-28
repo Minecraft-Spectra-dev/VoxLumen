@@ -442,7 +442,7 @@ public final class Dynamic implements VertexConsumer {
     private void baked(BakedQuad quad, PoseStack.Pose p, int[] colors, int tint) {
         var m = quad.materialInfo();
         int i = m==null ? -1 : m.tintIndex();
-        int flags=material(CUTOUT,quad,BlockSpriteIndex.current())&~(GRASS_BASE|GRASS_OVERLAY);
+        int flags=material(CUTOUT|DYNAMIC,quad,BlockSpriteIndex.current())&~(GRASS_BASE|GRASS_OVERLAY);
         if(heldItem!=null && !heldItem.name.isEmpty())
             flags=(flags&~(15<<EMISSION)) | (heldItem.level<<EMISSION) | heldItem.glass;
         begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags,true);

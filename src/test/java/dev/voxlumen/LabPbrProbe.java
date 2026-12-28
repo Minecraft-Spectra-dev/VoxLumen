@@ -157,7 +157,7 @@ final class LabPbrProbe implements AutoCloseable {
         var b=frame.dynamicUpload.mapped.clear();
         for(int i=0;i<8;i++) {
             int flags=i==2?DYNAMIC|(slot<<TEXTURE):0;
-            if(i==5 && f>=4)flags=CUTOUT;
+            if(i==5 && f>=4)flags=material(CUTOUT,"block/copper_grate",0);
             int tint=f>=GLOSSY && f<OFF && i<=1?0xff208044:-1;
             for(int k=0;k<4;k++) {
                 float u=k==0||k==3?0:1,v=k<2?1:0;
@@ -179,7 +179,13 @@ final class LabPbrProbe implements AutoCloseable {
             b.putFloat(-1.5f+1.5f*u).putFloat(-1.5f*v).putFloat(-3)
                     .putFloat(.94f).putFloat(.5f).putInt(-1).putInt(7<<EMISSION);
         }
-        return 10;
+        // An opaque texel on the far side must not close the hole in front.
+        for(int k=0;k<4;k++) {
+            float u=k==0||k==3?1:0,v=k<2?1:0;
+            b.putFloat(-1.25f+1.25f*u).putFloat(-1.25f*v).putFloat(-2.5f)
+                    .putFloat(.69f).putFloat(.5f).putInt(-1).putInt(material(CUTOUT,"block/copper_grate",0));
+        }
+        return 11;
     }
 
     public void close() {
