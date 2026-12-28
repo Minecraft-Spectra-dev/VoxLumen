@@ -153,7 +153,9 @@ void main() {
             visibility+=sw*transmission[slot+i+j*12];
             shadowWeights+=sw;
         }
-        if(!denoise || extent>denoiseRadius) continue;
+        // An unsampled diffuse tap (negative red) still carries a current,
+        // full-resolution shadow sample. Only omit it from the GI estimate.
+        if(!denoise || extent>denoiseRadius || tap.rgb.r<0.) continue;
         // Transmitted light is more visible through a thin ice sheet. Use
         // the same taps but distribute their weight more evenly behind it.
         float geom=alignment;
@@ -186,7 +188,7 @@ void main() {
     float mean=luma(average);
     float sigma=sqrt(max(0,second/max(wsum,.0001)-mean*mean));
     // Never average primary albedo or the sharp visibility term.
-    vec3 curr=mix(center.rgb,average,moving?1.0:(strong?.99:.81));
+    vec3 curr=mix(center.rgb,average,(moving || center.rgb.r<0.)?1.0:(strong?.99:.81));
     float peak=max(moving?.025:.08,mean+2.1*sigma);
     curr*=min(1,peak/max(.00001,luma(curr)));
     vec2 oldPixel;

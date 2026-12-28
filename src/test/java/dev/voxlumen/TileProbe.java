@@ -7,9 +7,11 @@ import static dev.voxlumen.Geometry.*;
 /** A moving colored occluder on a fixed plane. Exercise odd edges, history
  * rotation, motion, disappearance and block replacement without screenshots. */
 final class TileProbe {
-    static final int PAN=45, PRIMARY=PAN;
-    static final int W=383, H=215, ANIMATED=PRIMARY+8, FRAMES=ANIMATED+7;
+    static final int PAN=45, PRIMARY=PAN+7, SUBMERGED=PRIMARY+8;
+    static final int W=383, H=215, ANIMATED=SUBMERGED+10, DEEP=ANIMATED+7, FULL=DEEP+2, FRAMES=FULL+3;
     NativeTiles tiles=new NativeTiles();
+    private double baseline;
+    private int waterPairs;
     private final int[] reference=new int[W*H];
 
     private static int left(int frame) {
@@ -25,6 +27,37 @@ final class TileProbe {
 
     int mesh(Frame frame,int f) {
         var out=frame.dynamicUpload.mapped.clear();
+        if(f>=FULL) {
+            frame.sceneUpload.mapped.putInt(Frame.FLAGS_OFFSET,2|((f==FULL?4:1)<<8))
+                    .putInt(172,CameraMedium.WATER.ordinal()).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY)
+                    .putFloat(108,1).putFloat(124,0);
+            frame.worldQuads=0;
+            if(f==FULL+2) {
+                // Distant sun-facing receivers can share a full 2x2 footprint.
+                frame.sceneUpload.mapped.putFloat(124,1);
+                quad(out,-9,9,-7,-1,0);
+            } else quad(out,-9,9,-4,-1,f==FULL?0:METAL);
+            return 1;
+        }
+        if(f>=DEEP) {
+            // Valid history isolates the adaptive toggle from the first-frame fallback.
+            frame.sceneUpload.mapped.putInt(Frame.EFFECTS,Frame.NO_ADAPTIVE)
+                    .putInt(Frame.FLAGS_OFFSET,2|(1<<8)).putInt(172,CameraMedium.WATER.ordinal())
+                    .putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY).putFloat(108,1).putFloat(124,0);
+            frame.worldQuads=0;
+            if(f==DEEP) {
+                // Beyond the 88-block adaptive horizon even blue is below
+                // the response threshold. A nearby emitter is still visible.
+                quad(out,-120,120,-96,-1,0);
+                quad(out,.1f,96,-90,-1,15<<EMISSION);
+            } else {
+                // Every diffuse ray that reaches the panel travels over 48
+                // blocks, but the centre of the panel is inside the 72-block limit.
+                quad(out,-9,9,-4,-1,0);
+                quad(out,-96,96,52,-1,15<<EMISSION);
+            }
+            return 2;
+        }
         if(f>=ANIMATED) {
             // Change only the material sample. Neither the light list nor the
             // geometry can tell the cache that the next atlas frame is visible.
@@ -41,8 +74,38 @@ final class TileProbe {
             quad(out,-7,7,-4,0xff000000,0);
             return 4;
         }
-        if(f>=PRIMARY)return primaryScene(frame,out,f-PRIMARY);
+        boolean wet=f>=SUBMERGED;
+        if(f>=PRIMARY && !wet)return primaryScene(frame,out,f-PRIMARY);
         frame.worldQuads=1;
+        if(f>=PAN) {
+            // All illumination on the back wall comes from behind the eye.
+            // Translate by two near-plane pixels per frame. Include a cut
+            // and a two-sample frame with a fresh set of directions.
+            int step=f-(wet?SUBMERGED:PAN);
+            var data=frame.sceneUpload.mapped;
+            data.putFloat(96,2*4.8f/W).putFloat(108,step==0 || step==5?0:1).putFloat(124,0);
+            if(step==6) data.putInt(Frame.FLAGS_OFFSET,2|(2<<8));
+            if(wet) {
+                // No surface above the camera. This isolates the attenuated
+                // diffuse return from wave motion, the sun and the sky.
+                data.putInt(172,CameraMedium.WATER.ordinal()).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY);
+                if(step<3)data.putFloat(96,0);
+                if(step==7)data.putInt(Frame.EFFECTS,Frame.NO_ADAPTIVE);
+                if(step==8)data.putInt(Frame.FLAGS_OFFSET,1|(1<<8));
+                if(step==9) {
+                    var lights=new LightSet();
+                    lights.add(new Light(0,0,-7,1,1,1,1,0),0,0,0);
+                    lights.write(data);
+                }
+            }
+            int l=61-2*step;
+            quad(out,(2f*l/W-1)*2.4f,(2f*(l+33)/W-1)*2.4f,-2,0xff0000ff,DYNAMIC|CUTOUT);
+            // The odd edge splits a pair of parallel, but not coplanar, faces.
+            quad(out,(2f*117/W-1)*3.6f,(2f*145/W-1)*3.6f,-3,0xff00ff00,0);
+            quad(out,-9,9,-4,0xffff0000,0);
+            quad(out,-96,96,.1f,0xffcccccc,9<<EMISSION);
+            return 4;
+        }
         frame.sceneUpload.mapped.putFloat(108,f==0 || f==35 ? 0:1);
         if (f==31) tiles.reset();
         int l=left(f);
@@ -51,7 +114,64 @@ final class TileProbe {
         return 2;
     }
 
+    private static int channel(int x,int step) {
+        int l=61-2*step;
+        return x>=l && x<l+33?0:x>=117 && x<145?8:16;
+    }
+
+    private void verifyMotion(int f,ByteBuffer pixels,ByteBuffer samples) {
+        boolean wet=f>=SUBMERGED;
+        int step=f-(wet?SUBMERGED:PAN);
+        int skipped=0,lit=0,count=0;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++) {
+            int i=y*W+x, shift=channel(x,step), rgb=pixels.getInt(i*4)&0xffffff;
+            if((rgb&~(255<<shift))!=0)throw new AssertionError("Pan silhouette "+f+" at "+x+","+y);
+            if(x>=W*3/4) {
+                lit+=rgb>>>16;
+                count++;
+            }
+            if(samples.getInt(i*16)!=0xbc00)continue; // Half precision (-1, 0).
+            skipped++;
+            int dx=(x&~1)|(((y>>1)^f)&1),dy=(y&~1)|(((x>>1)^(f>>1))&1);
+            if(shift==0 || dx>=W || dy>=H || shift!=channel(dx,step) || samples.getInt((dy*W+dx)*16)==0xbc00)
+                throw new AssertionError("Invalid motion partner "+f+" at "+x+","+y);
+        }
+        double brightness=(double)lit/count;
+        if(step==0)baseline=brightness;
+        if(brightness<(wet?130:180) || ((!wet || step<=4) && Math.abs(brightness-baseline)>5))
+            throw new AssertionError("Motion bounce brightness "+f+" "+brightness+" vs "+baseline);
+        boolean adaptive=(step>0 && step<=4) || step==6;
+        if(adaptive ? skipped<W*H*.4 || skipped>W*H*.5 : skipped!=0)
+            throw new AssertionError("Unexpected motion irradiance count "+f+" "+skipped);
+        if(wet)waterPairs+=skipped;
+        if(f==ANIMATED-1)System.out.println("Submerged diffuse PASS: "+waterPairs+" of "+(5*W*H)+
+                " shared receivers, cuts, 1/2 spp, disabled adaptive, standard filter and local lighting");
+        if(f==PRIMARY-1)System.out.println("Native motion PASS: cuts, silhouettes, odd edges and 1/2 spp");
+    }
+
     void verify(Frame frame,int f,ByteBuffer pixels,ByteBuffer samples) {
+        if(f>=FULL) {
+            int skipped=0;
+            for(int i=0;i<W*H;i++)if(samples.getInt(i*16)==0xbc00)skipped++;
+            if(f==FULL+2 ? skipped<W*H*.70 || skipped>W*H*.75 : skipped!=0)
+                throw new AssertionError("Wrong full-rate or distant receiver count "+skipped+" at "+f);
+            if(f==FRAMES-1)System.out.println("Submerged diffuse PASS: full-rate 4 spp, specular and distant receivers");
+            return;
+        }
+        if(f>=DEEP) {
+            int lit=0;
+            int radius=f==DEEP?6:64;
+            for(int y=H/2-radius;y<=H/2;y++)for(int x=W/2-radius;x<=W/2;x++) {
+                int base=(y*W+x)*16;
+                float depth=samples.getFloat(base+8);
+                if(f==DEEP && !(depth>95 && depth<97))
+                    throw new AssertionError("Truncated full-rate underwater primary "+depth);
+                if((samples.getInt(base+4)&0x7fff)>0)lit++;
+            }
+            if(lit==0)throw new AssertionError("Missing full-rate submerged diffuse paths at "+f);
+            if(f==FULL-1)System.out.println("Water range PASS: deep receivers and distant indirect emission");
+            return;
+        }
         if(f>=ANIMATED) {
             int step=f-ANIMATED, shift=(step&1)*8;
             if(step>=3 && (frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0)
@@ -61,9 +181,10 @@ final class TileProbe {
                 if(((rgb>>>shift)&255)<150 || (rgb&~(255<<shift))!=0)
                     throw new AssertionError("Stale animated tile at "+step+" pixel "+i%W+","+i/W+" rgb "+Integer.toHexString(rgb));
             }
-            if(f==FRAMES-1)System.out.println("Animated tiles PASS: Nether portal and vanilla fire/lava");
+            if(f==DEEP-1)System.out.println("Animated tiles PASS: Nether portal and vanilla fire/lava");
             return;
         }
+        if((f>=PAN && f<PRIMARY) || f>=SUBMERGED){verifyMotion(f,pixels,samples);return;}
         int flags=frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET);
         if(f>=PRIMARY) {
             comparePrimary(flags,pixels,f-PRIMARY);

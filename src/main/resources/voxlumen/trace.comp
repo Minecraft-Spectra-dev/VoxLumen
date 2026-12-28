@@ -461,6 +461,9 @@ void main() {
             uint flags=PATH_ACTIVE|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
                     |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
+            // A kelp quad and a receiver reached through an optical interface
+            // can share the same diffuse normal. Only the former is a direct hit.
+            if(scene.mode.w==IN_WATER && (segment!=0 || (packed&SPEC_BIT)!=0u))flags|=PATH_OPTICAL;
             pathOrigin=uvec4(floatBitsToUint(offset),flags);
             normals.data[index]=vec4(n,dryReceiver?hit.skyAccess:-1.);
         }
