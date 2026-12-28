@@ -203,7 +203,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         catch (NumberFormatException ex) { return def; }
     }
     private String serialized() {
-        return """
+        return String.format(Locale.ROOT, """
                     # VoxLumen. Editable under Video Settings. Minecraft draws the HUD.
                     # NATIVE, DLSS, DLSS_RR, FSR
                     upscaler=%s
@@ -311,7 +311,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     redGain=%d
                     greenGain=%d
                     blueGain=%d
-                    """.formatted(upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
+                    """, upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,memoryMiB,dynamicQuads,
                             diagnostics,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,labPbr,parallaxMode,parallaxDepth,
@@ -339,13 +339,13 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         return p;
     }
     void write(Path file) throws IOException {
-        write(file, true);
+        writeFile(file, serialized(), true);
     }
-    void write(Path file, boolean replace) throws IOException {
+    static void writeFile(Path file, String contents, boolean replace) throws IOException {
         Files.createDirectories(file.getParent());
         var temp = Files.createTempFile(file.getParent(), "voxlumen-", ".tmp");
         try {
-            Files.writeString(temp, serialized(), StandardCharsets.UTF_8);
+            Files.writeString(temp, contents, StandardCharsets.UTF_8);
             // ATOMIC_MOVE may replace existing files even without REPLACE_EXISTING.
             if (!replace) Files.move(temp, file);
             else try { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }

@@ -1,7 +1,6 @@
 package dev.voxlumen;
 
 import java.io.IOException;
-import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -121,7 +120,7 @@ final class PresetTransfer {
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
             return new Result("writeFailed", target, null);
         try {
-            draft.write(target, replace);
+            Config.writeFile(target, PresetFormat.encode(draft), replace);
         } catch (FileAlreadyExistsException existing) {
             return new Result("confirm", target, null);
         }
@@ -134,36 +133,10 @@ final class PresetTransfer {
         try (var stream = Files.newInputStream(path)) { bytes = stream.readNBytes(LIMIT + 1); }
         if (bytes.length > LIMIT) return new Result("tooLarge", path, null);
         String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        var input = new Properties();
-        input.load(new StringReader(raw.startsWith("\uFEFF") ? raw.substring(1) : raw));
-        var merged = current.properties();
-        input.keySet().retainAll(merged.keySet());
-        if (input.isEmpty() || raw.indexOf('\0') >= 0) return new Result("invalid", path, null);
-        // A partial preset leaves unrelated settings alone. Accept the previous boolean format.
-        input.replaceAll((key, value) -> value.toString().strip());
-        // Older presets allowed frequencies up to 400%. Keep all their other settings.
-        String noise=input.getProperty("cloudNoiseDensity");
-        if(noise!=null && noise.matches("[1-3][0-9]{2}|400")) input.setProperty("cloudNoiseDensity","100");
-        String metering = input.getProperty("autoExposure");
-        if ("true".equalsIgnoreCase(metering) || "false".equalsIgnoreCase(metering))
-            input.setProperty("autoExposure", Config.AutoExposure.parse(metering).name());
-        merged.putAll(input);
-        Config parsed = Config.parse(merged);
-        var canonical = parsed.properties();
-        // Config.parse tolerates damaged settings at startup. Import is transactional:
-        // reject a malformed or out-of-range value instead of silently changing the draft.
-        for (String key : input.stringPropertyNames())
-            if (!canonical.getProperty(key).equalsIgnoreCase(input.getProperty(key)))
-                return new Result("invalid", path, null);
-        // Keep a partial edit linked exactly as it would be when cycling a single button.
-        if (input.containsKey("upscaler") != input.containsKey("reconstruction")) {
-            var quality = new QualityDraft(current);
-            if (input.containsKey("upscaler")) quality.algorithm(parsed.upscaler());
-            else quality.preset(parsed.reconstruction());
-            canonical.setProperty("upscaler", quality.algorithm().name());
-            canonical.setProperty("reconstruction", quality.preset().name());
+        try {
+            return new Result("imported", path, PresetFormat.decode(raw, current));
+        } catch (PresetFormat.UnsupportedVersion e) {
+            return new Result("unsupported", path, null);
         }
-        new QualityDraft(Config.parse(canonical)).write(canonical);
-        return new Result("imported", path, Config.parse(canonical));
     }
 }

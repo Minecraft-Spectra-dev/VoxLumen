@@ -911,7 +911,41 @@ public final class MenuChecks {
         require(choices.estimate(3840,2160).equals(new RenderSize(2259,1271)), "FSR Balanced estimate");
     }
 
+    private static void testPresetFormat() throws Exception {
+        String sample;
+        try (var in = MenuChecks.class.getResourceAsStream("/presets/voxlumen-v1.properties")) {
+            require(in != null, "Missing frozen v1 preset");
+            sample = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r\n", "\n");
+        }
+        var expected = new Properties();
+        expected.load(new java.io.StringReader(sample));
+        require("1".equals(expected.remove("voxlumen.presetVersion")) && expected.size() == 95, "Frozen v1 settings");
+        var loaded = PresetFormat.decode(sample, Config.defaults());
+        var actual = loaded.properties();
+        for (String key : expected.stringPropertyNames())
+            require(expected.getProperty(key).equals(actual.getProperty(key)), "Lost v1 value " + key);
+        var locale = Locale.getDefault(Locale.Category.FORMAT);
+        String encoded;
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-EG"));
+            encoded = PresetFormat.encode(loaded);
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, locale);
+        }
+        require(encoded.equals(PresetFormat.encode(loaded)) && encoded.startsWith("# VoxLumen preset\nvoxlumen.presetVersion=1\n"),
+                "Stable, locale-independent export");
+        require(PresetFormat.decode(encoded, Config.defaults()).equals(loaded), "Full preset round trip");
+        String partial = "\uFEFFvoxlumen.presetVersion=1\r\nexposureTenths=7\r\nunknownOption=ignored\r\n";
+        var merged = PresetFormat.decode(partial, loaded);
+        actual.setProperty("exposureTenths", "7");
+        require(merged.properties().equals(actual), "Missing options preserve the draft");
+        var linked = PresetFormat.decode("voxlumen.presetVersion=1\nupscaler=FSR\n", Config.defaults());
+        require(linked.upscaler() == Upscaler.Backend.FSR && linked.reconstruction() == Reconstruction.QUALITY,
+                "Partial preset keeps resolution and algorithm linked");
+    }
+
     private static void testPresets(java.lang.reflect.Constructor<?> ctor, Options options, Path dir) throws Exception {
+        testPresetFormat();
         var original = saved;
         activePreset = dir.resolve("voxlumen.properties");
         original.write(activePreset);
@@ -957,7 +991,10 @@ public final class MenuChecks {
         awaitPreset(root, files, "exported");
         var exported = new Properties();
         try (var reader = Files.newBufferedReader(output)) { exported.load(reader); }
+        require("1".equals(exported.remove("voxlumen.presetVersion")) && !activeText.contains("voxlumen.presetVersion"),
+                "Only exports have format metadata");
         require(exported.equals(edited.properties()) && saved == original, "Export includes pending changes only");
+        String firstExport = Files.readString(output);
         Files.writeString(output, "existing file");
         for (boolean replace : List.of(false, true)) {
             save.press();
@@ -971,11 +1008,20 @@ public final class MenuChecks {
         }
         save.press();
         picker.complete(Optional.of(activePreset));
+        require(Files.readString(output).equals(firstExport), "Repeat exports must be byte-identical");
         awaitPreset(root, files, "protected");
         require(Files.readString(activePreset).equals(activeText), "Never bypass Apply by exporting to live config");
         root.onFilesDrop(List.of(input, output));
         awaitPreset(root, files, "invalid");
-        for (String contents : List.of("", "unrelated=true", "radius=8\ncloudQuality=no", "handLighting=yes",
+        String headerV1 = "voxlumen.presetVersion=1\n";
+        Files.writeString(input, "voxlumen.presetVersion=999\nexposureTenths=20\n");
+        root.onFilesDrop(List.of(input));
+        awaitPreset(root, files, "unsupported");
+        require(Config.parse(draft).equals(edited) && saved == original, "A newer format must leave the draft intact");
+        for (String contents : List.of(headerV1, headerV1 + "unknownOption=1",
+                headerV1 + "exposureTenths=20\nsamples=3", headerV1 + "cloudNoiseDensity=101",
+                headerV1 + "samples=2\nsamples=4", headerV1 + headerV1 + "samples=2",
+                "voxlumen.presetVersion=bad\nsamples=4", "", "unrelated=true", "radius=8\ncloudQuality=no", "handLighting=yes",
                 "radius=10000", "cloudNoiseDensity=401", "samples=3", "exposureTenths=\\uZZZZ", "#".repeat(131073))) {
             Files.writeString(input, contents);
             root.onFilesDrop(List.of(input));
