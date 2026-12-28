@@ -8,7 +8,7 @@ import static dev.voxlumen.AtmosphereProbe.W;
 final class SkyProbe {
     private enum Shot {
         CLEAR, THIN, DENSE, SIMPLE, MONO, NO_HALO, NO_FOG, THICK_FOG,
-        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT
+        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON
     }
     static final int FRAMES=Shot.values().length;
     private static int clearUpper,clearRing,clearOuter,clearHorizon,clearFog,day,night,nightSky;
@@ -30,12 +30,13 @@ final class SkyProbe {
             case DENSE -> p.setProperty("volumeDensity","300");
             case SIMPLE -> p.setProperty("atmosphere","false");
             case MONO -> p.setProperty("skySaturation","0");
-            case NO_HALO -> p.setProperty("sunHalo","0");
+            case NO_HALO, BARE_NOON -> p.setProperty("sunHalo","0");
             case NO_FOG -> p.setProperty("fogDensity","0");
             case THICK_FOG -> p.setProperty("fogDensity","200");
             case DARK -> p.setProperty("nightBrightness","0");
             case BRIGHT_NIGHT -> p.setProperty("nightBrightness","200");
         }
+        if(shot==Shot.NOON || shot==Shot.BARE_NOON)p.setProperty("toneMap","REINHARD");
         var cfg=Config.parse(p);
         var scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg));
@@ -47,6 +48,12 @@ final class SkyProbe {
         switch(shot) {
             case SUNLIT -> { y=.6f; z=.8f; }
             case MOONLIT, DARK, BRIGHT_NIGHT -> { y=-.6f; z=-.8f; }
+            case NOON, BARE_NOON -> {
+                // Look straight up, with enough angular resolution to sample the limb.
+                y=1; z=0;
+                scene.putFloat(12,.6f).putFloat(20,0).putFloat(24,1).putFloat(28,.3375f)
+                     .putFloat(36,1).putFloat(40,0);
+            }
         }
         scene.putFloat(Frame.SUN_OFFSET,0).putFloat(Frame.SUN_OFFSET+4,y).putFloat(Frame.SUN_OFFSET+8,z);
         scene.position(13*16);
@@ -69,8 +76,30 @@ final class SkyProbe {
     private static void check(boolean ok,String message) {
         if(!ok)throw new AssertionError(message);
     }
+    private static void noon(int[] data,boolean halo) {
+        int center=data[H/2*W+W/2],limb=data[H/2*W+W/2+14];
+        // At the zenith the broad sky is rotationally symmetric. Compare the
+        // rays and gaps at equal distance, independent of the rays' orientation.
+        int low=255,high=0;
+        for(int i=0;i<96;i++) {
+            double angle=i*(2*Math.PI/96);
+            int x=W/2+(int)Math.floor(42*Math.cos(angle));
+            int y=H/2+(int)Math.floor(42*Math.sin(angle));
+            int value=green(data[y*W+x]);
+            low=Math.min(low,value);
+            high=Math.max(high,value);
+        }
+        System.out.printf("Noon halo %b | center %08x limb %08x corona G %d..%d%n",halo,center,limb,low,high);
+        check(blue(center)>225 && blue(center)>blue(limb)+16 && red(limb)>blue(limb)+14,
+                "Missing bright solar center or warm limb");
+        check(halo ? high-low>10 : high-low<4,"Directional solar glow did not follow the halo control");
+    }
     static void pixels(int[] data,int index) {
         Shot shot=Shot.values()[index];
+        if(shot==Shot.NOON || shot==Shot.BARE_NOON) {
+            noon(data,shot==Shot.NOON);
+            return;
+        }
         int upper=data[(H-30)*W+W/4],horizon=data[(H/2+3)*W+W/4];
         int sun=450*W+W/2;
         int disc=red(data[sun]),ring=red(data[sun+20]),outer=red(data[sun+80]);
