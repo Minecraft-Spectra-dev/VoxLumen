@@ -11,6 +11,7 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     float radius=scene.shadow.x;
     int taps=int[](1,3,5,9)[blur];
     float limit=min(130,scene.forwardFar.w);
+    if(!reachesSky(p,l,limit))return vec3(0);
     if(blur==0u)return beamFilter(p,l,limit,mask);
     if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
         // An indirect path already averages over pixels and frames in resolve.

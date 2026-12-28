@@ -19,7 +19,9 @@ final class Frame implements AutoCloseable {
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int HEADER=SPLASHES+444*4;
-    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+PuddleMap.MAX_BYTES;
+    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+PuddleMap.MAX_BYTES+SkyOcclusion.BYTES;
+    SkyOcclusion skyOcclusion;
+    final int[] readySections=new int[SkyOcclusion.AREA];
     static final int PATH_DEPTH_OFFSET = 10*16+4; // scene.mode.y
     WaterPass water; // Borrowed from the current scene for command recording.
     Lightning lightning;
@@ -68,6 +70,7 @@ final class Frame implements AutoCloseable {
         instances.mapped.clear();
         sceneUpload.mapped.clear();
         water=null;
+        skyOcclusion=null;
         lightning=null;
         puddles=null;
         if (timestamps==0) return;
@@ -118,11 +121,17 @@ final class Frame implements AutoCloseable {
         Volumetrics.plan(data,gpu.maxStorage);
         if(puddles!=null && puddles.radius>0 && data.getFloat(WEATHER_OFFSET)>0)puddles.append(data);
         else data.putLong(PuddleMap.META,0);
+        if(skyOcclusion!=null) {
+            data.putFloat(SkyOcclusion.INDEX,1);
+            // Bits 4..5 carry the low skylight level for the air pass.
+            data.putInt(EFFECTS,data.getInt(EFFECTS)|(skyOcclusion.eyeSky<<4));
+        }
         if(cache!=null) {
             cache.plan(data,gpu.maxStorage);
             skyPeriod=cache.skyPeriod();
         }
         sceneRevision=cache==null?0:cache.revision();
+        if(skyOcclusion!=null)skyOcclusion.append(data,readySections);
         Gpu.copy(cmd,sceneUpload,0,scene,0,data.position());
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z) {

@@ -65,7 +65,7 @@ void main(){
             float t=max(0.,depth);
             vec3 entry=point+l*t;
             vec3 visible=beamFilter(point,l,t,NO_OWNER,SCENE_MASK);
-            if(any(greaterThan(visible,vec3(0))))
+            if(any(greaterThan(visible,vec3(0))) && reachesSky(entry,source,min(130.,scene.forwardFar.w)))
                 sum+=trans*visible*beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
         }
         if(lamps.count>0) {

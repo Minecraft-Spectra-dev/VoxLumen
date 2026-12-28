@@ -91,7 +91,7 @@ void main() {
             vec3 visibility=vec3(0),other=vec3(0);
             if(celestial) {
                 float clear=cloudTransmission(p,l,scene.air.w);
-                if(clear>.001)
+                if(clear>.001 && reachesSky(p,l,min(130.,scene.forwardFar.w)))
                     visibility=clear*beamFilter(p,l,min(130.,scene.forwardFar.w),NO_OWNER,
                             depth<.45?WORLD_MASK:SCENE_MASK);
             }

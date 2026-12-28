@@ -81,7 +81,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         if(!traceSurface(origin,direction,bounce==1u ? firstMask : SCENE_MASK,limit,hit)) {
             // No exit through the surface within this path. A bounded
             // underwater miss is not an unoccluded source of skylight.
-            if(medium==IN_ICE || medium==IN_WATER)break;
+            if(medium==IN_ICE || medium==IN_WATER || !reachesSky(origin,direction,limit))break;
             vec3 ambient=skyLight(direction,false);
             // Diffuse bounce integrates a broader, less saturated patch of daylight.
             float clearDay=daylight()*scene.sky.w*scene.sun.w;

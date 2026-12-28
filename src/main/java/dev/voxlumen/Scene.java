@@ -194,6 +194,7 @@ final class Scene implements AutoCloseable {
         for (var section:resident.keySet()) {
             var entry=resident.get(section);
             var pos=section.getRenderOrigin();
+            if(frame.skyOcclusion!=null)frame.skyOcclusion.mark(frame.readySections,pos.getX(),pos.getY(),pos.getZ());
             if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
             float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);

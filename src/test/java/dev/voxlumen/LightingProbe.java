@@ -8,13 +8,15 @@ final class LightingProbe {
     private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
     private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
     static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, OWNER_FIRST=GLASS_FIRST+GlassProbe.FRAMES;
-    static final int FRAMES=OWNER_FIRST+4;
+    private static final int CAVE_FIRST=OWNER_FIRST+4;
+    static final int FRAMES=CAVE_FIRST+CaveProbe.FRAMES;
     static int opaqueQuads(int f) {
+        if(f>=CAVE_FIRST)return 1;
         if(f>=OWNER_FIRST)return f==OWNER_FIRST+1 ? 1 : 2;
         return f>=SOLID_WALL && f<=SPECTATOR_SHADOW ? 2 : 0;
     }
     static int opaqueOwners(int f) {
-        if(f<OWNER_FIRST)return -1;
+        if(f<OWNER_FIRST || f>=CAVE_FIRST)return -1;
         return switch(f-OWNER_FIRST) {
             case 0 -> ownerBit(4095); // Same opaque cell.
             case 1 -> 0;              // Own shell in cutout group.
@@ -58,6 +60,7 @@ final class LightingProbe {
     }
     static int mesh(Frame frame,int index) {
         selfCount=0;
+        if(index>=CAVE_FIRST)return CaveProbe.mesh(frame,index-CAVE_FIRST);
         if(index>=OWNER_FIRST) {
             var scene=frame.sceneUpload.mapped;
             scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
@@ -243,6 +246,7 @@ final class LightingProbe {
     }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static void pixels(ByteBuffer b,int f) {
+        if(f>=CAVE_FIRST){CaveProbe.pixels(b,f-CAVE_FIRST);return;}
         if(f>=OWNER_FIRST) {
             int lit=b.getInt(4*(108*384+192))&255;
             System.out.printf("Point owner %d | center %d%n",f-OWNER_FIRST,lit);

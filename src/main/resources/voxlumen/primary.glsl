@@ -5,7 +5,8 @@ const uint RETRY_PRIMARY=0xffffffffu, WATER_HIT=0xfffffffeu;
 // visible receiver. Optical paths attenuate the receiver's contribution
 // with the same Fresnel, absorption and tint as any other surface light.
 vec3 shadowFill(Surface hit,float travel) {
-    if(scene.sky.w<.5 || scene.mode.w!=IN_AIR || fillLightStrength()<=0.)return vec3(0);
+    bool submergedCave=scene.mode.w==IN_WATER && scene.environmentGain.w>0.;
+    if(scene.sky.w<.5 || (scene.mode.w!=IN_AIR && !submergedCave) || fillLightStrength()<=0.)return vec3(0);
     float shade=hit.shade;
     if((hit.flags&DYNAMIC)!=0u && (hit.flags&(PARTICLE|GLASS|15u<<8))==0u && scene.environmentGain.w>0.)
         shade=.51+.24*hit.normal.y;

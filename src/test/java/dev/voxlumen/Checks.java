@@ -45,6 +45,7 @@ public final class Checks {
         testCloudHistory();
         testOrbit();
         testNativeTiles();
+        testSkyOcclusion();
         testAirPrimary();
         testProgressiveHistory();
         testVolumes();
@@ -67,6 +68,30 @@ public final class Checks {
                 "Truncated pipeline cache");
         file[file.length-1]^=1;
         check(Pipelines.decode(file,shaders)==null,"Damaged pipeline cache");
+    }
+    private static void testSkyOcclusion() {
+        var field=new SkyOcclusion();
+        var eye=new net.minecraft.world.phys.Vec3(-1442.5,17.82,-4062.5);
+        check(field.locate(eye) && !field.locate(eye.add(.1,0,.1)),"Sky grid moved within a section");
+        field.locate(eye);
+        int center=SkyOcclusion.AREA/2;
+        int[] ready=new int[SkyOcclusion.AREA];
+        int bit=1<<SkyOcclusion.RADIUS;
+        field.solid[center]=3*bit;
+        field.lowest[center]=68;
+        field.mark(ready,-1456,16,-4064);
+        field.mark(ready,-1456,16+512,-4064);
+        field.mark(ready,-1456-16*SkyOcclusion.SIDE,32,-4064);
+        check(ready[center]==bit,"Out-of-grid section wrapped onto the roof");
+        var data=ByteBuffer.allocate(Frame.SCENE_BYTES).order(ByteOrder.nativeOrder());
+        int start=Frame.SCENE_BYTES-SkyOcclusion.BYTES;
+        data.position(start);
+        field.append(data,ready);
+        int col=start+16*(center+1);
+        check(data.position()==Frame.SCENE_BYTES && data.getFloat(SkyOcclusion.INDEX)==1+(start-Frame.HEADER)/16 &&
+                data.getInt(col)==bit*2 && data.getFloat(col+4)==68-field.y*16,"Roof occupancy packing");
+        check(Math.abs(data.getFloat(start)-data.getFloat(start+8)-12)<.001 &&
+                field.locate(eye.add(-16,0,0)),"Negative coordinates or grid crossing");
     }
     private static void testNativeTiles() {
         var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());

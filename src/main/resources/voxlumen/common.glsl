@@ -76,6 +76,46 @@ float fillLightStrength() { return 1.+scene.environmentGain.z; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }
 float endDragonDarkening() { return scene.environmentGain.y; }
 
+// A ray query miss only proves that the uploaded part of the world was
+// clear. Under a roof, verify that the ray can reach an actual sky column
+// before its end. Each 16x16 column tests all crossed vertical sections
+// with one bit mask. The outdoor path never reads this optional table.
+bool reachesSky(vec3 p,vec3 d,float limit) {
+    if(scene.environmentGain.w==0.)return true;
+    uint start=uint(scene.environmentGain.w)-1u;
+    vec4 grid=uintBitsToFloat(scene.objects[start]);
+    vec3 origin=grid.xyz+p;
+    ivec2 cell=ivec2(floor(origin.xz/16.));
+    ivec2 stepDir=ivec2(sign(d.xz));
+    vec2 stride=16./max(abs(d.xz),vec2(1e-7));
+    vec2 stop=(vec2(cell)+step(vec2(0),d.xz)-origin.xz/16.)*vec2(stepDir)*stride;
+    stop=mix(stop,vec2(1e20),equal(stepDir,ivec2(0)));
+    float from=origin.y;
+    bool exposed=false;
+    for(int j=0;j<42;j++) {
+        if(any(greaterThanEqual(uvec2(cell),uvec2(grid.w))))return j==0 || exposed;
+        uvec4 col=scene.objects[start+1u+uint(cell.y)*uint(grid.w)+uint(cell.x)];
+        float last=min(limit,min(stop.x,stop.y));
+        float to=origin.y+d.y*last;
+        // One shaft can put the lowest sky source far below a cliff in the
+        // same chunk. Keep checking pending sections up to the far rim.
+        float floorY=uintBitsToFloat(col.y);
+        float roof=max(floorY,uintBitsToFloat(col.z));
+        float lo=min(from,to),hi=max(from,to);
+        if(from>=roof)return true;
+        int a=int(clamp(floor(lo/16.),0.,31.));
+        int b=int(clamp(floor(min(hi,roof)/16.),0.,31.));
+        if((col.x&(0xffffffffu<<a)&(0xffffffffu>>(31-b)))!=0u)return false;
+        if(hi>=roof)return true;
+        exposed=exposed || hi>=floorY;
+        if(last>=limit)return exposed;
+        from=to;
+        if(stop.x<stop.y) {cell.x+=stepDir.x;stop.x+=stride.x;}
+        else {cell.y+=stepDir.y;stop.y+=stride.y;}
+    }
+    return false;
+}
+
 float cloudCeiling() {
     return scene.highCloud.w>0. ? scene.cloudProfile.x+scene.cloudProfile.y : scene.cloudLayer.x+scene.cloudLayer.y;
 }

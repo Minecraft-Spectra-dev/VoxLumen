@@ -46,12 +46,15 @@ void main(){
         vec3 center=vec3(c.x+.5-scene.tide.x,o.y,c.y+.5-scene.tide.y);
         float depth=capped?0.:clearance(center,vec3(0,-1,0),24.,false);
         float fetch=mod(sea.columns[block][layer+2],2.);
-        vec3 sky=beamFilter(center,vec3(0,1,0),min(80.,scene.forwardFar.w),8u);
+        float range=min(80.,scene.forwardFar.w);
+        vec3 sky=reachesSky(center,vec3(0,1,0),range)?beamFilter(center,vec3(0,1,0),range,8u):vec3(0);
         if(all(equal(sky,vec3(0)))) {
+            range=min(64.,scene.forwardFar.w);
             for(int i=0;i<4;i++){
                 vec2 axis=(i&1)==0?vec2(.8,.0):vec2(.0,.8);
                 if(i>1)axis=-axis;
-                sky+=.16*beamFilter(center,vec3(axis.x,.6,axis.y),min(64.,scene.forwardFar.w),8u);
+                vec3 ray=vec3(axis.x,.6,axis.y);
+                if(reachesSky(center,ray,range))sky+=.16*beamFilter(center,ray,range,8u);
             }
         }
         // Keep the sheltered wind floor separate from light visibility.

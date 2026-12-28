@@ -38,7 +38,7 @@ bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
     bool found=traceSurface(origin,d,SCENE_MASK,minT,max(.01,scene.forwardFar.w-travel),false,false,s);
     if(needsFullTrace)return false;
     if(!found) {
-        color=skyLight(d,true,true);
+        color=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,true):vec3(0);
         return true;
     }
     if(!ordinary(s))return false;

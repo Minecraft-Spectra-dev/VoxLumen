@@ -70,7 +70,10 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
             intensity=vec3(0);
     }
     if(w<1.) {
-        vec3 visible=beamFilter(p,beam,t,mask);
+        // At the edge of the water cache the live ray needs the same
+        // missing-roof test as the cached sunlight.
+        vec3 visible=reachesSky(entry,scene.sun.xyz,min(scene.forwardFar.w,130.)) ?
+                beamFilter(p,beam,t,mask) : vec3(0);
         if(any(greaterThan(visible,vec3(0))))
             visible*=beamFilter(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.),mask);
         intensity=mix(visible,intensity,w);

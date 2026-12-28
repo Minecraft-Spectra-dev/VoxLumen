@@ -155,6 +155,10 @@ public final class PathRenderer implements AutoCloseable {
         view.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, dynamic.handStart());
         var state3d = state.levelRenderState;
         var weather = ((Weather.Link) state3d.cameraRenderState).vl$weather();
+        if (weather.skyOcclusion.active && frame.sceneUpload.mapped.getFloat(Frame.SKY_OFFSET + 12) > .5f) {
+            frame.skyOcclusion = weather.skyOcclusion;
+            java.util.Arrays.fill(frame.readySections, 0);
+        }
         frame.lightning = config.effects().lightning() ? weather.lightning : null;
         frame.puddles = config.rainPuddles() ? weather.puddles : null;
         var contacts = minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot() : null;

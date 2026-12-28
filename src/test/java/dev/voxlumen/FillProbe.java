@@ -11,7 +11,7 @@ final class FillProbe {
         OFF, NORMAL, STRONG, NIGHT, WEAK, FAR, PANE_OFF, PANE_STRONG,
         CLOSED_POOL, OPEN_POOL, OPEN_POOL_STRONG, NIGHT_POOL, LAMP, SUBMERGED,
         CAVE_OFF, CAVE, CAVE_STRONG, CAVE_NIGHT, CAVE_CORNER, CAVE_PANE, CAVE_SKYLESS,
-        WATER_DARK, WATER_SHALLOW, WATER_DEEP
+        WATER_DARK, WATER_SHALLOW, WATER_DEEP, WET_EYE, WET_EYE_OFF, WET_EYE_OPEN
     }
     static final int FRAMES=Shot.values().length;
     private static final int GRAY=0xff999999;
@@ -22,8 +22,9 @@ final class FillProbe {
         ByteBuffer scene=frame.sceneUpload.mapped;
         boolean night=shot==Shot.NIGHT || shot==Shot.NIGHT_POOL || shot==Shot.CAVE_NIGHT;
         int gain=switch(shot) {
-            case OFF, PANE_OFF, OPEN_POOL, CAVE_OFF -> 0;
-            case NORMAL, NIGHT, CAVE, CAVE_NIGHT, CAVE_CORNER, CAVE_PANE, WATER_SHALLOW, WATER_DEEP -> 1;
+            case OFF, PANE_OFF, OPEN_POOL, CAVE_OFF, WET_EYE_OFF -> 0;
+            case NORMAL, NIGHT, CAVE, CAVE_NIGHT, CAVE_CORNER, CAVE_PANE, WATER_SHALLOW, WATER_DEEP,
+                    WET_EYE, WET_EYE_OPEN -> 1;
             default -> 2;
         };
         scene.putFloat(108,0).putFloat(112,0).putFloat(116,night?-1:1).putFloat(120,0)
@@ -39,6 +40,15 @@ final class FillProbe {
             if(shot==Shot.CAVE_PANE) {
                 wall(dst,-.65f,-1,GLASS|FULL_GLASS);
                 wall(dst,-1.05f,-1,GLASS|FULL_GLASS);
+            }
+            if(shot.ordinal()>=Shot.WET_EYE.ordinal()) {
+                // The eye is inside the curtain. The first interface leads to air.
+                scene.putInt(172,CameraMedium.WATER.ordinal());
+                if(shot!=Shot.WET_EYE_OPEN) {
+                    frame.skyOcclusion=new SkyOcclusion();
+                    frame.skyOcclusion.locate(new net.minecraft.world.phys.Vec3(8,8,8));
+                    java.util.Arrays.fill(frame.skyOcclusion.lowest,64);
+                }
             }
             if(shot.ordinal()>=Shot.WATER_DARK.ordinal())wall(dst,-.65f,-1,WATER|GLASS);
             wall(dst,shot==Shot.WATER_DEEP?-7:-2,shot==Shot.WATER_DARK?0xff000000:GRAY,
@@ -91,7 +101,7 @@ final class FillProbe {
             case OPEN_POOL_STRONG -> Math.abs(g-openWater)<1;
             case NIGHT_POOL -> g<openWater*.2;
             case LAMP -> r>40 && r>b;
-            case CAVE_OFF, CAVE_SKYLESS, WATER_DARK -> Math.max(r,Math.max(g,b))<1;
+            case CAVE_OFF, CAVE_SKYLESS, WATER_DARK, WET_EYE_OFF, WET_EYE_OPEN -> Math.max(r,Math.max(g,b))<1;
             case CAVE -> {cave=g;yield g>8 && g<75 && r<=g && b>=g;}
             case CAVE_STRONG -> g>cave+5 && g<120;
             case CAVE_NIGHT -> Math.abs(g-cave)<1;
@@ -99,6 +109,7 @@ final class FillProbe {
             case CAVE_PANE -> g>.6*cave && g<=cave;
             case WATER_SHALLOW -> {shallow=g;yield g>.4*cave && g<cave && b>r;}
             case WATER_DEEP -> g>0 && g<.8*shallow && b>r;
+            case WET_EYE -> g>.6*cave && g<cave && b>r;
         };
         if(!valid)throw new AssertionError("Unexpected daylight transport in "+shot);
     }

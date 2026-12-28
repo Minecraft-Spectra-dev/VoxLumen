@@ -21,6 +21,7 @@ public final class Weather {
     private float thunder;
     private boolean enabled;
     boolean spectator;
+    final SkyOcclusion skyOcclusion=new SkyOcclusion();
     float endFight;
     final Lightning lightning=new Lightning();
     final PuddleMap.Snapshot puddles=new PuddleMap.Snapshot();
@@ -28,6 +29,7 @@ public final class Weather {
 
     public void extract(ClientLevel level,Vec3 eye,float partial,boolean hideFlash,int viewDistance) {
         var player=Minecraft.getInstance().player;
+        skyOcclusion.capture(level,eye);
         spectator=player!=null && player.isSpectator() && level.getBlockState(BlockPos.containing(eye)).isSolidRender();
         endFight=EndSky.extract(level,eye,partial);
         enabled=level.canHaveWeather();

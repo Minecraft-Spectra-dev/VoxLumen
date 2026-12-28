@@ -130,7 +130,8 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         if(scene.strikeCount!=0u && medium==IN_AIR)
             accum+=atten*discharge(p,d,found?s.distance:1e5,travel);
         if (!found) {
-            vec3 bg=wet?waterAmbient(p,top,waterSky):skyLight(d,true,waterReflection && hop==0);
+            vec3 bg=wet?waterAmbient(p,top,waterSky):
+                    reachesSky(p,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,waterReflection && hop==0):vec3(0);
             return accum+atten*bg;
         }
         vec3 hitPos=p+d*s.distance;
@@ -203,7 +204,8 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         }
         return accum+atten*color;
     }
-    vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient(p,top,waterSky) : skyLight(d,false);
+    vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient(p,top,waterSky) :
+            reachesSky(p,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,false):vec3(0);
     return accum+atten*fallback;
 }
 
@@ -288,7 +290,12 @@ void main() {
             else if(underwater)
                 throughWater(origin,direction,scene.forwardFar.w,top,waterSky,recordPath,direct,weight,wetGuide,waterPath);
             else {
-                direct+=weight*skyLight(direction,true);
+                // An embedded spectator deliberately looks through the back
+                // of the terrain. A fully enclosed section has no mesh and
+                // would otherwise black out the sky at its lower boundary.
+                // This exception is only for the visible sky, never lighting.
+                bool cutaway=spectatorView() && !reflected && direction.y>0.;
+                if(cutaway || reachesSky(origin,direction,scene.forwardFar.w))direct+=weight*skyLight(direction,true);
                 if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
             }
             finished=true;
@@ -476,7 +483,7 @@ void main() {
     if (!finished) {
         vec3 fallback=medium==IN_ICE?frost*iceFill:
                 medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient(origin,top,waterSky):
-                skyLight(direction,false);
+                reachesSky(origin,direction,scene.forwardFar.w)?skyLight(direction,false):vec3(0);
         direct+=weight*fallback;
     }
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
