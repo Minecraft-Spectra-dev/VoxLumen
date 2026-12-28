@@ -11,7 +11,7 @@ import java.util.Set;
 /** Do not ask Mixin to resolve a third-party class on a loader-only installation. */
 public final class HyperionPlugin implements IMixinConfigPlugin {
     @Override public List<String> getMixins() {
-        if (RendererPlugin.SODIUM) return List.of();
+        if (RendererPlugin.SODIUM && !RendererPlugin.SODIUM_ACTIVE) return List.of();
         var host = FabricLoader.getInstance().getModContainer("hyperion");
         if (host.isEmpty() || host.get().findPath("dev/hyperion/client/VoxPanel.class").isEmpty()) return List.of();
         return host.get().findPath("dev/hyperion/client/VoxPresets.class").isPresent()

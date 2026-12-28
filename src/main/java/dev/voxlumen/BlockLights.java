@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
@@ -110,6 +111,13 @@ public final class BlockLights {
         }
     }
     public static List<Light> capture(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
+        var blocks=scan(section,region);
+        ((Link)(Object)results).vl$setLeaves(blocks.leaves());
+        for(var mesh:results.renderedLayers.values()) bind(blocks.emitters(),((LayerLink)mesh).vl$get());
+        return finish(blocks.emitters());
+    }
+    record Blocks(Emitter[] emitters,LeafFaces leaves) {}
+    static Blocks scan(SectionPos section,BlockAndTintGetter region) {
         var origin=section.origin();
         var at=new BlockPos.MutableBlockPos();
         Emitter[] emitters=null;
@@ -131,8 +139,9 @@ public final class BlockLights {
             if(emitters==null) emitters=new Emitter[4096];
             emitters[k]=new Emitter(name(state),Math.min(15,level),state.isSolidRender());
         }
-        ((Link)(Object)results).vl$setLeaves(leaves);
-        for(var mesh:results.renderedLayers.values()) bind(emitters,((LayerLink)mesh).vl$get());
+        return new Blocks(emitters,leaves);
+    }
+    static List<Light> finish(Emitter[] emitters) {
         if(emitters==null) return List.of();
         var out=new ArrayList<Light>();
         for(int k=0;k<4096;k++) if(emitters[k]!=null) {

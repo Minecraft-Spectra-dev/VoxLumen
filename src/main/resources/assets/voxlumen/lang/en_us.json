@@ -1,7 +1,7 @@
 {
   "voxlumen.title": "VoxLumen Ray Tracing…",
-  "voxlumen.sodium.incompatible": "VoxLumen is incompatible with Sodium.",
-  "voxlumen.sodium.action": "Ray tracing is off. Remove Sodium and restart to enable it.",
+  "voxlumen.sodium.incompatible": "VoxLumen ray tracing is off for this Sodium setup.",
+  "voxlumen.sodium.action": "Use Sodium 0.9.4 without Iris, or remove Sodium and restart.",
   "voxlumen.upscaler": "Method",
   "voxlumen.upscaler.native": "Off (Native)",
   "voxlumen.upscaler.dlss": "NVIDIA DLSS SR",

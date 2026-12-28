@@ -2,6 +2,7 @@ package dev.voxlumen.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.voxlumen.LevelBridge;
+import dev.voxlumen.RendererPlugin;
 import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -37,7 +38,7 @@ abstract class LevelMixin implements LevelBridge {
         // The skipped world pass normally consumes debug primitives every frame.
         // Retire them even though there is no raster debug overlay.
         renderThreadGizmos.drainGizmos();
-        if (viewArea == null || sectionRenderDispatcher == null) return;
+        if (RendererPlugin.SODIUM_ACTIVE || viewArea == null || sectionRenderDispatcher == null) return;
         var state = levelRenderState;
         var camera = state.cameraRenderState;
         repositionCamera(camera);
@@ -47,7 +48,7 @@ abstract class LevelMixin implements LevelBridge {
 
     public void vl$updateAndCollect(SubmitNodeStorage storage, SubmitNodeStorage self) {
         vl$updateSections();
-        if (viewArea == null || sectionRenderDispatcher == null) return;
+        if (!RendererPlugin.SODIUM_ACTIVE && (viewArea == null || sectionRenderDispatcher == null)) return;
         var state = levelRenderState;
         var camera = state.cameraRenderState;
         if (state.playerCompiledSectionCallback != null &&

@@ -1,7 +1,7 @@
 {
   "voxlumen.title": "VoxLumen 光线追踪…",
-  "voxlumen.sodium.incompatible": "VoxLumen 与钠（Sodium）不兼容",
-  "voxlumen.sodium.action": "光线追踪已停用。如需启用，请移除钠并重启游戏。",
+  "voxlumen.sodium.incompatible": "当前 Sodium 组合不受支持，VoxLumen 光线追踪已停用。",
+  "voxlumen.sodium.action": "请使用 Sodium 0.9.4 并移除 Iris，或移除 Sodium 后重启。",
   "voxlumen.upscaler": "算法",
   "voxlumen.upscaler.native": "原生（关闭超分）",
   "voxlumen.upscaler.dlss": "NVIDIA DLSS 超分辨率",

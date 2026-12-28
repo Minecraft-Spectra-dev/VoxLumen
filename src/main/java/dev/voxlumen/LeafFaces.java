@@ -1,6 +1,6 @@
 package dev.voxlumen;
 
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.LeavesBlock;
@@ -19,7 +19,7 @@ public final class LeafFaces {
     }
     private static int index(int x,int y,int z) { return x+1+SIDE*(y+1+SIDE*(z+1)); }
     void add(int x,int y,int z) { cells.set(index(x,y,z)); }
-    void capture(int cell,BlockPos origin,BlockPos.MutableBlockPos at,RenderSectionRegion region) {
+    void capture(int cell,BlockPos origin,BlockPos.MutableBlockPos at,BlockAndTintGetter region) {
         int x=cell&15,y=(cell>>4)&15,z=cell>>8;
         add(x,y,z);
         // Only look outside the section for leaves on its boundary.

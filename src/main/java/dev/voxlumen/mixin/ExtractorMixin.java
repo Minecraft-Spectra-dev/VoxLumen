@@ -2,6 +2,7 @@ package dev.voxlumen.mixin;
 
 import dev.voxlumen.CameraMedium;
 import dev.voxlumen.Config;
+import dev.voxlumen.RendererPlugin;
 import dev.voxlumen.WaterContacts;
 import dev.voxlumen.WaterBoundary;
 import dev.voxlumen.Weather;
@@ -59,6 +60,7 @@ abstract class ExtractorMixin {
     }
     @Inject(method="applyFrustum",at=@At("RETURN"))
     private void vl$surround(Frustum frustum, CallbackInfo ci) {
+        if (RendererPlugin.SODIUM_ACTIVE) return;
         var area = levelRenderer.viewArea();
         if (area == null) return;
         var camera = area.getCameraSectionPos();

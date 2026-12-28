@@ -32,6 +32,7 @@ public final class Checks {
         testFixedSizes();
         MenuChecks.run();
         FlashbackChecks.run();
+        SodiumTerrainChecks.run();
         testIndigoStream();
         TerrainProbe.checkCpu();
         WaterChecks.run();

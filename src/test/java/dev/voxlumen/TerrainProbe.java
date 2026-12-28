@@ -8,9 +8,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 import org.joml.Vector3f;
 import net.minecraft.client.model.geom.builders.UVPair;
-import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
-import net.minecraft.core.Direction;
 import static org.lwjgl.vulkan.VK12.*;
 import static dev.voxlumen.Geometry.*;
 
@@ -208,9 +206,8 @@ final class TerrainProbe {
         }
     }
     private static void checkReplacement() {
-        record Mesh(Terrain terrain) implements SectionMesh,SectionLink {
+        record Mesh(Terrain terrain) implements SectionLink {
             public Terrain vl$terrain(boolean leafCulling) { return terrain; }
-            public boolean facesCanSeeEachother(Direction a,Direction b) { return true; }
         }
         var config=Config.defaults();
         var mesh=new Mesh(grass(5,IDENTITY));
@@ -218,7 +215,7 @@ final class TerrainProbe {
         require(Scene.replacement(mesh,45,46,config)==null,"Reused terrain after section relocation");
         require(Scene.replacement(new Mesh(new Terrain(null,null,null)),45,45,config)==null,
                 "Stale terrain after clearing a section");
-        require(Scene.replacement((a,b)->false,45,45,config)==null,"Stale terrain after unloading a section");
+        require(Scene.replacement(null,45,45,config)==null,"Stale terrain after unloading a section");
         var original=mesh.terrain();
         var copy=grass(5,IDENTITY);
         require(original.sameRendering(copy),"Equivalent Indigo rebuild lost its geometry");

@@ -177,14 +177,16 @@ public final class Geometry {
                 int access=(light>>>(8*k))&255;
                 if(access>=64)continue;
                 int value=src.get(p+k)&255;
-                int shade=(value*15*(64-access)+255*32)/(255*64);
-                packed|=shade<<(4*k);
+                packed|=shade(value,access)<<(4*k);
             }
             if(packed==0)continue;
             if(result==null)result=new short[count];
             result[i]=(short)packed;
         }
         return result;
+    }
+    static int shade(int brightness,int access) {
+        return (brightness*15*(64-access)+255*32)/(255*64);
     }
     // Opaque active ore needs all twelve owner bits. Pack both four-bit
     // lighting levels in the otherwise constant alpha of its vertex tint.

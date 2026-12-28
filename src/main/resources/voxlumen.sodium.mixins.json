@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8.7",
+  "package": "dev.voxlumen.compat.sodium",
+  "plugin": "dev.voxlumen.RendererPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["SodiumOutputMixin", "SodiumMeshingMixin", "SodiumManagerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

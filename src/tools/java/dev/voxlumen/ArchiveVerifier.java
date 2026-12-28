@@ -90,7 +90,8 @@ public final class ArchiveVerifier {
     private static boolean isAllowedEntry(String n) {
         return n.startsWith("dev/voxlumen/") || n.startsWith("dev/") || n.startsWith("META-INF/")
                 || n.startsWith("voxlumen/") || n.startsWith("assets/voxlumen/") || n.startsWith("assets/")
-                || n.equals("fabric.mod.json") || n.equals("voxlumen.mixins.json") || n.equals("voxlumen.hyperion.mixins.json");
+                || n.equals("fabric.mod.json") || n.equals("voxlumen.mixins.json")
+                || n.equals("voxlumen.hyperion.mixins.json") || n.equals("voxlumen.sodium.mixins.json");
     }
 
     private static boolean isForbiddenEntry(String n) {
@@ -188,7 +189,8 @@ public final class ArchiveVerifier {
 
             for (String name : List.of("BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
                     "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
-                    "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
+                    "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx",
+                    "SodiumMenu", "SodiumTerrain", "SodiumQuads", "TerrainSection")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
             for (String name : names) {
@@ -370,6 +372,24 @@ public final class ArchiveVerifier {
                 require(names.contains(pkg + "/" + name + ".class"), "Missing mixin " + name);
             }
 
+            var entrypoints = mod.getAsJsonObject("entrypoints");
+            var menu = entrypoints == null ? null : entrypoints.getAsJsonArray("sodium:config_api_user");
+            require(menu != null && menu.size() == 1 && "dev.voxlumen.SodiumMenu::register".equals(menu.get(0).getAsString()),
+                    "Missing or duplicate Sodium video settings entry");
+            String sodiumConfig = "voxlumen.sodium.mixins.json";
+            require(names.contains(sodiumConfig) && mod.getAsJsonArray("mixins").asList().stream()
+                    .anyMatch(el -> sodiumConfig.equals(el.getAsString())), "Missing optional Sodium integration");
+            var sodium = JsonParser.parseString(new String(entries.get(sodiumConfig), StandardCharsets.UTF_8)).getAsJsonObject();
+            var hooks = sodium.getAsJsonArray("client").asList().stream().map(JsonElement::getAsString).toList();
+            require(!sodium.get("required").getAsBoolean()
+                    && "dev.voxlumen.RendererPlugin".equals(sodium.get("plugin").getAsString())
+                    && "dev.voxlumen.compat.sodium".equals(sodium.get("package").getAsString())
+                    && hooks.size() == 3 && hooks.containsAll(List.of("SodiumOutputMixin", "SodiumMeshingMixin", "SodiumManagerMixin")),
+                    "Incorrect optional Sodium mixin descriptor");
+            for (String hook : hooks) {
+                require(names.contains("dev/voxlumen/compat/sodium/" + hook + ".class"), "Missing mixin " + hook);
+            }
+
             int classCount = 0;
             ByteArrayOutputStream combined = new ByteArrayOutputStream();
             for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
@@ -391,7 +411,8 @@ public final class ArchiveVerifier {
                 require(!containsBytes(content, forbidden.getBytes(StandardCharsets.US_ASCII)),
                         "Unexpected rendering or wait command " + forbidden);
             }
-            System.out.println("Checked " + classCount + " Java 25 classes / " + clientMixins.size() + " client mixins");
+            System.out.println("Checked " + classCount + " Java 25 classes / " + clientMixins.size()
+                    + " core mixins / " + hooks.size() + " Sodium mixins");
 
             require(!entries.containsKey("voxlumen/win64/bridge.sha256"),
                     "Obsolete single-bridge checksum in archive");

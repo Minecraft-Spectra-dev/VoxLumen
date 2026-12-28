@@ -1,5 +1,7 @@
 package dev.voxlumen.mixin;
 
+import dev.voxlumen.Geometry;
+import dev.voxlumen.TerrainSection;
 import net.minecraft.client.renderer.chunk.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
@@ -8,9 +10,16 @@ import java.nio.ByteBuffer;
 
 /** Publish the compiler result under the same lock, without allocating vanilla terrain buffers. */
 @Mixin(SectionRenderDispatcher.RenderSection.class)
-abstract class RenderSectionMixin {
+abstract class RenderSectionMixin implements TerrainSection {
     @Shadow @Final private SectionRenderDispatcher this$0;
     @Shadow protected abstract void checkSectionMesh(CompiledSectionMesh mesh);
+    @Shadow public abstract long getSectionNode();
+    @Shadow public abstract SectionMesh getSectionMesh();
+
+    @Override public long vl$node() { return getSectionNode(); }
+    @Override public Geometry.SectionLink vl$mesh() {
+        return getSectionMesh() instanceof Geometry.SectionLink link ? link : null;
+    }
 
     @Inject(method="addSectionBuffersToUberBuffer", at=@At("HEAD"), cancellable=true)
     private void vl$publish(ChunkSectionLayer layer, CompiledSectionMesh mesh, ByteBuffer vertices,

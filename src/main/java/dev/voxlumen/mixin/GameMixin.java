@@ -26,6 +26,13 @@ abstract class GameMixin {
     @Redirect(method="renderLevel",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V"))
     private void vl$trace(LevelRenderer level, GraphicsResourceAllocator resources, boolean outline,
                           CameraRenderState camera, GpuBufferSlice fog, boolean depth) {
+        String terrainFailure=RendererPlugin.SODIUM_ACTIVE ? SodiumTerrain.failure() : null;
+        if (terrainFailure!=null) {
+            if (!vl$unsupported) Unsupported.queue(minecraft,terrainFailure);
+            vl$unsupported=true;
+            vl$clearWorld();
+            return;
+        }
         if (vl$renderer == null) {
             String reason="请在视频设置中选择 Vulkan 并重启游戏。";
             if (!vl$unsupported && RenderSystem.getDevice() instanceof DeviceAccess front

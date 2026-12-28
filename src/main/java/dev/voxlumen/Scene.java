@@ -1,8 +1,8 @@
 package dev.voxlumen;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection;
-import net.minecraft.client.renderer.chunk.SectionMesh;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -14,7 +14,7 @@ final class Scene implements AutoCloseable {
     private final Gpu gpu;
     private final Arena arena;
     private final Accel accel;
-    private final IdentityHashMap<RenderSection,Entry> resident = new IdentityHashMap<>();
+    private final IdentityHashMap<TerrainSection,Entry> resident = new IdentityHashMap<>();
     private final PriorityQueue<Candidate> pending = new PriorityQueue<>(Comparator.comparingDouble(Candidate::score).reversed());
     private final ArrayList<Candidate> buildList = new ArrayList<>();
     private final ArrayList<Upload> uploads = new ArrayList<>();
@@ -23,9 +23,9 @@ final class Scene implements AutoCloseable {
     private final LightSet lights = new LightSet();
     private final WaterPass water;
     private static final int UPLOAD_BUDGET = 6<<20;
-    private record Candidate(RenderSection section, SectionMesh mesh, Geometry.Terrain terrain, double score) {}
+    private record Candidate(TerrainSection section, Geometry.SectionLink mesh, Geometry.Terrain terrain, double score) {}
     private record Upload(Entry entry, Accel.Build build) {}
-    private record Entry(long node, SectionMesh source, Arena.Slice slice, Accel.Structure blas,
+    private record Entry(long node, Geometry.SectionLink source, Arena.Slice slice, Accel.Structure blas,
                          Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners) {
         void free() { blas.close(); slice.release(); }
     }
@@ -36,27 +36,30 @@ final class Scene implements AutoCloseable {
         water=new WaterPass(gpu);
         arena=new Arena(gpu,config.memoryMiB());
     }
-    private static double distance(RenderSection s,Vec3 eye) {
-        var p=s.getRenderOrigin();
-        double x=p.getX()+8-eye.x, y=p.getY()+8-eye.y, z=p.getZ()+8-eye.z;
+    private static double distance(TerrainSection section,Vec3 eye) {
+        long node=section.vl$node();
+        double x=(SectionPos.x(node)<<4)+8-eye.x;
+        double y=(SectionPos.y(node)<<4)+8-eye.y;
+        double z=(SectionPos.z(node)<<4)+8-eye.z;
         return x*x+y*y+z*z;
     }
 
-    private void queue(RenderSection section,SectionMesh mesh,Geometry.Terrain terrain,double score) {
+    private void queue(TerrainSection section,Geometry.SectionLink mesh,Geometry.Terrain terrain,double score) {
         if(pending.size()>=config.sectionsPerFrame() && score>=pending.peek().score)return;
         pending.add(new Candidate(section,mesh,terrain,score));
         if(pending.size()>config.sectionsPerFrame()) pending.poll();
     }
     // Empty and unloaded meshes are authoritative removals. A different, nonempty
     // mesh at the same node is a replacement, even if its upload has to wait.
-    static Geometry.Terrain replacement(SectionMesh mesh,long oldNode,long node,Config config) {
-        if(oldNode!=node || !(mesh instanceof Geometry.SectionLink link))return null;
-        var terrain=link.vl$terrain(config.leafCulling());
+    static Geometry.Terrain replacement(Geometry.SectionLink mesh,long oldNode,long node,Config config) {
+        if(oldNode!=node || mesh==null)return null;
+        var terrain=mesh.vl$terrain(config.leafCulling());
         if(terrain==null)return null;
         var desired=terrain.forFire(config.volumetricFire());
         return desired.quads()==0 ? null : desired;
     }
     static float traceDistance(LevelRenderer renderer) {
+        if(RendererPlugin.SODIUM_ACTIVE)return Minecraft.getInstance().options.getEffectiveRenderDistance()*16f;
         var area=renderer.viewArea();
         return area==null ? 32f : area.getViewDistance()*16f;
     }
@@ -64,13 +67,15 @@ final class Scene implements AutoCloseable {
         pending.clear(); buildList.clear();
         // Include sections whose center is outside the far plane but a corner is inside.
         double radius=traceDistance(renderer)+14;
+        // Apply accepted Sodium builds and removals together, before validating the resident set.
+        Iterable<?> visible=RendererPlugin.SODIUM_ACTIVE ? SodiumTerrain.sections() : renderer.visibleSections();
         var it=resident.keySet().iterator();
         while (it.hasNext()) {
-            RenderSection section=it.next();
+            var section=it.next();
             Entry entry=resident.get(section);
             double d=distance(section,eye);
-            var mesh=section.getSectionMesh();
-            var desired=d>radius*radius ? null : replacement(mesh,entry.node,section.getSectionNode(),config);
+            var mesh=section.vl$mesh();
+            var desired=d>radius*radius ? null : replacement(mesh,entry.node,section.vl$node(),config);
             if (desired==null) {
                 it.remove();
                 retire(entry);
@@ -82,16 +87,17 @@ final class Scene implements AutoCloseable {
                 else queue(section,mesh,desired,d);
             }
         }
-        for (var section:renderer.visibleSections()) {
+        for (var handle:visible) {
+            var section=(TerrainSection)handle;
             if (resident.containsKey(section)) continue;
-            var mesh=section.getSectionMesh();
-            if (!(mesh instanceof Geometry.SectionLink link)) continue;
-            Geometry.Terrain terrain=link.vl$terrain(config.leafCulling());
+            var mesh=section.vl$mesh();
+            if (mesh==null) continue;
+            Geometry.Terrain terrain=mesh.vl$terrain(config.leafCulling());
             if (terrain==null) continue;
             if (terrain.quads()==0) {
-                var pos=section.getRenderOrigin();
-                for(var light:terrain.lights()) lights.add(light,(float)(pos.getX()-eye.x),
-                        (float)(pos.getY()-eye.y),(float)(pos.getZ()-eye.z));
+                long node=section.vl$node();
+                for(var light:terrain.lights()) lights.add(light,(float)((SectionPos.x(node)<<4)-eye.x),
+                        (float)((SectionPos.y(node)<<4)-eye.y),(float)((SectionPos.z(node)<<4)-eye.z));
                 continue;
             }
             double d=distance(section,eye);
@@ -110,12 +116,12 @@ final class Scene implements AutoCloseable {
         buildList.subList(keep,buildList.size()).clear();
         return max;
     }
-    private void makeSpace(Vec3 eye,double priority,RenderSection replacement) {
+    private void makeSpace(Vec3 eye,double priority,TerrainSection replacement) {
         if (!warned) {
             Config.LOG.warn("VoxLumen terrain cache is full. Prioritizing nearby geometry.");
             warned=true;
         }
-        RenderSection victim=null;
+        TerrainSection victim=null;
         double far=priority+256;
         for (var section:resident.keySet()) {
             double d=distance(section,eye);
@@ -138,7 +144,7 @@ final class Scene implements AutoCloseable {
         for (var c:buildList) size+=c.terrain.storageBytes();
         var staging=frame.staging(size);
         for (var c:buildList) {
-            if (c.mesh!=c.section.getSectionMesh()) continue;
+            if (c.mesh!=c.section.vl$mesh()) continue;
             var old=resident.get(c.section);
             if(old!=null && old.source==c.mesh && old.terrain==c.terrain)continue;
             var t=c.terrain;
@@ -156,7 +162,7 @@ final class Scene implements AutoCloseable {
             if (staging.mapped.position()-offset!=dataBytes) throw new IllegalStateException("Terrain byte count");
             Gpu.copy(cmd,staging,offset,slice.buffer(),slice.offset(),dataBytes);
             var blas=accel.new Structure(slice.buffer(),slice.offset()+asOffset,build.bytes,false);
-            long node=c.section.getSectionNode();
+            long node=c.section.vl$node();
             // Only a material/layout switch can carry over the old water map.
             boolean reuseWater=old!=null && old.source==c.mesh;
             if(!reuseWater && old!=null && old.water!=null)water.map.remove(old.node);
@@ -195,12 +201,11 @@ final class Scene implements AutoCloseable {
         frame.sceneUpload.mapped.position(Frame.HEADER);
         boolean rebuild=water.map.begin(eye.x,eye.y,eye.z);
         // Position subtraction is double precision, before conversion to the TLAS's float space.
-        for (var section:resident.keySet()) {
-            var entry=resident.get(section);
-            var pos=section.getRenderOrigin();
-            if(frame.skyOcclusion!=null)frame.skyOcclusion.mark(frame.readySections,pos.getX(),pos.getY(),pos.getZ());
-            if(rebuild)water.map.add(entry.water,pos.getX(),pos.getY(),pos.getZ());
-            float x=(float)(pos.getX()-eye.x),y=(float)(pos.getY()-eye.y),z=(float)(pos.getZ()-eye.z);
+        for (var entry:resident.values()) {
+            int bx=SectionPos.x(entry.node)<<4, by=SectionPos.y(entry.node)<<4, bz=SectionPos.z(entry.node)<<4;
+            if(frame.skyOcclusion!=null)frame.skyOcclusion.mark(frame.readySections,bx,by,bz);
+            if(rebuild)water.map.add(entry.water,bx,by,bz);
+            float x=(float)(bx-eye.x),y=(float)(by-eye.y),z=(float)(bz-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);
             if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
                 for(var light:entry.terrain.lights()) lights.add(light,x,y,z,frame.count()-1);

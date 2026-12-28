@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
@@ -84,10 +85,10 @@ public final class WaterBoundary {
     }
     private static boolean dielectric(int cell) {return cell==ICE || (cell&GLASS_BLOCK)!=0;}
 
-    public static void bind(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
+    static Cells cells(SectionPos section,BlockAndTintGetter region) {
         var at=new BlockPos.MutableBlockPos();
         var origin=section.origin();
-        Cells cells=(x,y,z)->{
+        return (x,y,z)->{
             var state=region.getBlockState(at.setWithOffset(origin,x,y,z));
             if(state.getBlock() instanceof IceBlock)return ICE;
             if(glassBlock(state.getBlock()))return glassCell(BlockLights.name(state));
@@ -95,6 +96,9 @@ public final class WaterBoundary {
             if(water.is(FluidIds.WATER))return Math.round(9*water.getHeight(region,at));
             return state.isSolidRender()?OPAQUE:0;
         };
+    }
+    public static void bind(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
+        var cells=cells(section,region);
         // Clear glass is usually CUTOUT, stained glass and ice are TRANSLUCENT.
         for(var entry:results.renderedLayers.entrySet()) {
             if(entry.getKey()==ChunkSectionLayer.SOLID)continue;

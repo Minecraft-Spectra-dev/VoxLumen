@@ -10,14 +10,14 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** The only VoxLumen hook left active alongside Sodium. The logo starts at y=30. */
+/** The only VoxLumen hook left active on unsupported Sodium setups. */
 @Mixin(TitleScreen.class)
 abstract class SodiumNoticeMixin extends Screen {
     protected SodiumNoticeMixin(Component title) { super(title); }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
     private void vl$sodiumNotice(GuiGraphicsExtractor g, CallbackInfo ci) {
-        if (!RendererPlugin.SODIUM) return;
+        if (!RendererPlugin.SODIUM || RendererPlugin.SODIUM_ACTIVE) return;
         var title = Component.translatable("voxlumen.sodium.incompatible");
         var action = Component.translatable("voxlumen.sodium.action");
         int half = (Math.max(font.width(title), font.width(action)) + 1) / 2 + 6;
