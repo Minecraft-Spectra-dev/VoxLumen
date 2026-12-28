@@ -19,17 +19,6 @@ public final class MenuChecks {
     private static final List<String> PAGES = List.of(
             "upscaling", "performance", "shadows", "volumes", "materials",
             "waves", "sky", "cloudLayers", "exposure", "color");
-    private static final List<List<String>> SECTIONS = List.of(
-            List.of("upscaling", "frameGen"),
-            List.of("sampling", "resources"),
-            List.of("shadowEdges", "ambient", "player", "emission"),
-            List.of("medium", "shafts"),
-            List.of("surface", "glass", "heat"),
-            List.of("waves", "underwater"),
-            List.of("atmosphere", "weather", "end"),
-            List.of("cloudRender", "lowClouds", "cloudNoise", "highClouds"),
-            List.of("metering", "tones", "lens", "dof"),
-            List.of("whiteBalance", "color", "channels"));
     static Config saved;
     private static final Map<RuntimeLibraries.Pack, RuntimeLibraries.Status> downloads =
             new EnumMap<>(RuntimeLibraries.Pack.class);
@@ -220,7 +209,8 @@ public final class MenuChecks {
         public void setRectangle(int width,int height,int x,int y) { this.x=x;this.y=y;w=width;h=height; }
         public void setMessage(Component message) { this.message = message; text = message.toString(); }
         public Component getMessage() { return message; }
-        public void setTooltip(Tooltip tooltip) {}
+        Tooltip tooltip;
+        public void setTooltip(Tooltip tooltip) { this.tooltip = tooltip; }
         protected void extractTooltipForNextRenderPass(GuiGraphicsExtractor g) {}
         public boolean isFocused() { return focused; }
         public void setFocused(boolean f) { focused = f; }
@@ -250,13 +240,18 @@ public final class MenuChecks {
             private final Button button = new Button();
             public Builder width(int w) { button.w = w; button.h = 20; return this; }
             public Builder bounds(int x, int y, int w, int h) { return this; }
-            public Builder tooltip(Component c) { return this; }
-            public Builder tooltip(Tooltip t) { return this; }
+            public Builder tooltip(Component c) { return tooltip(Tooltip.create(c)); }
+            public Builder tooltip(Tooltip t) { button.setTooltip(t); return this; }
             public Button build() { return button; }
         }
         void press() { action.onPress(this); }
     }
-    public static class Tooltip { public static Tooltip create(Component c) { return new Tooltip(); } }
+    public record Tooltip(Component message) {
+        public static Tooltip create(Component c) {
+            require(!c.getString().isBlank() && !c.getString().startsWith("hint."), "Empty or untranslated tooltip");
+            return new Tooltip(c);
+        }
+    }
     public static class OptionInstance {
         public interface TooltipSupplier { Tooltip apply(Object value); }
     }
@@ -280,7 +275,8 @@ public final class MenuChecks {
             public CycleButton create(int x, int y, int w, int h, Component label, OnValueChange action) {
                 var b = new CycleButton();
                 b.name = label; b.setMessage(label); b.value = initial; b.action = action; b.values = values; b.hint = hint;
-                require(Arrays.asList(values).contains(initial) && hint.apply(initial) != null, "initial cycle value or tooltip");
+                require(Arrays.asList(values).contains(initial), "Initial cycle value");
+                b.setTooltip(hint.apply(initial));
                 return b;
             }
         }
@@ -294,13 +290,13 @@ public final class MenuChecks {
             require(Arrays.asList(values).contains(v), "Unknown cycle value");
             value = v;
             setMessage(name);
-            require(hint.apply(v) != null, "Updated cycle tooltip");
+            setTooltip(hint.apply(v));
         }
         void next() {
             if (!active) return;
             value = values[(Arrays.asList(values).indexOf(value) + 1) % values.length];
+            setTooltip(hint.apply(value));
             action.onValueChange(this, value);
-            require(hint.apply(value) != null, "missing choice tooltip");
         }
     }
     public abstract static class AbstractSliderButton extends AbstractWidget {
@@ -313,13 +309,8 @@ public final class MenuChecks {
     public static class OptionsList {
         List<AbstractWidget> controls = new ArrayList<>();
         List<Component> headers = new ArrayList<>();
-        List<Integer> sectionStarts = new ArrayList<>();
         int pairs;
-        public void addHeader(Component c) {
-            require(sectionStarts.isEmpty() || sectionStarts.getLast() < controls.size(), "Empty section");
-            sectionStarts.add(controls.size());
-            headers.add(c);
-        }
+        public void addHeader(Component c) { headers.add(c); }
         public void addBig(AbstractWidget w) { controls.add(w); }
         public void addSmall(AbstractWidget a, AbstractWidget b) {
             require(a.w==150 && b.w==150, "Two native columns");
@@ -389,9 +380,10 @@ public final class MenuChecks {
                         java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
                 for (String key : props.stringPropertyNames()) {
                     if (Set.of("reconstruction", "toneMap").contains(key)) continue;
-                    for (String prefix : List.of("voxlumen.", "voxlumen.hint."))
-                        require(messages.has(prefix + key) && !messages.get(prefix + key).getAsString().isBlank(),
-                                language + " missing " + prefix + key);
+                    require(messages.has("voxlumen." + key) && !messages.get("voxlumen." + key).getAsString().isBlank(),
+                            language + " missing label for " + key);
+                    String hint = "voxlumen.hint." + key;
+                    if (messages.has(hint)) require(!messages.get(hint).getAsString().isBlank(), language + " blank " + hint);
                 }
                 for(var mode:Config.AutoExposure.values()) {
                     String key="autoExposure."+mode.name().toLowerCase(Locale.ROOT);
@@ -413,15 +405,13 @@ public final class MenuChecks {
         for (int i = 0; i < PAGES.size(); i++) {
             String id = PAGES.get(i);
             var button = menuRoot.list.controls.get(i);
-            require(button instanceof Button && button.getMessage().translationKey().equals("voxlumen.page." + id),
+            require(button instanceof Button && button.tooltip == null
+                    && button.getMessage().translationKey().equals("voxlumen.page." + id),
                     "Native category " + id);
             var sub = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, id, defaultProps.clone());
             sub.addOptions(); sub.addFooter();
             require(sub.layout.footer.buttons.size() == 1, "Single Back footer on " + id);
-            require(sub.list.headers.stream().map(Component::translationKey).toList().equals(
-                    SECTIONS.get(i).stream().map(key -> "voxlumen.section." + key).toList()), "Section order on " + id);
-            require(sub.list.sectionStarts.getFirst() == 0 && sub.list.sectionStarts.getLast() < sub.list.controls.size(),
-                    "All settings grouped on " + id);
+            require(sub.list.headers.isEmpty() && !sub.list.controls.isEmpty(), "Only settings on " + id);
             for (var w : sub.list.controls) {
                 String prop = property(w);
                 require(defaultProps.containsKey(prop) && widgets.putIfAbsent(prop, w) == null,
@@ -430,6 +420,11 @@ public final class MenuChecks {
         }
         require(widgets.size() == 108 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
+        for (String key : List.of("temperature", "handLighting", "cloudThickness", "saturation"))
+            require(widgets.get(key).tooltip == null, "No redundant tooltip on " + key);
+        for (String key : List.of("terrainMiB", "dynamicQuads", "progressive", "denoise", "labPbr"))
+            require(widgets.get(key).tooltip.message().translationKey().equals("voxlumen.hint." + key),
+                    "Keep resource and dependency guidance for " + key);
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
             require(stream != null,"Missing Hyperion menu");
@@ -792,6 +787,11 @@ public final class MenuChecks {
                 require(bound.add(path) && option.get("preview").getAsBoolean(),"Missing preview or duplicate " + path);
                 var w = widgets.remove(prop);
                 require(w != null, "Unknown or duplicate property " + prop);
+                if (!Set.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "toneMap", "autoExposure").contains(prop)) {
+                    require(option.has("hint") == (w.tooltip != null), "Native and Hyperion hint visibility for " + prop);
+                    if (w.tooltip != null) require(option.get("hint").getAsString().equals(w.tooltip.message().translationKey()),
+                            "Native and Hyperion hint text for " + prop);
+                }
                 var trials=new ArrayList<String>();
                 if (w instanceof CycleButton cycle) {
                     String key=cycle.name.translationKey().substring("voxlumen.".length());
@@ -878,14 +878,15 @@ public final class MenuChecks {
         root.addOptions();root.addFooter();
         var panel=page(root, "upscaling");
         var controls=panel.list.controls;
-        require(panel.list.headers.stream().map(Component::translationKey).toList().equals(
-                List.of("voxlumen.section.upscaling","voxlumen.section.frameGen")),
-                "Quality section order");
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
                 fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
         require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE, "Native defaults");
+        require(fg.tooltip == null && mult.tooltip.message().translationKey().equals("voxlumen.hint.multiplier.off"),
+                "Explain the disabled multiplier without an extra Off tooltip");
         algorithm.next();
         require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.QUALITY, "First DLSS choice");
+        require(algorithm.tooltip.message().translationKey().equals("voxlumen.hint.upscaler.dlss") && preset.tooltip == null
+                && !((StringWidget)field(panel, "estimate")).text.isBlank(), "Keep GPU guidance and show the estimate only once");
         require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
         fg.next(); mult.next(); mult.next();
         require(mult.active && mult.value.equals(4), "DLSS can select 4x");
@@ -998,6 +999,9 @@ public final class MenuChecks {
                 + ((StringWidget)header.elements.getLast()).h <= root.layout.headerHeight, "File header fits 320px menu");
         var load = row.buttons.get(2);
         var save = row.buttons.getLast();
+        require(((StringWidget)field(root, "fileStatus")).text.isEmpty()
+                && load.tooltip.message().translationKey().equals("voxlumen.hint.preset.import"),
+                "Drag-and-drop help belongs on Import, not in the idle status row");
         require(load.message.translationKey().equals("voxlumen.preset.import") &&
                 save.message.translationKey().equals("voxlumen.preset.export"), "Import/export header");
         var draft = (Properties)field(root, "draft");
@@ -1132,8 +1136,8 @@ public final class MenuChecks {
             if (files.busy()) Thread.sleep(2);
         }
         var status = (StringWidget)field(root, "fileStatus");
-        require(!files.busy() && files.message().equals(expected) &&
-                status.message.translationKey().equals("voxlumen.preset." + expected),
+        require(!files.busy() && files.message().equals(expected) && (expected.equals("drop")
+                ? status.text.isEmpty() : status.message.translationKey().equals("voxlumen.preset." + expected)),
                 "Expected preset feedback " + expected + " but got " + files.message());
     }
 

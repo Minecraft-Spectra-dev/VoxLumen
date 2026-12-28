@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import java.util.function.IntConsumer;
 import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
 final class SettingSlider extends AbstractSliderButton {
@@ -18,7 +17,7 @@ final class SettingSlider extends AbstractSliderButton {
         this.max=max;
         this.step=step;
         this.change=change;
-        setTooltip(Tooltip.create(SettingsScreen.hint(key)));
+        setTooltip(SettingsScreen.optionTooltip(key));
         updateMessage();
     }
     private int number() {

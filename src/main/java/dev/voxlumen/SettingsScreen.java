@@ -71,6 +71,10 @@ public final class SettingsScreen extends OptionsSubScreen {
         return Component.translatableWithFallback("voxlumen." + key, fallback(key, lang.startsWith("zh_")), args);
     }
     static Component hint(String key) { return text("hint." + key); }
+    // Plain settings need no tooltip. Never show a missing translation key on hover.
+    static Tooltip optionTooltip(String key) {
+        return EN.containsKey("voxlumen.hint." + key) ? Tooltip.create(hint(key)) : null;
+    }
     public static Component titleText() { return text("title"); }
 
     public SettingsScreen(Screen parent, Options options) {
@@ -167,8 +171,9 @@ public final class SettingsScreen extends OptionsSubScreen {
     }
 
     static Component fileMessage(PresetTransfer files) {
+        if (files.message().equals("drop")) return Component.empty();
         var color = switch (files.message()) {
-            case "drop", "choosing", "reading", "writing" -> 0xFFCCCCCC;
+            case "choosing", "reading", "writing" -> 0xFFCCCCCC;
             case "imported", "exported" -> 0xFF80E49A;
             case "confirm" -> 0xFFFFDD77;
             default -> 0xFFFF8888;
@@ -250,20 +255,20 @@ public final class SettingsScreen extends OptionsSubScreen {
 
     private Button category(String key) {
         var button = Button.builder(text("page." + key), b -> minecraft.gui.setScreen(
-                new SettingsScreen(this, options, key, draft))).width(150).tooltip(hint("page." + key)).build();
+                new SettingsScreen(this, options, key, draft))).width(150).build();
         categories.add(button);
         return button;
     }
     private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
     private CycleButton<Boolean> toggleButton(String key) {
         return CycleButton.onOffBuilder(Boolean.parseBoolean(draft.getProperty(key)))
-                .withTooltip(v -> Tooltip.create(hint(key)))
+                .withTooltip(v -> optionTooltip(key))
                 .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
     }
     private void toggle(String key) { list.addBig(toggleButton(key)); }
     private CycleButton<Integer> choiceButton(String key, String prefix, Integer... values) {
         return CycleButton.<Integer>builder(v -> prefix.isEmpty() ? Component.literal(v.toString()) : text(prefix + "." + v),
-                    value(key)).withValues(values).withTooltip(v -> Tooltip.create(hint(key)))
+                    value(key)).withValues(values).withTooltip(v -> optionTooltip(key))
                 .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
     }
     private void choice(String key, String prefix, Integer... values) {
@@ -290,24 +295,17 @@ public final class SettingsScreen extends OptionsSubScreen {
                 .withTooltip(mode->Tooltip.create(hint(key+"."+mode.name().toLowerCase(Locale.ROOT))))
                 .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.name())));
     }
-    private Tooltip resolutionHint(Reconstruction mode) {
-        return Tooltip.create(hint(mode.name().toLowerCase(Locale.ROOT)).copy().append(Component.literal("\n")).append(estimate()));
-    }
     private Tooltip upscalerHint(Upscaler.Backend backend) {
-        var base = hint("upscaler." + backend.name().toLowerCase(Locale.ROOT)).copy();
-        if (backend.library != null) {
-            boolean ready = RuntimeLibraries.isInstalled(backend.library);
-            base.append(Component.literal("\n")).append(text(ready ? "lib.tip.ready" : "lib.tip.missing"));
-        }
-        return Tooltip.create(base);
+        return libraryHint("upscaler." + backend.name().toLowerCase(Locale.ROOT), backend.library);
     }
     private Tooltip frameGenHint(FrameGen.Backend backend) {
-        var base = hint("frameGen." + backend.name().toLowerCase(Locale.ROOT)).copy();
-        if (backend.library != null) {
-            boolean ready = RuntimeLibraries.isInstalled(backend.library);
-            base.append(Component.literal("\n")).append(text(ready ? "lib.tip.ready" : "lib.tip.missing"));
+        return libraryHint("frameGen." + backend.name().toLowerCase(Locale.ROOT), backend.library);
+    }
+    private static Tooltip libraryHint(String key, RuntimeLibraries.Pack library) {
+        if (library != null && !RuntimeLibraries.isInstalled(library)) {
+            return Tooltip.create(hint(key).copy().append(Component.literal("\n")).append(text("lib.tip.missing")));
         }
-        return Tooltip.create(base);
+        return optionTooltip(key);
     }
 
     @Override protected void addOptions() {
@@ -321,16 +319,14 @@ public final class SettingsScreen extends OptionsSubScreen {
                 pair(category("exposure"), category("color"));
             }
             case "upscaling" -> {
-                list.addHeader(text("section.upscaling"));
                 algorithm = CycleButton.<Upscaler.Backend>builder(b -> text("upscaler.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.algorithm())
                         .withValues(Upscaler.Backend.values()).withTooltip(this::upscalerHint)
                         .create(0, 0, 150, 20, text("upscaler"), (button, v) -> { quality.algorithm(v); changed(); });
                 preset = CycleButton.<Reconstruction>builder(this::modeName, quality.preset())
-                        .withValues(Reconstruction.values()).withTooltip(this::resolutionHint)
+                        .withValues(Reconstruction.values()).withTooltip(v -> optionTooltip(v.name().toLowerCase(Locale.ROOT)))
                         .create(0, 0, 150, 20, text("mode"), (button, v) -> { quality.preset(v); changed(); });
                 pair(algorithm, preset);
-                list.addHeader(text("section.frameGen"));
                 generation = CycleButton.<FrameGen.Backend>builder(b -> text("frameGen.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.generator())
                         .withValues(FrameGen.Backend.values()).withTooltip(this::frameGenHint)
@@ -343,18 +339,16 @@ public final class SettingsScreen extends OptionsSubScreen {
                 list.addBig(CycleButton.<Reflex.Mode>builder(
                             m -> text("reflex." + m.name().toLowerCase(Locale.ROOT)), reflex)
                         .withValues(Reflex.Mode.values())
-                        .withTooltip(m -> Tooltip.create(hint("reflex." + m.name().toLowerCase(Locale.ROOT))))
+                        .withTooltip(m -> optionTooltip("reflex." + m.name().toLowerCase(Locale.ROOT)))
                         .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
                 syncQuality();
             }
             case "performance" -> {
-                list.addHeader(text("section.sampling"));
                 pair(choiceButton("samples", "", 1, 2, 4), choiceButton("denoise", "strength", 0, 1, 2, 3, 4));
                 slider("bounces", 1, 5, 1, "");
                 toggle("restirGI");
                 toggle("adaptiveRendering");
                 toggle("progressive");
-                list.addHeader(text("section.resources"));
                 slider("sectionsPerFrame", 1, 32, 1, "");
                 slider("terrainMiB", 128, 4096, 128, " MiB");
                 slider("dynamicQuads", 1024, 131072, 1024, "");
@@ -363,31 +357,25 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("stageDebug");
             }
             case "shadows" -> {
-                list.addHeader(text("section.shadowEdges"));
                 slider("shadowWidth", 0, 100, 1, "%");
                 slider("sunShadowSmoothing", 0, 100, 1, "%");
-                list.addHeader(text("section.ambient"));
                 slider("fillLightStrength", 0, 200, 1, "%");
                 toggle("rtao");
                 slider("aoStrength", 0, 100, 1, "%");
                 slider("aoRadius", 25, 250, 1, " cm");
                 slider("nightBrightness", 0, 200, 1, "%");
-                list.addHeader(text("section.player"));
                 toggle("handLighting");
                 toggle("firstPersonPlayer");
-                list.addHeader(text("section.emission"));
                 slider("oreGlow", 0, 300, 1, "%");
                 slider("particleGlow", 0, 300, 1, "%");
                 slider("portalGlow", 0, 300, 1, "%");
             }
             case "volumes" -> {
-                list.addHeader(text("section.medium"));
                 toggle("volumetricLighting");
                 choice("volumeQuality", "quality", 0, 1, 2);
                 slider("volumeDistance", 8, 192, 1, "");
                 slider("volumeDensity", 0, 300, 1, "%");
                 slider("volumeAnisotropy", 0, 90, 1, "%");
-                list.addHeader(text("section.shafts"));
                 slider("volumeSun", 0, 300, 1, "%");
                 slider("volumeMoon", 0, 300, 1, "%");
                 slider("volumeCloudShadows", 0, 100, 1, "%");
@@ -395,61 +383,49 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("volumeLightning", 0, 300, 1, "%");
             }
             case "materials" -> {
-                list.addHeader(text("section.surface"));
                 toggle("labPbr");
                 choice("parallaxMode", "parallaxMode", 0, 1);
                 slider("parallaxDepth", 0, 50, 1, "%");
-                list.addHeader(text("section.glass"));
                 toggle("stainedGlassTexture");
                 slider("glassTintStrength", 0, 200, 1, "%");
-                list.addHeader(text("section.heat"));
                 pair(toggleButton("volumetricFire"), toggleButton("enhancedLava"));
             }
             case "waves" -> {
-                list.addHeader(text("section.waves"));
                 pair(toggleButton("waterWaves"), choiceButton("waveDetail", "quality", 0, 1, 2));
                 toggle("vanillaWater");
                 slider("waveStrength", 0, 200, 1, "%");
                 slider("waveScale", 25, 400, 1, "%");
                 slider("waveSpeed", 0, 300, 1, "%");
                 slider("interactionStrength", 0, 300, 1, "%");
-                list.addHeader(text("section.underwater"));
                 slider("causticStrength", 0, 100, 1, "%");
                 slider("causticDispersion", 0, 200, 1, "%");
                 slider("volumeWater", 0, 300, 1, "%");
             }
             case "sky" -> {
-                list.addHeader(text("section.atmosphere"));
                 toggle("atmosphere");
                 slider("skySaturation", 0, 200, 1, "%");
                 slider("fogDensity", 0, 200, 1, "%");
                 slider("celestialTilt", -80, 80, 1, "°");
                 slider("sunHalo", 0, 200, 1, "%");
-                list.addHeader(text("section.weather"));
                 pair(toggleButton("precipitation"), toggleButton("lightning"));
                 toggle("rainPuddles");
                 slider("puddleDistance", 1, 32, 1, "");
-                list.addHeader(text("section.end"));
                 slider("endSkyDetail", 0, 200, 1, "%");
                 slider("endDragonDarkening", 0, 80, 1, "%");
             }
             case "cloudLayers" -> {
-                list.addHeader(text("section.cloudRender"));
                 pair(toggleButton("volumetricClouds"), choiceButton("cloudQuality", "quality", 0, 1, 2));
                 toggle("cartoonClouds");
                 slider("cloudResolution", 50, 150, 5, "%");
                 slider("cloudShadows", 0, 100, 1, "%");
-                list.addHeader(text("section.lowClouds"));
                 choice("cloudType", "cloudType", 0, 1, 2);
                 slider("cloudCoverage", 0, 100, 1, "%");
                 slider("cloudDensity", 0, 300, 1, "%");
                 slider("cloudHeight", 96, 3000, 4, "");
                 slider("cloudThickness", 40, 2000, 5, "");
                 slider("cloudSpeed", 0, 400, 1, "%");
-                list.addHeader(text("section.cloudNoise"));
                 slider("cloudNoiseDensity", 0, 100, 1, "%");
                 slider("cloudDetail", 1, 6, 1, "");
-                list.addHeader(text("section.highClouds"));
                 toggle("highClouds");
                 choice("highCloudType", "highCloudType", 0, 1);
                 slider("highCloudCoverage", 0, 100, 1, "%");
@@ -458,18 +434,14 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("highCloudSpeed", 0, 400, 1, "%");
             }
             case "exposure" -> {
-                list.addHeader(text("section.metering"));
                 gradingChoice("toneMap", Config.ToneMap.parse(draft.getProperty("toneMap")), Config.ToneMap.values());
                 gradingChoice("autoExposure", Config.AutoExposure.parse(draft.getProperty("autoExposure")), Config.AutoExposure.values());
                 slider("exposureTenths", -40, 40, 1, " EV");
-                list.addHeader(text("section.tones"));
                 slider("contrast", 50, 150, 1, "%");
                 slider("shadows", -100, 100, 1, "%");
                 slider("highlights", -100, 100, 1, "%");
-                list.addHeader(text("section.lens"));
                 slider("bloomStrength", 0, 200, 1, "%");
                 slider("lensFlare", 0, 200, 1, "%");
-                list.addHeader(text("section.dof"));
                 toggle("depthOfField");
                 slider("dofStrength", 0, 200, 1, "%");
                 toggle("autoFocus");
@@ -478,14 +450,11 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("catEyeStrength", 0, 100, 1, "%");
             }
             case "color" -> {
-                list.addHeader(text("section.whiteBalance"));
                 slider("temperature", -100, 100, 1, "");
                 slider("tint", -100, 100, 1, "");
-                list.addHeader(text("section.color"));
                 slider("hue", -180, 180, 1, "°");
                 slider("saturation", 0, 200, 1, "%");
                 slider("vibrance", -100, 100, 1, "%");
-                list.addHeader(text("section.channels"));
                 slider("redGain", 0, 200, 1, "%");
                 slider("greenGain", 0, 200, 1, "%");
                 slider("blueGain", 0, 200, 1, "%");
