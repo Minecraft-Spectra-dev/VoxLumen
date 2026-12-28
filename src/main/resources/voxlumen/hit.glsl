@@ -7,6 +7,11 @@ const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SEL
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
 const uint SIGN_MASK=29u<<12, SIGN_COLOR=30u<<12;
+const uint BEAM_CORE=27u<<12, BEAM_GLOW=28u<<12;
+bool beaconBeam(uint material) {
+    uint tag=material&(DYNAMIC|OVERLAY_MASK);
+    return tag==(DYNAMIC|BEAM_CORE) || tag==(DYNAMIC|BEAM_GLOW);
+}
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, GLASS_JOIN=1u<<20, ICE=1u<<29, SEALED=1u<<30;
 const uint LAVA=1u<<31;
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
@@ -204,6 +209,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     }
     if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
     if(shadow && signInk(material)) return false;
+    if(beaconBeam(material))return !shadow;
 #ifdef STATIC_ONLY
     if((material&DYNAMIC)!=0u) return false;
 #endif
@@ -513,9 +519,14 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec2 uv=interpUv(a,b,c,bc);
 #ifdef LAB_PBR
-    if(!banner && !signInk(hit.flags))labSurface(a,b,c,d,primary,waterSun,uv,hit);
+    if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags))labSurface(a,b,c,d,primary,waterSun,uv,hit);
 #endif
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
+    if(beaconBeam(hit.flags)) {
+        hit.base=tint.rgb*tint.rgb*mix(vec3(.55),vec3(1.),albedo.rgb);
+        hit.alpha=clamp(albedo.a,0.,1.);
+        return true;
+    }
     uint eyes=(a.material^b.material)>>30;
     if((hit.flags&DYNAMIC)!=0u && eyes!=0u)
         entityEyes(eyes,(b.material>>24)&63u,uv,albedo.rgb,hit.flags);

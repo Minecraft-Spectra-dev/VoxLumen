@@ -144,9 +144,10 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         } else if (medium==IN_ICE) {
             atten*=exp(-iceExtinction*s.distance);
         }
-        if ((s.flags&PORTAL_KIND)==NETHER_PORTAL) {
+        if (beaconBeam(s.flags) || (s.flags&PORTAL_KIND)==NETHER_PORTAL) {
             accum+=atten*emitted(s);
-            atten*=portalTransmission(s);
+            atten*=beaconBeam(s.flags)?beamTransmission(s):portalTransmission(s);
+            if(max(atten.x,max(atten.y,atten.z))<=0.)break;
             p=hitPos-s.normal*BIAS;
             minT=BIAS;
             travel+=s.distance;
@@ -379,8 +380,9 @@ void main() {
             finished=true;
             break;
         }
-        if((hit.flags&PORTAL_KIND)==NETHER_PORTAL) {
-            weight*=portalTransmission(hit);
+        if(beaconBeam(hit.flags) || (hit.flags&PORTAL_KIND)==NETHER_PORTAL) {
+            weight*=beaconBeam(hit.flags)?beamTransmission(hit):portalTransmission(hit);
+            if(max(weight.x,max(weight.y,weight.z))<=0.) {finished=true;break;}
             origin=p-n*BIAS;
             minT=BIAS;
             continue;

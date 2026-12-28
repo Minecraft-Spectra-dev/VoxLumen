@@ -107,6 +107,20 @@ public final class EntityFixture {
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
         eyes(capture,data,model,(Map<Identifier,Integer>)slots.get(capture));
         portals(capture,data,(Map<Identifier,Integer>)slots.get(capture));
+        var beam=net.minecraft.client.renderer.blockentity.BeaconRenderer.BEAM_LOCATION;
+        ((Map<Identifier,Integer>)slots.get(capture)).put(beam,6);
+        net.minecraft.client.renderer.blockentity.BeaconRenderer.submitBeaconBeam(pose,storage,beam,0,1,
+                0,16,0xffff8040,.2f,.25f);
+        capture.consume(storage);
+        int cores=0,halos=0;
+        for(int i=0;i<data.position();i+=QUAD) {
+            int tag=data.getInt(i+24);
+            if(tag==(CUTOUT|DYNAMIC|BEAM_CORE|(6<<TEXTURE)))cores++;
+            if(tag==(CUTOUT|DYNAMIC|BEAM_GLOW|(6<<TEXTURE)))halos++;
+            check((data.getInt(i+20)&0xffffff)==0x4080ff,"Beacon beam lost glass dye");
+        }
+        check(cores==4 && halos==4,"Beacon core and halo layers "+cores+" "+halos);
+        data.clear();
         banners(capture,data,texture);
         signs(capture,data,texture);
         originalFlames(capture,data);

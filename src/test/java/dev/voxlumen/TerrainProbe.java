@@ -252,6 +252,15 @@ final class TerrainProbe {
         require(!seam.sameRendering(new Terrain(null,null,shifted)),"Changed water seam ignored");
     }
     private static void checkEmission() {
+        for(String id:List.of("beacon","glass","obsidian")) {
+            var mesh=lamp("block/"+id);
+            var sources=new BlockLights.Emitter[4096];
+            sources[BlockLights.cell(mesh.faces()[0])]=new BlockLights.Emitter("beacon",15,false);
+            BlockLights.bind(sources,mesh);
+            int flags=instanceMaterial(mesh.materials()[0],mesh.faces()[0]);
+            require(((flags>>EMISSION)&15)==(id.equals("beacon")?15:0),"Beacon emission on "+id);
+            require(((flags&GLASS)!=0)==id.equals("glass"),"Beacon glass on "+id);
+        }
         for(String id:List.of("diamond","emerald","lapis","gold","redstone","nether_gold"))
             for(String prefix:id.equals("nether_gold")?List.of(""):List.of("","deepslate_")) {
                 var ore=lamp("block/"+prefix+id+"_ore");

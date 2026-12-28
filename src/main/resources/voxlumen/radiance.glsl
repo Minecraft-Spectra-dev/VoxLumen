@@ -131,7 +131,11 @@ float mineralMask(vec3 base) {
 // The two faces of one Nether block share a single alpha. Transmission
 // through the pair is 1-alpha, with no refraction or medium change.
 float portalTransmission(Surface hit) { return sqrt(max(0.,1.-hit.alpha)); }
+float beamTransmission(Surface hit) {
+    return (hit.flags&OVERLAY_MASK)==BEAM_CORE?0.:1.-.45*hit.alpha;
+}
 vec3 builtinEmission(Surface hit) {
+    if(beaconBeam(hit.flags))return hit.base*((hit.flags&OVERLAY_MASK)==BEAM_CORE?6.:2.*hit.alpha);
     uint portal=hit.flags&PORTAL_KIND;
     if(portal==END_PORTAL)return hit.base*portalGlow();
     if(portal==NETHER_PORTAL)return hit.base*(1.55*portalGlow()*(1.-portalTransmission(hit)));

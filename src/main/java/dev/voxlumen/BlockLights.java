@@ -100,7 +100,8 @@ public final class BlockLights {
             var light=key<0 || key>=4096 || emitters==null ? null : emitters[key];
             int model=faces[i+2];
             int flags=layer.materials()[model];
-            if((flags&WATER)!=0) light=null;
+            if((flags&WATER)!=0 || (light!=null && light.id.equals("beacon") &&
+                    ((flags&GLASS)!=0 || (flags&(15<<EMISSION))==0))) light=null;
             if(light!=null) light.include(layer,model);
             // Position uses 24 bits. Its remaining byte is per instance, unlike a shared BakedQuad.
             faces[i]=(faces[i]&0xffffff)|0x80000000|((light==null?0:light.level)<<24);

@@ -128,6 +128,13 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             if(bounce>1u || !sampledEndPortal(p,origin))light+=weight*emitted(hit);
             break;
         }
+        if(beaconBeam(hit.flags)) {
+            light+=weight*emitted(hit);
+            if((hit.flags&OVERLAY_MASK)==BEAM_CORE)break;
+            weight*=beamTransmission(hit);
+            origin=p+BIAS*direction;
+            continue;
+        }
         if((hit.flags&PORTAL_KIND)==NETHER_PORTAL) {
             if(bounce>1u || !directlySampled(hit.owner,origin)) light+=weight*emitted(hit);
             weight*=portalTransmission(hit);

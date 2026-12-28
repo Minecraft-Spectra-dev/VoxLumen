@@ -16,6 +16,7 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.blockentity.AbstractEndPortalRenderer;
+import net.minecraft.client.renderer.blockentity.BeaconRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -152,6 +153,12 @@ public final class Dynamic implements VertexConsumer {
                     && custom.renderType().primitiveTopology()==PrimitiveTopology.QUADS) {
                 var type=custom.renderType();
                 if(type==RenderTypes.endPortal() || type==RenderTypes.endGateway()) endPortal(custom);
+                else if(type==RenderTypes.beaconBeam(BeaconRenderer.BEAM_LOCATION,false) ||
+                        type==RenderTypes.beaconBeam(BeaconRenderer.BEAM_LOCATION,true)) {
+                    boolean halo=type==RenderTypes.beaconBeam(BeaconRenderer.BEAM_LOCATION,true);
+                    begin(texture(type),CUTOUT|(halo?BEAM_GLOW:BEAM_CORE),false);
+                    custom.customGeometryRenderer().render(custom.pose(),this);
+                }
                 else {
                     begin(texture(type),CUTOUT,setup(type).vl$useOverlay());
                     custom.customGeometryRenderer().render(custom.pose(),this);
@@ -443,7 +450,7 @@ public final class Dynamic implements VertexConsumer {
         var m = quad.materialInfo();
         int i = m==null ? -1 : m.tintIndex();
         int flags=material(CUTOUT|DYNAMIC,quad,BlockSpriteIndex.current())&~(GRASS_BASE|GRASS_OVERLAY);
-        if(heldItem!=null && !heldItem.name.isEmpty())
+        if(heldItem!=null && !heldItem.name.isEmpty() && !heldItem.name.equals("beacon"))
             flags=(flags&~(15<<EMISSION)) | (heldItem.level<<EMISSION) | heldItem.glass;
         begin(m==null || m.sprite()==null ? 0 : texture(m.sprite().atlasLocation()),flags,true);
         instance.setColor(i >= 0 && i < colors.length ? ARGB.multiply(tint,colors[i]) : tint);
