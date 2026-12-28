@@ -1101,7 +1101,38 @@ public final class Checks {
             check(FrameGen.presentedCount() == before + 1 && FrameGen.consumeDisplayedGeneratedFrames() == 1,
                     "Count only completed presents after a callback exception");
         }
-        System.out.println("  FrameGenPacer & Reflex: non-blocking enqueue, trimmed-mean pacing, monotonic present IDs, FIFO & FPS counters passed");
+        var ready = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var completion = new FrameGenPacer.TimelineSync() {
+            @Override public void waitValue(long sem,long value,long timeout) {
+                if(sem!=42 || value!=9)throw new AssertionError("Unexpected native completion");
+                ready.countDown();
+                try { release.await(2,java.util.concurrent.TimeUnit.SECONDS); }
+                catch(InterruptedException e){throw new AssertionError(e);}
+            }
+            @Override public boolean isSignaled(long sem,long value) { return release.getCount()==0; }
+        };
+        // A fast acquire can finish even before the worker sees its batch.
+        // It must not then wait for an obsolete GPU timeline or count a generated frame.
+        try (var pacer = new FrameGenPacer(completion,(sc,img,sem,pid,id)->img==3 && sem==11)) {
+            long before=FrameGen.presentedCount();
+            pacer.nativeAcquired(8);
+            pacer.enqueue(1L,new int[]{3},new long[]{11},42,new long[]{8},5,1,0,false);
+            check(pacer.awaitCapacity(0) && !pacer.takeFailure() && ready.getCount()==1 &&
+                    FrameGen.presentedCount()==before+1,"Acquisition handoff before presentation");
+        }
+        long prior=FrameGen.presentedCount();
+        try(var pacer=new FrameGenPacer(completion,(sc,img,sem,pid,id)->img==3 && sem==11)){
+            pacer.enqueue(1L,new int[]{3},new long[]{11},42,new long[]{9},5,1,0,false);
+            try {
+                check(ready.await(1,java.util.concurrent.TimeUnit.SECONDS) && pacer.ownedImages()==1 &&
+                        FrameGen.presentedCount()==prior,"Native frame waits for graphics");
+            } finally { release.countDown(); }
+            pacer.flushAndWait();
+            check(!pacer.takeFailure() && pacer.ownedImages()==0 && FrameGen.presentedCount()==prior+1 &&
+                    FrameGen.consumeDisplayedGeneratedFrames()==0,"One native present and no generated frames");
+        }
+        System.out.println("  FrameGenPacer & Reflex: non-blocking enqueue, native handoff, trimmed-mean pacing, monotonic present IDs, FIFO & FPS counters passed");
     }
     static void testCameraMatrices() {
         var view = new View(new net.minecraft.world.phys.Vec3(10, 64, -5),

@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Externally synchronizes RenderPearl's vkQueueSubmit2KHR with FrameGenPacer's vkQueuePresentKHR
+ * Serializes host access to each VkQueue (including shared graphics/presentation queues)
  * and attaches NVIDIA Reflex VkLatencySubmissionPresentIdNV when active.
  */
 @Mixin(VulkanQueue.Submission.class)
@@ -21,6 +21,7 @@ abstract class QueueSubmitMixin {
     @Redirect(method = "close", at = @At(value = "INVOKE",
             target = "Lorg/lwjgl/vulkan/KHRSynchronization2;vkQueueSubmit2KHR(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkSubmitInfo2$Buffer;J)I"))
     private int vl$submitLocked(VkQueue queue, VkSubmitInfo2.Buffer submits, long fence) {
+        var gate = FrameGen.submissionLock(queue);
         long pid = Reflex.currentSubmissionPresentId();
         if (pid > 0L && submits != null && submits.remaining() > 0 && Reflex.isDeviceSupported(queue.getDevice())) {
             int count = submits.remaining();
@@ -34,22 +35,22 @@ abstract class QueueSubmitMixin {
                     latInfos.get(i).sType$Default().pNext(savedNext[i]).presentID(pid);
                     sub.pNext(latInfos.get(i).address());
                 }
-                FrameGen.QUEUE_LOCK.lock();
+                gate.lock();
                 try {
                     return KHRSynchronization2.vkQueueSubmit2KHR(queue, submits, fence);
                 } finally {
-                    FrameGen.QUEUE_LOCK.unlock();
+                    gate.unlock();
                     for (int i = 0; i < count; i++) {
                         submits.get(basePos + i).pNext(savedNext[i]);
                     }
                 }
             }
         }
-        FrameGen.QUEUE_LOCK.lock();
+        gate.lock();
         try {
             return KHRSynchronization2.vkQueueSubmit2KHR(queue, submits, fence);
         } finally {
-            FrameGen.QUEUE_LOCK.unlock();
+            gate.unlock();
         }
     }
 }

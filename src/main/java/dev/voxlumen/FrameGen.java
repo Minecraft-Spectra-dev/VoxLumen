@@ -22,8 +22,23 @@ import java.util.concurrent.locks.ReentrantLock;
  * ray tracing the next real frame.
  */
 public final class FrameGen {
-    /** Serializes host-side WSI, queue and latency calls across render and present threads. */
+    /** Serializes WSI, compute and latency calls. A distinct graphics queue can
+     * submit the next world while the display driver is consuming the last. */
     public static final ReentrantLock QUEUE_LOCK = new ReentrantLock();
+    private static final ReentrantLock GRAPHICS_LOCK = new ReentrantLock();
+    private static volatile long independentGraphics;
+
+    static void trackQueues(VkQueue graphics, VkQueue present) {
+        independentGraphics = graphics.address() == present.address() ? 0L : graphics.address();
+    }
+
+    static void releaseQueues(VkQueue graphics) {
+        if (independentGraphics == graphics.address()) independentGraphics = 0L;
+    }
+
+    public static ReentrantLock submissionLock(VkQueue queue) {
+        return queue.address() == independentGraphics ? GRAPHICS_LOCK : QUEUE_LOCK;
+    }
 
     public enum Backend {
         OFF(null, "Off"),
@@ -176,7 +191,7 @@ public final class FrameGen {
             }
         }
 
-        private static long createTimelineSemaphore(VkDevice device) {
+        static long createTimelineSemaphore(VkDevice device) {
             try (var s = MemoryStack.stackPush()) {
                 var type = VkSemaphoreTypeCreateInfo.calloc(s).sType$Default()
                         .semaphoreType(VK_SEMAPHORE_TYPE_TIMELINE).initialValue(0L);
@@ -851,6 +866,14 @@ public final class FrameGen {
 
     // Bridge between PathRenderer (world pass), FrameGenSurface/FrameGenPacer (presentation), and Minecraft FPS counter.
     private static volatile Session activeSession;
+    // Handed from world recording to the surface on the render thread.
+    private static boolean nativeOverlap;
+    static void nativeWorld(boolean canOverlap) { nativeOverlap=canOverlap; }
+    static boolean consumeNativeWorld() {
+        boolean allow=nativeOverlap;
+        nativeOverlap=false;
+        return allow;
+    }
     private static volatile int activeMultiplier = 2;
     private static volatile Runnable pacerFlusher;
     private static final AtomicLong presentedCounter = new AtomicLong();

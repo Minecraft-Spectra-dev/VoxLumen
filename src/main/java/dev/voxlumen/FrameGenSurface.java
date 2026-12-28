@@ -62,6 +62,8 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
     private long pendingAsyncSeq;
     private int pendingAsyncSlot, pendingOutputCount;
     private long pendingReadyTimeline;
+    private long nativeReady, nativeValue;
+    private boolean nativeAsync, nativeUnavailable;
 
     private volatile SurfaceException eatenException;
     private volatile boolean swapchainSuboptimal, swapchainOutOfDate;
@@ -125,6 +127,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             }
         }
         this.pacer = new FrameGenPacer(vkDevice, this::presentFromPacer);
+        FrameGen.trackQueues(device.graphicsQueue().vkQueue(), presentQueue);
         this.pacerFlusher = pacer::flushAndWait;
         FrameGen.registerPacerFlusher(pacerFlusher);
     }
@@ -328,7 +331,11 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         if (swapchainOutOfDate || swapchain == VK_NULL_HANDLE) {
             throw new SurfaceException("Swapchain out of date");
         }
-        if (!pacer.awaitCapacity(maxSimultaneousAcquire - 1) || !acquireImage(0, 5_000_000_000L)) {
+        // Allow one outstanding native present. Never queue a chain of stale
+        // camera views, even on swapchains with a large frame-generation pool.
+        int budget = maxSimultaneousAcquire - 1;
+        if (nativeAsync) budget = Math.min(1, budget);
+        if (!pacer.awaitCapacity(budget) || !acquireImage(0, 5_000_000_000L)) {
             swapchainSuboptimal = true;
             swapchainOutOfDate = true;
             throw new SurfaceException("Timed out acquiring swapchain image");
@@ -336,6 +343,9 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         pendingCount = 1;
         pendingAsyncSession = null;
         pendingReadyTimeline = 0L;
+        pendingStageSeqs[0] = 0L;
+        if (nativeAsync) pacer.nativeAcquired(nativeValue);
+        nativeAsync = false;
     }
 
     /** Slot 0 already belongs to this frame. Never exceed the WSI acquisition limit. */
@@ -488,7 +498,26 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
                 return;
             }
         }
-        recordBlit(encoder, srcImage, srcW, srcH, pendingImages[0], pendingAcquireSems[0], 0L, 0L);
+        var config = Config.current();
+        if (FrameGen.consumeNativeWorld() && session == null && config.frameGen() == FrameGen.Backend.OFF && !fifoMode
+                && (config.upscaler() == Upscaler.Backend.NATIVE || config.reconstruction() == Reconstruction.NATIVE)
+                && maxSimultaneousAcquire > 1 && presentQueue.address() != device.graphicsQueue().vkQueue().address()) {
+            if (nativeReady == 0L && !nativeUnavailable) {
+                try {
+                    nativeReady = FrameGen.Session.createTimelineSemaphore(device.vkDevice());
+                } catch (RuntimeException ex) {
+                    nativeUnavailable = true;
+                    Config.LOG.warn("Native presentation timeline unavailable, presenting synchronously", ex);
+                }
+            }
+            if (nativeReady != 0L) {
+                nativeAsync = true;
+                pendingReadyTimeline = nativeReady;
+                pendingStageSeqs[0] = ++nativeValue;
+            }
+        }
+        recordBlit(encoder, srcImage, srcW, srcH, pendingImages[0], pendingAcquireSems[0],
+                pendingReadyTimeline, pendingStageSeqs[0]);
         pendingCount = 1;
     }
 
@@ -509,7 +538,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             asyncSession.graphicsSubmitted();
             count = acquireBatch(pendingOutputCount);
         }
-        if (count == 1 && pacer.hasPending()) pacer.flushAndWait();
+        if (count == 1 && !nativeAsync && pacer.hasPending()) pacer.flushAndWait();
         long frameId = Reflex.claimFrameId();
         // The game's present ends when work is handed off. VK_NV_low_latency2 attributes every
         // subsequent vkQueuePresentKHR (including the delayed real image) to this same frame.
@@ -521,7 +550,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
                         swapchainStorageSupported, swapchainFormat, swapchainWidth, swapchainHeight,
                         pendingImages, pendingAcquireSems, presentSemaphores, count, pendingStageSeqs, frameId);
             }
-            if (count > 1) {
+            if (count > 1 || nativeAsync) {
                 pacer.enqueue(swapchain, pendingImages, pendingPresentSems, readyTimeline,
                         pendingStageSeqs, frameId, count, generated, fifoMode);
             } else if (presentImage(swapchain, pendingImages[0], pendingPresentSems[0],
@@ -541,6 +570,8 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         pacer.close();
         destroySwapchain();
         var vkDevice = device.vkDevice();
+        FrameGen.releaseQueues(device.graphicsQueue().vkQueue());
+        if (nativeReady != 0) vkDestroySemaphore(vkDevice, nativeReady, null);
         Reflex.onDeviceDestroyed(vkDevice);
         for (int i = 0; i < acquireSemaphores.length; i++) {
             if (acquireSemaphores[i] != VK_NULL_HANDLE) {

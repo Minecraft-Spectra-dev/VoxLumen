@@ -180,6 +180,11 @@ public final class PathRenderer implements AutoCloseable {
         frame.end(cmd);
         Gpu.check(vkEndCommandBuffer(cmd), "finish path trace");
         gpu.encoder.execute(cmd);
+        // A moving or submerged camera still benefits from preparing the next
+        // frame during presentation. The surface limits native overlap to one
+        // outstanding image and checks queue, backend and swapchain support.
+        FrameGen.nativeWorld(!reset && config.denoise() == 2 &&
+                config.effects().adaptiveRendering() && !config.effects().progressive());
         gpu.later(() -> { if (!closed) available.addLast(frame); });
         previous = view;
         number++;

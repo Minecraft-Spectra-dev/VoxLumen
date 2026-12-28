@@ -81,6 +81,7 @@ final class FrameGenPacer implements AutoCloseable {
     private final AtomicInteger ownedImages = new AtomicInteger();
     private Thread worker;
     private volatile boolean flushing, closed;
+    private volatile long acquiredAfterNative;
     private boolean busy, failed;
 
     boolean takeFailure() {
@@ -343,7 +344,32 @@ final class FrameGenPacer implements AutoCloseable {
         return ok;
     }
 
+    // The native worker and the next acquire share the WSI lock. Let the
+    // render thread claim its next image first, then submit the present while
+    // it prepares graphics. Waiting for GPU completion here on every frame
+    // can let a second graphics submit overtake us and bunch up two presents.
+    void nativeAcquired(long sequence) {
+        acquiredAfterNative = sequence;
+        if (worker != null) LockSupport.unpark(worker);
+    }
+
+    private void nativeHandoff(Batch b) {
+        long sequence = b.stageSeqs[0];
+        long deadline = System.nanoTime() + 4_000_000L;
+        while (acquiredAfterNative < sequence && !shouldExpedite()) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0L) {
+                // Paused, capped or minimized: there may be no next acquire.
+                // The binary present semaphore always protects the image.
+                timelineSync.waitValue(b.readyTimeline, sequence, 500_000_000L);
+                return;
+            }
+            LockSupport.parkNanos(left);
+        }
+    }
+
     private void processBatch(Batch b, boolean waited) {
+        if (b.count == 1 && b.readyTimeline != 0L && b.stageSeqs[0] > 0L) nativeHandoff(b);
         if (b.fifoMode || b.count <= 1) {
             // In FIFO (VSync ON) mode, the WSI FIFO queue naturally paces 1 frame per VBlank without dropping frames.
             for (int i = 0; i < b.count; i++) present(b, i);
