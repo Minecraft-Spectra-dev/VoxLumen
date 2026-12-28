@@ -107,7 +107,8 @@ final class EmissionProbe {
                 // under a static material where they must not affect albedo.
                 int corner=cornerMaterial(flags,0xf01f1e1d,k);
                 b.putFloat(i%4-2+u).putFloat(1-i/4-v0).putFloat(-2)
-                 .putFloat((slot+u)/SPRITES.length).putFloat(v0).putInt(i<6?-1:0xffff9933).putInt(corner);
+                 .putFloat((slot+u)/SPRITES.length).putFloat(v0)
+                 .putInt(cornerTint(i<6?-1:0xffff9933,flags,0,0,k)).putInt(corner);
             }
         }
         return b.position()/QUAD;

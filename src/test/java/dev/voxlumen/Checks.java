@@ -613,6 +613,11 @@ public final class Checks {
             int water=Geometry.GLASS|Geometry.WATER;
             check(Geometry.cornerMaterial(Geometry.GLOW,sky[1],shades[0],i)==
                     (Geometry.GLOW|light<<12|(5*i)<<20),"Shadow fill overwrote the ore tag or skylight");
+            int active=Geometry.GLOW|(9<<8)|(0x624<<12);
+            check(Geometry.cornerTint(0xff643219,active,0xf0a05000,0x369c,i)==
+                    (0x643219|(5*i<<28)|((12-3*i)<<24)),"Active ore lost sky, shade or tint");
+            check(Geometry.cornerTint(0x80643219,active|Geometry.CUTOUT,0,0,i)==0x80643219,
+                    "Cutout ore coverage changed");
             check(Geometry.cornerMaterial(water,sky[1],shades[0],i)==(water|light<<12),"Fill turned water into a pane join");
             check(Geometry.cornerMaterial(water,sky[1],i)==(water|light<<12),"Water sky encoding");
             for(int flags:new int[]{Geometry.GLASS,Geometry.ICE,Geometry.LAVA,Geometry.DYNAMIC,Geometry.WATER,

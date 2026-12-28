@@ -67,7 +67,8 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, int[] skylight, 
                .putFloat(y+Float.intBitsToFloat(corners[off+1]))
                .putFloat(z+Float.intBitsToFloat(corners[off+2]))
                .putInt(corners[off+3]).putInt(corners[off+4])
-               .putInt(modulate(tint,corners[off+5])).putInt(cornerMaterial(flags,sky,ambient,src));
+               .putInt(cornerTint(modulate(tint,corners[off+5]),flags,sky,ambient,src))
+               .putInt(cornerMaterial(flags,sky,ambient,src));
         }
     }
     static int modulate(int a,int b) {

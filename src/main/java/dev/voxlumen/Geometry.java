@@ -184,6 +184,13 @@ public final class Geometry {
         }
         return result;
     }
+    // Opaque active ore needs all twelve owner bits. Pack both four-bit
+    // lighting levels in the otherwise constant alpha of its vertex tint.
+    static int cornerTint(int tint,int flags,int sky,int shade,int corner) {
+        if ((flags&(DYNAMIC|GLASS|CUTOUT|31<<24))!=GLOW || (flags&(15<<EMISSION))==0) return tint;
+        int daylight=Math.min(15,(((sky>>>(8*corner))&255)+8)/16);
+        return (tint&0xffffff)|(daylight<<28)|(((shade>>>(4*corner))&15)<<24);
+    }
     // Free liquid faces have no owner or encoded waterline either. Their
     // skylight is used beyond the local surface-visibility cache, not as emission.
     static int cornerMaterial(int flags,int sky,int corner) {
@@ -216,7 +223,7 @@ public final class Geometry {
                 long uv=quad.packedUV(src);
                 dst.putFloat(x+v.x()).putFloat(y+v.y()).putFloat(z+v.z())
                     .putFloat(UVPair.unpackU(uv)).putFloat(UVPair.unpackV(uv))
-                    .putInt(tint).putInt(cornerMaterial(flags,sky,ambient,src));
+                    .putInt(cornerTint(tint,flags,sky,ambient,src)).putInt(cornerMaterial(flags,sky,ambient,src));
             }
         }
     }

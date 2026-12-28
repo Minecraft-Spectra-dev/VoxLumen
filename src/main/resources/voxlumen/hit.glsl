@@ -439,6 +439,13 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.skyAccess=0.;
     hit.shade=0.;
     uint mediumFlags=hit.flags&(GLASS|WATER);
+    bool litOre=(hit.flags&(DYNAMIC|GLASS|CUTOUT|(31u<<24)))==(3u<<27) && (hit.flags&(15u<<8))!=0u;
+    if(litOre) {
+        // Geometry.cornerTint keeps light ownership in the material word.
+        uvec3 levels=uvec3(a.color,b.color,c.color)>>24;
+        hit.skyAccess=dot(weights,vec3(levels>>4))*(1./15.);
+        hit.shade=dot(weights,vec3(levels&15u))*(1./15.);
+    }
     if(!grass && (hit.flags&(LAVA|ICE|DYNAMIC|SEALED|(15u<<8)))==0u &&
        (mediumFlags==0u || mediumFlags==(GLASS|WATER))) {
         hit.skyAccess=cornerSky(a,b,c,weights);
@@ -500,6 +507,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     bool banner=(hit.flags&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|OVERLAY_MASK);
     vec4 tint=banner ? unpackUnorm4x8(a.color) :
         unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
+    if(litOre)tint.a=1.;
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec2 uv=interpUv(a,b,c,bc);
 #ifdef LAB_PBR
