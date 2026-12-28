@@ -49,6 +49,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uint splashes[441]; // xz offsets, signed height relative to eye block, age + 1
     float splashPartial;
     uint puddleRadius, puddleStart; // chunk radius and first vec4 after instances / strike trees
+    uvec2 materials[64]; // LabPBR device address for each albedo view, zero when absent
     uvec4 objects[]; // vertex buffer device address (lo,hi), opaque quad count, possible opaque light owners
 } scene;
 

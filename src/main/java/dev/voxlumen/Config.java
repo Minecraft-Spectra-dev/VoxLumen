@@ -15,7 +15,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      int sectionsPerFrame, int radius, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
-                     boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava,
+                     boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava, boolean labPbr,
+                     int parallaxMode, int parallaxDepth,
                      Volumes volumes, Water water, Clouds clouds, Effects effects, Grading grading) {
     public record Effects(boolean adaptiveRendering, boolean precipitation, boolean lightning,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
@@ -145,6 +146,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             number(p,"puddleDistance",1,32),
             enabled(p,"volumetricFire"),
             enabled(p,"enhancedLava"),
+            enabled(p,"labPbr"),
+            number(p,"parallaxMode",0,1),number(p,"parallaxDepth",0,50),
             new Volumes(enabled(p,"volumetricLighting"),
                     number(p,"volumeQuality",0,2),number(p,"volumeDistance",8,192),
                     number(p,"volumeDensity",0,300),number(p,"volumeAnisotropy",0,90),
@@ -232,6 +235,10 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     puddleDistance=%d
                     volumetricFire=%s
                     enhancedLava=%s
+                    labPbr=%s
+                    # 0 sharp, 1 smooth. Maximum relief depth as a percentage of the sprite width.
+                    parallaxMode=%d
+                    parallaxDepth=%d
                     volumetricLighting=%s
                     volumeQuality=%d
                     volumeDistance=%d
@@ -308,7 +315,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     """.formatted(upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,radius,memoryMiB,dynamicQuads,
                             diagnostics,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
-                            rainPuddles,puddleDistance,volumetricFire,enhancedLava,
+                            rainPuddles,puddleDistance,volumetricFire,enhancedLava,labPbr,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,

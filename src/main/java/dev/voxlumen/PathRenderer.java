@@ -15,6 +15,7 @@ public final class PathRenderer implements AutoCloseable {
     private Config config;
     private final Accel accel;
     private final Kernels kernels;
+    private final LabPbr materials=new LabPbr();
     private Dynamic dynamic;
     private int dynamicBudget, terrainBudget;
     private final ArrayDeque<Frame> available = new ArrayDeque<>();
@@ -95,6 +96,7 @@ public final class PathRenderer implements AutoCloseable {
         boolean visible = showOutline && !state.guiRenderState.isHudHidden
                 && !state.levelRenderState.cameraRenderState.isPanoramicMode;
         dynamic.collect(minecraft, frame.dynamicUpload.mapped, config);
+        if (materials.refresh(gpu, config.labPbr())) previous=null;
 
         long libGen = RuntimeLibraries.generation();
         var previousImages = images;
@@ -148,6 +150,8 @@ public final class PathRenderer implements AutoCloseable {
         var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
         frame.start(cmd, stats, config.diagnostics());
+        if(materials.bind(gpu,cmd,frame.sceneUpload.mapped,dynamic.textureSlots(),minecraft.getResourceManager()))
+            previous=null;
 
         var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
         boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,
@@ -238,6 +242,7 @@ public final class PathRenderer implements AutoCloseable {
             if (fg != null) fg.close();
             if (scene != null) scene.close();
             if (images != null) images.close();
+            materials.close();
             kernels.close();
             accel.close();
         });

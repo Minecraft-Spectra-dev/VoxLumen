@@ -8,7 +8,9 @@
 
 #include "water.glsl"
 #define CLIP_BOAT_INTERIORS
+#define LAB_PBR
 #include "hit.glsl"
+#include "labpbr.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
@@ -72,7 +74,22 @@ vec3 bounceDirection(vec3 normal,uint ordinal,vec2 u) {
     return dot(d,d)<.00001 ? normal : normalize(d);
 }
 
-vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill) {
+// Isotropic visible GGX via spherical caps (Dupuy & Benyoub, 2023).
+// Stay in world space so that a moving camera does not rotate the tangent frame.
+vec3 glossyDirection(vec3 n,vec3 face,vec3 view,float alpha,uint ordinal,vec2 u) {
+    u=fract(u+(progressiveRendering()?pathPhase(ordinal):float(ordinal)*vec2(.754877666,.569840296)));
+    float nv=max(.0001,dot(n,view));
+    vec3 stretched=normalize(n*nv+(view-n*nv)*alpha);
+    float z=1.-u.x*(1.+dot(n,stretched));
+    vec3 t=normalize(cross(n,abs(n.y)<.95?vec3(0,1,0):vec3(1,0,0)));
+    vec3 ring=t*cos(2.*PI*u.y)+cross(n,t)*sin(2.*PI*u.y);
+    vec3 h=stretched+n*z+ring*sqrt(max(0.,1.-z*z));
+    vec3 m=h*alpha+n*((1.-alpha)*dot(n,h));
+    vec3 d=reflect(-view,dot(m,m)>1e-12?normalize(m):n);
+    return dot(d,face)>.001?d:reflect(-view,face);
+}
+
+vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill,bool glossy) {
     vec3 light=vec3(0),weight=vec3(1);
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
@@ -83,6 +100,15 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             // underwater miss is not an unoccluded source of skylight.
             if(medium==IN_ICE || medium==IN_WATER || !reachesSky(origin,direction,limit))break;
             vec3 ambient=skyLight(direction,false);
+            if(glossy && bounce==1u) {
+                // The sun disk is integrated analytically in the primary pass.
+                if(scene.sky.w>.5 && scene.cloudShape.z>0.) {
+                    vec4 cloud=cloudAt(direction);
+                    ambient=ambient*(1.-cloud.a)+cloud.rgb;
+                }
+                light+=weight*ambient;
+                break;
+            }
             // Diffuse bounce integrates a broader, less saturated patch of daylight.
             float clearDay=daylight()*scene.sky.w*scene.sun.w;
             light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
@@ -109,16 +135,17 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             continue;
         }
         // Direct light from the same sampled emitter has already been integrated.
-        if ((((hit.flags>>8)&15u)!=0u || hasGlowMask(hit.flags)) && (segment>0 || !directlySampled(hit.owner,origin)))
+        if ((hit.lab.a>0. || ((hit.flags>>8)&15u)!=0u || hasGlowMask(hit.flags)) && (segment>0 || !directlySampled(hit.owner,origin)))
             light+=weight*emitted(hit);
         if ((hit.flags&GLASS)!=0u) {
             bool water=(hit.flags&WATER)!=0u;
             bool joined=glassJoin(hit.flags);
             uint next=joined?medium:destination(hit,medium);
             vec3 r=joined?direction:refract(direction,n,ior(medium)/ior(next));
+            if(!joined && dot(r,hit.face)>0.)r=refract(direction,hit.face,ior(medium)/ior(next));
             if (dot(r,r)<.01) {
-                direction=reflect(direction,n);
-                origin=p+n*BIAS;
+                direction=labReflection(hit,direction);
+                origin=p+hit.face*BIAS;
             } else {
                 direction=normalize(r);
                 medium=next;
@@ -131,13 +158,22 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
                     float tint=(hit.flags&ICE)!=0u?.26*hit.alpha:water?.05:clamp(hit.alpha*.68,.03,.65);
                     weight*=mix(vec3(1),sqrt(hit.base),tint);
                 }
-                origin=p-n*BIAS;
+                origin=p-hit.face*BIAS;
             }
             continue;
         }
-        origin=p+BIAS*n;
-        bool metal=(hit.flags&METAL)!=0u;
+        origin=p+BIAS*hit.face;
+        bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
+        vec3 specular;
+        vec3 diffuse=labResponse(hit,direction,false,specular)*(metal?.26:1.);
         vec3 exitant=directSun(origin,n,true);
+        if(glossy && bounce==1u && medium==IN_AIR) {
+            // The last bounce in a reflection needs the same sky access
+            // as a mirror ray. Do not brighten enclosed rooms.
+            float access=scene.sky.w>.5?skyReach(hit.skyAccess):1.;
+            if(access>0.)exitant+=skyLight(n,false)*(access*(.06+.18*max(n.y,0.)));
+            if(bounce+1u>=scene.mode.y)exitant+=.13*diffuseDaylight(hit.skyAccess,n.y);
+        }
         // Keep the real sun term at its traced energy. The extra diffuse
         // estimate is local to a visible reflector, never carried across
         // water, glass or another bounce. No additional shadow ray is needed.
@@ -145,14 +181,22 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             float range=smoothstep(.18,2.25,hit.distance)*(1.-smoothstep(5.,16.,hit.distance));
             exitant+=fill*range*diffuseDaylight(hit.skyAccess,n.y);
         }
-        light+=weight*hit.base*(metal?.26:1)*exitant;
+        light+=weight*diffuse*exitant;
         if (++bounce>=scene.mode.y) break;
         if (metal) {
-            direction=reflect(direction,n);
+            direction=labReflection(hit,direction);
             weight*=mix(vec3(1),hit.base,.68)*.74;
         } else {
-            direction=bounceDirection(n,ordinal+31u*bounce,bounceSample(false,uvec2(0)));
-            weight*=hit.base;
+            float spec=dot(specular,vec3(1));
+            float probability=spec/max(.0001,spec+dot(diffuse,vec3(1)));
+            if(probability>0. && random01()<probability) {
+                direction=labReflection(hit,direction);
+                weight*=specular/probability;
+            } else {
+                direction=bounceDirection(n,ordinal+31u*bounce,bounceSample(false,uvec2(0)));
+                direction=diffuseDirection(direction,hit.face);
+                weight*=diffuse/max(.0001,1.-probability);
+            }
         }
         if (max(weight.r,max(weight.g,weight.b))<.005) break;
     }
@@ -289,7 +333,17 @@ void main() {
     bool underfoot=!dynamicHit && n.y>.5 && offset.y<0. && offset.y>-2.25
                    && dot(offset.xz,offset.xz)<1.;
     uint diffuseMask=underfoot ? WORLD_MASK : rayMask;
-    float access=receiver.w;
+    bool glossy=(flags&PATH_GLOSSY)!=0u;
+    float access=glossy?-1.:receiver.w;
+    vec3 face=vec3(0),view=vec3(0);
+    float alpha=0.;
+    if(glossy) {
+        face=normalize(normalOf(floatBitsToUint(receiver.w)&0xffffffu));
+        view=-rayDirection(pixel);
+        alpha=unpackHalf2x16(flags).y;
+    } else if((flags&PATH_MAPPED)!=0u) {
+        face[(flags>>12)&3u]=(flags&(1u<<14))==0u?1.:-1.;
+    }
     // Bound the missing bounce instead of amplifying the darkest receivers.
     // Negative access marks camera paths that crossed a dielectric interface.
     float fill=medium==IN_AIR && access>=0. && scene.sky.w>.5
@@ -309,17 +363,21 @@ void main() {
         uint ordinal=scene.mode.x*paths+i;
         if(!progressiveRendering())ordinal&=65535u;
         seed=secondarySeed;
-        vec3 d=bounceDirection(n,ordinal,startSample);
+        vec3 d=glossy?glossyDirection(n,face,view,alpha,ordinal,startSample):bounceDirection(n,ordinal,startSample);
+        if(!glossy && (flags&PATH_MAPPED)!=0u)d=diffuseDirection(d,face);
         // Preserve the per-pixel rotation of the first bounce, then vary
         // secondary visibility samples independently of the primary direction.
         if(progressiveRendering())seed^=ordinal*0x9e3779b9u;
-        vec3 path=indirectPath(offset,d,ordinal,1u,medium,diffuseMask,fill);
+        vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;
         indirect+=path;
     }
     indirect/=float(paths);
+    // A rough lobe integrates light from a larger, less chromatic patch.
+    // Apply the reflector's spectral F0 later, outside the spatial filter.
+    if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));
     indirect+=nearby;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     indirect=clamp(indirect,vec3(0),vec3(16));

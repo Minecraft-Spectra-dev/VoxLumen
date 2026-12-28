@@ -131,7 +131,7 @@ float mineralMask(vec3 base) {
 // The two faces of one Nether block share a single alpha. Transmission
 // through the pair is 1-alpha, with no refraction or medium change.
 float portalTransmission(Surface hit) { return sqrt(max(0.,1.-hit.alpha)); }
-vec3 emitted(Surface hit) {
+vec3 builtinEmission(Surface hit) {
     uint portal=hit.flags&PORTAL_KIND;
     if(portal==END_PORTAL)return hit.base*portalGlow();
     if(portal==NETHER_PORTAL)return hit.base*(1.55*portalGlow()*(1.-portalTransmission(hit)));
@@ -150,6 +150,9 @@ vec3 emitted(Surface hit) {
         return hit.base*hot*(1.2+e*.66);
     }
     return hit.base*(5.5*e*e);
+}
+vec3 emitted(Surface hit) {
+    return max(builtinEmission(hit),hit.base*(5.5*hit.lab.a));
 }
 
 // Track one optical medium at a time. The tag on the EXIT face tells us

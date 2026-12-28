@@ -419,8 +419,8 @@ public final class MenuChecks {
                 }
             }
         }
-        require(bound.size()==93, "Every editable setting is bound once in Hyperion");
-        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava")) {
+        require(bound.size()==96, "Every editable setting is bound once in Hyperion");
+        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava", "labPbr", "parallaxMode")) {
             require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
         }
 
@@ -560,7 +560,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {16, 28, 9, 24, 16};
+                int[] expectedCounts = {16, 31, 9, 24, 16};
                 for (int page = 0; page < 5; page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
@@ -590,6 +590,9 @@ public final class MenuChecks {
                         && saved.stainedGlassTexture() != original.stainedGlassTexture(), "toggles");
                 require(saved.shadowWidth() == 20 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadows");
                 require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
+                require(saved.labPbr()!=original.labPbr(), "LabPBR toggle");
+                require(saved.parallaxMode()==1-original.parallaxMode() && saved.parallaxDepth()==10*i,
+                        "Parallax style and depth");
                 require(saved.volumetricFire()!=original.volumetricFire() && saved.enhancedLava()!=original.enhancedLava(),
                         "Toggle both heat settings");
                 require(saved.rainPuddles() != original.rainPuddles() && saved.puddleDistance() == 1 + Math.round(31 * i / 5.0),
@@ -632,6 +635,8 @@ public final class MenuChecks {
                 require(((CycleButton) page(second, 0).list.controls.get(2)).value == saved.frameGen(), "reopen frameGen");
                 require(((CycleButton) page(second, 0).list.controls.get(4)).value == saved.reflex(), "reopen reflex");
                 var lighting = page(second, 1).list.controls;
+                require(lighting.get(21) instanceof CycleButton style && style.value.equals(saved.parallaxMode())
+                        && lighting.get(22).text.endsWith(saved.parallaxDepth()+"%"), "reopen relief settings");
                 require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth() + "%"), "reopen width");
                 require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing() + "%"), "reopen PCF");
                 require(page(second, 1).list.controls.get(2).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
@@ -694,7 +699,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 5 categories, 93 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 5 categories, 96 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

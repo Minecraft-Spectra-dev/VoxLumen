@@ -26,6 +26,7 @@ public final class Checks {
         testVersions();
         ArtifactChecks.run();
         testAtlas();
+        LabPbrChecks.run();
         testPacking();
         testAllocator();
         testFixedSizes();
@@ -788,6 +789,16 @@ public final class Checks {
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
         check(!cfg.volumetricFire() && !cfg.enhancedLava(),"Current fire and lava defaults");
+        check(cfg.labPbr(),"LabPBR enabled for new and existing profiles");
+        check(cfg.parallaxMode()==0 && cfg.parallaxDepth()==30,"Sharp relief by default");
+        var relief=new Properties();
+        relief.setProperty("parallaxDepth","-1");
+        check(Config.parse(relief).parallaxDepth()==0,"Disable parallax without disabling materials");
+        relief.setProperty("parallaxMode","3");
+        relief.setProperty("parallaxDepth","75");
+        var reliefView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
+        View.writeEffects(reliefView,Config.parse(relief));
+        check((reliefView.getInt(0)>>>6)==(1|(50<<1)),"Clamped smooth relief and depth in the GPU view");
         check(cfg.frameGen()==FrameGen.Backend.OFF && cfg.frameGenMultiplier()==2
                 && cfg.reflex()==Reflex.Mode.OFF && cfg.samples()==2 && RuntimeLibraries.requiredFor(cfg).isEmpty()
                 && cfg.upscaler()==Upscaler.Backend.NATIVE && cfg.reconstruction()==Reconstruction.NATIVE,
@@ -917,7 +928,8 @@ public final class Checks {
                 var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
-                        (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0,
+                        (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, (type.ordinal() & 1) != 0,
+                        type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
                         new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110),
@@ -1501,7 +1513,8 @@ public final class Checks {
             if (bindings.contains(12)) check(offsets.containsAll(Set.of(WaterPass.COLUMNS, WaterPass.MASKS,
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
-            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER), "Vertex or scene ABI " + offsets);
+            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
+                    && offsets.contains(Frame.MATERIALS), "Vertex or scene ABI " + offsets);
         }
     }
 }

@@ -365,6 +365,9 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("volumeCloudShadows",0,100,1,"%");
                 toggle("volumetricFire");
                 toggle("enhancedLava");
+                toggle("labPbr");
+                choice("parallaxMode", "parallaxMode", 0, 1);
+                slider("parallaxDepth", 0, 50, 1, "%");
                 toggle("lightning");
                 slider("endDragonDarkening", 0, 80, 1, "%");
                 slider("nightBrightness", 0, 200, 1, "%");

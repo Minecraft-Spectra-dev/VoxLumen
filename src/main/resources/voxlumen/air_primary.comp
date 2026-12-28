@@ -9,7 +9,9 @@
 #include "water.glsl"
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
+#define LAB_PBR
 #include "hit.glsl"
+#include "labpbr.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #define WRITE_TILE_QUEUE
 #include "cache.glsl"
@@ -42,7 +44,7 @@ uint shadeAir(ivec2 pixel,uint index) {
         normals.data[index]=vec4(hit.normal,hit.distance);
         return WATER_HIT;
     }
-    if(found && ((hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
+    if(found && (hit.animated || labMirror(hit) || labScatter(hit)>0. || (hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
                  (hit.flags&PORTAL_KIND)==NETHER_PORTAL))return RETRY_PRIMARY;
 
     float distanceToHit=found?hit.distance:scene.forwardFar.w;
@@ -58,19 +60,20 @@ uint shadeAir(ivec2 pixel,uint index) {
     else {
         if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
         if(visibility>0.) {
-            depth=distanceToHit;
-            vec3 p=ray*depth,n=hit.normal;
+            depth=distanceToHit+hit.relief;
+            vec3 p=ray*distanceToHit,n=hit.normal;
             packed=encodeNormal(n);
             if(outline(p))packed|=EDGE_BIT;
             weight*=visibility;
             direct+=weight*emitted(hit);
-            response=weight*hit.base;
+            response=weight*labResponse(hit,ray);
             direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
-            vec3 offset=p+n*BIAS;
+            vec3 offset=p+hit.face*BIAS;
             comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
-            uint flags=PATH_ACTIVE|(axisAligned(packed)?PATH_PLANAR:0u)
+            irradiance*=hit.reliefSun;
+            uint flags=PATH_ACTIVE|(hit.relief==0. && axisAligned(packed)?PATH_PLANAR:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
-            origin=uvec4(floatBitsToUint(offset),flags);
+            origin=uvec4(floatBitsToUint(offset),flags|diffuseFace(hit.face,n));
             normals.data[index]=vec4(n,hit.skyAccess);
         }
     }

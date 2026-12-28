@@ -60,6 +60,7 @@ public final class Dynamic implements VertexConsumer {
     void addLights(LightSet lights) { held.addTo(lights); }
     public Dynamic(int maxQuads) { limit = maxQuads; }
     public long[] views() { return views; }
+    Map<Identifier,Integer> textureSlots() { return slots; }
     public int worldQuads() { return worldQuads; }
     public int selfQuads() { return selfQuads; }
     public int handStart() { return handStart; }

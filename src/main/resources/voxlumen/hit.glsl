@@ -44,10 +44,15 @@ struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
 struct Surface {
     vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
+    vec3 face; float ao; vec4 lab; // geometric normal, material occlusion, smoothness (-1 if absent), F0/ID, B code, emission
+    float relief,reliefSun; // extra eye depth, local visibility of the celestial light
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
     float skyAccess,shade;
     bool animated;
 };
+#ifdef LAB_PBR
+void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,inout vec2 uv,inout Surface hit);
+#endif
 const uint NO_OWNER=0x3ffffffu;
 uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
@@ -342,7 +347,7 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
             ? limit : rayQueryGetIntersectionTEXT(q,true);
 }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,bool waterSun,out Surface hit) {
     rayQueryEXT q;
     Flame front,back;
     front.entry=back.entry=maxT;
@@ -419,6 +424,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     vec3 weights=vec3(1-bc.x-bc.y,bc);
     vec3 n=normalize(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)));
     hit.normal=dot(n,d)<0?n:-n;
+    hit.face=hit.normal;
+    hit.ao=1.;
+    hit.lab=vec4(-1.,0.,0.,0.);
+    hit.relief=0.;
+    hit.reliefSun=1.;
     hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
@@ -490,6 +500,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec2 uv=interpUv(a,b,c,bc);
+#ifdef LAB_PBR
+    if(!banner && !signInk(hit.flags))labSurface(a,b,c,d,primary,waterSun,uv,hit);
+#endif
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
     uint eyes=(a.material^b.material)>>30;
     if((hit.flags&DYNAMIC)!=0u && eyes!=0u)
@@ -519,8 +532,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.alpha=albedo.a;
     return true;
 }
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,out Surface hit) {
+    return traceSurface(p,d,mask,minT,maxT,primary,volumes,false,hit);
+}
 bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
-    return traceSurface(p,d,mask,minT,maxT,primary,true,hit);
+    return traceSurface(p,d,mask,minT,maxT,primary,true,false,hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
     return traceSurface(p,d,mask,BIAS,maxT,false,false,hit);

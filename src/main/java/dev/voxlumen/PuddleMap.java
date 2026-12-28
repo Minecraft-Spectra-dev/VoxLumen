@@ -14,7 +14,7 @@ public final class PuddleMap {
     static final int MAX_RADIUS=32, SIDE=2*MAX_RADIUS+1, AREA=SIDE*SIDE;
     static final int MAX_BYTES=AREA*256*Short.BYTES;
     static final short DRY=Short.MIN_VALUE;
-    static final int META=Frame.HEADER-8;
+    static final int META=Frame.MATERIALS-8;
     private static final short[] EMPTY=new short[256];
     static { Arrays.fill(EMPTY,DRY); }
 

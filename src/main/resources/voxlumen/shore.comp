@@ -11,7 +11,9 @@
 #define AIR_PRIMARY_PASS
 #define SHORE_PASS
 bool needsFullTrace=false;
+#define LAB_PBR
 #include "hit.glsl"
+#include "labpbr.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=6,std430) buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
@@ -30,7 +32,7 @@ layout(set=0,binding=13,std430) buffer PathNormal { vec4 data[]; } normals;
 // One free surface, a first-order reflection and a refracted diffuse hit.
 // Keep tracer loops, animated materials and multi-interface paths in trace.
 bool ordinary(Surface s) {
-    return !s.animated && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
+    return !s.animated && !labMirror(s) && labScatter(s)==0. && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
 }
 
 bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
@@ -42,8 +44,8 @@ bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
         return true;
     }
     if(!ordinary(s))return false;
-    vec3 offset=origin+d*s.distance+s.normal*BIAS;
-    color=reflectedDiffuse(s,directSun(offset,s.normal,false),travel+s.distance);
+    vec3 offset=origin+d*s.distance+s.face*BIAS;
+    color=reflectedDiffuse(s,directSun(offset,s.normal,false),travel+s.distance,d);
     float visibility=segmentVisibility(travel,s.distance,s.skyAccess);
     if(visibility<1.)color=mix(skyLight(d,false),color,visibility);
     return true;
@@ -76,7 +78,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 origin=p-n*eps,d=normalize(transmitted);
     float maxBed=waterHorizon(weight);
     Surface bed;
-    bool found=maxBed>eps*.25 && traceSurface(origin,d,WORLD_MASK,eps*.25,maxBed,true,false,bed);
+    bool found=maxBed>eps*.25 && traceSurface(origin,d,WORLD_MASK,eps*.25,maxBed,true,false,true,bed);
     if(needsFullTrace || (found && !ordinary(bed)))return false;
     float top=scene.tide.z+p.y;
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
@@ -88,11 +90,11 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 response=vec3(0);
     uvec4 continuation=uvec4(0);
     if(found) {
-        vec3 offset=origin+bed.distance*d+BIAS*bed.normal;
+        vec3 offset=origin+bed.distance*d+BIAS*bed.face;
         direct+=weight*emitted(bed);
-        response=weight*bed.base;
+        response=weight*labResponse(bed,d);
         // Only shade a real bed hit, after traversing the wet segment.
-        direct+=response*(surfaceSun(offset,bed.normal,true,top)+shadowFill(bed,depth+bed.distance));
+        direct+=response*(surfaceSun(offset,bed.normal,true,top)*bed.reliefSun+shadowFill(bed,depth+bed.distance));
         if(!adaptiveWater() || scene.lightCount>0. || max(response.r,max(response.g,response.b))>=.0025) {
             continuation=uvec4(floatBitsToUint(offset),PATH_ACTIVE|IN_WATER|
                     ((bed.flags&PARTICLE)!=0u?PATH_PARTICLE:0u));
