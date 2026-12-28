@@ -141,6 +141,9 @@ final class PresetTransfer {
         if (input.isEmpty() || raw.indexOf('\0') >= 0) return new Result("invalid", path, null);
         // A partial preset leaves unrelated settings alone. Accept the previous boolean format.
         input.replaceAll((key, value) -> value.toString().strip());
+        // Older presets allowed frequencies up to 400%. Keep all their other settings.
+        String noise=input.getProperty("cloudNoiseDensity");
+        if(noise!=null && noise.matches("[1-3][0-9]{2}|400")) input.setProperty("cloudNoiseDensity","100");
         String metering = input.getProperty("autoExposure");
         if ("true".equalsIgnoreCase(metering) || "false".equalsIgnoreCase(metering))
             input.setProperty("autoExposure", Config.AutoExposure.parse(metering).name());

@@ -599,7 +599,7 @@ public final class MenuChecks {
                         "Puddle toggle and distance");
                 require(saved.water().enabled() != original.water().enabled() && saved.water().strength() == 40 * i, "waves");
                 require(saved.water().interactionStrength() == 60 * i, "interaction range");
-                require(saved.clouds().enabled() != original.clouds().enabled() && saved.clouds().noiseDensity() == 25 + i * 75, "noise");
+                require(saved.clouds().enabled() != original.clouds().enabled() && saved.clouds().noiseDensity() == 20 * i, "noise");
                 require(saved.clouds().coverage() == 20 * i && saved.clouds().shadows() == 20 * i, "cloud controls");
                 var clouds=saved.clouds();
                 require(clouds.high()!=original.clouds().high() && clouds.type()==(original.clouds().type()+1)%3
@@ -902,13 +902,14 @@ public final class MenuChecks {
         root.tick();
         require(files.message().equals("drop") && save.active && saved == original, "Cancel file picker");
         Path input = dir.resolve("天空预设.PROPERTIES");
-        Files.writeString(input, "\uFEFFexposureTenths=-7\nupscaler=FSR\nreconstruction=BALANCED\nfutureKey=ignored");
+        Files.writeString(input, "\uFEFFexposureTenths=-7\nupscaler=FSR\nreconstruction=BALANCED\ncloudNoiseDensity=220\nfutureKey=ignored");
         // Reopening Quality must discard hidden choices from before a drag on a child page.
         var quality = page(root, 0);
         quality.onFilesDrop(List.of(input));
         require(Minecraft.INSTANCE.gui.current == root, "Drop on a child returns to the shared draft");
         awaitPreset(root, files, "imported");
         var edited = Config.parse(draft);
+        require(edited.clouds().noiseDensity()==100, "Clamp legacy cloud noise when importing a preset");
         require(edited.grading().exposureTenths() == -7 && edited.memoryMiB() == original.memoryMiB()
                 && !draft.containsKey("futureKey") && saved == original, "Partial preset preserves unmentioned settings");
         quality = page(root, 0);
@@ -940,7 +941,7 @@ public final class MenuChecks {
         root.onFilesDrop(List.of(input, output));
         awaitPreset(root, files, "invalid");
         for (String contents : List.of("", "unrelated=true", "radius=8\ncloudQuality=no", "handLighting=yes",
-                "radius=10000", "samples=3", "exposureTenths=\\uZZZZ", "#".repeat(131073))) {
+                "radius=10000", "cloudNoiseDensity=401", "samples=3", "exposureTenths=\\uZZZZ", "#".repeat(131073))) {
             Files.writeString(input, contents);
             root.onFilesDrop(List.of(input));
             awaitPreset(root, files, contents.length() > 131072 ? "tooLarge" : "invalid");

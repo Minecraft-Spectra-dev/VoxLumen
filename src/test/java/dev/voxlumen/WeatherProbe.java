@@ -23,7 +23,7 @@ final class WeatherProbe {
         if(f==32)properties.setProperty("waveStrength","175");
         properties.setProperty("waveSpeed",f==3 || f==4?"0":"100");
         if(f==5 || f==34) properties.setProperty("waveStrength","0");
-        if(f==7) properties.setProperty("cloudNoiseDensity","220");
+        if(f==7) properties.setProperty("cloudNoiseDensity","0");
         if(f==8) properties.setProperty("cloudDensity","0");
         if(f==9) properties.setProperty("cloudCoverage","0");
         if(f==10 || f==11) properties.setProperty("cloudSpeed","0");

@@ -932,7 +932,7 @@ public final class Checks {
                         type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
-                        new Config.Clouds(true, 2, 76, 92, 125, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110),
+                        new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110),
                         cfg.effects(),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
                                 16, -38, -42, 17, 164, 47, 82, 121, 99));

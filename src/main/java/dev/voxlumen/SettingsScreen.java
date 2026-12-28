@@ -394,7 +394,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 choice("cloudType", "cloudType", 0, 1, 2);
                 slider("cloudCoverage", 0, 100, 1, "%");
                 slider("cloudDensity", 0, 300, 1, "%");
-                slider("cloudNoiseDensity", 25, 400, 1, "%");
+                slider("cloudNoiseDensity", 0, 100, 1, "%");
                 slider("cloudDetail", 1, 6, 1, "");
                 slider("cloudHeight", 96, 3000, 4, "");
                 slider("cloudThickness", 40, 2000, 5, "");
