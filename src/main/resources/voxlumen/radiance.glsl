@@ -51,9 +51,13 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     float disc=1.-smoothstep(radius*radius-aa,radius*radius+aa,r2);
     float limb=sqrt(max(0.,1.-r2/(radius*radius)));
     float core=1./(1.+830.*r2);
-    float halo=atmosphereEnabled()?sunHalo()*hazeStrength(airDensity())*(1.-scene.weather.y):0.;
+    // The aureole remains visible with local volume scattering disabled.
+    // Keep the solar disc independent of both the halo slider and haze.
+    float halo=atmosphereEnabled()?sunHalo()*(.65+.35*hazeStrength(airDensity()))*(1.-scene.weather.y):0.;
+    float outer=1./(1.+65.*r2);
+    float glow=core*core+.38*outer*outer;
     vec3 sun=solarBeam(scene.sun.y+.026)*clear;
-    color+=sun*(vec3(9.,7.8,6.1)*(disc*(.45+.55*limb))+vec3(3.8,3.3,2.7)*(halo*core*core));
+    color+=sun*(vec3(9.,7.8,6.1)*(disc*(.45+.55*limb))+vec3(3.8,3.3,2.7)*(halo*glow));
     if(waterReflection && scene.sun.y>0.) {
         float glint=12.*exp2(-1420.*max(0.,1.-mu))+.39*exp2(-104.*max(0.,1.-mu));
         color+=sunEnergy()*glint*clear;

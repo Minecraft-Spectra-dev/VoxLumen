@@ -11,7 +11,7 @@ final class SkyProbe {
         SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT
     }
     static final int FRAMES=Shot.values().length;
-    private static int clearUpper,clearRing,clearHorizon,clearFog,day,night,nightSky;
+    private static int clearUpper,clearRing,clearOuter,clearHorizon,clearFog,day,night,nightSky;
 
     static int mesh(Frame frame,int index) {
         Shot shot=Shot.values()[index];
@@ -83,13 +83,13 @@ final class SkyProbe {
             case CLEAR -> {
                 check(disc>ring && ring>outer+22,"Missing radial solar glow");
                 check(fog>20 && fog<green(horizon),"Distant card outside the fog gradient");
-                clearUpper=upper; clearRing=ring; clearHorizon=horizon; clearFog=fog;
+                clearUpper=upper; clearRing=ring; clearOuter=outer; clearHorizon=horizon; clearFog=fog;
             }
             case THIN -> check(blue(upper)>blue(clearUpper)/2 && green(upper)<green(clearUpper)-18 && fog<3
-                    && disc>clearRing,"Zero local haze must retain a clear sky and a visible sun");
+                    && disc>ring && ring>outer+22,"Zero local haze must retain the solar disc and aureole");
             case DENSE -> check(green(upper)>green(clearUpper)+18 && green(horizon)<green(clearHorizon)-10,
                     "Atmospheric optical thickness ignored when light shafts are disabled");
-            case SIMPLE, NO_HALO -> check(ring<clearRing-25 && disc>clearRing,
+            case SIMPLE, NO_HALO -> check(ring<clearRing-25 && disc>clearRing && (shot==Shot.SIMPLE || outer<clearOuter-4),
                     "Sky or halo switch removed the disc or retained its glow");
             case MONO -> check(Math.abs(red(upper)-blue(upper))<=2 && Math.abs(green(upper)-red(upper))<=2,
                     "Atmospheric saturation did not reach neutral");
