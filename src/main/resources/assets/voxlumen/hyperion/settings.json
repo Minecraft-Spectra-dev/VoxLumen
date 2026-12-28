@@ -90,6 +90,7 @@
     {"id": "water", "label": "voxlumen.page.water", "groups": [
       {"id": "water", "label": "", "options": [
         {"id": "water.enabled", "property": "waterWaves", "type": "toggle", "label": "voxlumen.waterWaves", "hint": "voxlumen.hint.waterWaves", "preview": true},
+        {"id": "water.vanilla", "property": "vanillaWater", "type": "toggle", "label": "voxlumen.vanillaWater", "hint": "voxlumen.hint.vanillaWater", "preview": true},
         {"id": "water.detail", "property": "waveDetail", "type": "choice", "label": "voxlumen.waveDetail", "hint": "voxlumen.hint.waveDetail", "preview": true, "values": [
           {"value": 0, "label": "voxlumen.quality.0"},
           {"value": 1, "label": "voxlumen.quality.1"},

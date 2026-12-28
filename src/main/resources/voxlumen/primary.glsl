@@ -15,6 +15,12 @@ vec3 shadowFill(Surface hit,float travel) {
     float diffuse=shade*(.35+.65*shade)*(.92+.13*hit.normal.y);
     return vec3(.058,.066,.079)*(depth*diffuse*fillLightStrength());
 }
+// Reuse the fourth component of the shore hand-off for the sprite mask.
+// The ordinary path keeps full precision and its original buffer layout.
+vec4 waterMaterial(Surface hit) {
+    float lighting=vanillaWater()?uintBitsToFloat(packHalf2x16(vec2(hit.skyAccess,hit.shade))):hit.skyAccess;
+    return vec4(hit.base,lighting);
+}
 bool openSurface(Surface hit) {
     // A single air-to-water interface. Leave joins, ice and lit materials
     // to the original path, including unusual geometry from resource packs.

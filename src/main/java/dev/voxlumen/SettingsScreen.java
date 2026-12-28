@@ -400,6 +400,7 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "waves" -> {
                 list.addHeader(text("section.waves"));
                 pair(toggleButton("waterWaves"), choiceButton("waveDetail", "quality", 0, 1, 2));
+                toggle("vanillaWater");
                 slider("waveStrength", 0, 200, 1, "%");
                 slider("waveScale", 25, 400, 1, "%");
                 slider("waveSpeed", 0, 300, 1, "%");

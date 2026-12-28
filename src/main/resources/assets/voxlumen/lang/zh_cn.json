@@ -318,6 +318,8 @@
   "voxlumen.volumeWater": "水下体积光强度",
   "voxlumen.hint.volumeWater": "需要开启体积光。调节水下阳光、月光和局部光源的散射。0% 保留水的吸收、反射、折射和水底焦散。",
   "voxlumen.waterWaves": "动态水波",
+  "voxlumen.vanillaWater": "原版风格水面",
+  "voxlumen.hint.vanillaWater": "使用当前资源包的水面动画和群系水色，显示青色像素波纹，减小风浪对倒影的扭曲。关闭动态水波仍会显示原版纹理。",
   "voxlumen.hint.waterWaves": "开启风浪、涉水波纹、船尾波和落水扰动。关闭后水面平静，仍有反射、折射和水下光束。",
   "voxlumen.waveDetail": "水波细节",
   "voxlumen.hint.waveDetail": "调节长涌浪、风浪和细波的丰富程度。远处会淡化细纹。",

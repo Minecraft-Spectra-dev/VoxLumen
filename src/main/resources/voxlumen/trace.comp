@@ -450,6 +450,9 @@ void main() {
                 if(segment==0) specHitDist=rDist;
                 weight*=1.-reflectedWeight;
             }
+            if(vanillaWater() && medium==IN_AIR && next==IN_WATER && !foreground && water &&
+               n.y>.72 && (hit.flags&(SEALED|DYNAMIC))==0u)
+                pixelWater(p,direction,hit.base,hit.skyAccess,hit.shade,direct,weight);
             origin=p-n*eps;
             minT=foreground?BIAS:eps*.25;
             direction=normalize(r);

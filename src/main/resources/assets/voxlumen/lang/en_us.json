@@ -318,6 +318,8 @@
   "voxlumen.volumeWater": "Underwater scattering",
   "voxlumen.hint.volumeWater": "Requires volumetric lighting. Adjust underwater sun, moon and local light scattering. At 0% absorption, reflections, refraction and caustics remain.",
   "voxlumen.waterWaves": "Water waves",
+  "voxlumen.vanillaWater": "Vanilla-style water",
+  "voxlumen.hint.vanillaWater": "Use the active pack’s animated water and biome tint for pixelated cyan ripples and calmer reflections. The texture stays visible with water waves off.",
   "voxlumen.hint.waterWaves": "Enable wind waves, wakes and ripples from water contact. Flat water still reflects and refracts light and supports underwater shafts.",
   "voxlumen.waveDetail": "Wave detail",
   "voxlumen.hint.waveDetail": "Adjust the detail of swell, wind waves and small ripples. Fine ripples fade in the distance.",

@@ -829,6 +829,14 @@ public final class Checks {
         oldProfile.setProperty("reconstruction", "BALANCED");
         check(Config.parse(oldProfile).upscaler() == Upscaler.Backend.DLSS, "Legacy preset-only profile");
         check(!cfg.diagnostics() && cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
+        var stillWater=new Properties();
+        stillWater.setProperty("waterWaves","false");
+        stillWater.setProperty("vanillaWater","true");
+        var still=Config.parse(stillWater);
+        check(!still.water().enabled() && still.water().vanilla() &&
+                (atmosphere(64,1,still,true,false).getInt(Frame.EFFECTS)&Frame.VANILLA_WATER)!=0 &&
+                (atmosphere(64,1,cfg,true,false).getInt(Frame.EFFECTS)&Frame.VANILLA_WATER)==0,
+                "Animated water material is independent of wave simulation");
         check(cfg.clouds().equals(new Config.Clouds(true,2,40,148,31,1808,1980,100,4,0,0,true,1,24,15,2380,221,false)),
                 "Two-layer cloud defaults");
         for (String key : defaults.stringPropertyNames()) {
@@ -950,7 +958,7 @@ public final class Checks {
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, (type.ordinal() & 1) != 0,
                         type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
-                        new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
+                        new Config.Water(false, 170, 300, 0, 2, 235, 72, 139,true),
                         new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110,true),
                         cfg.effects(),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,

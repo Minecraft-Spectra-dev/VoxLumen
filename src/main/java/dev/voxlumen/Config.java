@@ -57,7 +57,11 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
     public record Volumes(boolean enabled,int quality,int distance,int density,int anisotropy,
                           int sun,int moon,int local,int lightning,int cloudShadows,int water) {}
     public record Water(boolean enabled, int strength, int scale, int speed, int detail, int interactionStrength,
-                        int causticStrength, int causticDispersion) {
+                        int causticStrength, int causticDispersion, boolean vanilla) {
+        public Water(boolean enabled,int strength,int scale,int speed,int detail,int interactionStrength,
+                     int causticStrength,int causticDispersion) {
+            this(enabled,strength,scale,speed,detail,interactionStrength,causticStrength,causticDispersion,false);
+        }
         public Water(boolean enabled,int strength,int scale,int speed,int detail,int interactionStrength) {
             this(enabled,strength,scale,speed,detail,interactionStrength,85,100);
         }
@@ -165,7 +169,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     number(p,"waveStrength",0,200),number(p,"waveScale",25,400),
                     number(p,"waveSpeed",0,300),number(p,"waveDetail",0,2),
                     number(p,"interactionStrength",0,300),number(p,"causticStrength",0,100),
-                    number(p,"causticDispersion",0,200)),
+                    number(p,"causticDispersion",0,200),enabled(p,"vanillaWater")),
             new Clouds(enabled(p,"volumetricClouds"),
                     number(p,"cloudQuality",0,2),number(p,"cloudCoverage",0,100),
                     number(p,"cloudDensity",0,300),number(p,"cloudNoiseDensity",0,100),
@@ -257,6 +261,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     volumeCloudShadows=%d
                     volumeWater=%d
                     waterWaves=%s
+                    vanillaWater=%s
                     waveStrength=%d
                     interactionStrength=%d
                     waveScale=%d
@@ -325,7 +330,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,labPbr,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
-                            water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
+                            water.enabled,water.vanilla,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             water.causticStrength,water.causticDispersion,
                             clouds.enabled,clouds.cartoon,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,

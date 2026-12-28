@@ -192,6 +192,16 @@ void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     direct+=weight*amount*tint*light;
     weight*=1.-amount;
 }
+// Colour only the transmitted branch. The reflected shore keeps its own light.
+void pixelWater(vec3 p,vec3 ray,vec3 base,float access,float crest,inout vec3 direct,inout vec3 weight) {
+    float facing=smoothstep(.015,.36,-ray.y);
+    float light=skyReach(access)*scene.sky.w*mix(.016*nightBrightness(),1.,daylight())*mix(.42,1.,scene.sun.w);
+    float amount=(.018+.54*crest)*facing;
+    vec3 tint=mix(vec3(.095,.92,.96),sqrt(base),.23);
+    if(scene.cloudOrigin.w>0. && scene.sun.y>0.) light*=cloudTransmission(p,scene.sun.xyz);
+    direct+=weight*amount*light*tint;
+    weight*=(1.-amount)*mix(vec3(1.),vec3(.62,.99,.94),facing);
+}
 // Correct the hardware hit against a local tangent to the displaced wave. Intersect
 // a second tangent for long grazing rays. Launch secondary rays from the corresponding
 // point on the static carrier, with its geometric normal controlling the side.
@@ -205,6 +215,9 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
     float pixel=t*scene.upY.w*2./float(scene.dims.y)*inversesqrt(density);
     vec2 footprint=vec2(pixel,pixel/max(.035,abs(d.y)));
     vec4 field=wavesAt(p.xz,y,footprint);
+    // Calm the optical surface without changing the water simulation or caustic cache.
+    float amplitude=vanillaWater() && geometric.y>.72?.42:1.;
+    field.xyz*=amplitude;
     float delta=0.;
     if(abs(geometric.y)>.994 && abs(d.y)>.014 && t>.105) {
         float limit=min(.88,t*.17);
@@ -215,6 +228,7 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
         if(abs(delta)>.06){
             vec2 point=p.xz+delta*d.xz;
             vec4 corrected=wavesAt(point,y,footprint);
+            corrected.xyz*=amplitude;
             float blend=smoothstep(.06,.19,abs(delta));
             denom=d.y-dot(d.xz,corrected.xy);
             float confidence=smoothstep(.025,.10,denom*sign(d.y));

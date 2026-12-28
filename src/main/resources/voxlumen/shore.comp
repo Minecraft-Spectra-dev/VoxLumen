@@ -56,6 +56,12 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 n=face.xyz,p=ray*face.w;
     float depth=face.w,speed;
     vec3 optical=waveHit(p,ray,n,depth,speed);
+    float crest=0.;
+    if(vanillaWater()) {
+        vec2 surface=unpackHalf2x16(floatBitsToUint(material.w));
+        material.w=surface.x;
+        crest=surface.y;
+    }
     float visibility=segmentVisibility(0.,depth,material.w);
     if(visibility<=0.)return false;
     vec3 direct=vec3(0),weight=vec3(1);
@@ -74,6 +80,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     float f=fresnel(ray,transmitted,optical,ETA);
     direct+=weight*f*reflected;
     weight*=1.-f;
+    if(vanillaWater())pixelWater(p,ray,material.rgb,material.w,crest,direct,weight);
     weight*=mix(vec3(1),sqrt(material.rgb),.09);
 
     vec3 origin=p-n*eps,d=normalize(transmitted);
@@ -133,7 +140,7 @@ void main() {
         if(!traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit)
                 || needsFullTrace || !openSurface(hit))return;
         face=vec4(hit.normal,hit.distance);
-        material=vec4(hit.base,hit.skyAccess);
+        material=waterMaterial(hit);
     }
     if(!shadeWater(pixel,index,ray,face,material))noisy.data[index].w=RETRY_PRIMARY;
 }

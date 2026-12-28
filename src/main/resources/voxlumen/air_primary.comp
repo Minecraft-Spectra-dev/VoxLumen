@@ -39,8 +39,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     if(needsFullTrace)return RETRY_PRIMARY;
     if(found && (scene.mode.z&SHORE)!=0u && openSurface(hit)) {
         // The continuation slots are unused until the bed is shaded.
-        // Pass all eight FP32 attributes to shore.comp without tracing twice.
-        origins.data[index]=floatBitsToUint(vec4(hit.base,hit.skyAccess));
+        origins.data[index]=floatBitsToUint(waterMaterial(hit));
         normals.data[index]=vec4(hit.normal,hit.distance);
         return WATER_HIT;
     }

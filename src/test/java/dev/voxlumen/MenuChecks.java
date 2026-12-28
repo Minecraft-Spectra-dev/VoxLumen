@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 96 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 97 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 96 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 97 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 10, 9, 10, 7, 9, 11, 19, 8, 8};
+                int[] expectedCounts = {5, 10, 9, 10, 7, 10, 11, 19, 8, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -618,6 +618,7 @@ public final class MenuChecks {
                         "Puddle toggle and distance");
                 require(saved.water().enabled() != original.water().enabled() && saved.water().strength() == 40 * i, "waves");
                 require(saved.water().interactionStrength() == 60 * i, "interaction range");
+                require(saved.water().vanilla()!=original.water().vanilla(), "Vanilla water toggle");
                 require(saved.clouds().enabled() != original.clouds().enabled() && saved.clouds().noiseDensity() == 20 * i, "noise");
                 require(saved.clouds().coverage() == 20 * i && saved.clouds().shadows() == 20 * i, "cloud controls");
                 var clouds=saved.clouds();
@@ -674,13 +675,14 @@ public final class MenuChecks {
                 var waves = page(second, "waves").list.controls;
                 require(((CycleButton) page(second, "cloudLayers").list.controls.get(2)).value.equals(clouds.cartoon()),
                         "Reopen cartoon clouds");
-                require(waves.get(8) instanceof AbstractSliderButton && waves.get(8).text.endsWith(saved.volumes().water() + "%"),
+                require(((CycleButton)waves.get(2)).value.equals(saved.water().vanilla()), "reopen water style");
+                require(waves.get(9) instanceof AbstractSliderButton && waves.get(9).text.endsWith(saved.volumes().water() + "%"),
                         "Water scattering slider");
-                require(waves.get(2).text.endsWith(saved.water().strength() + "%") &&
-                        waves.get(5).text.endsWith(saved.water().interactionStrength() + "%"), "reopen wave sliders");
-                require(waves.get(6) instanceof AbstractSliderButton caustics &&
+                require(waves.get(3).text.endsWith(saved.water().strength() + "%") &&
+                        waves.get(6).text.endsWith(saved.water().interactionStrength() + "%"), "reopen wave sliders");
+                require(waves.get(7) instanceof AbstractSliderButton caustics &&
                         caustics.text.endsWith(saved.water().causticStrength() + "%") &&
-                        waves.get(7) instanceof AbstractSliderButton dispersion &&
+                        waves.get(8) instanceof AbstractSliderButton dispersion &&
                         dispersion.text.endsWith(saved.water().causticDispersion() + "%"), "reopen caustic sliders");
                 var exposure = page(second, "exposure").list.controls;
                 var color = page(second, "color").list.controls;
@@ -707,11 +709,12 @@ public final class MenuChecks {
                 require(((CycleButton)heat.get(5)).value.equals(false) && ((CycleButton)heat.get(6)).value.equals(false),
                         "Reset fire and lava");
                 var defaultsWater = page(second, "waves").list.controls;
-                require(defaultsWater.get(5).text.endsWith("209%"), "reset interaction");
-                require(((AbstractSliderButton) defaultsWater.get(6)).value == .85 &&
-                        ((AbstractSliderButton) defaultsWater.get(7)).value == .5, "reset caustics and dispersion");
+                require(((CycleButton)defaultsWater.get(2)).value.equals(false), "reset vanilla water");
+                require(defaultsWater.get(6).text.endsWith("209%"), "reset interaction");
+                require(((AbstractSliderButton) defaultsWater.get(7)).value == .85 &&
+                        ((AbstractSliderButton) defaultsWater.get(8)).value == .5, "reset caustics and dispersion");
                 require(((CycleButton) page(second, "volumes").list.controls.get(0)).value.equals(true)
-                        && defaultsWater.get(8).text.endsWith("100%"), "reset volumetric lighting");
+                        && defaultsWater.get(9).text.endsWith("100%"), "reset volumetric lighting");
                 require(((CycleButton) page(second, "cloudLayers").list.controls.get(0)).value.equals(true), "reset clouds");
                 require(((CycleButton) page(second, "cloudLayers").list.controls.get(2)).value.equals(false), "reset cartoon clouds");
                 require(((CycleButton) page(second, "exposure").list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
@@ -730,7 +733,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 96 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 97 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

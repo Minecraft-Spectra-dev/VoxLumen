@@ -224,13 +224,16 @@ final class AtmosphereProbe {
         save("sky-"+f,data);
     }
     static void save(String name,int[] data) {
+        save("atmosphere",name,data);
+    }
+    static void save(String directory,String name,int[] data) {
         var image=new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_RGB);
         for(int y=0;y<H;y++)for(int x=0;x<W;x++){
             int c=data[y*W+x];
             image.setRGB(x,H-y-1,(red(c)<<16)|(green(c)<<8)|blue(c));
         }
         try {
-            var dir=java.nio.file.Files.createDirectories(java.nio.file.Path.of("build/gpu-test/atmosphere"));
+            var dir=java.nio.file.Files.createDirectories(java.nio.file.Path.of("build/gpu-test",directory));
             javax.imageio.ImageIO.write(image,"png",dir.resolve(name+".png").toFile());
         } catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}
     }

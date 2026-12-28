@@ -59,7 +59,7 @@ struct Surface {
     vec3 face; float ao; vec4 lab; // geometric normal, material occlusion, smoothness (-1 if absent), F0/ID, B code, emission
     float relief,reliefSun; // extra eye depth, local visibility of the celestial light
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
-    float skyAccess,shade;
+    float skyAccess,shade; // baked occlusion on solids, animated crest mask on open water
     bool animated;
 };
 #ifdef LAB_PBR
@@ -523,8 +523,17 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     vec4 tint=banner ? unpackUnorm4x8(a.color) :
         unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     if(litOre)tint.a=1.;
-    // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
+    // Keep the biome colour independent of the animated atlas and its alpha.
     vec2 uv=interpUv(a,b,c,bc);
+    if(primary && vanillaWater() && (hit.flags&(WATER|SEALED|DYNAMIC))==WATER && hit.face.y>.72) {
+        // Preserve individual pixels nearby. Fade the high contrast tips as
+        // one glancing ray starts to span several texels of the moving sprite.
+        float span=footprint/max(.08,-dot(d,hit.face));
+        float detail=1.-smoothstep(.7,3.5,span);
+        vec4 tile=texel(hit.flags,uv,lod);
+        float crest=clamp((luma(tile.rgb)-.64)*2.78,0.,1.);
+        hit.shade=clamp(tile.a*1.42,0.,1.)*mix(.06,crest*(.23+.77*crest),detail);
+    }
 #ifdef LAB_PBR
     if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags) && !nameLabel(hit.flags))
         labSurface(a,b,c,d,primary,waterSun,uv,hit);
