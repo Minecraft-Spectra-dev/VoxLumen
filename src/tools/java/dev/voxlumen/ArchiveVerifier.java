@@ -185,7 +185,7 @@ public final class ArchiveVerifier {
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
-            for (String name : List.of("PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
+            for (String name : List.of("BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
                     "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
@@ -198,6 +198,11 @@ public final class ArchiveVerifier {
             }
             byte[] defaultsRaw = entries.get("voxlumen/default.properties");
             require(defaultsRaw != null, "Missing default.properties");
+            for (String tier : List.of("High", "Low")) {
+                byte[] raw = entries.get("voxlumen/presets/VoxLumen-preset-" + tier + ".properties");
+                require(raw != null && new String(raw, StandardCharsets.UTF_8).lines()
+                        .anyMatch("voxlumen.presetVersion=1"::equals), "Missing built-in preset " + tier);
+            }
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("leafCulling=false"), "Leaf culling must default to off");
@@ -262,6 +267,7 @@ public final class ArchiveVerifier {
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",
                     "highCloudGap=2380","highCloudSpeed=221")), "Missing saved two-layer cloud defaults");
             require(names.contains("dev/voxlumen/HyperionPanel.class") && names.contains("dev/voxlumen/compat/HyperionPanelMixin.class")
+                    && names.contains("dev/voxlumen/compat/HyperionPresetsMixin.class")
                     && names.contains("voxlumen.hyperion.mixins.json"), "Missing optional Hyperion integration");
             require(mod.getAsJsonArray("mixins").asList().stream()
                     .anyMatch(el -> "voxlumen.hyperion.mixins.json".equals(el.getAsString()))
@@ -329,6 +335,7 @@ public final class ArchiveVerifier {
                         "section.upscaling", "section.frameGen", "section.rayTracing", "hint.reconstruction",
                         "estimate.label", "multiplier.fixedValue", "page.quality.short",
                         "mode.native_aa", "multiplier.off", "multiplier.fixed", "hint.multiplier.off",
+                        "preset.high", "preset.low", "preset.builtin", "preset.readOnly", "hint.preset.high", "hint.preset.low",
                         "preset.import", "preset.export", "preset.keep", "preset.replace", "hint.preset.import",
                         "hint.preset.export", "hint.preset.keep", "hint.preset.replace", "preset.drop", "preset.choosing",
                         "preset.reading", "preset.writing", "preset.imported", "preset.exported", "preset.confirm",

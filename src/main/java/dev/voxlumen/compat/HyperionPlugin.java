@@ -12,13 +12,14 @@ import java.util.Set;
 public final class HyperionPlugin implements IMixinConfigPlugin {
     @Override public List<String> getMixins() {
         if (RendererPlugin.SODIUM) return List.of();
-        return FabricLoader.getInstance().getModContainer("hyperion")
-                .flatMap(mod -> mod.findPath("dev/hyperion/client/VoxPanel.class")).isPresent()
-                ? List.of("HyperionPanelMixin") : List.of();
+        var host = FabricLoader.getInstance().getModContainer("hyperion");
+        if (host.isEmpty() || host.get().findPath("dev/hyperion/client/VoxPanel.class").isEmpty()) return List.of();
+        return host.get().findPath("dev/hyperion/client/VoxPresets.class").isPresent()
+                ? List.of("HyperionPanelMixin", "HyperionPresetsMixin") : List.of("HyperionPanelMixin");
     }
 
     @Override public boolean shouldApplyMixin(String target, String mixin) {
-        return "dev.hyperion.client.VoxPanel".equals(target);
+        return "dev.hyperion.client.VoxPanel".equals(target) || "dev.hyperion.client.VoxPresets".equals(target);
     }
 
     @Override public void onLoad(String pkg) {}

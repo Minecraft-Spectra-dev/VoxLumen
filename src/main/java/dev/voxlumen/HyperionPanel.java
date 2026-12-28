@@ -134,6 +134,15 @@ public final class HyperionPanel {
 
     public boolean active() { return !broken; }
 
+    public static List<Path> presetList(List<Path> local, boolean export) {
+        return BuiltinPreset.listing(local, export);
+    }
+
+    public static String presetLabel(Path path) {
+        var builtin = BuiltinPreset.selected(path);
+        return builtin == null ? null : SettingsScreen.text("preset.builtin", SettingsScreen.text(builtin.key)).getString();
+    }
+
     private void disable(Throwable error) {
         broken = true;
         Config.LOG.warn("Hyperion library integration unavailable, keeping the standard panel", error);

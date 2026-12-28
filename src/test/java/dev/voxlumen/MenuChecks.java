@@ -956,17 +956,57 @@ public final class MenuChecks {
         root.addTitle(); root.addOptions(); root.addFooter();
         var header = root.layout.header;
         var row = (LinearLayout)header.elements.get(1);
-        require(row.buttons.size() == 2 && row.buttons.getFirst().w + row.spacing + row.buttons.getLast().w <= 310
+        require(row.buttons.size() == 4 && row.buttons.stream().mapToInt(b -> b.w).sum() + row.spacing * 3 <= 310
                 && ((StringWidget)header.elements.getFirst()).h + 2 * header.spacing + row.buttons.getFirst().h
                 + ((StringWidget)header.elements.getLast()).h <= root.layout.headerHeight, "File header fits 320px menu");
-        var load = row.buttons.getFirst();
+        var load = row.buttons.get(2);
         var save = row.buttons.getLast();
         require(load.message.translationKey().equals("voxlumen.preset.import") &&
                 save.message.translationKey().equals("voxlumen.preset.export"), "Import/export header");
         var draft = (Properties)field(root, "draft");
         var files = (PresetTransfer)field(root, "files");
+        var folder = dir.resolve("voxlumen/presets");
+        var custom = folder.resolve("Custom.properties");
+        var high = folder.resolve("VoxLumen-preset-Higt.properties");
+        var low = folder.resolve("VoxLumen-preset-Low.properties");
+        var local = List.of(high, low, custom);
+        require(BuiltinPreset.listing(List.of(), false).equals(List.of(BuiltinPreset.HIGH.entry, BuiltinPreset.LOW.entry))
+                && BuiltinPreset.listing(local, false).equals(List.of(BuiltinPreset.HIGH.entry, BuiltinPreset.LOW.entry, custom))
+                && BuiltinPreset.listing(local, true).equals(List.of(custom)), "Built-ins only appear once, for import");
+        Files.createDirectories(folder);
+        try {
+            Files.writeString(high, "samples=4");
+            Files.writeString(low, "samples=4");
+            for (Path target : List.of(high, low, folder.resolve("voxlumen-PRESET-high"),
+                    folder.resolve("VOXLUMEN-PRESET-LOW.PROPERTIES"), folder.resolve("sub/../VoxLumen-preset-High.properties"))) {
+                save.press();
+                picker.complete(Optional.of(target));
+                awaitPreset(root, files, "readOnly");
+                files.confirm(true);
+                require(!files.busy() && !files.confirming(), "Never offer to replace a built-in");
+            }
+            require(Files.readString(high).equals("samples=4") && Files.readString(low).equals("samples=4"),
+                    "Original copies survive exports");
+            for (var preset : BuiltinPreset.values()) {
+                var button = row.buttons.get(preset.ordinal());
+                require(button.message.translationKey().equals("voxlumen." + preset.key), "Built-in header");
+                button.press();
+                awaitPreset(root, files, "imported");
+                var loaded = Config.parse(draft);
+                require(loaded.equals(preset.load()) && loaded.samples() == (preset == BuiltinPreset.HIGH ? 2 : 1)
+                        && loaded.effects().cloudResolution() == (preset == BuiltinPreset.HIGH ? 150 : 90)
+                        && saved == original, "Read-only presets load from the JAR into the draft");
+            }
+            draft.putAll(original.properties());
+        } finally {
+            Files.deleteIfExists(high);
+            Files.deleteIfExists(low);
+            Files.delete(folder);
+            Files.delete(folder.getParent());
+        }
         load.press();
-        require(!save.active && !root.layout.footer.buttons.getLast().active, "No concurrent file operations or apply");
+        require(!save.active && !row.buttons.getFirst().active && !root.layout.footer.buttons.getLast().active,
+                "No concurrent file operations or apply");
         picker.complete(Optional.empty());
         root.tick();
         require(files.message().equals("drop") && save.active && saved == original, "Cancel file picker");

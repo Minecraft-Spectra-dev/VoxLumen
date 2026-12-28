@@ -30,6 +30,7 @@ public final class SettingsScreen extends OptionsSubScreen {
     private final SettingsScreen root;
     private final PresetTransfer files = new PresetTransfer();
     private final List<Button> categories = new ArrayList<>();
+    private final List<Button> builtins = new ArrayList<>();
     private StringWidget fileStatus;
     private Button loadPreset, savePreset, reset, save;
     private final QualityDraft quality;
@@ -95,9 +96,16 @@ public final class SettingsScreen extends OptionsSubScreen {
             layout.setHeaderHeight(56);
             var header = layout.addToHeader(LinearLayout.vertical().spacing(4));
             header.addChild(new StringWidget(310, 10, title, font));
-            var row = header.addChild(LinearLayout.horizontal().spacing(10));
-            loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(150).build());
-            savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(150).build());
+            var row = header.addChild(LinearLayout.horizontal().spacing(4));
+            builtins.clear();
+            for (var builtin : BuiltinPreset.values()) {
+                builtins.add(row.addChild(Button.builder(text(builtin.key), b -> {
+                    files.drop(List.of(builtin.entry), Config.parse(draft));
+                    refreshFiles();
+                }).width(70).tooltip(hint(builtin.key)).build()));
+            }
+            loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(79).build());
+            savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(79).build());
             fileStatus = header.addChild(new StringWidget(310, 10, Component.empty(), font));
             refreshFiles();
             return;
@@ -181,6 +189,7 @@ public final class SettingsScreen extends OptionsSubScreen {
         savePreset.setTooltip(Tooltip.create(fileHint(files, true)));
         loadPreset.active = savePreset.active = !files.busy();
         boolean editable = !files.busy() && !files.confirming();
+        for (var button : builtins) button.active = editable;
         for (var button : categories) button.active = editable;
         if (save != null) save.active = reset.active = editable;
     }

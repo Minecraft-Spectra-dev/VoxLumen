@@ -114,6 +114,8 @@ final class PresetTransfer {
         if (target.getFileName() == null) return new Result("writeFailed", path, null);
         if (!properties(target)) target = target.resolveSibling(target.getFileName() + SUFFIX);
         Path live = active.toAbsolutePath().normalize();
+        if (BuiltinPreset.selected(path) != null || BuiltinPreset.protectedTarget(target, live))
+            return new Result("readOnly", target, null);
         if (target.equals(live) || (Files.exists(target) && Files.exists(live) && Files.isSameFile(target, live))
                 || (target.getFileName().equals(live.getFileName()) && Files.isSameFile(target.getParent(), live.getParent())))
             return new Result("protected", target, null);
@@ -128,6 +130,8 @@ final class PresetTransfer {
     }
 
     private static Result read(Path path, Config current) throws IOException {
+        var builtin = BuiltinPreset.selected(path);
+        if (builtin != null) return new Result("imported", path, builtin.load());
         if (!properties(path) || !Files.isRegularFile(path)) return new Result("invalid", path, null);
         byte[] bytes;
         try (var stream = Files.newInputStream(path)) { bytes = stream.readNBytes(LIMIT + 1); }
