@@ -8,7 +8,7 @@ import static dev.voxlumen.Geometry.*;
  * rotation, motion, disappearance and block replacement without screenshots. */
 final class TileProbe {
     static final int PAN=45, PRIMARY=PAN+7, SUBMERGED=PRIMARY+8;
-    static final int W=383, H=215, ANIMATED=SUBMERGED+10, DEEP=ANIMATED+7, FULL=DEEP+2, FRAMES=FULL+3;
+    static final int W=383, H=215, ANIMATED=SUBMERGED+10, DEEP=ANIMATED+7, FULL=DEEP+2, SWING=FULL+3, FRAMES=SWING+9;
     NativeTiles tiles=new NativeTiles();
     private double baseline;
     private int waterPairs;
@@ -27,6 +27,19 @@ final class TileProbe {
 
     int mesh(Frame frame,int f) {
         var out=frame.dynamicUpload.mapped.clear();
+        if(f>=SWING) {
+            int step=f-SWING;
+            if(step==0)tiles.reset();
+            frame.worldQuads=0;
+            var view=frame.sceneUpload.mapped;
+            view.putFloat(108,step==0?0:1).putFloat(112,0).putFloat(116,0).putFloat(120,1);
+            view.putFloat(Frame.SHADOW_OFFSET+12,1);
+            quad(out,-9,9,-4,-1,0);
+            // This occluder is deliberately absent from the primary mask.
+            float x=(step&1)==0?-.56f:.08f;
+            quad(out,x,x+.48f,-.4f,-1,DYNAMIC|CUTOUT);
+            return 1;
+        }
         if(f>=FULL) {
             frame.sceneUpload.mapped.putInt(Frame.FLAGS_OFFSET,2|((f==FULL?4:1)<<8))
                     .putInt(172,CameraMedium.WATER.ordinal()).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY)
@@ -150,12 +163,26 @@ final class TileProbe {
     }
 
     void verify(Frame frame,int f,ByteBuffer pixels,ByteBuffer samples) {
+        if(f>=SWING) {
+            int step=f-SWING;
+            if(step>=3 && (frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0)
+                throw new AssertionError("Self shadow did not exercise tile reuse");
+            for(int y=H/2-12;y<=H/2+12;y++)for(int x=W/2-18;x<=W/2+18;x++) {
+                if(Math.abs(x-W/2)<5)continue;
+                boolean shadow=(x<W/2)==((step&1)==0);
+                float visibility=Float.float16ToFloat(samples.getShort(16*(y*W+x)+6));
+                if(visibility!=(shadow?0:1))throw new AssertionError("Player shadow at "+x+","+y+
+                        " frame "+step+" visibility "+visibility);
+            }
+            if(f==FRAMES-1)System.out.println("First-person shadow PASS: moving and uncovered receivers");
+            return;
+        }
         if(f>=FULL) {
             int skipped=0;
             for(int i=0;i<W*H;i++)if(samples.getInt(i*16)==0xbc00)skipped++;
             if(f==FULL+2 ? skipped<W*H*.70 || skipped>W*H*.75 : skipped!=0)
                 throw new AssertionError("Wrong full-rate or distant receiver count "+skipped+" at "+f);
-            if(f==FRAMES-1)System.out.println("Submerged diffuse PASS: full-rate 4 spp, specular and distant receivers");
+            if(f==SWING-1)System.out.println("Submerged diffuse PASS: full-rate 4 spp, specular and distant receivers");
             return;
         }
         if(f>=DEEP) {

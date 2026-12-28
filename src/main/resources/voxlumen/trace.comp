@@ -212,6 +212,21 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     return accum+atten*fallback;
 }
 
+// The first-person body is invisible to camera rays, so projecting visible
+// actors cannot invalidate its shadow. Test the actual receiver against a
+// swept bound for the body, both arms and held blocks, including the penumbra.
+bool playerShadowReceiver(vec3 p) {
+    if((scene.effects&(1u<<13))==0u || (scene.mode.z&(CACHE_SEED|CACHE_REUSE))==0u)return false;
+    vec3 toBody=vec3(0,-.68,0)-p;
+    if(scene.lightCount>0 && dot(toBody,toBody)<9.)return true;
+    if(scene.sun.w<=0.)return false;
+    vec3 light=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
+    float along=clamp(dot(toBody,light),0.,130.);
+    vec3 delta=toBody-along*light;
+    float radius=1.37+along*(scene.shadow.x+.004);
+    return dot(delta,delta)<=radius*radius;
+}
+
 void main() {
     bool retry=(scene.mode.z&(AIR_PRIMARY|SHORE))!=0u;
     ivec2 pixel=ivec2(retry?queuedPixel():scheduledPixel());
@@ -335,6 +350,7 @@ void main() {
             if(visibility<=0) { finished=true; break; }
         }
         if (segment==0) {
+            reactive=reactive || playerShadowReceiver(p);
             depth=hit.distance+hit.relief;
             packed=encodeNormal(optical);
             if ((hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;

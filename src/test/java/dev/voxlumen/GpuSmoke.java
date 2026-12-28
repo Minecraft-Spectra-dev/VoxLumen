@@ -150,6 +150,7 @@ public final class GpuSmoke {
                     quads = accumulation.mesh(frame, f);
                 } else if (tiles) {
                     quads = tileProbe.mesh(frame, f);
+                    if(f>=TileProbe.SWING)self=1;
                 } else if (shore) {
                     quads = shoreProbe.mesh(frame, f, liquid, size);
                     self = 1;
