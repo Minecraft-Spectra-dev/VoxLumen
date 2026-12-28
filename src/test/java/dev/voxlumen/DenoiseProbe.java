@@ -11,7 +11,9 @@ final class DenoiseProbe {
     static final int W=640,H=360,STILL=64,SWITCH=96,DENSE=120,PERIOD=32;
     static final int OCCLUSION=DENSE+PERIOD*2,REVEAL=OCCLUSION+24,NOISY=REVEAL+24;
     static final int DARK=NOISY+40,RELIGHT=DARK+24,SHADOW=RELIGHT+16;
-    static final int ENTITY=SHADOW+64,ENTITY_MOVE=ENTITY+36,NETHER=ENTITY_MOVE+36,FRAMES=NETHER+49;
+    static final int ENTITY=SHADOW+64,ENTITY_MOVE=ENTITY+36,NETHER=ENTITY_MOVE+36,CAVE=NETHER+49;
+    static final int WATERFALL=CAVE+2*PERIOD,POOL=WATERFALL+2*PERIOD,INSIDE_WATER=POOL+2*PERIOD;
+    static final int GRADIENT=INSIDE_WATER+2*PERIOD,FRAMES=GRADIENT+2;
     private static double edgeNoise,edgePeak,edgeMean;
     private static int edgeCount;
     private static double entSum,entEnergy,entSpatial,entTemporal,entPeak;
@@ -23,6 +25,9 @@ final class DenoiseProbe {
     private static double sum,spatial,temporal,energy,peak;
     private static double borderDelta,borderPeak;
     private static double lavaFirst,lavaMean,lavaSpatial,lavaTemporal;
+    private static double gradientNoise,gradientBlue;
+    private static final int CAVE_PASSES=(GRADIENT-CAVE)/PERIOD;
+    private static final double[] caveFirst=new double[CAVE_PASSES],caveMean=new double[CAVE_PASSES],caveDelta=new double[CAVE_PASSES];
     private static int samples;
     private static void check(boolean ok,String problem) {
         if(!ok) throw new AssertionError(problem);
@@ -44,6 +49,53 @@ final class DenoiseProbe {
         b.putFloat(96,0).putFloat(108,f==0 || f==STILL?0:1).putFloat(140,0);
         b.putFloat(128,.205f).putFloat(132,.205f).putFloat(136,.205f);
         var dst=frame.dynamicUpload.mapped.clear();
+        if(f>=CAVE) {
+            // Same closed room and same path sequence, with and without the
+            // low-skylight filter. A black enclosure removes actual sky misses.
+            boolean gradient=f>=GRADIENT;
+            int phase=gradient?0:(f-CAVE)%PERIOD;
+            b.putInt(160,phase).putFloat(108,phase==0?0:1).putFloat(124,0).putFloat(140,1);
+            if(gradient?f==GRADIENT+1:((f-CAVE)/PERIOD&1)!=0) {
+                frame.skyOcclusion=new SkyOcclusion();
+                frame.skyOcclusion.locate(new net.minecraft.world.phys.Vec3(8,8,8));
+                java.util.Arrays.fill(frame.skyOcclusion.lowest,64);
+            }
+            if(f>=POOL && f<INSIDE_WATER) {
+                // Isolate the transmitted bounce. Use a flat surface so
+                // water motion cannot contribute to the measured variance.
+                for(int base:new int[]{0,48})
+                    b.putFloat(base+20,0).putFloat(base+24,-1).putFloat(base+36,-1).putFloat(base+40,0);
+                StormProbe.quad(dst,-1,Geometry.GLASS|Geometry.WATER,-6,-1,-6,6,-1,-6,6,-1,6,-6,-1,6);
+                StormProbe.quad(dst,0xffacacac,Geometry.cornerMaterial(0,0,0xffff,0),
+                        -6,-4,-6,6,-4,-6,6,-4,6,-6,-4,6);
+                StormProbe.quad(dst,-1,Geometry.LAVA|15<<Geometry.EMISSION,
+                        1.45f,-2.5f,-.5f,1.78f,-2.5f,-.5f,1.78f,-2.5f,.5f,1.45f,-2.5f,.5f);
+                LightingProbe.selfBox(dst,14,0xff000000,0);
+                return dst.position()/Geometry.QUAD;
+            }
+            wall(dst,-6,6,-4,4,-4,0xffacacac,0);
+            if(gradient) {
+                // Continuous blue light gives adjacent pixels on the same wall
+                // different local codes. The rare red bounce is independent.
+                var lights=new LightSet();
+                lights.add(new Geometry.Light(0,0,-3.25f,.13f,0,0,1,0),0,0,0);
+                lights.write(b);
+                wall(dst,-.18f,.18f,-.99f,.99f,.6f,0xff0000ff,15<<Geometry.EMISSION);
+            } else if(f>=WATERFALL) {
+                // View the wall through a thin water curtain. Offset the
+                // emitter so its mirror image stays outside the sampled area.
+                if(f>=INSIDE_WATER) {
+                    b.putInt(172,CameraMedium.WATER.ordinal());
+                    wall(dst,-5,5,-4,4,-.25f,-1,Geometry.WATER|Geometry.GLASS);
+                } else {
+                    wall(dst,-5,5,-4,4,-1.5f,-1,Geometry.WATER|Geometry.GLASS);
+                    wall(dst,-5,5,-4,4,-1.65f,-1,Geometry.WATER|Geometry.GLASS);
+                }
+                wall(dst,1.45f,1.78f,-.5f,.5f,-2.5f,-1,Geometry.LAVA|15<<Geometry.EMISSION);
+            } else wall(dst,-.18f,.18f,-.99f,.99f,.6f,-1,Geometry.LAVA|15<<Geometry.EMISSION);
+            LightingProbe.selfBox(dst,14,0xff000000,0);
+            return dst.position()/Geometry.QUAD;
+        }
         if(f>=NETHER) {
             // Skyless wall lit by a narrow strip of lava behind the camera.
             // Deliberately outside the explicit emitter list. Jump to a much
@@ -153,8 +205,16 @@ final class DenoiseProbe {
         } catch(java.io.IOException e) {throw new java.io.UncheckedIOException(e);}
     }
     static void pixels(ByteBuffer b,int f,boolean sr) {
+        if(f>=GRADIENT) {
+            gradientPixels(b,f==GRADIENT);
+            return;
+        }
         double[] y=new double[W*H];
         for(int i=0;i<y.length;i++) y[i]=luma(b.getInt(i*4));
+        if(f>=CAVE) {
+            cavePixels(y,f-CAVE,sr);
+            return;
+        }
         if(f>=NETHER) {
             lavaPixels(b,y,f-NETHER,sr);
             return;
@@ -329,6 +389,64 @@ final class DenoiseProbe {
             }
         }
     }
+    private static void gradientPixels(ByteBuffer b,boolean reference) {
+        double red=0,squared=0,inner=0,outer=0;
+        int count=0;
+        for(int y=-48;y<48;y++)for(int x=-64;x<64;x++) {
+            int color=b.getInt(((H/2+y)*W+W/2+x)*4);
+            double r=color&255,blue=color>>16&255;
+            red+=r;
+            squared+=r*r;
+            if(x>=-8 && x<8)inner+=blue;
+            if(x<-56 || x>=56)outer+=blue;
+            count++;
+        }
+        double sigma=Math.sqrt(Math.max(0,squared/count-(red/count)*(red/count)));
+        double contrast=(inner-outer)/(16*96);
+        System.out.printf(Locale.ROOT,"CAVE GRADIENT reference=%s red sigma=%.3f blue contrast=%.3f%n",
+                reference,sigma,contrast);
+        if(reference) {
+            gradientNoise=sigma;
+            gradientBlue=contrast;
+        } else if(Integer.getInteger("voxlumen.filter",2)==2) {
+            check(sigma<gradientNoise*.50,"Local light codes blocked cave denoising");
+            check(gradientBlue>5 && Math.abs(contrast-gradientBlue)<2,"Cave filter blurred a local light gradient");
+        }
+    }
+
+    private static void cavePixels(double[] pixels,int f,boolean sr) {
+        int pass=f/PERIOD,phase=f%PERIOD;
+        double sum=0,squared=0,delta=0;
+        int samples=0;
+        for(int j=H/2-48;j<H/2+48;j++)for(int i=W/2-64;i<W/2+64;i++) {
+            int k=j*W+i;
+            double value=pixels[k];
+            sum+=value;
+            squared+=value*value;
+            delta+=Math.abs(value-last[k]);
+            last[k]=value;
+            samples++;
+        }
+        double mean=sum/samples;
+        if(phase==0)caveFirst[pass]=Math.sqrt(Math.max(0,squared/samples-mean*mean));
+        if(phase>=PERIOD/2) {
+            caveMean[pass]+=mean*2/PERIOD;
+            caveDelta[pass]+=delta/samples*2/PERIOD;
+        }
+        if(phase==PERIOD-1) {
+            System.out.printf(Locale.ROOT,"CAVE GI pass=%d first sigma=%.3f mean=%.3f delta=%.3f%n",
+                    pass,caveFirst[pass],caveMean[pass],caveDelta[pass]);
+            if((pass&1)!=0 && Integer.getInteger("voxlumen.filter",2)==2) {
+                int base=pass-1;
+                String surface=pass==1?"Cave wall":pass==3?"Waterfall":pass==5?"Pool bed":"Submerged camera";
+                check(caveFirst[pass]<.7*caveFirst[base],surface+" noise on the first visible frame");
+                // Reconstruction already damps sub-code-value changes.
+                check(caveDelta[pass]<.8*caveDelta[base]+(sr?.02:0.),surface+" noise after settling");
+                check(caveMean[base]>2 && caveMean[pass]>=.85*caveMean[base],surface+" lost lava illumination");
+            }
+        }
+    }
+
     private static void lavaPixels(ByteBuffer b,double[] y,int phase,boolean sr) {
         double mean=0,high=0,delta=0;
         for(int j=H/2-48;j<H/2+48;j++)for(int i=W/2-64;i<W/2+64;i++) {

@@ -128,7 +128,7 @@ const uint VANILLA_FIRE=1u<<14, VANILLA_LAVA=1u<<15;
 // 7 marks pending local shading in trace, or an unstable light in history.
 const uint LOCAL_MASK=7u<<29;
 // Negative values in the noisy visibility lane never participate in PCF.
-const float ICE_SAMPLE=-2.;
+const float ICE_SAMPLE=-2., WATERFALL_SAMPLE=-3.;
 const uint IN_AIR=0u, IN_WATER=1u, IN_ICE=2u, IN_GLASS=3u; // CameraMedium ordinals
 const float PI=3.14159265359;
 struct Sample {

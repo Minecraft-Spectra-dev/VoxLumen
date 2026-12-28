@@ -23,16 +23,21 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     // receivers without local shadows. Keep the primary albedo and emission.
     float warmup=scene.sky.w<.5 && !ice && (raw.w&LOCAL_MASK)==0u && scene.mode.w==IN_AIR && any(greaterThan(response,vec3(0)))
             ? 1.-smoothstep(4.,16.,age) : 0.;
-    if(quality!=0u && scene.mode.y>1u && (gain>0 || warmup>0) &&
+    // Fresh cave estimates have correlated patches after the 5x5 resolve.
+    // Sample outside that footprint only until temporal history takes over.
+    float cave=scene.environmentGain.w>0. && quality==2u && !ice && !progressiveRendering() &&
+            (raw.w&LOCAL_MASK)!=LOCAL_MASK ? 1.-smoothstep(3.,24.,age) : 0.;
+    if(quality!=0u && scene.mode.y>1u && (gain>0 || warmup>0 || cave>0) &&
             (center.packed&(SKY_BIT|HAND_BIT|MOVING_BIT))==0u && (ice || (center.packed&SPEC_BIT)==0u)) {
         float sigma=unpackHalf2x16(raw.y&0x7f800000u).y;
         float mean=luma(center.rgb);
-        gain=max(warmup,gain*smoothstep(.14,.65,sigma/(mean+.01)));
+        gain=max(max(cave,warmup),gain*smoothstep(.14,.65,sigma/(mean+.01)));
         if(gain>0) {
             float limit=.002+.06*mean+sigma*inversesqrt(max(1.,age)*(quality==2u?3.:1.5));
             vec3 total=center.rgb;
             float weights=1;
-            int radius=quality==2u?3:2;
+            int radius=cave>0.?14:quality==2u?3:2;
+            vec3 local=cave>0.?lightOf(raw.w):vec3(0);
             vec3 normal=normalOf(center.packed);
             float plane=dot(normal,rayDirection(p))*center.depth;
             for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
@@ -54,6 +59,13 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
                     float otherSigma=unpackHalf2x16(neighbor.y&0x7f800000u).y;
                     float otherAge=float((neighbor.y>>16)&127u);
                     threshold=max(limit,.002+.06*luma(tap.rgb)+otherSigma*inversesqrt(max(1.,otherAge)*(quality==2u?3.:1.5)));
+                }
+                if(cave>0.) {
+                    // Reject unstable shadow edges and retain the light at
+                    // this pixel. Albedo and direct illumination never move.
+                    if((neighbor.w&LOCAL_MASK)==LOCAL_MASK)continue;
+                    tap.rgb=max(vec3(0),tap.rgb+local-lightOf(neighbor.w));
+                    threshold=max(threshold,.032+.18*mean);
                 }
                 float d=(luma(tap.rgb)-mean)/threshold;
                 float w=(x*y==0?.9:.6)/(1+d*d);

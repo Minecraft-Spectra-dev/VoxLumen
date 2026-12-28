@@ -339,8 +339,14 @@ void main() {
             if(scene.weather.w>0. && !foreground && (hit.flags&(GLASS|WATER|ICE))==GLASS)
                 throughPane=depth;
             if ((hit.flags&(ICE|DYNAMIC))==ICE) comparison=ICE_SAMPLE;
+            // The front of a water curtain has no wave displacement. Record
+            // this in the unused visibility lane so resolve can distinguish
+            // it from coplanar glass without reading live neighboring guides.
+            else if(waterSurface && abs(n.y)<.05 && surfaceSpeed==0. && scene.environmentGain.w>0. && !rrMode)
+                comparison=WATERFALL_SAMPLE;
             if ((hit.flags&DYNAMIC)==0u && outline(p)) packed|=EDGE_BIT;
         } else if(comparison==ICE_SAMPLE && (hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
+        else if(comparison==WATERFALL_SAMPLE && (hit.flags&DYNAMIC)!=0u) comparison=-1.;
         // Emitters must not light themselves again via neighbouring cells
         // or spawn diffuse rays across a lake.
         if ((hit.flags&LAVA)!=0u || (hit.flags&(FIRE_KIND|DYNAMIC|PARTICLE))==(FLAME|DYNAMIC|PARTICLE)) {
