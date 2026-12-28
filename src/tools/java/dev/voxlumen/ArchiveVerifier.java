@@ -292,6 +292,17 @@ public final class ArchiveVerifier {
                 for (String page : List.of("quality", "lighting", "water", "clouds", "grading")) {
                     require(nonEmptyString(messages, "voxlumen.page." + page), "Missing category " + page);
                 }
+                for (String page : List.of("upscaling", "performance", "shadows", "volumes", "materials",
+                        "waves", "sky", "cloudLayers", "exposure", "color")) {
+                    require(nonEmptyString(messages, "voxlumen.page." + page)
+                            && nonEmptyString(messages, "voxlumen.hint.page." + page), "Missing native category " + page);
+                }
+                for (String section : List.of("sampling", "resources", "shadowEdges", "ambient", "player", "emission",
+                        "medium", "shafts", "surface", "glass", "heat", "waves", "underwater", "atmosphere", "weather",
+                        "end", "cloudRender", "lowClouds", "cloudNoise", "highClouds", "metering", "tones", "lens",
+                        "whiteBalance", "color", "channels")) {
+                    require(nonEmptyString(messages, "voxlumen.section." + section), "Missing section " + section);
+                }
                 for (String tone : List.of("aces", "agx", "reinhard", "linear")) {
                     require(nonEmptyString(messages, "voxlumen.toneMap." + tone)
                             && nonEmptyString(messages, "voxlumen.hint.toneMap." + tone), "Missing mapper " + tone);

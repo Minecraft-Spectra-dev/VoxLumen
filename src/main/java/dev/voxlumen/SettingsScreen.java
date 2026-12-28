@@ -77,7 +77,7 @@ public final class SettingsScreen extends OptionsSubScreen {
         this.page = page;
         this.draft = draft;
         root = parent instanceof SettingsScreen screen && screen.draft == draft ? screen : this;
-        if (page.equals("quality")) {
+        if (page.equals("upscaling")) {
             if (root != this) {
                 if (root.rememberedQuality == null) root.rememberedQuality = new QualityDraft(Config.parse(draft));
                 quality = root.rememberedQuality;
@@ -236,11 +236,11 @@ public final class SettingsScreen extends OptionsSubScreen {
         list.addSmall(left, right);
     }
 
-    private void category(String key) {
+    private Button category(String key) {
         var button = Button.builder(text("page." + key), b -> minecraft.gui.setScreen(
-                new SettingsScreen(this, options, key, draft))).width(310).tooltip(hint("page." + key)).build();
+                new SettingsScreen(this, options, key, draft))).width(150).tooltip(hint("page." + key)).build();
         categories.add(button);
-        list.addBig(button);
+        return button;
     }
     private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
     private CycleButton<Boolean> toggleButton(String key) {
@@ -302,13 +302,13 @@ public final class SettingsScreen extends OptionsSubScreen {
         switch (page) {
             case "" -> {
                 categories.clear();
-                category("quality");
-                category("lighting");
-                category("water");
-                category("clouds");
-                category("grading");
+                pair(category("upscaling"), category("performance"));
+                pair(category("shadows"), category("volumes"));
+                pair(category("materials"), category("waves"));
+                pair(category("sky"), category("cloudLayers"));
+                pair(category("exposure"), category("color"));
             }
-            case "quality" -> {
+            case "upscaling" -> {
                 list.addHeader(text("section.upscaling"));
                 algorithm = CycleButton.<Upscaler.Backend>builder(b -> text("upscaler.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.algorithm())
@@ -333,104 +333,136 @@ public final class SettingsScreen extends OptionsSubScreen {
                         .withValues(Reflex.Mode.values())
                         .withTooltip(m -> Tooltip.create(hint("reflex." + m.name().toLowerCase(Locale.ROOT))))
                         .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
-                list.addHeader(text("section.rayTracing"));
-                pair(choiceButton("denoise", "strength", 0, 1, 2), choiceButton("samples", "", 1, 2, 4));
-                slider("bounces", 1, 5, 1, "");
-                pair(sliderButton("sectionsPerFrame", 1, 32, 1, ""), toggleButton("diagnostics"));
-                toggle("leafCulling");
-                slider("terrainMiB", 128, 4096, 128, " MiB");
-                slider("dynamicQuads", 1024, 131072, 1024, "");
-                toggle("adaptiveRendering");
-                toggle("progressive");
                 syncQuality();
             }
-            case "lighting" -> {
+            case "performance" -> {
+                list.addHeader(text("section.sampling"));
+                pair(choiceButton("samples", "", 1, 2, 4), choiceButton("denoise", "strength", 0, 1, 2));
+                slider("bounces", 1, 5, 1, "");
+                toggle("adaptiveRendering");
+                toggle("progressive");
+                list.addHeader(text("section.resources"));
+                slider("sectionsPerFrame", 1, 32, 1, "");
+                slider("terrainMiB", 128, 4096, 128, " MiB");
+                slider("dynamicQuads", 1024, 131072, 1024, "");
+                toggle("leafCulling");
+                toggle("diagnostics");
+            }
+            case "shadows" -> {
+                list.addHeader(text("section.shadowEdges"));
                 slider("shadowWidth", 0, 100, 1, "%");
                 slider("sunShadowSmoothing", 0, 100, 1, "%");
-                slider("celestialTilt", -80, 80, 1, "°");
+                list.addHeader(text("section.ambient"));
+                slider("fillLightStrength", 0, 200, 1, "%");
+                slider("nightBrightness", 0, 200, 1, "%");
+                list.addHeader(text("section.player"));
                 toggle("handLighting");
                 toggle("firstPersonPlayer");
-                toggle("stainedGlassTexture");
-                toggle("rainPuddles");
-                slider("puddleDistance",1,32,1,"");
-                toggle("volumetricLighting");
-                choice("volumeQuality","quality",0,1,2);
-                slider("volumeDistance",8,192,1,"");
-                slider("volumeDensity",0,300,1,"%");
-                slider("volumeAnisotropy",0,90,1,"%");
-                slider("volumeSun",0,300,1,"%");
-                slider("volumeMoon",0,300,1,"%");
-                slider("volumeLocal",0,300,1,"%");
-                slider("volumeLightning",0,300,1,"%");
-                slider("volumeCloudShadows",0,100,1,"%");
-                toggle("volumetricFire");
-                toggle("enhancedLava");
-                toggle("labPbr");
-                choice("parallaxMode", "parallaxMode", 0, 1);
-                slider("parallaxDepth", 0, 50, 1, "%");
-                toggle("lightning");
-                slider("endDragonDarkening", 0, 80, 1, "%");
-                slider("nightBrightness", 0, 200, 1, "%");
-                slider("fillLightStrength", 0, 200, 1, "%");
-                slider("glassTintStrength", 0, 200, 1, "%");
+                list.addHeader(text("section.emission"));
                 slider("oreGlow", 0, 300, 1, "%");
                 slider("particleGlow", 0, 300, 1, "%");
                 slider("portalGlow", 0, 300, 1, "%");
             }
-            case "water" -> {
-                toggle("waterWaves");
-                choice("waveDetail", "quality", 0, 1, 2);
+            case "volumes" -> {
+                list.addHeader(text("section.medium"));
+                toggle("volumetricLighting");
+                choice("volumeQuality", "quality", 0, 1, 2);
+                slider("volumeDistance", 8, 192, 1, "");
+                slider("volumeDensity", 0, 300, 1, "%");
+                slider("volumeAnisotropy", 0, 90, 1, "%");
+                list.addHeader(text("section.shafts"));
+                slider("volumeSun", 0, 300, 1, "%");
+                slider("volumeMoon", 0, 300, 1, "%");
+                slider("volumeCloudShadows", 0, 100, 1, "%");
+                slider("volumeLocal", 0, 300, 1, "%");
+                slider("volumeLightning", 0, 300, 1, "%");
+            }
+            case "materials" -> {
+                list.addHeader(text("section.surface"));
+                toggle("labPbr");
+                choice("parallaxMode", "parallaxMode", 0, 1);
+                slider("parallaxDepth", 0, 50, 1, "%");
+                list.addHeader(text("section.glass"));
+                toggle("stainedGlassTexture");
+                slider("glassTintStrength", 0, 200, 1, "%");
+                list.addHeader(text("section.heat"));
+                pair(toggleButton("volumetricFire"), toggleButton("enhancedLava"));
+            }
+            case "waves" -> {
+                list.addHeader(text("section.waves"));
+                pair(toggleButton("waterWaves"), choiceButton("waveDetail", "quality", 0, 1, 2));
                 slider("waveStrength", 0, 200, 1, "%");
-                slider("interactionStrength", 0, 300, 1, "%");
                 slider("waveScale", 25, 400, 1, "%");
                 slider("waveSpeed", 0, 300, 1, "%");
+                slider("interactionStrength", 0, 300, 1, "%");
+                list.addHeader(text("section.underwater"));
                 slider("causticStrength", 0, 100, 1, "%");
                 slider("causticDispersion", 0, 200, 1, "%");
                 slider("volumeWater", 0, 300, 1, "%");
             }
-            case "clouds" -> {
-                toggle("volumetricClouds");
-                choice("cloudQuality", "quality", 0, 1, 2);
+            case "sky" -> {
+                list.addHeader(text("section.atmosphere"));
+                toggle("atmosphere");
+                slider("skySaturation", 0, 200, 1, "%");
+                slider("fogDensity", 0, 200, 1, "%");
+                slider("celestialTilt", -80, 80, 1, "°");
+                slider("sunHalo", 0, 200, 1, "%");
+                list.addHeader(text("section.weather"));
+                pair(toggleButton("precipitation"), toggleButton("lightning"));
+                toggle("rainPuddles");
+                slider("puddleDistance", 1, 32, 1, "");
+                list.addHeader(text("section.end"));
+                slider("endSkyDetail", 0, 200, 1, "%");
+                slider("endDragonDarkening", 0, 80, 1, "%");
+            }
+            case "cloudLayers" -> {
+                list.addHeader(text("section.cloudRender"));
+                pair(toggleButton("volumetricClouds"), choiceButton("cloudQuality", "quality", 0, 1, 2));
+                slider("cloudResolution", 50, 150, 5, "%");
+                slider("cloudShadows", 0, 100, 1, "%");
+                list.addHeader(text("section.lowClouds"));
                 choice("cloudType", "cloudType", 0, 1, 2);
                 slider("cloudCoverage", 0, 100, 1, "%");
                 slider("cloudDensity", 0, 300, 1, "%");
-                slider("cloudNoiseDensity", 0, 100, 1, "%");
-                slider("cloudDetail", 1, 6, 1, "");
                 slider("cloudHeight", 96, 3000, 4, "");
                 slider("cloudThickness", 40, 2000, 5, "");
                 slider("cloudSpeed", 0, 400, 1, "%");
-                slider("cloudShadows", 0, 100, 1, "%");
+                list.addHeader(text("section.cloudNoise"));
+                slider("cloudNoiseDensity", 0, 100, 1, "%");
+                slider("cloudDetail", 1, 6, 1, "");
+                list.addHeader(text("section.highClouds"));
                 toggle("highClouds");
                 choice("highCloudType", "highCloudType", 0, 1);
                 slider("highCloudCoverage", 0, 100, 1, "%");
                 slider("highCloudDensity", 0, 200, 1, "%");
                 slider("highCloudGap", 240, 3600, 20, "");
                 slider("highCloudSpeed", 0, 400, 1, "%");
-                toggle("precipitation");
-                slider("cloudResolution", 50, 150, 5, "%");
-                slider("endSkyDetail", 0, 200, 1, "%");
-                toggle("atmosphere");
-                slider("fogDensity", 0, 200, 1, "%");
-                slider("skySaturation", 0, 200, 1, "%");
-                slider("sunHalo", 0, 200, 1, "%");
             }
-            case "grading" -> {
-                gradingChoice("toneMap",Config.ToneMap.parse(draft.getProperty("toneMap")),Config.ToneMap.values());
-                gradingChoice("autoExposure",Config.AutoExposure.parse(draft.getProperty("autoExposure")),Config.AutoExposure.values());
-                slider("exposureTenths",-40,40,1," EV");
-                slider("contrast",50,150,1,"%");
-                slider("shadows",-100,100,1,"%");
-                slider("highlights",-100,100,1,"%");
-                slider("temperature",-100,100,1,"");
-                slider("tint",-100,100,1,"");
-                slider("hue",-180,180,1,"°");
-                slider("saturation",0,200,1,"%");
-                slider("vibrance",-100,100,1,"%");
-                slider("redGain",0,200,1,"%");
-                slider("greenGain",0,200,1,"%");
-                slider("blueGain",0,200,1,"%");
-                slider("lensFlare", 0, 200, 1, "%");
+            case "exposure" -> {
+                list.addHeader(text("section.metering"));
+                gradingChoice("toneMap", Config.ToneMap.parse(draft.getProperty("toneMap")), Config.ToneMap.values());
+                gradingChoice("autoExposure", Config.AutoExposure.parse(draft.getProperty("autoExposure")), Config.AutoExposure.values());
+                slider("exposureTenths", -40, 40, 1, " EV");
+                list.addHeader(text("section.tones"));
+                slider("contrast", 50, 150, 1, "%");
+                slider("shadows", -100, 100, 1, "%");
+                slider("highlights", -100, 100, 1, "%");
+                list.addHeader(text("section.lens"));
                 slider("bloomStrength", 0, 200, 1, "%");
+                slider("lensFlare", 0, 200, 1, "%");
+            }
+            case "color" -> {
+                list.addHeader(text("section.whiteBalance"));
+                slider("temperature", -100, 100, 1, "");
+                slider("tint", -100, 100, 1, "");
+                list.addHeader(text("section.color"));
+                slider("hue", -180, 180, 1, "°");
+                slider("saturation", 0, 200, 1, "%");
+                slider("vibrance", -100, 100, 1, "%");
+                list.addHeader(text("section.channels"));
+                slider("redGain", 0, 200, 1, "%");
+                slider("greenGain", 0, 200, 1, "%");
+                slider("blueGain", 0, 200, 1, "%");
             }
             default -> throw new IllegalStateException(page);
         }

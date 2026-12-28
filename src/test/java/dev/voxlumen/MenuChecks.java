@@ -16,6 +16,20 @@ import java.lang.invoke.MethodHandles;
  * VoxMenus reflection contract. No Minecraft singleton or real option files are initialized.
  */
 public final class MenuChecks {
+    private static final List<String> PAGES = List.of(
+            "upscaling", "performance", "shadows", "volumes", "materials",
+            "waves", "sky", "cloudLayers", "exposure", "color");
+    private static final List<List<String>> SECTIONS = List.of(
+            List.of("upscaling", "frameGen"),
+            List.of("sampling", "resources"),
+            List.of("shadowEdges", "ambient", "player", "emission"),
+            List.of("medium", "shafts"),
+            List.of("surface", "glass", "heat"),
+            List.of("waves", "underwater"),
+            List.of("atmosphere", "weather", "end"),
+            List.of("cloudRender", "lowClouds", "cloudNoise", "highClouds"),
+            List.of("metering", "tones", "lens"),
+            List.of("whiteBalance", "color", "channels"));
     static Config saved;
     private static final Map<RuntimeLibraries.Pack, RuntimeLibraries.Status> downloads =
             new EnumMap<>(RuntimeLibraries.Pack.class);
@@ -299,10 +313,17 @@ public final class MenuChecks {
     public static class OptionsList {
         List<AbstractWidget> controls = new ArrayList<>();
         List<Component> headers = new ArrayList<>();
-        public void addHeader(Component c) { headers.add(c); }
+        List<Integer> sectionStarts = new ArrayList<>();
+        int pairs;
+        public void addHeader(Component c) {
+            require(sectionStarts.isEmpty() || sectionStarts.getLast() < controls.size(), "Empty section");
+            sectionStarts.add(controls.size());
+            headers.add(c);
+        }
         public void addBig(AbstractWidget w) { controls.add(w); }
         public void addSmall(AbstractWidget a, AbstractWidget b) {
             require(a.w==150 && b.w==150, "Two native columns");
+            pairs++;
             controls.add(a); controls.add(b);
         }
     }
@@ -381,12 +402,34 @@ public final class MenuChecks {
             }
         }
 
-        // Verify Hyperion VoxMenus discovery contract on every page and every control!
+        // The native menu and the optional descriptor share settings, not page boundaries.
         var defaultProps = Config.defaults().properties();
         var options = new Options();
-        var hyperionRoot = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, "", defaultProps.clone());
-        hyperionRoot.addOptions(); hyperionRoot.addFooter();
-        require(hyperionRoot.list.controls.size() == 5, "Hyperion expects 5 root categories");
+        var menuRoot = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, "", defaultProps.clone());
+        menuRoot.addOptions(); menuRoot.addFooter();
+        require(menuRoot.list.controls.size() == PAGES.size() && menuRoot.list.headers.isEmpty()
+                && menuRoot.list.pairs == 5, "Five rows of two categories");
+        var widgets = new LinkedHashMap<String, AbstractWidget>();
+        for (int i = 0; i < PAGES.size(); i++) {
+            String id = PAGES.get(i);
+            var button = menuRoot.list.controls.get(i);
+            require(button instanceof Button && button.getMessage().translationKey().equals("voxlumen.page." + id),
+                    "Native category " + id);
+            var sub = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, id, defaultProps.clone());
+            sub.addOptions(); sub.addFooter();
+            require(sub.layout.footer.buttons.size() == 1, "Single Back footer on " + id);
+            require(sub.list.headers.stream().map(Component::translationKey).toList().equals(
+                    SECTIONS.get(i).stream().map(key -> "voxlumen.section." + key).toList()), "Section order on " + id);
+            require(sub.list.sectionStarts.getFirst() == 0 && sub.list.sectionStarts.getLast() < sub.list.controls.size(),
+                    "All settings grouped on " + id);
+            for (var w : sub.list.controls) {
+                String prop = property(w);
+                require(defaultProps.containsKey(prop) && widgets.putIfAbsent(prop, w) == null,
+                        "Unknown or duplicate setting " + prop + " on " + id);
+            }
+        }
+        require(widgets.size() == 95 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+                "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
             require(stream != null,"Missing Hyperion menu");
@@ -395,34 +438,9 @@ public final class MenuChecks {
             menus = schema.getAsJsonArray("menus");
             require(schema.get("version").getAsInt()==1 && menus.size()==5, "Two-level Hyperion schema");
         }
-        int menuIndex=0;
         var bound = new HashSet<String>();
-        var discoveredKeys = new LinkedHashSet<String>();
-        for (var catBtn : hyperionRoot.list.controls) {
-            String pageKey = catBtn.getMessage().translationKey();
-            require(pageKey.startsWith("voxlumen.page."), "Hyperion root button key: " + pageKey);
-            String pageId = pageKey.substring("voxlumen.page.".length());
-            var sub = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, pageId, defaultProps.clone());
-            sub.addOptions(); sub.addFooter();
-            require(sub.layout.footer.buttons.size() == 1, "AGENTS.md level-2 single Back footer on " + pageId);
-            checkSchemaPage(menus.get(menuIndex++).getAsJsonObject(),pageId,sub.list.controls,bound);
-            for (var w : sub.list.controls) {
-                require(w instanceof CycleButton || w instanceof AbstractSliderButton,
-                        "AGENTS.md & Hyperion only allow CycleButton/Slider on " + pageId + ", found " + w.getClass());
-                if (w instanceof CycleButton cb) {
-                    String k = cb.name.translationKey();
-                    require(k.startsWith("voxlumen."), "Hyperion cycle key prefix: " + k);
-                    String propKey = k.substring("voxlumen.".length());
-                    if (propKey.equals("mode") && cb.value instanceof Enum) propKey = "reconstruction";
-                    require(defaultProps.containsKey(propKey), "Hyperion unknown property: " + propKey);
-                    discoveredKeys.add(propKey);
-                }
-            }
-        }
-        require(bound.size()==95 && !bound.contains("radius"), "Every editable setting is bound once in Hyperion");
-        for (String expected : List.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "leafCulling", "firstPersonPlayer", "volumetricFire", "enhancedLava", "labPbr", "parallaxMode")) {
-            require(discoveredKeys.contains(expected), "Hyperion discovery missed " + expected);
-        }
+        for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
+        require(bound.size() == 95 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -531,7 +549,7 @@ public final class MenuChecks {
 
             testSourceSelection(downloadScreenClass,root1);
             testTransfers(downloadScreenClass,root1);
-            var insights = page(root1,0);
+            var insights = page(root1, "upscaling");
             var headerButton = insights.layout.header.buttons.getFirst();
             require(headerButton.message.translationKey().equals("voxlumen.lib.selection.missing"), "Missing selected runtime shown");
             headerButton.press();
@@ -541,7 +559,7 @@ public final class MenuChecks {
             find(picker,"lib.dialog.btn.startDownload");
             testLocalActions(picker);
             require(Minecraft.INSTANCE.gui.current==insights && !insights.closed, "Utility returns to same draft");
-            // 4. Populate all 6 vendor DLLs so full 6-mode sweep runs cleanly across all 5 categories
+            // 4. Populate all 6 vendor DLLs for the full 6-mode sweep.
             for (var pack : RuntimeLibraries.Pack.values()) {
                 for (var res : pack.resources) {
                     Files.write(tempLibDir.resolve(res.fileName()), fakePe);
@@ -558,12 +576,13 @@ public final class MenuChecks {
             for (int i = 0; i < 6; i++) {
                 var root = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
                 root.addOptions(); root.addFooter();
-                require(root.list.controls.size() == 5 && root.layout.footer.buttons.size() == 3, "two-level menu root");
+                require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {15, 31, 9, 24, 16};
-                for (int page = 0; page < 5; page++) {
+                int[] expectedCounts = {5, 10, 9, 10, 7, 9, 11, 18, 8, 8};
+                for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
-                    require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1, "page " + page);
+                    require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
+                            "Page " + PAGES.get(page));
                     for (var widget : child.list.controls) {
                         if (widget instanceof CycleButton choice) {
                             if (choice.value instanceof Reconstruction) {
@@ -630,64 +649,72 @@ public final class MenuChecks {
                 var committed = saved;
                 var second = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
                 second.addOptions(); second.addFooter();
-                require(((CycleButton) page(second, 0).list.controls.get(0)).value == saved.upscaler(), "reopen upscaler");
-                require(((CycleButton) page(second, 0).list.controls.get(1)).value == saved.reconstruction(), "reopen");
-                require(((CycleButton) page(second, 0).list.controls.get(2)).value == saved.frameGen(), "reopen frameGen");
-                require(((CycleButton) page(second, 0).list.controls.get(4)).value == saved.reflex(), "reopen reflex");
-                var lighting = page(second, 1).list.controls;
-                require(lighting.get(21) instanceof CycleButton style && style.value.equals(saved.parallaxMode())
-                        && lighting.get(22).text.endsWith(saved.parallaxDepth()+"%"), "reopen relief settings");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(0)).value == saved.upscaler(), "reopen upscaler");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(1)).value == saved.reconstruction(), "reopen");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(2)).value == saved.frameGen(), "reopen frameGen");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(4)).value == saved.reflex(), "reopen reflex");
+                var lighting = page(second, "shadows").list.controls;
+                var materials = page(second, "materials").list.controls;
+                var sky = page(second, "sky").list.controls;
+                var volumes = page(second, "volumes").list.controls;
+                require(materials.get(1) instanceof CycleButton style && style.value.equals(saved.parallaxMode())
+                        && materials.get(2).text.endsWith(saved.parallaxDepth()+"%"), "reopen relief settings");
                 require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth() + "%"), "reopen width");
                 require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing() + "%"), "reopen PCF");
-                require(page(second, 1).list.controls.get(2).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
-                require(lighting.get(6) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
-                        lighting.get(7) instanceof AbstractSliderButton range &&
+                require(sky.get(3).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
+                require(sky.get(7) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
+                        sky.get(8) instanceof AbstractSliderButton range &&
                         range.text.endsWith("  " + saved.puddleDistance()), "reopen puddle settings");
-                require(lighting.get(8) instanceof CycleButton shafts && shafts.value.equals(saved.volumes().enabled()) &&
-                        lighting.get(9) instanceof CycleButton quality && quality.value.equals(saved.volumes().quality()) &&
-                        lighting.get(10).text.endsWith("  " + saved.volumes().distance()), "reopen volumetric controls");
-                for (int v = 11; v < 18; v++) require(lighting.get(v) instanceof AbstractSliderButton
-                        && lighting.get(v).text.endsWith("%"), "Volume slider " + v);
-                var waves = page(second, 2).list.controls;
+                require(volumes.get(0) instanceof CycleButton shafts && shafts.value.equals(saved.volumes().enabled()) &&
+                        volumes.get(1) instanceof CycleButton quality && quality.value.equals(saved.volumes().quality()) &&
+                        volumes.get(2).text.endsWith("  " + saved.volumes().distance()), "reopen volumetric controls");
+                for (int v = 3; v < 10; v++) require(volumes.get(v) instanceof AbstractSliderButton
+                        && volumes.get(v).text.endsWith("%"), "Volume slider " + v);
+                var waves = page(second, "waves").list.controls;
                 require(waves.get(8) instanceof AbstractSliderButton && waves.get(8).text.endsWith(saved.volumes().water() + "%"),
                         "Water scattering slider");
                 require(waves.get(2).text.endsWith(saved.water().strength() + "%") &&
-                        waves.get(3).text.endsWith(saved.water().interactionStrength() + "%"), "reopen wave sliders");
+                        waves.get(5).text.endsWith(saved.water().interactionStrength() + "%"), "reopen wave sliders");
                 require(waves.get(6) instanceof AbstractSliderButton caustics &&
                         caustics.text.endsWith(saved.water().causticStrength() + "%") &&
                         waves.get(7) instanceof AbstractSliderButton dispersion &&
                         dispersion.text.endsWith(saved.water().causticDispersion() + "%"), "reopen caustic sliders");
-                require(((CycleButton) page(second, 4).list.controls.get(0)).value == grading.toneMap(), "reopen tone mapper");
-                require(((CycleButton) page(second, 4).list.controls.get(1)).value == grading.autoExposure(), "reopen auto exposure");
-                require(page(second, 4).list.controls.get(2).text.endsWith(grading.exposureTenths() / 10.0 + " EV"), "exposure units");
-                require(page(second, 4).list.controls.get(8).text.endsWith(grading.hue() + "°"), "hue units");
-                require(page(second, 4).list.controls.get(13).text.endsWith(grading.blueGain() + "%"), "gain units");
+                var exposure = page(second, "exposure").list.controls;
+                var color = page(second, "color").list.controls;
+                require(((CycleButton) exposure.get(0)).value == grading.toneMap(), "reopen tone mapper");
+                require(((CycleButton) exposure.get(1)).value == grading.autoExposure(), "reopen auto exposure");
+                require(exposure.get(2).text.endsWith(grading.exposureTenths() / 10.0 + " EV"), "exposure units");
+                require(color.get(2).text.endsWith(grading.hue() + "°"), "hue units");
+                require(color.get(7).text.endsWith(grading.blueGain() + "%"), "gain units");
                 second.layout.footer.buttons.get(0).press();
-                require(((CycleButton) page(second, 0).list.controls.get(0)).value == Upscaler.Backend.NATIVE, "reset upscaler");
-                require(((CycleButton) page(second, 0).list.controls.get(1)).value == Reconstruction.NATIVE, "reset");
-                require(((CycleButton) page(second, 0).list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
-                require(((CycleButton) page(second, 0).list.controls.get(4)).value == Reflex.Mode.OFF, "reset reflex");
-                require(page(second,0).list.controls.stream().anyMatch(w->w instanceof CycleButton c &&
+                require(((CycleButton) page(second, "upscaling").list.controls.get(0)).value == Upscaler.Backend.NATIVE, "reset upscaler");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(1)).value == Reconstruction.NATIVE, "reset");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(4)).value == Reflex.Mode.OFF, "reset reflex");
+                require(page(second, "performance").list.controls.stream().anyMatch(w->w instanceof CycleButton c &&
                         c.name.translationKey().equals("voxlumen.leafCulling") && Boolean.FALSE.equals(c.value)), "Reset leaf culling");
-                require(((AbstractSliderButton) page(second, 1).list.controls.get(0)).value == .04, "reset width");
-                require(((AbstractSliderButton) page(second, 1).list.controls.get(1)).value == 1, "reset PCF");
-                require(((AbstractSliderButton) page(second, 1).list.controls.get(2)).value == 89.0/160.0, "reset tilt");
-                require(((CycleButton) page(second, 1).list.controls.get(6)).value.equals(true)
-                        && ((AbstractSliderButton) page(second, 1).list.controls.get(7)).value == 1, "reset puddles");
-                var heat = page(second, 1).list.controls;
-                require(((CycleButton)heat.get(18)).value.equals(false) && ((CycleButton)heat.get(19)).value.equals(false),
+                var defaultLight = page(second, "shadows").list.controls;
+                var defaultSky = page(second, "sky").list.controls;
+                require(((AbstractSliderButton) defaultLight.get(0)).value == .04, "reset width");
+                require(((AbstractSliderButton) defaultLight.get(1)).value == 1, "reset PCF");
+                require(((AbstractSliderButton) defaultSky.get(3)).value == 89.0/160.0, "reset tilt");
+                require(((CycleButton) defaultSky.get(7)).value.equals(true)
+                        && ((AbstractSliderButton) defaultSky.get(8)).value == 1, "reset puddles");
+                var heat = page(second, "materials").list.controls;
+                require(((CycleButton)heat.get(5)).value.equals(false) && ((CycleButton)heat.get(6)).value.equals(false),
                         "Reset fire and lava");
-                require(page(second, 2).list.controls.get(3).text.endsWith("209%"), "reset interaction");
-                var defaultsWater = page(second, 2).list.controls;
+                var defaultsWater = page(second, "waves").list.controls;
+                require(defaultsWater.get(5).text.endsWith("209%"), "reset interaction");
                 require(((AbstractSliderButton) defaultsWater.get(6)).value == .85 &&
                         ((AbstractSliderButton) defaultsWater.get(7)).value == .5, "reset caustics and dispersion");
-                require(((CycleButton) page(second, 1).list.controls.get(8)).value.equals(true)
-                        && page(second, 2).list.controls.get(8).text.endsWith("100%"), "reset volumetric lighting");
-                require(((CycleButton) page(second, 3).list.controls.get(0)).value.equals(true), "reset clouds");
-                require(((CycleButton) page(second, 4).list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
-                require(((CycleButton) page(second, 4).list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
+                require(((CycleButton) page(second, "volumes").list.controls.get(0)).value.equals(true)
+                        && defaultsWater.get(8).text.endsWith("100%"), "reset volumetric lighting");
+                require(((CycleButton) page(second, "cloudLayers").list.controls.get(0)).value.equals(true), "reset clouds");
+                require(((CycleButton) page(second, "exposure").list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
+                require(((CycleButton) page(second, "exposure").list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
                 double[] resetGrading={.5,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
-                var resetSliders=page(second,4).list.controls.subList(2,14);
+                var resetSliders = new ArrayList<>(page(second, "exposure").list.controls.subList(2, 6));
+                resetSliders.addAll(page(second, "color").list.controls);
                 for(int n=0;n<resetSliders.size();n++)
                     require(((AbstractSliderButton)resetSliders.get(n)).value==resetGrading[n],
                             "reset grading "+resetSliders.get(n).text);
@@ -699,7 +726,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 5 categories, 95 controls, native + Hyperion schema, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 95 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -723,17 +750,26 @@ public final class MenuChecks {
         return value;
     }
 
-    private static void checkSchemaPage(JsonObject menu, String id, List<AbstractWidget> controls, Set<String> bound)
+    private static String property(AbstractWidget w) throws ReflectiveOperationException {
+        if (w instanceof CycleButton cycle) {
+            String name = cycle.name.translationKey();
+            require(name.startsWith("voxlumen."), "Unexpected setting label " + name);
+            return name.equals("voxlumen.mode") ? "reconstruction" : name.substring("voxlumen.".length());
+        }
+        require(w instanceof AbstractSliderButton, "Only toggles, choices and sliders allowed, got " + w.getClass());
+        return (String)field(w, "key");
+    }
+
+    private static void checkSchemaPage(JsonObject menu, Map<String, AbstractWidget> widgets, Set<String> bound)
             throws ReflectiveOperationException {
-        require(menu.get("id").getAsString().equals(id), "Hyperion page order " + id);
-        int index=0;
         for (var group : menu.getAsJsonArray("groups")) {
             for (var entry : group.getAsJsonObject().getAsJsonArray("options")) {
                 var option=entry.getAsJsonObject();
                 String path=option.get("id").getAsString(), prop=option.get("property").getAsString();
                 String kind=option.get("type").getAsString();
                 require(bound.add(path) && option.get("preview").getAsBoolean(),"Missing preview or duplicate " + path);
-                var w=controls.get(index++);
+                var w = widgets.remove(prop);
+                require(w != null, "Unknown or duplicate property " + prop);
                 var trials=new ArrayList<String>();
                 if (w instanceof CycleButton cycle) {
                     String key=cycle.name.translationKey().substring("voxlumen.".length());
@@ -767,7 +803,6 @@ public final class MenuChecks {
                 }
             }
         }
-        require(index==controls.size(),"Hyperion options differ from the native page " + id);
     }
 
     private static void testHeatDraft(java.lang.reflect.Constructor<?> ctor, Options options) throws Exception {
@@ -775,9 +810,9 @@ public final class MenuChecks {
             var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
             root.addOptions();root.addFooter();
             var before=saved;
-            var page=page(root,1);
-            var fire=(CycleButton)page.list.controls.get(18);
-            var lava=(CycleButton)page.list.controls.get(19);
+            var page=page(root, "materials");
+            var fire=(CycleButton)page.list.controls.get(5);
+            var lava=(CycleButton)page.list.controls.get(6);
             require(fire.value.equals(before.volumetricFire()) && lava.value.equals(before.enhancedLava()),
                     "Reopen fire and lava toggles");
             boolean wantFire=(mask&1)==0,wantLava=(mask&2)==0;
@@ -785,9 +820,9 @@ public final class MenuChecks {
             if(wantLava!=before.enhancedLava())lava.next();
             page.onClose();
             require(saved==before,"Back applied heat settings");
-            var pending=page(root,1);
-            require(((CycleButton)pending.list.controls.get(18)).value.equals(wantFire) &&
-                    ((CycleButton)pending.list.controls.get(19)).value.equals(wantLava),"Lost heat draft");
+            var pending=page(root, "materials");
+            require(((CycleButton)pending.list.controls.get(5)).value.equals(wantFire) &&
+                    ((CycleButton)pending.list.controls.get(6)).value.equals(wantLava),"Lost heat draft");
             pending.onClose();
             root.layout.footer.buttons.getLast().press();
             require(saved.volumetricFire()==wantFire && saved.enhancedLava()==wantLava,"Apply heat combination "+mask);
@@ -797,7 +832,7 @@ public final class MenuChecks {
     private static void testExposureDraft(java.lang.reflect.Constructor<?> ctor, Options options, Properties props) throws Exception {
         var cancel=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
         cancel.addOptions(); cancel.addFooter();
-        var draft=page(cancel,4);
+        var draft=page(cancel, "exposure");
         ((CycleButton)draft.list.controls.get(1)).next();
         var bias=(AbstractSliderButton)draft.list.controls.get(2);
         for(int step=-40;step<=40;step++) {
@@ -805,7 +840,7 @@ public final class MenuChecks {
             require(bias.text.endsWith(step/10.0+" EV"),"exposure step "+step);
         }
         draft.onClose();
-        var reopened=page(cancel,4);
+        var reopened=page(cancel, "exposure");
         require(((CycleButton)reopened.list.controls.get(1)).value==Config.AutoExposure.SPOT
                 && reopened.list.controls.get(2).text.endsWith("4.0 EV"),"Esc lost exposure draft");
         reopened.onClose();
@@ -817,10 +852,10 @@ public final class MenuChecks {
         var original=saved;
         var root=(OptionsSubScreen)ctor.newInstance(new Screen(),options);
         root.addOptions();root.addFooter();
-        var panel=page(root,0);
+        var panel=page(root, "upscaling");
         var controls=panel.list.controls;
         require(panel.list.headers.stream().map(Component::translationKey).toList().equals(
-                List.of("voxlumen.section.upscaling","voxlumen.section.frameGen","voxlumen.section.rayTracing")),
+                List.of("voxlumen.section.upscaling","voxlumen.section.frameGen")),
                 "Quality section order");
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
                 fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
@@ -845,7 +880,7 @@ public final class MenuChecks {
         preset.next();
         require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.DLAA,"Restore algorithm");
         panel.onClose();
-        var again=page(root,0);
+        var again=page(root, "upscaling");
         require(((CycleButton)again.list.controls.get(3)).value.equals(4),"Reopen shared draft");
         ((CycleButton)again.list.controls.get(2)).next(); // FSR FG hides the DLSS multiplier
         ((CycleButton)again.list.controls.get(0)).next(); // RR
@@ -853,8 +888,8 @@ public final class MenuChecks {
         for (int i=0; i<5; i++) mode.next(); // Native hides the active algorithm
         require(mode.value==Reconstruction.NATIVE,"Switch to Native before leaving");
         again.onClose();
-        page(root,1).onClose();
-        var returned=page(root,0);
+        page(root, "performance").onClose();
+        var returned=page(root, "upscaling");
         var gen=(CycleButton)returned.list.controls.get(2);
         gen.next(); gen.next();
         require(((CycleButton)returned.list.controls.get(3)).value.equals(4),"Keep hidden DLSS multiplier across pages");
@@ -863,7 +898,7 @@ public final class MenuChecks {
         gen.next();
         returned.onClose();
         root.layout.footer.buttons.getFirst().press();
-        var reset=page(root,0);
+        var reset=page(root, "upscaling");
         require(((CycleButton)reset.list.controls.get(2)).value==FrameGen.Backend.OFF
                 && ((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset restores the default generation profile");
         require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.NATIVE, "Reset returns to Native");
@@ -904,7 +939,7 @@ public final class MenuChecks {
         Path input = dir.resolve("天空预设.PROPERTIES");
         Files.writeString(input, "\uFEFFexposureTenths=-7\nupscaler=FSR\nreconstruction=BALANCED\ncloudNoiseDensity=220\nfutureKey=ignored");
         // Reopening Quality must discard hidden choices from before a drag on a child page.
-        var quality = page(root, 0);
+        var quality = page(root, "upscaling");
         quality.onFilesDrop(List.of(input));
         require(Minecraft.INSTANCE.gui.current == root, "Drop on a child returns to the shared draft");
         awaitPreset(root, files, "imported");
@@ -912,7 +947,7 @@ public final class MenuChecks {
         require(edited.clouds().noiseDensity()==100, "Clamp legacy cloud noise when importing a preset");
         require(edited.grading().exposureTenths() == -7 && edited.memoryMiB() == original.memoryMiB()
                 && !draft.containsKey("futureKey") && saved == original, "Partial preset preserves unmentioned settings");
-        quality = page(root, 0);
+        quality = page(root, "upscaling");
         require(((CycleButton)quality.list.controls.get(0)).value == Upscaler.Backend.FSR &&
                 ((CycleButton)quality.list.controls.get(1)).value == Reconstruction.BALANCED, "Refresh linked draft");
         quality.onClose();
@@ -1162,6 +1197,10 @@ public final class MenuChecks {
         }
         return MethodHandles.lookup().defineClass(writer.toByteArray());
     }
+    private static OptionsSubScreen page(OptionsSubScreen root, String id) {
+        return page(root, PAGES.indexOf(id));
+    }
+
     private static OptionsSubScreen page(OptionsSubScreen root, int index) {
         ((Button) root.list.controls.get(index)).press();
         var child = (OptionsSubScreen) root.minecraft.gui.current;
