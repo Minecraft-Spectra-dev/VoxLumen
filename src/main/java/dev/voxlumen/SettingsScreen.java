@@ -427,6 +427,7 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "cloudLayers" -> {
                 list.addHeader(text("section.cloudRender"));
                 pair(toggleButton("volumetricClouds"), choiceButton("cloudQuality", "quality", 0, 1, 2));
+                toggle("cartoonClouds");
                 slider("cloudResolution", 50, 150, 5, "%");
                 slider("cloudShadows", 0, 100, 1, "%");
                 list.addHeader(text("section.lowClouds"));

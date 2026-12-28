@@ -3,6 +3,7 @@
 #include "atmosphere.glsl"
 
 layout(set=0,binding=9,std430) writeonly buffer CloudMap { uvec2 pixels[]; } clouds;
+#include "block_clouds.glsl"
 #include "cloud_density.glsl"
 // A discharge illuminates the cloud from inside. March two intervals towards
 // the leader to distinguish a bright thin fold from a dense, shadowed bank.
@@ -134,12 +135,93 @@ vec4 upperLayer(vec3 d) {
     return vec4(light,1.)*(alpha*fade*air);
 }
 
+vec3 blockLight(vec3 p,BlockBank bank,float depth,vec3 d,float distance) {
+    // The gradient is only needed once, at the first visible surface.
+    vec2 e=vec2(.004,0.);
+    vec3 n=vec3(blockDistance(p+e.xyy,bank,depth)-blockDistance(p-e.xyy,bank,depth),
+                blockDistance(p+e.yxy,bank,depth)-blockDistance(p-e.yxy,bank,depth),
+                blockDistance(p+e.yyx,bank,depth)-blockDistance(p-e.yyx,bank,depth)).xzy;
+    n*=inversesqrt(max(dot(n,n),1e-9));
+    float height=clamp(.5+p.z/depth,0.,1.);
+    float side=smoothstep(-1.,-.08,n.y);
+    float rim=pow(1.-clamp(-dot(n,d),0.,1.),3.)*side;
+    float direct=max(0.,dot(n,scene.sun.xyz));
+    float glow=side*(.22+.61*smoothstep(.02,.88,height))+.48*rim+.26*direct;
+    float day=daylight(), dusk=twilight();
+    vec3 blue=mix(vec3(.006,.011,.024)*nightBrightness(),vec3(.39,.55,.94),day);
+    vec3 beam=solarBeam(max(.04,scene.sun.y+.09))*smoothstep(-.155,.13,scene.sun.y);
+    vec3 light=blue+glow*(beam*vec3(2.34,2.16,2.10)+vec3(.024,.039,.073)*(1.-day)*nightBrightness());
+    light+=vec3(.75,.24,.06)*dusk*(.24+glow);
+    light*=mix(vec3(.48,.54,.64),vec3(1),scene.sun.w)*(1.-.58*scene.weather.y);
+    for(uint i=0u;i<scene.strikeCount;i++) {
+        vec3 delta=(scene.strikes[i].crown-d*distance)*scene.cloudShape.x;
+        light+=vec3(.6,.8,1.3)*scene.strikes[i].foot.w/(1.+dot(delta,delta));
+    }
+    return skyChroma(light);
+}
+
+vec4 blockLayer(vec3 d) {
+    float scale=scene.cloudShape.x, depth=scene.cloudLayer.y*scale;
+    float center=(scene.cloudLayer.x-scene.cloudOrigin.z)*scale+.5*depth;
+    vec3 dir=d.xzy, eye=vec3(scene.cloudOrigin.xy,-center);
+    float dz=abs(dir.z)<1e-6?1e-6:dir.z;
+    float a=(center-.5*depth)/dz, b=(center+.5*depth)/dz;
+    float t=max(0.,min(a,b)), limit=min(max(a,b),t+12.);
+    float range=max(3.,abs(center));
+    if(t>=limit || t>range*12.) return vec4(0);
+    float cover=min(1.,scene.cloudLayer.z+(1.-scene.sun.w)*.28+scene.weather.y*.075);
+    vec2 stepDir=sign(dir.xy), invDir=1./max(abs(dir.xy),vec2(1e-6));
+    vec2 cell=floor((eye.xy+dir.xy*(t+.00001))*.25);
+    vec2 edge=(cell*4.+2.+2.*stepDir-eye.xy)*stepDir*invDir;
+    if(dir.x==0.)edge.x=1e9;
+    if(dir.y==0.)edge.y=1e9;
+    // Skip empty cells and clip each distance walk to its own patch.
+    for(int i=0;i<6 && t<limit;i++) {
+        BlockBank bank=blockBank(cell,cover);
+        float end=min(limit,min(edge.x,edge.y));
+        if(bank.opacity>0.) {
+            vec3 local=eye-vec3(cell*4.,0.);
+            // The angular footprint grows towards the corners of the octahedral map.
+            // Keep the closest grazing sample and integrate a soft silhouette,
+            // even if the ray just misses the rounded box.
+            float radius=clamp((t+.5)*dot(abs(d),vec3(1))*.81/scene.cloudShape.z,.002,.09);
+            float best=radius, nearest=t, surface=-1.;
+            for(int j=0;j<16 && t<=end;j++) {
+                vec3 p=local+dir*t;
+                float gap=blockDistance(p,bank,depth);
+                if(gap<best) { best=gap; nearest=t; }
+                if(gap<.18*radius && surface<0.) surface=t;
+                if(gap<=-radius || t>=end)break;
+                t=min(end,t+max(gap,radius*.88));
+            }
+            if(best<radius) {
+                if(surface>=0.)nearest=surface;
+                float fade=1.-smoothstep(2.5,11.,nearest/range);
+                float opacity=bank.opacity*(1.-exp(-4.5*scene.cloudLayer.w));
+                float coverage=1.-smoothstep(-radius,radius,best);
+                vec3 p=local+dir*nearest;
+                return vec4(blockLight(p,bank,depth,d,nearest/scale),1.)*(opacity*fade*coverage);
+            }
+        }
+        t=end;
+        if(edge.x<edge.y) {cell.x+=stepDir.x;edge.x+=4.*invDir.x;}
+        else {cell.y+=stepDir.y;edge.y+=4.*invDir.y;}
+    }
+    return vec4(0);
+}
+
 vec4 integrate(vec3 d) {
     vec4 low=lowerLayer(d);
     if(scene.highCloud.w<=0. || (d.y>0. && low.a>.995)) return low;
     vec4 high=upperLayer(d);
     // Premultiplied radiance. The two slabs never overlap.
     return d.y>0. ? low+high*(1.-low.a) : high+low*(1.-high.a);
+}
+
+vec3 cloudDirection(vec2 uv,bool down) {
+    vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
+    float y=1.-abs(xz.x)-abs(xz.y);
+    return normalize(vec3(xz.x,down?-y:y,xz.y));
 }
 
 void main() {
@@ -151,8 +233,15 @@ void main() {
         id=id*2+ivec2(scene.mode.x&1u,(scene.mode.x>>1u)&1u);
     bool down=scene.cloudOrigin.z>=cloudCeiling() || id.y>=side;
     vec2 uv=(vec2(id.x,id.y%side)+.5)*2.0/float(side)-1;
-    vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
-    float y=1-abs(xz.x)-abs(xz.y);
-    vec4 c=integrate(normalize(vec3(xz.x,down?-y:y,xz.y)));
+    vec4 c=vec4(0);
+    if(scene.cloudProfile.z==3.) {
+        // A rotated grid also covers silhouettes parallel to the world axes.
+        // Keep sample positions fixed across temporal phases and reflections.
+        vec2 offset=vec2(.75,.25)/float(side);
+        for(int i=0;i<4;i++) {
+            c+=.25*blockLayer(cloudDirection(uv+offset,down));
+            offset=vec2(-offset.y,offset.x);
+        }
+    } else c=integrate(cloudDirection(uv,down));
     clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
 }

@@ -7,6 +7,7 @@
 #include "atmosphere.glsl"
 #include "weather.glsl"
 #include "water.glsl"
+#include "block_clouds.glsl"
 #include "cloud_density.glsl"
 #define AIR_PRIMARY_PASS
 #define SHORE_PASS

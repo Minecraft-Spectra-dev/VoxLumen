@@ -334,6 +334,8 @@
   "voxlumen.causticDispersion": "水下色散强度",
   "voxlumen.hint.causticDispersion": "调节风浪产生的焦散亮纹两侧的彩边宽度。设为 0% 去掉彩边，保留亮纹。",
   "voxlumen.volumetricClouds": "体积云",
+  "voxlumen.cartoonClouds": "卡通方块云",
+  "voxlumen.hint.cartoonClouds": "将主世界双层云换成柔边方块云。沿用云高、厚度、覆盖率、浓度、风速和云影。云噪声密度越高，方块越小。需要开启体积云。",
   "voxlumen.hint.volumetricClouds": "控制主世界体积云、高空和末地云海及其倒影。关闭后仍显示星环。",
   "voxlumen.cloudQuality": "云层质量",
   "voxlumen.hint.cloudQuality": "控制天空贴图分辨率、视线步数和云内遮光采样。降低可减轻 GPU 负担。",

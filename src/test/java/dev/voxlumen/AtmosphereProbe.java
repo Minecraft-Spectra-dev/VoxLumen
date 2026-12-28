@@ -221,6 +221,9 @@ final class AtmosphereProbe {
         return changed;
     }
     private static void save(int f,int[] data) {
+        save("sky-"+f,data);
+    }
+    static void save(String name,int[] data) {
         var image=new java.awt.image.BufferedImage(W,H,java.awt.image.BufferedImage.TYPE_INT_RGB);
         for(int y=0;y<H;y++)for(int x=0;x<W;x++){
             int c=data[y*W+x];
@@ -228,7 +231,7 @@ final class AtmosphereProbe {
         }
         try {
             var dir=java.nio.file.Files.createDirectories(java.nio.file.Path.of("build/gpu-test/atmosphere"));
-            javax.imageio.ImageIO.write(image,"png",dir.resolve("sky-"+f+".png").toFile());
+            javax.imageio.ImageIO.write(image,"png",dir.resolve(name+".png").toFile());
         } catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}
     }
     private static void banding(int[] actual,int[] reference) {

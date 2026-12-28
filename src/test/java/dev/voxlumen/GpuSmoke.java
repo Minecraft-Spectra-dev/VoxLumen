@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean progressive, tiles, shore, quality, denoise, ice, lightning, storm, exposure, glare;
-    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, orbit, water, caustics, volumetric, heat, emission, portal, labPbr;
+    private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, blockClouds, orbit, water, caustics, volumetric, heat, emission, portal, labPbr;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
     private static FrameGen.Backend fgBackend = FrameGen.Backend.OFF;
@@ -181,7 +181,7 @@ public final class GpuSmoke {
                     quads = OrbitProbe.mesh(frame, f);
                     x = 0;
                 } else if (atmosphere) {
-                    quads = AtmosphereProbe.mesh(frame, f);
+                    quads = blockClouds ? BlockCloudProbe.mesh(frame, f) : AtmosphereProbe.mesh(frame, f);
                     x = 0;
                 } else if (volumetric) {
                     quads = VolumeProbe.mesh(frame, f, liquid, size);
@@ -357,7 +357,8 @@ public final class GpuSmoke {
                 }
                 if (atmosphere) {
                     require(!sr || image.upscaler.active(), "No upscaler in grading test");
-                    AtmosphereProbe.pixels(readback.mapped, f);
+                    if (blockClouds) BlockCloudProbe.pixels(readback.mapped, f);
+                    else AtmosphereProbe.pixels(readback.mapped, f);
                     continue;
                 }
                 if (quality) {
@@ -967,7 +968,7 @@ public final class GpuSmoke {
                 "progressive", "native-tiles", "shore", "small", "pipelines", "dlss", "dlss-rr", "fsr", "dlss-fg", "dlss-mfg3", "dlss-mfg", "fsr-fg", "fg-bench", "download-libs",
                 "4k", "quality", "native-quality", "native-dlss-fg", "native-fsr-fg", "ultra-quality", "presets",
                 "grass", "lamp", "lighting", "weather", "water", "caustics", "dlss-caustics", "fsr-caustics", "atmosphere", "dlss-atmosphere",
-                "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
+                "block-clouds", "orbit", "dlss-orbit", "rr-orbit", "fsr-orbit",
                 "heat", "dlss-heat", "rr-heat", "fsr-heat", "emission", "portal", "labpbr",
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
@@ -1003,7 +1004,8 @@ public final class GpuSmoke {
         portal = c.equals("portal");
         volumetric = c.endsWith("volumetric");
         denoise = c.endsWith("denoise");
-        atmosphere = c.endsWith("atmosphere");
+        blockClouds = c.equals("block-clouds");
+        atmosphere = blockClouds || c.endsWith("atmosphere");
         orbit = c.endsWith("orbit");
         weather = c.equals("weather");
         storm = c.endsWith("storm");
@@ -1020,7 +1022,7 @@ public final class GpuSmoke {
         boolean sr = !progressive && !shore && !c.equals("glare") && !weather && !lighting && !grass && !lamp && !water && !emission && !portal && !labPbr
                 && !c.equals("small") && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
-                && !c.equals("orbit") && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
+                && !c.equals("orbit") && !blockClouds && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("ice");
         boolean full = c.equals("4k");
 
         switch (c) {
@@ -1105,7 +1107,8 @@ public final class GpuSmoke {
                 else if (ice) device(instance, selected, sr, IceProbe.W, IceProbe.H, IceProbe.FRAMES);
                 else if (denoise) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, DenoiseProbe.FRAMES);
                 else if (orbit) device(instance, selected, sr, OrbitProbe.W, OrbitProbe.H, OrbitProbe.FRAMES);
-                else if (atmosphere) device(instance, selected, sr, AtmosphereProbe.W, AtmosphereProbe.H, sr ? AtmosphereProbe.GRADING_FRAMES : AtmosphereProbe.FRAMES);
+                else if (atmosphere) device(instance, selected, sr, AtmosphereProbe.W, AtmosphereProbe.H,
+                        blockClouds ? BlockCloudProbe.FRAMES : sr ? AtmosphereProbe.GRADING_FRAMES : AtmosphereProbe.FRAMES);
                 else {
                     int frames = weather ? WeatherProbe.FRAMES : lighting ? LightingProbe.FRAMES : quality ? QualityScene.FRAMES
                             : fgBackend != FrameGen.Backend.OFF ? 14 : (sr || lamp ? 2 : 1);

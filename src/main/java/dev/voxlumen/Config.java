@@ -64,11 +64,18 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
     }
     public record Clouds(boolean enabled, int quality, int coverage, int density, int noiseDensity,
                          int height, int thickness, int speed, int detail, int shadows, int type,
-                         boolean high, int highType, int highCoverage, int highDensity, int highGap, int highSpeed) {
+                         boolean high, int highType, int highCoverage, int highDensity, int highGap, int highSpeed,
+                         boolean cartoon) {
         int upperBase() { return height + thickness + highGap; }
         int upperDepth() { return highType == 0 ? 240 : 380; }
-        boolean upperVisible() { return enabled && high && highCoverage > 0 && highDensity > 0 && coverage > 0 && density > 0; }
-        int ceiling() { return high ? upperBase() + upperDepth() : height + thickness; }
+        boolean upperVisible() { return !cartoon && enabled && high && highCoverage > 0 && highDensity > 0 && coverage > 0 && density > 0; }
+        // Keep a similar angular footprint at the two preset heights. A zero noise setting gives the largest tiles.
+        double tileSize() { return height * (.365 - .0008 * noiseDensity); }
+        int layerDepth() {
+            if (!cartoon) return thickness;
+            return (int)Math.round(tileSize() * (.26 + .12 * Math.min(1., (double)thickness / height)));
+        }
+        int ceiling() { return high && !cartoon ? upperBase() + upperDepth() : height + layerDepth(); }
     }
     public static final Logger LOG = LoggerFactory.getLogger("VoxLumen");
     private static volatile Config active;
@@ -167,7 +174,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     number(p,"cloudShadows",0,100),number(p,"cloudType",0,2),
                     enabled(p,"highClouds"),number(p,"highCloudType",0,1),
                     number(p,"highCloudCoverage",0,100),number(p,"highCloudDensity",0,200),
-                    number(p,"highCloudGap",240,3600),number(p,"highCloudSpeed",0,400)),
+                    number(p,"highCloudGap",240,3600),number(p,"highCloudSpeed",0,400),enabled(p,"cartoonClouds")),
             new Effects(enabled(p,"adaptiveRendering"),enabled(p,"precipitation"),
                         enabled(p,"lightning"),number(p,"cloudResolution",50,150),
                         number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80),
@@ -258,6 +265,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     causticStrength=%d
                     causticDispersion=%d
                     volumetricClouds=%s
+                    cartoonClouds=%s
                     cloudQuality=%d
                     cloudCoverage=%d
                     cloudDensity=%d
@@ -319,7 +327,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
                             water.enabled,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
                             water.causticStrength,water.causticDispersion,
-                            clouds.enabled,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
+                            clouds.enabled,clouds.cartoon,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
                             clouds.type,clouds.high,clouds.highType,clouds.highCoverage,clouds.highDensity,clouds.highGap,clouds.highSpeed,
                             effects.adaptiveRendering,effects.precipitation,effects.lightning,

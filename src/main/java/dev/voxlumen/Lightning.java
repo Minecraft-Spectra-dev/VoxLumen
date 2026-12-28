@@ -36,7 +36,7 @@ public final class Lightning {
                 // The server supplies the strike point. The client changes seed on
                 // each return stroke. A muted flash retains one quiet silhouette.
                 long seed=hideFlash ? bolt.getId() : bolt.seed;
-                double height=Math.clamp(clouds.height()+clouds.thickness()*.24-bolt.getY(),128.,4096.);
+                double height=Math.clamp(clouds.height()+clouds.layerDepth()*.24-bolt.getY(),128.,4096.);
                 if(tracked.path==null || tracked.path.seed!=seed || tracked.path.height!=height)
                     tracked.path=new LightningPath(seed,height);
                 frame.add(tracked.path,bolt.position().subtract(eye),power);

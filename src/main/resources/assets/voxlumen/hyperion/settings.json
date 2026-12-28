@@ -107,6 +107,7 @@
     {"id": "clouds", "label": "voxlumen.page.clouds", "groups": [
       {"id": "clouds", "label": "", "options": [
         {"id": "clouds.enabled", "property": "volumetricClouds", "type": "toggle", "label": "voxlumen.volumetricClouds", "hint": "voxlumen.hint.volumetricClouds", "preview": true},
+        {"id": "clouds.cartoon", "property": "cartoonClouds", "type": "toggle", "label": "voxlumen.cartoonClouds", "hint": "voxlumen.hint.cartoonClouds", "preview": true},
         {"id": "clouds.quality", "property": "cloudQuality", "type": "choice", "label": "voxlumen.cloudQuality", "hint": "voxlumen.hint.cloudQuality", "preview": true, "values": [
           {"value": 0, "label": "voxlumen.quality.0"},
           {"value": 1, "label": "voxlumen.quality.1"},

@@ -13,6 +13,13 @@ float noiseAt(vec3 p) {
 float densityAt(vec3 p,float octaves,float cover) {
     float h=p.y, type=scene.cloudProfile.z;
     if(h<=0. || h>=1.) return 0.;
+    if(type==3.) {
+        vec2 cell=floor(p.xz*.25);
+        BlockBank bank=blockBank(cell,cover);
+        float depth=scene.cloudLayer.y*scene.cloudShape.x;
+        vec3 q=vec3(p.xz-cell*4.,(h-.5)*depth);
+        return bank.opacity*(1.-smoothstep(-.045,.015,blockDistance(q,bank,depth)));
+    }
     float bank=float(type==1.), tower=float(type==2.);
     float height=h*(1.+.85*bank);
     float foot=1.-smoothstep(.0,.24,height);

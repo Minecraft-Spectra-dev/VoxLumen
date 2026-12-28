@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 95 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 96 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 95 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 96 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 10, 9, 10, 7, 9, 11, 18, 8, 8};
+                int[] expectedCounts = {5, 10, 9, 10, 7, 9, 11, 19, 8, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -621,6 +621,7 @@ public final class MenuChecks {
                 require(saved.clouds().enabled() != original.clouds().enabled() && saved.clouds().noiseDensity() == 20 * i, "noise");
                 require(saved.clouds().coverage() == 20 * i && saved.clouds().shadows() == 20 * i, "cloud controls");
                 var clouds=saved.clouds();
+                require(clouds.cartoon()!=original.clouds().cartoon(), "Cartoon cloud toggle");
                 require(clouds.high()!=original.clouds().high() && clouds.type()==(original.clouds().type()+1)%3
                         && clouds.highType()!=original.clouds().highType(),"Cloud types and upper switch");
                 require(clouds.highCoverage()==20*i && clouds.highDensity()==40*i && clouds.highSpeed()==80*i
@@ -671,6 +672,8 @@ public final class MenuChecks {
                 for (int v = 3; v < 10; v++) require(volumes.get(v) instanceof AbstractSliderButton
                         && volumes.get(v).text.endsWith("%"), "Volume slider " + v);
                 var waves = page(second, "waves").list.controls;
+                require(((CycleButton) page(second, "cloudLayers").list.controls.get(2)).value.equals(clouds.cartoon()),
+                        "Reopen cartoon clouds");
                 require(waves.get(8) instanceof AbstractSliderButton && waves.get(8).text.endsWith(saved.volumes().water() + "%"),
                         "Water scattering slider");
                 require(waves.get(2).text.endsWith(saved.water().strength() + "%") &&
@@ -710,6 +713,7 @@ public final class MenuChecks {
                 require(((CycleButton) page(second, "volumes").list.controls.get(0)).value.equals(true)
                         && defaultsWater.get(8).text.endsWith("100%"), "reset volumetric lighting");
                 require(((CycleButton) page(second, "cloudLayers").list.controls.get(0)).value.equals(true), "reset clouds");
+                require(((CycleButton) page(second, "cloudLayers").list.controls.get(2)).value.equals(false), "reset cartoon clouds");
                 require(((CycleButton) page(second, "exposure").list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
                 require(((CycleButton) page(second, "exposure").list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
                 double[] resetGrading={.5,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
@@ -726,7 +730,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 95 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 96 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

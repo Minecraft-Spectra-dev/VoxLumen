@@ -159,7 +159,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         Volumetrics.write(out, cfg.volumes());
         var cloud = cfg.clouds();
         double wind = seconds * cloud.speed() * .01;
-        double frequency = cloud.noiseDensity() / 42000.0;
+        boolean blocks = sky && !end && cloud.cartoon();
+        double frequency = blocks ? 1. / cloud.tileSize() : cloud.noiseDensity() / 42000.0;
         double top = cloud.ceiling();
         // The upper wind crosses the lower wind. Both phases stop when the master speed is zero.
         double upperWind = wind * cloud.highSpeed() * .01;
@@ -167,7 +168,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
             out.putFloat(wrap((eye.x - 10 * upperWind) / 1800, 64)).putFloat(wrap((eye.z + 4 * upperWind) / 1800, 64))
                .putFloat(cloud.highCoverage() * .01f).putFloat(cloud.highDensity() * .01f);
         } else out.putLong(0).putLong(0);
-        out.putFloat(cloud.upperBase()).putFloat(cloud.upperDepth()).putFloat(cloud.type()).putFloat(cloud.highType());
+        // Profile 3 is reserved for the single block deck. Toggling it invalidates all four cloud phases.
+        out.putFloat(cloud.upperBase()).putFloat(cloud.upperDepth()).putFloat(blocks ? 3 : cloud.type()).putFloat(cloud.highType());
         double rise = sky ? Math.clamp((eye.y - top - 640) / 7200., 0., 1.) : 0;
         // Keep the End marker separate from sky.w, which scales daylight and weather effects.
         float orbit = end ? -1 : (float) (rise * rise * (3 - 2 * rise));
@@ -176,7 +178,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
            .putFloat(wrap(seconds / 3600., 1.)).putFloat(orbit);
         out.putFloat(wrap((eye.x - 11 * wind) * frequency, 256)).putFloat(wrap((eye.z - 5 * wind) * frequency, 256))
            .putFloat((float) eye.y).putFloat(cloud.shadows() * .01f);
-        out.putFloat(cloud.height()).putFloat(cloud.thickness()).putFloat(cloud.coverage() * .01f)
+        out.putFloat(cloud.height()).putFloat(blocks ? cloud.layerDepth() : cloud.thickness()).putFloat(cloud.coverage() * .01f)
            .putFloat(cloud.enabled() ? cloud.density() * .01f : 0);
         boolean active = sky && orbit < 1 && cloud.enabled() && cloud.density() > 0 && cloud.coverage() > 0;
         int side = active ? CloudHistory.side(out.getInt(9*16+12), cloud.quality(), cfg.effects().cloudResolution()) : 0;

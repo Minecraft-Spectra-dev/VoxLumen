@@ -320,6 +320,20 @@ public final class Checks {
         check(scene.getFloat(CloudHistory.SIDE)==448 && Volumetrics.bytes(scene)==8*(Volumetrics.SKY_PIXELS+448*448),
                 "Low resolution above a single layer with air disabled");
         expectFailure(()->CloudHistory.fit(scene.putFloat(CloudHistory.SIDE,513),1<<27));
+        p.setProperty("highClouds","true");
+        p.setProperty("cartoonClouds","true");
+        p.setProperty("cloudNoiseDensity","0");
+        var blocks=Config.parse(p);
+        var tile=blocks.clouds();
+        var view=atmosphere(tile.height()+1,2,blocks,true,false);
+        check(!tile.upperVisible() && view.getFloat(Frame.HIGH_CLOUD+12)==0 &&
+                view.getFloat(Frame.HIGH_CLOUD+24)==3 && view.getFloat(CloudHistory.SIDE-8)>0 &&
+                CloudHistory.hemispheres(view)==2 && tile.ceiling()==tile.height()+tile.layerDepth(),
+                "Block deck is finite, has two sides and hides upper wisps");
+        check(CloudHistory.hemispheres(atmosphere(tile.ceiling()+1,2,blocks,true,false))==1,
+                "Block deck stops at its real top");
+        p.setProperty("volumetricClouds","false");
+        check(atmosphere(64,2,Config.parse(p),true,false).getFloat(CloudHistory.SIDE)==0,"Cloud master hides blocks");
     }
     private static ByteBuffer atmosphere(double y,double time,Config cfg,boolean sky,boolean end) {
         var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
@@ -815,7 +829,7 @@ public final class Checks {
         oldProfile.setProperty("reconstruction", "BALANCED");
         check(Config.parse(oldProfile).upscaler() == Upscaler.Backend.DLSS, "Legacy preset-only profile");
         check(!cfg.diagnostics() && cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
-        check(cfg.clouds().equals(new Config.Clouds(true,2,40,148,31,1808,1980,100,4,0,0,true,1,24,15,2380,221)),
+        check(cfg.clouds().equals(new Config.Clouds(true,2,40,148,31,1808,1980,100,4,0,0,true,1,24,15,2380,221,false)),
                 "Two-layer cloud defaults");
         for (String key : defaults.stringPropertyNames()) {
             var partial = (Properties)defaults.clone();
@@ -937,7 +951,7 @@ public final class Checks {
                         type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139),
-                        new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110),
+                        new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110,true),
                         cfg.effects(),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
                                 16, -38, -42, 17, 164, 47, 82, 121, 99));
