@@ -246,6 +246,10 @@ final class Scene implements AutoCloseable {
     }
     int size() { return resident.size(); }
     void settings(Config next) { config=next; tiles.reset(); }
+    void resetTimeline(WaterContacts.Snapshot contacts) {
+        tiles.reset();
+        water.resetTimeline(contacts);
+    }
     @Override public void close() {
         resident.values().forEach(Entry::free);
         resident.clear();

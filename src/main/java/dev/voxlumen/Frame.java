@@ -36,8 +36,15 @@ final class Frame implements AutoCloseable {
     final Accel.Reusable actors, self, hands, tlas;
     final long set, coverageSet, pool, timestamps;
     int worldQuads, skyPeriod, sceneRevision;
+    float exportFrameMillis;
     private int queryCount,generation;
     private Gpu.Buffer staging, actorIndices;
+
+    float upscalerMillis(long lastTime, long now) {
+        if (exportFrameMillis > 0) return exportFrameMillis;
+        return lastTime == 0 ? 16.666f : Math.clamp((now - lastTime) * 1e-6f, 0.1f, 500f);
+    }
+
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
         this.gpu=gpu;
         instances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);

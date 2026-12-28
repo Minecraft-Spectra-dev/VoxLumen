@@ -15,6 +15,7 @@ public final class PathRenderer implements AutoCloseable {
     private Config config;
     private final Accel accel;
     private final Kernels kernels;
+    private final Flashback flashback = Flashback.connect();
     private final LabPbr materials=new LabPbr();
     private Dynamic dynamic;
     private int dynamicBudget, terrainBudget;
@@ -52,6 +53,13 @@ public final class PathRenderer implements AutoCloseable {
             throw new IllegalStateException("VoxLumen requires a Vulkan RGBA8_UNORM main target");
         var level = minecraft.levelRenderer;
         var state = game.gameRenderState();
+        boolean seek = flashback != null && flashback.beginFrame();
+        boolean direct = flashback != null && flashback.directPresentation();
+        if (seek) {
+            previous = null;
+            if (images != null) images.resetExposure();
+            number = 0;
+        }
         var updated = Config.current();
         if (!config.equals(updated)) {
             LibraryPrompts.onPreviewChange(minecraft, config, updated);
@@ -114,7 +122,9 @@ public final class PathRenderer implements AutoCloseable {
         // Async FG owns stable snapshots. A single-queue context references the upscaler's
         // depth and motion directly and must release its views before those images retire.
         // The full-screen motion and depth guides do not describe a tiled debug view.
-        var requestedFg = config.stageDebug() ? FrameGen.Backend.OFF : config.frameGen();
+        // The editor composites a separate viewport. Exports never present
+        // their captured frames through the swapchain.
+        var requestedFg = direct || config.stageDebug() ? FrameGen.Backend.OFF : config.frameGen();
         boolean fgChanged = requestedFg != lastFgRequest
                 || (frameGen != null && !frameGen.asyncCompute && images != previousImages)
                 || (frameGen != null && (frameGen.width != width || frameGen.height != height
@@ -153,6 +163,7 @@ public final class PathRenderer implements AutoCloseable {
         var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
         frame.start(cmd, stats, config.diagnostics());
+        frame.exportFrameMillis = flashback == null ? 0 : flashback.frameMillis();
         if(materials.bind(gpu,cmd,frame.sceneUpload.mapped,dynamic.textureSlots(),minecraft.getResourceManager()))
             previous=null;
 
@@ -169,14 +180,18 @@ public final class PathRenderer implements AutoCloseable {
         frame.lightning = config.effects().lightning() ? weather.lightning : null;
         frame.puddles = config.rainPuddles() ? weather.puddles : null;
         var contacts = minecraft.level instanceof WaterContacts.Source source ? source.vl$contacts().snapshot() : null;
+        if (seek) scene.resetTimeline(contacts);
         double seconds = (state3d.gameTime + (double) state3d.worldPartialTicks) / 20;
         var header = frame.sceneUpload.mapped;
         if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
         previousSeconds = seconds;
         var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts, kernels);
         frame.mark(cmd, FrameStats.Stage.SCENE);
+        long exposureTime = frame.exportFrameMillis > 0 ? flashback.outputNanos() : System.nanoTime();
+        // Keep metering the first frame while terrain arrives during export warmup.
+        if (frame.exportFrameMillis > 0 && exposureTime == 0) images.resetExposure();
         kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
-                color.vkImage(), view, reset, System.nanoTime());
+                color.vkImage(), view, reset, exposureTime);
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
         if (view.underWater()) state3d.playerRenderState.waterOverlay = null;
         // A provider can fail during record(). Its depth and motion then describe an
@@ -191,10 +206,11 @@ public final class PathRenderer implements AutoCloseable {
         frame.end(cmd);
         Gpu.check(vkEndCommandBuffer(cmd), "finish path trace");
         gpu.encoder.execute(cmd);
+        if (flashback != null) flashback.renderEditor(target, state3d.cameraRenderState);
         // A moving or submerged camera still benefits from preparing the next
         // frame during presentation. The surface limits native overlap to one
         // outstanding image and checks queue, backend and swapchain support.
-        FrameGen.nativeWorld(!reset && config.denoise() == 2 &&
+        FrameGen.nativeWorld(!direct && !reset && config.denoise() == 2 &&
                 config.effects().adaptiveRendering() && !config.effects().progressive());
         gpu.later(() -> { if (!closed) available.addLast(frame); });
         previous = view;
@@ -215,6 +231,7 @@ public final class PathRenderer implements AutoCloseable {
     private String fgModeLabel() {
         if (config.frameGen() == FrameGen.Backend.OFF) return "Off";
         if (config.stageDebug()) return "Paused (stage debug)";
+        if (lastFgRequest == FrameGen.Backend.OFF) return "Off (Flashback)";
         if (frameGen == null || !frameGen.available()) return config.frameGen().label + " (unavailable)";
         int mult = Math.min(config.frameGenMultiplier(), frameGen.maxMultiFrame + 1);
         return frameGen.backend.label + " " + mult + "x";

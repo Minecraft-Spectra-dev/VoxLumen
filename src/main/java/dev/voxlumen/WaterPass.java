@@ -43,6 +43,11 @@ final class WaterPass implements AutoCloseable {
     private boolean rebuild,remap,reset,cache,wind,surface,originChanged,bodies,discardDraft;
 
     WaterPass(Gpu gpu){this.gpu=gpu;}
+    void resetTimeline(WaterContacts.Snapshot contacts) {
+        lastTime=Double.NaN;
+        quietAt=0;
+        collect(contacts,false);
+    }
     Gpu.Buffer field(){return field;}
     boolean sun(){return (flags&SUN)!=0;}
     boolean scatter(){return (flags&SCATTER)!=0;}

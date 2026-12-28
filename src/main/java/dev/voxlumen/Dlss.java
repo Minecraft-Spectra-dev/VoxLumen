@@ -111,8 +111,8 @@ final class Dlss implements Upscaler {
     @Override
     public boolean record(VkCommandBuffer cmd, Frame frame, View view, boolean reset) {
         if (failed) return false;
-        long now = System.nanoTime();
-        float dt = lastTime == 0 ? 16.666f : Math.clamp((now - lastTime) * 1e-6f, 0.1f, 500f);
+        long now = frame.exportFrameMillis > 0 ? 0 : System.nanoTime();
+        float dt = frame.upscalerMillis(lastTime, now);
         lastTime = now;
         try (var s = MemoryStack.stackPush()) {
             var sets = s.longs(frame.set, set);
