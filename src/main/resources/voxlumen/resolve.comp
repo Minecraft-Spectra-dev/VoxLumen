@@ -55,6 +55,24 @@ bool reproject(ivec2 p,Sample center,ivec2 oldSize,float dy,out vec2 oldPixel,ou
 shared uvec4 tile[144];
 shared float intensity[144];
 shared vec3 transmission[144];
+shared uint tileActive;
+
+void storeTileEntry(int slot,ivec2 coord,uvec4 data) {
+    ivec2 dims=ivec2(scene.dims.xy);
+    ivec2 at=clamp(coord,ivec2(0),dims-1);
+    if(scene.lightCount>0 && scene.mode.y>1u) intensity[slot]=luma(lightOf(data.w));
+    // Decode once per tile entry instead of in every tap of the 5x5 filter.
+    if(usePcf()) transmission[slot]=shadowRGB(unpackHalf2x16(data.y).y);
+    data.w=geometryOf(data.w);
+    // Exclude clamped duplicates from the plane fit at the viewport boundary.
+    if(any(notEqual(at,coord))) data.w|=1u<<31;
+    vec2 uv=((vec2(at)+.5+scene.jitter.xy)*2/vec2(dims)-1)*vec2(scene.rightX.w,scene.upY.w);
+    // Store forward depth in the tile. Dot products against an unnormalized
+    // camera ray are affine in pixel coordinates on a pinhole camera.
+    data.z=floatBitsToUint(uintBitsToFloat(data.z)*inversesqrt(1+dot(uv,uv)));
+    tile[slot]=data;
+}
+
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if(retainedTile(gl_WorkGroupID.xy)){
@@ -65,15 +83,17 @@ void main() {
         }
         return;
     }
-    ivec2 block=ivec2(gl_WorkGroupID.xy)*8;
+    ivec2 dims=ivec2(scene.dims.xy);
+    bool inBounds=all(lessThan(p,dims));
+    uint idx=inBounds ? uint(p.y)*scene.dims.x+uint(p.x) : 0u;
+    uvec4 centerRaw=inBounds ? noisy.data[idx] : uvec4(0);
     float waveSpeed=0.;
-    if(scene.water.x!=0u && all(lessThan(p,ivec2(scene.dims.xy)))){
-        uint index=addressOf(p);
-        if(scene.mode.w==IN_WATER || (noisy.data[index].w&SPEC_BIT)!=0u) {
-            uvec4 g=guides.data[index];
+    if(scene.water.x!=0u && inBounds){
+        if(scene.mode.w==IN_WATER || (centerRaw.w&SPEC_BIT)!=0u) {
+            uvec4 g=guides.data[idx];
             waveSpeed=verticalSpeed(g.w);
             if((scene.water.x&WATER_SCATTER)!=0u && (g.w&WET_GUIDE)!=0u)
-                guides.data[index]=resolveWater(p,g);
+                guides.data[idx]=resolveWater(p,g);
         }
     }
     // A hard-shadow, direct-only path is deterministic. Reusing its history
@@ -81,39 +101,44 @@ void main() {
     bool stochastic=scene.mode.y>=2u || (scene.lightCount>0 && scene.shadow.x>0);
     uint quality=scene.mode.z&255u;
     if((scene.mode.z&RR_MODE_BIT)!=0u || (!usePcf() && (quality==0u || !stochastic))) {
-        if(all(lessThan(p,ivec2(scene.dims.xy)))) {
-            uint idx=addressOf(p);
-            uvec4 raw=noisy.data[idx];
+        if(inBounds) {
+            uvec4 raw=centerRaw;
             raw.y&=65535u;
             filtered.data[idx]=raw;
         }
         return;
     }
-    for(int i=int(gl_LocalInvocationIndex);i<144;i+=64) {
-        ivec2 xy=ivec2(i%12,i/12);
-        ivec2 at=clamp(block+xy-2,ivec2(0),ivec2(scene.dims.xy)-1);
-        uvec4 data=noisy.data[uint(at.y)*scene.dims.x+uint(at.x)];
-        if(scene.lightCount>0 && scene.mode.y>1u) intensity[i]=luma(lightOf(data.w));
-        // Decode once per tile entry instead of in every tap of the 5x5 filter.
-        if(usePcf())transmission[i]=shadowRGB(unpackHalf2x16(data.y).y);
-        data.w=geometryOf(data.w);
-        // Exclude clamped duplicates from the plane fit at the viewport boundary.
-        if(any(notEqual(at,block+xy-2))) data.w|=1u<<31;
-        vec2 uv=((vec2(at)+.5+scene.jitter.xy)*2/vec2(scene.dims.xy)-1)*vec2(scene.rightX.w,scene.upY.w);
-        // Store forward depth in the tile. Dot products against an unnormalized
-        // camera ray are affine in pixel coordinates on a pinhole camera.
-        data.z=floatBitsToUint(uintBitsToFloat(data.z)*inversesqrt(1+dot(uv,uv)));
-        tile[i]=data;
-    }
-    barrier();
-    if(any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
-    uint idx=addressOf(p);
-    int slot=12*(int(gl_LocalInvocationID.y)+2)+int(gl_LocalInvocationID.x)+2;
-    Sample center=decodeSample(noisy.data[idx]);
+    Sample center=decodeSample(centerRaw);
     uint currentCode=center.packed;
     center.packed=geometryOf(currentCode);
-    bool pcf=usePcf() && center.age>=0;
-    bool denoise=quality!=0u && (center.packed&SKY_BIT)==0u && stochastic;
+    bool pcf=inBounds && usePcf() && center.age>=0;
+    bool denoise=inBounds && quality!=0u && (center.packed&SKY_BIT)==0u && stochastic;
+    if(gl_LocalInvocationIndex==0u) tileActive=0u;
+    barrier();
+    if(pcf || denoise) atomicOr(tileActive,1u);
+    barrier();
+    if(tileActive==0u) {
+        if(inBounds) filtered.data[idx]=historySample(center,0,0);
+        return;
+    }
+    ivec2 block=ivec2(gl_WorkGroupID.xy)*8;
+    int slot=12*(int(gl_LocalInvocationID.y)+2)+int(gl_LocalInvocationID.x)+2;
+    if(inBounds) storeTileEntry(slot,p,centerRaw);
+    else {
+        ivec2 at=clamp(p,ivec2(0),dims-1);
+        storeTileEntry(slot,p,noisy.data[uint(at.y)*scene.dims.x+uint(at.x)]);
+    }
+    for(int k=int(gl_LocalInvocationIndex);k<80;k+=64) {
+        ivec2 xy=k<24 ? ivec2(k%12,k/12)
+               : k<48 ? ivec2((k-24)%12,10+(k-24)/12)
+               : k<64 ? ivec2((k-48)&1,2+((k-48)>>1))
+                      : ivec2(10+((k-64)&1),2+((k-64)>>1));
+        ivec2 coord=block+xy-2;
+        ivec2 at=clamp(coord,ivec2(0),dims-1);
+        storeTileEntry(xy.y*12+xy.x,coord,noisy.data[uint(at.y)*scene.dims.x+uint(at.x)]);
+    }
+    barrier();
+    if(!inBounds) return;
     if (!pcf && !denoise) {
         filtered.data[idx]=historySample(center,0,0);
         return;
@@ -138,38 +163,56 @@ void main() {
     float plane=centerZ*nz;
     float invLimit=1/(.009+.0016*center.depth);
     float dynInvLimit=1/(.055+.015*center.depth);
-    [[unroll]] for(int j=-2;j<=2;j++) [[unroll]] for(int i=-2;i<=2;i++){
-        if(max(abs(i),abs(j))>radius) continue;
-        Sample tap=decodeSample(tile[slot+i+j*12]);
-        if (((tap.packed^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|(1u<<31)))!=0u) continue;
-        if(ice!=(tap.age==ICE_SAMPLE)) continue;
-        float ndot=dot(normal,normalOf(tap.packed));
-        if(ndot<(moving?.55:.94)) continue;
-        float error=abs(plane-tap.depth*(nz+dot(vec2(i,j),stepXY)));
-        float alignment=max(0,1-error*invLimit);
-        int extent=max(abs(i),abs(j));
-        if(pcf && extent<=shadowRadius && tap.age>=0 && ndot>=.94) {
-            float sw=alignment*exp2(-float(i*i+j*j)*(shadowRadius==1?.74:.40));
-            visibility+=sw*transmission[slot+i+j*12];
-            shadowWeights+=sw;
-        }
-        // An unsampled diffuse tap (negative red) still carries a current,
-        // full-resolution shadow sample. Only omit it from the GI estimate.
-        if(!denoise || extent>denoiseRadius || tap.rgb.r<0.) continue;
-        // Transmitted light is more visible through a thin ice sheet. Use
-        // the same taps but distribute their weight more evenly behind it.
-        float geom=alignment;
-        if(moving) {
-            float dErr=min(error,abs(tap.depth-centerZ));
-            geom=max(0,1-dErr*dynInvLimit)*smoothstep(.55,.96,ndot);
-        }
-        if(geom<=0) continue;
-        float w=geom*exp2(-float(i*i+j*j)*(moving?(strong?.16:.30):(strong?(ice?.075:.235):.58)));
-        w*=1/(1+.16*max(0,luma(tap.rgb)-.65));
-        sum+=tap.rgb*w;
-        wsum+=w;
-        second+=luma(tap.rgb)*luma(tap.rgb)*w;
+    float gk=moving?(strong?.16:.30):(strong?(ice?.075:.235):.58);
+    float g1=exp2(-gk),g2=g1*g1,g4=g2*g2,g5=g4*g1,g8=g4*g4;
+    float sk=shadowRadius==1?.74:.40;
+    float s1=exp2(-sk),s2=s1*s1,s4=s2*s2,s5=s4*s1,s8=s4*s4;
+#define RESOLVE_TAP(i,j) { \
+        int tSlot=slot+(i)+(j)*12; \
+        uvec4 tRaw=tile[tSlot]; \
+        if (((tRaw.w^center.packed)&(MOVING_BIT|SKY_BIT|SPEC_BIT|HAND_BIT|(1u<<31)))==0u) { \
+            vec2 tBa=unpackHalf2x16(tRaw.y); \
+            if(ice==(tBa.y==ICE_SAMPLE)) { \
+                float ndot=dot(normal,normalOf(tRaw.w)); \
+                if(ndot>=(moving?.55:.94)) { \
+                    float tDepth=uintBitsToFloat(tRaw.z); \
+                    float error=abs(plane-tDepth*(nz+dot(vec2(i,j),stepXY))); \
+                    float alignment=max(0.,1.-error*invLimit); \
+                    int extent=max(abs(i),abs(j)); \
+                    int d2=(i)*(i)+(j)*(j); \
+                    if(pcf && extent<=shadowRadius && tBa.y>=0. && ndot>=.94) { \
+                        float sw=alignment*(d2==0?1.:d2==1?s1:d2==2?s2:d2==4?s4:d2==5?s5:s8); \
+                        visibility+=sw*transmission[tSlot]; \
+                        shadowWeights+=sw; \
+                    } \
+                    if(denoise && extent<=denoiseRadius) { \
+                        vec3 tRgb=vec3(unpackHalf2x16(tRaw.x),tBa.x); \
+                        if(tRgb.r>=0.) { \
+                            float geom=alignment; \
+                            if(moving) { \
+                                float dErr=min(error,abs(tDepth-centerZ)); \
+                                geom=max(0.,1.-dErr*dynInvLimit)*smoothstep(.55,.96,ndot); \
+                            } \
+                            if(geom>0.) { \
+                                float tLum=luma(tRgb); \
+                                float w=geom*(d2==0?1.:d2==1?g1:d2==2?g2:d2==4?g4:d2==5?g5:g8); \
+                                w*=1./(1.+.16*max(0.,tLum-.65)); \
+                                sum+=tRgb*w; \
+                                wsum+=w; \
+                                second+=tLum*tLum*w; \
+                            } \
+                        } \
+                    } \
+                } \
+            } \
+        } \
     }
+    if(radius==1) {
+        [[unroll]] for(int j=-1;j<=1;j++) [[unroll]] for(int i=-1;i<=1;i++) RESOLVE_TAP(i,j)
+    } else {
+        [[unroll]] for(int j=-2;j<=2;j++) [[unroll]] for(int i=-2;i<=2;i++) RESOLVE_TAP(i,j)
+    }
+#undef RESOLVE_TAP
     if(pcf) {
         // Each invocation owns exactly one guide. Never mix adjacent albedos or outlines.
         uvec4 g=guides.data[idx];
