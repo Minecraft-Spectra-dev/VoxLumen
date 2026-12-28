@@ -925,7 +925,7 @@ public final class Checks {
                 var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
                 int mult = 2 + (type.ordinal() % 3);
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
-                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 9, 512, 4096, true,
+                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, (type.ordinal() & 1) != 0,
@@ -940,7 +940,10 @@ public final class Checks {
                 p.clear();
                 try (var r = Files.newBufferedReader(path)) { p.load(r); }
                 check(Config.parse(p).equals(setting), "Settings save and reload " + type);
-                check(!p.containsKey("strictHud") && !p.containsKey("dlssUltraPerformance"), "No obsolete switches");
+                check(!p.containsKey("strictHud") && !p.containsKey("dlssUltraPerformance") && !p.containsKey("radius"),
+                        "No obsolete switches or independent render distance");
+                p.setProperty("radius","3");
+                check(Config.parse(p).equals(setting),"Legacy radius must not cap vanilla distance");
             }
         } finally { Files.deleteIfExists(path); Files.deleteIfExists(directory); }
     }

@@ -56,10 +56,14 @@ final class Scene implements AutoCloseable {
         var desired=terrain.forFire(config.volumetricFire());
         return desired.quads()==0 ? null : desired;
     }
+    static float traceDistance(LevelRenderer renderer) {
+        var area=renderer.viewArea();
+        return area==null ? 32f : area.getViewDistance()*16f;
+    }
     private int select(LevelRenderer renderer,Vec3 eye,int dynamicCount) {
         pending.clear(); buildList.clear();
-        double radius=Math.min(config.radius(), renderer.viewArea()==null ? config.radius() :
-                renderer.viewArea().getViewDistance())*16.0+14;
+        // Include sections whose center is outside the far plane but a corner is inside.
+        double radius=traceDistance(renderer)+14;
         var it=resident.keySet().iterator();
         while (it.hasNext()) {
             RenderSection section=it.next();

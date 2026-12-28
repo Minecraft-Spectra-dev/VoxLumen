@@ -155,7 +155,7 @@ public final class PathRenderer implements AutoCloseable {
 
         var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
         boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,
-                config, visible, images.isUpscaling(), images.isRayReconstruction());
+                config, visible, images.isUpscaling(), images.isRayReconstruction(), Scene.traceDistance(level));
         view.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, dynamic.handStart());
         var state3d = state.levelRenderState;
         var weather = ((Weather.Link) state3d.cameraRenderState).vl$weather();

@@ -335,7 +335,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                         .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
                 list.addHeader(text("section.rayTracing"));
                 pair(choiceButton("denoise", "strength", 0, 1, 2), choiceButton("samples", "", 1, 2, 4));
-                pair(sliderButton("bounces", 1, 5, 1, ""), sliderButton("radius", 3, 32, 1, ""));
+                slider("bounces", 1, 5, 1, "");
                 pair(sliderButton("sectionsPerFrame", 1, 32, 1, ""), toggleButton("diagnostics"));
                 toggle("leafCulling");
                 slider("terrainMiB", 128, 4096, 128, " MiB");

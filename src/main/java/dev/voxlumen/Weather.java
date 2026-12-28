@@ -38,7 +38,7 @@ public final class Weather {
         puddles.radius=0;
         if(enabled && level.getRainLevel(partial)>0) {
             ((RainImpacts.Source)level).vl$rainImpacts().capture(impacts,eye);
-            int range=Math.min(viewDistance,Math.min(cfg.radius(),cfg.puddleDistance()));
+            int range=Math.min(viewDistance,cfg.puddleDistance());
             if(cfg.rainPuddles() && range>0)
                 ((PuddleMap.Source)level).vl$puddles().capture(puddles,level,(int)Math.floor(eye.x)>>4,
                         (int)Math.floor(eye.z)>>4,range);

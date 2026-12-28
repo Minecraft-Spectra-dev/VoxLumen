@@ -211,15 +211,9 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
     }
 
     boolean write(ByteBuffer out, View previous, LevelRenderState state, int w, int h, int frame,
-                  Config cfg, boolean showOutline, boolean dlss) {
-        return write(out, previous, state, w, h, frame, cfg, showOutline, dlss, false);
-    }
-
-    boolean write(ByteBuffer out, View previous, LevelRenderState state, int w, int h, int frame,
-                  Config cfg, boolean showOutline, boolean upscaling, boolean rayReconstruction) {
+                  Config cfg, boolean showOutline, boolean upscaling, boolean rayReconstruction, float far) {
         boolean accept = accepts(previous);
         View old = accept ? previous : this;
-        float far = Math.max(32, Math.min(cfg.radius() * 16, state.cameraRenderState.fogData.renderDistanceEnd));
         vec(out, right, tanX); vec(out, up, tanY); vec(out, forward, far);
         vec(out, old.right, old.tanX); vec(out, old.up, old.tanY);
         vec(out, old.forward, upscaling ? 1 : 0);
