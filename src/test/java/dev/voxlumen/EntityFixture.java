@@ -105,12 +105,52 @@ public final class EntityFixture {
             face(data,baked|(hurt?RED_OVERLAY:0));
         }
         System.out.println("  Model, block and item overlays, tint, texture slot and reset PASS");
+        eyes(capture,data,model,(Map<Identifier,Integer>)slots.get(capture));
         portals(capture,data,(Map<Identifier,Integer>)slots.get(capture));
         banners(capture,data,texture);
         signs(capture,data,texture);
         originalFlames(capture,data);
         flames(capture,data);
         leashes(capture,data);
+    }
+    private static void eyes(Dynamic capture,ByteBuffer data,Model<Object> model,Map<Identifier,Integer> slots) {
+        var pose=new PoseStack();
+        var storage=new SubmitNodeStorage();
+        storage.setUseImprovedTransparency(true);
+        var state=new LivingEntityRenderState();
+        for(String name:List.of("enderman/enderman","spider/spider","spider/cave_spider","enderdragon/dragon","allay/allay")) {
+            var skin=Identifier.withDefaultNamespace("textures/entity/"+name+".png");
+            var mask=Identifier.withDefaultNamespace("textures/entity/"+name.replace("cave_spider","spider")+"_eyes.png");
+            boolean allay=name.startsWith("allay");
+            int tag=allay?ALLAY_EYES:(name.startsWith("enderdragon")?DRAGON_EYES:EYE_LAYER)|(63<<EYE_SLOT);
+            slots.put(skin,6);
+            slots.put(mask,63);
+            if(!allay) storage.submitModel(model,state,pose,RenderTypes.eyes(mask),0,OverlayTexture.NO_OVERLAY,0);
+            storage.order(1).submitModel(model,state,pose,RenderTypes.entityCutout(skin),0,OverlayTexture.pack(0f,true),0);
+            capture.consume(storage);
+            check(data.position()==QUAD,"Duplicate eye geometry for "+name);
+            int body=CUTOUT|DYNAMIC|WATER_BODY|RED_OVERLAY|(6<<TEXTURE);
+            for(int k=0;k<4;k++)check(data.getInt(k*STRIDE+24)==(body|((k&1)==0?0:tag)),
+                    "Eye mask or hurt overlay lost on "+name+" corner "+k);
+            data.clear();
+            if(allay)continue;
+            storage.submitModel(model,state,pose,RenderTypes.eyes(mask),0,OverlayTexture.NO_OVERLAY,0);
+            capture.consume(storage);
+            check(data.position()==QUAD && data.getInt(STRIDE+24)==(CUTOUT|DYNAMIC|WATER_BODY|(63<<TEXTURE)|tag),
+                    "Missing standalone eyes for "+name);
+            data.clear();
+            storage.submitModel(model,state,pose,RenderTypes.entityCutout(skin),0,OverlayTexture.NO_OVERLAY,0);
+            capture.consume(storage);
+            face(data,body&~RED_OVERLAY);
+        }
+        var missing=Identifier.withDefaultNamespace("textures/entity/spider/spider_eyes.png");
+        capture.reset(data,null,Config.defaults());
+        slots.put(missing,Dynamic.WHITE);
+        storage.submitModel(model,state,pose,RenderTypes.eyes(missing),0,OverlayTexture.NO_OVERLAY,0);
+        capture.consume(storage);
+        check(data.position()==0,"A missing eye texture produced a white model");
+        slots.put(Identifier.withDefaultNamespace("test"),63);
+        System.out.println("  Paired and standalone eye layers, allay mask, hurt overlay and texture fallback PASS");
     }
     private static void portals(Dynamic capture,ByteBuffer data,Map<Identifier,Integer> slots) {
         slots.put(AbstractEndPortalRenderer.END_SKY_LOCATION,5);

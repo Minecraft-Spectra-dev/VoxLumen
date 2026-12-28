@@ -15,6 +15,46 @@ final class EmissionProbe {
             "block/lapis_ore","block/deepslate_redstone_ore","block/gold_ore","block/nether_gold_ore","particle/glow"};
     static final int ATLAS=16*SPRITES.length;
     private static final int[][] source=new int[SPRITES.length][256];
+    static final int EYES=3;
+    private static final String[] SKINS={"enderman/enderman","spider/spider","spider/cave_spider","allay/allay",
+            "enderdragon/dragon","enderman/enderman_eyes","spider/spider_eyes","enderdragon/dragon_eyes"};
+    // A 16x16 crop for each face, then the dragon's two jaws and an untagged allay.
+    private record Crop(int skin,int x,int y,int tag,int count) {}
+    private static final Crop[] CROPS={
+            new Crop(0,4,4,EYE_LAYER|(5<<EYE_SLOT),6),
+            new Crop(1,36,6,EYE_LAYER|(6<<EYE_SLOT),20),
+            new Crop(2,36,6,EYE_LAYER|(6<<EYE_SLOT),20),
+            new Crop(3,0,0,ALLAY_EYES,4),
+            new Crop(4,128,46,DRAGON_EYES|(7<<EYE_SLOT),14),
+            new Crop(4,202,42,DRAGON_EYES|(7<<EYE_SLOT),0),
+            new Crop(4,190,60,DRAGON_EYES|(7<<EYE_SLOT),0),
+            new Crop(3,0,0,0,0)};
+    private static final java.awt.image.BufferedImage[] skinImages=new java.awt.image.BufferedImage[SKINS.length];
+
+    static void eyeTextures(Gpu gpu,VkCommandBuffer cmd,long[] views) throws IOException {
+        for(int i=0;i<SKINS.length;i++) {
+            String path="/assets/minecraft/textures/entity/"+SKINS[i]+".png";
+            try(var input=EmissionProbe.class.getResourceAsStream(path);var s=MemoryStack.stackPush()) {
+                var png=skinImages[i]=ImageIO.read(Objects.requireNonNull(input,path));
+                int w=png.getWidth(),h=png.getHeight();
+                var image=new StorageImage(gpu,w,h,VK_FORMAT_R8G8B8A8_UNORM,
+                        VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                gpu.later(image::close);
+                views[i]=image.view;
+                image.transition(cmd,VK_IMAGE_LAYOUT_GENERAL);
+                var upload=gpu.upload(w*h*4,Gpu.UPLOAD);
+                gpu.later(upload::close);
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++) {
+                    int c=png.getRGB(x,y);
+                    upload.mapped.putInt((c&0xff00ff00)|(c&255)<<16|(c>>>16)&255);
+                }
+                var region=VkBufferImageCopy.calloc(1,s);
+                region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+                region.imageExtent().set(w,h,1);
+                vkCmdCopyBufferToImage(cmd,upload.handle,image.image,VK_IMAGE_LAYOUT_GENERAL,region);
+            }
+        }
+    }
 
     static void atlas(Gpu gpu,VkCommandBuffer cmd,StorageImage image) throws IOException {
         var upload=gpu.upload(ATLAS*16*4,Gpu.UPLOAD);
@@ -44,6 +84,19 @@ final class EmissionProbe {
         v.putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,(1<<8)|Frame.VANILLA_FIRE);
         v.putFloat(Frame.EFFECTS+32,f==1?-1:0).putFloat(Frame.EFFECTS+36,f==2?-1:0);
         var b=frame.dynamicUpload.mapped.clear();
+        if(f==EYES) {
+            for(int i=0;i<CROPS.length;i++) {
+                var crop=CROPS[i];
+                var skin=skinImages[crop.skin];
+                for(int k=0;k<4;k++) {
+                    float u=k==0||k==3?0:1, v0=k<2?1:0;
+                    b.putFloat(i%4-2+u).putFloat(1-i/4-v0).putFloat(-2)
+                     .putFloat((crop.x+16*u)/skin.getWidth()).putFloat((crop.y+16*v0)/skin.getHeight())
+                     .putInt(-1).putInt(CUTOUT|DYNAMIC|WATER_BODY|(crop.skin<<TEXTURE)|((k&1)==0?0:crop.tag));
+                }
+            }
+            return b.position()/QUAD;
+        }
         for(int i=0;i<8;i++) {
             int slot=Math.min(i,6);
             int flags=i<6 ? instanceMaterial(material(0,SPRITES[i],0),i==3?0x89070707:0x80070707)
@@ -61,6 +114,34 @@ final class EmissionProbe {
     }
 
     static void pixels(ByteBuffer guides,int f) {
+        if(f==EYES) {
+            for(int i=0;i<CROPS.length;i++) {
+                var crop=CROPS[i];
+                int bright=0;
+                for(int y=0;y<16;y++)for(int x=0;x<16;x++) {
+                    int u=crop.x+x,v=crop.y+y;
+                    if((skinImages[crop.skin].getRGB(u,v)>>>24)==0)continue;
+                    int p=(384*(185-i/4*80-y*5)+34+i%4*80+x*5)*16;
+                    float r=Float.float16ToFloat(guides.getShort(p)),g=Float.float16ToFloat(guides.getShort(p+2));
+                    float b=Float.float16ToFloat(guides.getShort(p+4));
+                    boolean eye=switch(crop.skin) {
+                        case 3 -> crop.tag!=0 && skinImages[3].getRGB(u,v)==-1;
+                        case 4 -> (v==50 || v==51) && (skinImages[7].getRGB(u,v)>>>24)!=0;
+                        default -> (skinImages[crop.skin==0?5:6].getRGB(u,v)>>>24)!=0;
+                    };
+                    boolean ok=!eye ? Math.max(r,Math.max(g,b))<.01f : switch(crop.skin) {
+                        case 1,2 -> r>.2f && g<.05f && b<.05f;
+                        case 3 -> Math.min(r,Math.min(g,b))>1;
+                        default -> b>1 && r>.8f && g<r;
+                    };
+                    if(!ok) throw new AssertionError(SKINS[crop.skin]+" at "+u+","+v+" expected eye="+eye+" got "+r+","+g+","+b);
+                    if(eye)bright++;
+                }
+                if(bright!=crop.count)throw new AssertionError(crop+" got "+bright+" luminous texels");
+            }
+            System.out.println("Emission | Enderman, both spiders, allay and dragon eyes, unlit skin and jaws PASS");
+            return;
+        }
         // A unit square at z=-2 projects to 80 pixels, five per source texel.
         for(int i=0;i<8;i++) {
             int bright=0;

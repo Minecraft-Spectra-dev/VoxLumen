@@ -32,7 +32,8 @@ int classify(uint base) {
     if(any(isnan(lo)))return MIXED;
     for(int i=1;i<4;i++) {
         Vertex b=vertices.v[base+i];
-        if(b.material!=m || (b.color>>24)!=(a.color>>24))return MIXED;
+        // Odd corners can carry an eye mask. It never changes coverage.
+        if(((b.material^m)&0x00ffffffu)!=0u || (b.color>>24)!=(a.color>>24))return MIXED;
         vec2 uv=vec2(b.u,b.v);
         if(any(isnan(uv)))return MIXED;
         lo=min(lo,uv);hi=max(hi,uv);

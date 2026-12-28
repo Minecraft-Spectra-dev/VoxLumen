@@ -41,6 +41,7 @@ public final class Dynamic implements VertexConsumer {
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
     private final Map<Matrix4f,List<ModelFeatureRenderer.Submit<?>>> banners = new LinkedHashMap<>();
+    private final Map<EntityRenderState,EyeLayers> eyeLayers=new LinkedHashMap<>();
     private final QuadInstance instance = new QuadInstance();
     private final FlameFeatureRenderer flames=new FlameFeatureRenderer();
     private final SignGlyphs glyphs=new SignGlyphs();
@@ -158,6 +159,8 @@ public final class Dynamic implements VertexConsumer {
             data.position(data.position() / QUAD * QUAD);
             vertex = -1;
         }));
+        for (var layers : eyeLayers.values()) layers.draw();
+        eyeLayers.clear();
         for (var layers : banners.values()) banner(layers,instanceStart);
         banners.clear();
         if(!glyphs.lines.isEmpty()) glyphs.draw(font);
@@ -264,11 +267,15 @@ public final class Dynamic implements VertexConsumer {
         slots.put(id,index);
         return index;
     }
+    private static Identifier textureId(RenderType type) {
+        var binding=setup(type).vl$textures().get("Sampler0");
+        return binding instanceof BindingAccess access ? access.vl$location() : null;
+    }
     private int texture(RenderType type) {
         Integer value = typeSlots.get(type);
         if (value != null) return value;
-        var binding = setup(type).vl$textures().get("Sampler0");
-        int result = binding instanceof BindingAccess access ? texture(access.vl$location()) : WHITE;
+        var id=textureId(type);
+        int result=id==null ? WHITE : texture(id);
         typeSlots.put(type,result);
         return result;
     }
@@ -332,9 +339,49 @@ public final class Dynamic implements VertexConsumer {
             }
         }
     }
-    private <S> void model(ModelFeatureRenderer.Submit<S> s) {
+    // The ordered eye pass repeats the entire animated body at exactly the
+    // same depth. Pair by render state, even if sorting delivers eyes first.
+    private final class EyeLayers {
+        ModelFeatureRenderer.Submit<?> body,eyes;
+        int kind;
+
+        void draw() {
+            if(body!=null) texture(body.renderType()); // Reserve the body before the optional mask.
+            int slot=eyes==null ? WHITE : texture(eyes.renderType());
+            if(body==null && slot==WHITE) return;
+            // Invisible mobs can submit just their alpha-tested eyes.
+            ModelFeatureRenderer.Submit<?> model=body!=null ? body : eyes;
+            drawModel(model,slot==WHITE ? 0 : kind|(slot<<EYE_SLOT));
+            vertex=-1;
+        }
+    }
+    private void model(ModelFeatureRenderer.Submit<?> s) {
         if (s.renderType().isOutline() || s.sheetedDecalPose()!=null) return;
-        boolean patch=s.renderType()==net.minecraft.client.renderer.rendertype.RenderTypes.waterMask();
+        if(!hands && s.state() instanceof EntityRenderState state && s.uvMapping()==null) {
+            var id=textureId(s.renderType());
+            if(id!=null && id.getNamespace().equals("minecraft")) switch(id.getPath()) {
+                case "textures/entity/allay/allay.png" -> {
+                    drawModel(s,ALLAY_EYES);
+                    return;
+                }
+                case "textures/entity/enderman/enderman.png", "textures/entity/spider/spider.png",
+                     "textures/entity/spider/cave_spider.png", "textures/entity/enderdragon/dragon.png" -> {
+                    eyeLayers.computeIfAbsent(state,key -> new EyeLayers()).body=s;
+                    return;
+                }
+                case "textures/entity/enderman/enderman_eyes.png", "textures/entity/spider/spider_eyes.png",
+                     "textures/entity/enderdragon/dragon_eyes.png" -> {
+                    var layers=eyeLayers.computeIfAbsent(state,key -> new EyeLayers());
+                    layers.eyes=s;
+                    layers.kind=id.getPath().endsWith("/dragon_eyes.png") ? DRAGON_EYES : EYE_LAYER;
+                    return;
+                }
+            }
+        }
+        drawModel(s,0);
+    }
+    private <S> void drawModel(ModelFeatureRenderer.Submit<S> s,int eyes) {
+        boolean patch=s.renderType()==RenderTypes.waterMask();
         int start=data.position();
         boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
         int flags=CUTOUT | (body?WATER_BODY:0);
@@ -342,11 +389,16 @@ public final class Dynamic implements VertexConsumer {
         // so give the model a diffuse floor (0.22 in linear space) below the flames.
         if (!hands && !patch && s.state() instanceof EntityRenderState entity && entity.displayFireAnimation)
             flags|=3<<EMISSION;
-        begin(patch?WHITE:texture(s.renderType()),flags,setup(s.renderType()).vl$useOverlay());
+        int slot=patch?WHITE:texture(s.renderType());
+        begin(slot,flags,setup(s.renderType()).vl$useOverlay());
         pose.last().set(s.pose());
         s.model().setupAnim(s.state());
         var consumer = s.uvMapping() == null ? this : s.uvMapping().wrap(this);
         s.model().renderToBuffer(pose,consumer,s.lightCoords(),s.overlayCoords(),s.tintedColor());
+        if(eyes!=0 && slot!=WHITE) {
+            for(int i=start+STRIDE+24;i<data.position();i+=2*STRIDE)
+                data.putInt(i,data.getInt(i)|eyes);
+        }
         if(patch){
             if(!hands)boats.add(data,start,s.pose().pose());
             data.position(start);

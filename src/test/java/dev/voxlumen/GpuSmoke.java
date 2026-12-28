@@ -128,6 +128,7 @@ public final class GpuSmoke {
                 output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 if (f == 0 && heat) HeatProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0 && emission) EmissionProbe.atlas(gpu, cmd, atlas);
+                else if (emission && f == EmissionProbe.EYES) EmissionProbe.eyeTextures(gpu, cmd, textures);
                 else if (f == 0 && portal) portals.upload(gpu, cmd, textures);
                 else if (f == 0 && grass) TerrainProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0) {
@@ -203,7 +204,7 @@ public final class GpuSmoke {
                     x = 0;
                 } else if (emission) {
                     quads = EmissionProbe.mesh(frame, f);
-                    opaque = quads - 2;
+                    opaque = f == EmissionProbe.EYES ? 0 : quads - 2;
                     x = 0;
                 } else if (grass) {
                     var terrain = TerrainProbe.grass(5, 0x39);
@@ -225,7 +226,7 @@ public final class GpuSmoke {
                 Accel.Structure blas;
                 // Classified actor lists share IDs from zero. Terrain with a fixed
                 // opaque prefix needs the regular BLAS and its original group offsets.
-                if (lighting && opaque == 0) {
+                if ((lighting || emission) && opaque == 0) {
                     long indices = kernels.classifyActors(cmd, frame, textures, quads);
                     blas = accel.rebuild(cmd, frame.actors, false, quads, frame.dynamic.address, indices);
                 } else {
@@ -1080,7 +1081,7 @@ public final class GpuSmoke {
                 if (water) device(instance, selected, false, 333, 191, WaterProbe.FRAMES);
                 else if (tiles) device(instance, selected, false, TileProbe.W, TileProbe.H, TileProbe.FRAMES);
                 else if (shore) device(instance, selected, false, ShoreProbe.W, ShoreProbe.H, ShoreProbe.FRAMES);
-                else if (emission) device(instance, selected, false, 384, 216, 3);
+                else if (emission) device(instance, selected, false, 384, 216, EmissionProbe.EYES + 1);
                 else if (progressive) device(instance, selected, false, ProgressiveProbe.W, ProgressiveProbe.H, ProgressiveProbe.FRAMES);
                 else if (glare) device(instance, selected, sr, sr ? 960 : GlareProbe.W, sr ? 540 : GlareProbe.H, GlareProbe.FRAMES);
                 else if (heat) device(instance, selected, sr, StormProbe.W, StormProbe.H, HeatProbe.FRAMES);

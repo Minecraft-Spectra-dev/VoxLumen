@@ -103,6 +103,25 @@ vec4 entityOverlay(uint material) {
     if(code==16u) return vec4(1,0,0,178./255.);
     return vec4(1,1,1,1.-ceil(float(code)*12.75)/255.);
 }
+// The odd corner carries a second texture slot, never a second surface.
+// Decode after the closest hit so shadows and water contact use body coverage.
+void entityEyes(uint kind,uint slot,vec2 uv,inout vec3 color,inout uint flags) {
+    float mask=1.;
+    if(kind==3u) {
+        // The allay has no eye layer. Both eyes occupy 1x2 pixels in the 32x32 skin.
+        ivec2 p=ivec2(floor(uv*32.));
+        if((p.x!=6 && p.x!=8) || p.y<7 || p.y>=9)return;
+    } else {
+        // The dragon's eye texture also paints the mouth and both jaws.
+        if(kind==2u && (uv.x<128./256. || uv.x>=144./256. || uv.y<46./256. || uv.y>=55./256.))return;
+        vec4 eye=textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,0.);
+        if(eye.a<=0.)return;
+        color=mix(color,eye.rgb,eye.a);
+        mask=eye.a;
+    }
+    uint level=max((flags>>8)&15u,uint(round(10.*sqrt(mask))));
+    flags=(flags&~(15u<<8))|(level<<8);
+}
 // The odd corner holds the layer index and count. Resolve patterns only
 // for the closest hit, using the cloth alpha for ray and shadow coverage.
 vec4 bannerLayers(uint id,uint material,uint reference,vec2 uv,vec4 cloth) {
@@ -470,7 +489,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     vec4 tint=banner ? unpackUnorm4x8(a.color) :
         unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
-    vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,interpUv(a,b,c,bc),lod)*tint;
+    vec2 uv=interpUv(a,b,c,bc);
+    vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
+    uint eyes=(a.material^b.material)>>30;
+    if((hit.flags&DYNAMIC)!=0u && eyes!=0u)
+        entityEyes(eyes,(b.material>>24)&63u,uv,albedo.rgb,hit.flags);
     if((hit.flags&(GLASS|WATER|ICE))==GLASS) {
         uint dye=hit.flags>>24;
         if(dye>=1u && dye<=16u && (scene.mode.z&(1u<<16))==0u)
@@ -486,7 +509,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     if(signInk(hit.flags)) {
         hit.flags&=~OVERLAY_MASK;
     } else if(banner) {
-        albedo=bannerLayers(id,hit.flags,b.color,interpUv(a,b,c,bc),albedo);
+        albedo=bannerLayers(id,hit.flags,b.color,uv,albedo);
         hit.flags&=~OVERLAY_MASK;
     } else if((hit.flags&DYNAMIC)!=0u && ((a.material|b.material|c.material)&OVERLAY_MASK)!=0u) {
         vec4 overlay=entityOverlay(a.material)*weights.x+entityOverlay(b.material)*weights.y+entityOverlay(c.material)*weights.z;
