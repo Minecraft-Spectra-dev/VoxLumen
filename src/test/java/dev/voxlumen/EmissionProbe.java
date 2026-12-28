@@ -12,10 +12,11 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Sample real client texels in a black room, before glare and tone mapping. */
 final class EmissionProbe {
     private static final String[] SPRITES={"block/diamond_ore","block/deepslate_emerald_ore",
-            "block/lapis_ore","block/deepslate_redstone_ore","block/gold_ore","block/nether_gold_ore","particle/glow"};
+            "block/lapis_ore","block/deepslate_redstone_ore","block/gold_ore","block/nether_gold_ore","particle/glow",
+            "block/cave_vines_lit","block/cave_vines_plant_lit","item/glow_berries","block/cave_vines"};
     static final int ATLAS=16*SPRITES.length;
     private static final int[][] source=new int[SPRITES.length][256];
-    static final int EYES=3;
+    static final int FRUIT=3, EYES=4;
     private static final String[] SKINS={"enderman/enderman","spider/spider","spider/cave_spider","allay/allay",
             "enderdragon/dragon","enderman/enderman_eyes","spider/spider_eyes","enderdragon/dragon_eyes"};
     // A 16x16 crop for each face, then the dragon's two jaws and an untagged allay.
@@ -101,6 +102,11 @@ final class EmissionProbe {
             int slot=Math.min(i,6);
             int flags=i<6 ? instanceMaterial(material(0,SPRITES[i],0),i==3?0x89070707:0x80070707)
                     : CUTOUT|DYNAMIC|PARTICLE|particleMaterial(i==6?particleLight(0xf000f0,"glow"):0xf000f0,false,false);
+            if(f==FRUIT) {
+                slot=7+i;
+                flags=material(CUTOUT|(i==2?DYNAMIC:0),SPRITES[slot],i==2?8:14);
+                if(i==3)flags=instanceMaterial(flags,0x80070707);
+            }
             for(int k=0;k<4;k++) {
                 float u=k==0||k==3?0:1, v0=k<2?1:0;
                 // These sky bytes also exercise the sign/banner overlay codes
@@ -110,11 +116,33 @@ final class EmissionProbe {
                  .putFloat((slot+u)/SPRITES.length).putFloat(v0)
                  .putInt(cornerTint(i<6?-1:0xffff9933,flags,0,0,k)).putInt(corner);
             }
+            if(f==FRUIT && i==3)break;
         }
         return b.position()/QUAD;
     }
 
     static void pixels(ByteBuffer guides,int f) {
+        if(f==FRUIT) {
+            int[] expected={21,28,69,0};
+            for(int i=0;i<4;i++) {
+                int lit=0;
+                for(int j=0;j<256;j++) {
+                    int color=source[7+i][j];
+                    if((color>>>24)==0)continue;
+                    int p=(384*(185-j/16*5)+34+i*80+j%16*5)*16;
+                    boolean ripe=switch(color&0xffffff) {
+                        case 0xa46422,0xeb8931,0xf7e26b,0xbf6717,0xf19645,0x92441a,0xd57219,0xf4c05e -> true;
+                        default -> false;
+                    };
+                    float red=Float.float16ToFloat(guides.getShort(p));
+                    if(ripe?!(red>.1f):red>.001f)throw new AssertionError(SPRITES[7+i]+" at "+j+" red "+red);
+                    if(ripe)lit++;
+                }
+                if(lit!=expected[i])throw new AssertionError("Fruit texels "+lit);
+            }
+            System.out.println("Emission | berry tips, vines, held fruit and bare foliage PASS");
+            return;
+        }
         if(f==EYES) {
             for(int i=0;i<CROPS.length;i++) {
                 var crop=CROPS[i];

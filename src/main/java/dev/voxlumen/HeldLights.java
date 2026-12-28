@@ -44,6 +44,12 @@ final class HeldLights {
         void clear() { name=""; level=glass=0; center.zero(); }
         void read(ItemStack stack) {
             if(stack==null || stack.isEmpty()) return;
+            // Glow berries place cave vines whose default state has no fruit.
+            if(stack.is(net.minecraft.world.item.Items.GLOW_BERRIES)) {
+                name="glow_berries";
+                level=8;
+                return;
+            }
             if(stack.getItem() instanceof BlockItem block) {
                 var state=block.getBlock().defaultBlockState();
                 var props=stack.get(DataComponents.BLOCK_STATE);
@@ -55,7 +61,7 @@ final class HeldLights {
                 name=BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
                 level=switch(name) {
                     case "lava_bucket","glowstone_dust","blaze_rod","blaze_powder","fire_charge" -> 12;
-                    case "glow_berries","glow_ink_sac","magma_cream","prismarine_crystals" -> 8;
+                    case "glow_ink_sac","magma_cream","prismarine_crystals" -> 8;
                     default -> 0;
                 };
             }

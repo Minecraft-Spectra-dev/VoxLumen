@@ -36,7 +36,7 @@ public final class Geometry {
     static final int SOUL=1<<27, COPPER=1<<28;
     // Non-glass, non-flame faces share this tag. PARTICLE distinguishes
     // luminous sprites from mineral veins, including ores held in the hand.
-    static final int GLOW=3<<27;
+    static final int GLOW=3<<27, BERRIES=31<<24;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
     static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
     // End portals are dynamic. On static cutouts this tag marks the front-only grate shell.
@@ -400,6 +400,7 @@ public final class Geometry {
         // Retain the real block light level and owner. Dark ores get no
         // cube-shaped emitter in LightSet, only the sampled mineral radiance.
         switch(id) {
+            case "block/cave_vines_lit","block/cave_vines_plant_lit","item/glow_berries" -> flags|=BERRIES;
             case "block/diamond_ore","block/deepslate_diamond_ore",
                  "block/emerald_ore","block/deepslate_emerald_ore",
                  "block/lapis_ore","block/deepslate_lapis_ore",

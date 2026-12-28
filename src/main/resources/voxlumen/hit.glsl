@@ -12,6 +12,7 @@ const uint LAVA=1u<<31;
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
 const uint SOUL=1u<<27, COPPER=1u<<28;
+const uint BERRIES=31u<<24;
 const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|(31u<<24);
 const uint END_PORTAL=DYNAMIC|(1u<<27), NETHER_PORTAL=2u<<27;
 const uint GRATE=1u<<27;
@@ -466,7 +467,8 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
     if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
-    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && (hit.flags&FIRE_KIND)!=0u && heat==0.)
+    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && (hit.flags&FIRE_KIND)!=0u &&
+       (hit.flags&BERRIES)!=BERRIES && heat==0.)
         hit.flags&=~(31u<<24);
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;

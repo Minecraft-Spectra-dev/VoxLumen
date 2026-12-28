@@ -136,6 +136,14 @@ vec3 builtinEmission(Surface hit) {
     if(portal==END_PORTAL)return hit.base*portalGlow();
     if(portal==NETHER_PORTAL)return hit.base*(1.55*portalGlow()*(1.-portalTransmission(hit)));
     float e=float((hit.flags>>8)&15u)/15;
+    if((hit.flags&(GLASS|BERRIES))==BERRIES) {
+        // A LabPBR specular companion supplies its own per-texel emission.
+        // The vanilla fallback separates ripe orange/yellow flesh from stems.
+        if(hit.lab.r>=0.)return vec3(0);
+        float ripe=smoothstep(.20,.31,hit.base.r)*smoothstep(.015,.065,hit.base.r-hit.base.g)
+                  *smoothstep(.012,.045,hit.base.g-hit.base.b);
+        return hit.base*(5.5*e*e*ripe);
+    }
     if(hasGlowMask(hit.flags)) {
         if((hit.flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE))
             return hit.base*(particleGlow()*hit.alpha*1.65*e);

@@ -211,7 +211,7 @@ public final class GpuSmoke {
                     x=0;
                 } else if (emission) {
                     quads = EmissionProbe.mesh(frame, f);
-                    opaque = f == EmissionProbe.EYES ? 0 : quads - 2;
+                    opaque = f >= EmissionProbe.FRUIT ? 0 : quads - 2;
                     x = 0;
                 } else if (grass) {
                     var terrain = TerrainProbe.grass(5, 0x39);
