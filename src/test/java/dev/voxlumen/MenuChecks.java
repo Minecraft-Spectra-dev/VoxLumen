@@ -1154,16 +1154,16 @@ public final class MenuChecks {
             require(applied[0]==1,"Background completion must never commit an abandoned draft");
         } finally { downloads.clear(); sources.clear(); }
 
-        for (int n=1;n<=5;n++) for (int guiScale : List.of(1,2,3,4,6,9)) {
-            for (boolean skin : new boolean[]{false,true}) for (boolean toolbar : new boolean[]{false,true}) {
-                for (int[] size : List.of(new int[]{320,240},new int[]{427,240},new int[]{800,450},new int[]{1920,1080})) {
-                    LibraryLayout b=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,toolbar,false);
+        for (int n=1;n<=5;n++) {
+            for (boolean toolbar : new boolean[]{false,true}) {
+                for (int[] size : List.of(new int[]{260,170},new int[]{320,240},new int[]{427,240},new int[]{800,450},new int[]{1920,1080})) {
+                    LibraryLayout b=LibraryLayout.fit(size[0],size[1],n,toolbar,false);
                     require(b.px(b.x())>=0 && b.px(b.y())>=0 && b.px(b.x()+b.width())<=size[0] &&
-                            b.px(b.y()+b.height())<=size[1], "Popup fits at all GUI scales");
+                            b.px(b.y()+b.height())<=size[1], "Popup fits the scaled viewport");
                     require(b.row(n-1)+20<=b.toolsY() && b.toolsY()+(toolbar?20:0)<=b.noticeY() &&
                             b.noticeY()+9<=b.footerY() && b.footerY()+20<=b.y()+b.height(),"Popup rows never collide");
                     if (!toolbar) {
-                        var done=LibraryLayout.fit(size[0],size[1],n,guiScale,skin,false,true);
+                        var done=LibraryLayout.fit(size[0],size[1],n,false,true);
                         require(done.height()<b.height() && done.row(n-1)+20<=done.footerY() &&
                                 done.footerY()+20<=done.y()+done.height(),"Compact completion footer");
                     }

@@ -39,11 +39,8 @@ final class LibraryDownloadScreen extends Screen {
     private final Map<Pack, Status> states = new EnumMap<>(Pack.class);
     private DialogButton browse, paste, folder, back, skip, primary;
     private LibraryLayout box;
-    private HyperionSkin skin;
-    private DialogButton requestedTip, currentTip;
-    private long tipSince;
     private boolean compactDone;
-    private boolean themed, readyNotified, applyWhenReady;
+    private boolean readyNotified, applyWhenReady;
     private int ticks;
     private Component feedback;
     private int feedbackColor;
@@ -89,17 +86,15 @@ final class LibraryDownloadScreen extends Screen {
 
     @Override protected void init() {
         if (parent != null && (parent.width != width || parent.height != height)) parent.init(width, height);
-        themed = !(parent instanceof SettingsScreen) && HyperionSkin.available();
         RuntimeLibraries.refreshInstalled(packs);
-        requestedTip = currentTip = null;
         actions.clear();
         sources.clear();
         states.clear();
         if (packs.size() > 1) {
-            for (var pack : packs) actions.put(pack, button(() -> toggle(pack), false));
+            for (var pack : packs) actions.put(pack, button(() -> toggle(pack)));
         }
         for (var vendor : channels.keySet()) {
-            sources.put(vendor, button(() -> cycleSource(vendor), false));
+            sources.put(vendor, button(() -> cycleSource(vendor)));
         }
         browse = local("browse", this::chooseFile);
         paste = local("paste", this::pastePaths);
@@ -107,18 +102,18 @@ final class LibraryDownloadScreen extends Screen {
             feedback = RuntimeLibraries.openDirectory() ? null : text("lib.dialog.folderFailed");
             feedbackColor = ERROR;
         });
-        back = button(this::onClose, false);
-        skip = onProceed == null ? null : button(onProceed, false);
-        primary = button(this::primaryAction, true);
+        back = button(this::onClose);
+        skip = onProceed == null ? null : button(onProceed);
+        primary = button(this::primaryAction);
         update(true);
     }
 
-    private DialogButton button(Runnable callback, boolean prominent) {
-        return addRenderableWidget(new DialogButton(callback, prominent));
+    private DialogButton button(Runnable callback) {
+        return addRenderableWidget(new DialogButton(callback));
     }
 
     private DialogButton local(String key, Runnable callback) {
-        var b = button(callback, false);
+        var b = button(callback);
         b.label(text("lib.dialog." + key), hint("lib.dialog." + key));
         return b;
     }
@@ -230,10 +225,6 @@ final class LibraryDownloadScreen extends Screen {
 
     @Override public void tick() {
         super.tick();
-        if (themed && !HyperionSkin.available()) {
-            rebuildWidgets();
-            return;
-        }
         if (picking != null && picking.isDone()) {
             var task = picking;
             picking = null;
@@ -283,7 +274,7 @@ final class LibraryDownloadScreen extends Screen {
         boolean ready = allReady(), busy = running();
         boolean toolbar = !busy && (!ready || manager || localBusy());
         compactDone = ready && !manager && onProceed == null && !localBusy();
-        box = LibraryLayout.fit(width, height, packs.size(), minecraft.getWindow().getGuiScale(), themed, toolbar, compactDone);
+        box = LibraryLayout.fit(width, height, packs.size(), toolbar, compactDone);
         // When downloads are active the progress and cancel actions take priority.
         // Only vendors still needed for this selection get a source selector.
         List<DialogButton> tools = new ArrayList<>(4);
@@ -351,8 +342,6 @@ final class LibraryDownloadScreen extends Screen {
         primary.label(text("lib.dialog." + key), help);
         primary.active = !localBusy() && (busy || canImport);
         int n = offerSkip ? 3 : 2;
-        back.prominent = busy;
-        primary.prominent = !busy;
         back.place(busy ? box.column(1, n) : box.left(), box.footerY(), box.cellWidth(0, n));
         if (offerSkip) skip.place(box.column(1, n), box.footerY(), box.cellWidth(1, n));
         int w = box.cellWidth(n - 1, n);
@@ -394,63 +383,26 @@ final class LibraryDownloadScreen extends Screen {
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g) {
-        skin = themed ? HyperionSkin.start(g, font) : null;
-        if (themed && skin == null) return; // rebuild at native scale on the next tick
         g.pose().pushMatrix();
         try {
             g.pose().scale(box.scale());
             drawDialog(g);
             g.nextStratum();
-            if (skin != null) {
-                requestedTip = null;
-                super.extractRenderState(g);
-                if (currentTip != requestedTip) {
-                    currentTip = requestedTip;
-                    tipSince = System.nanoTime();
-                }
-                if (currentTip != null && (currentTip.isFocused() || System.nanoTime() - tipSince >= 350_000_000L)) {
-                    skin.finish();
-                    g.nextStratum();
-                    currentTip.drawHelp();
-                }
-            }
-        } catch (RuntimeException | LinkageError error) {
-            if (skin == null) throw error;
-            HyperionSkin.disable(error);
         } finally {
             g.pose().popMatrix();
-            if (skin != null) {
-                try { skin.finish(); }
-                catch (RuntimeException | LinkageError failure) { HyperionSkin.disable(failure); }
-                skin = null;
-            }
         }
-        if (!themed) super.extractRenderState(g);
+        super.extractRenderState(g);
     }
 
     private void drawDialog(GuiGraphicsExtractor g) {
         int center = box.x() + box.width() / 2, top = box.y() + box.padding();
-        int left = box.left(), inner = box.inner();
+        int inner = box.inner();
         boolean ready = allReady();
         Component headingText = !manager && ready ? text("lib.dialog.allReady") : title;
         if (compactDone && feedback != null && feedbackColor == OK) headingText = feedback;
         String heading = headingText.getString();
-        if (skin != null) {
-            skin.shell(box.x(), box.y(), box.width(), box.height());
-            skin.slice("tile", left, top - 3, 20, 20, skin.accent, .14f);
-            skin.icon("voxlumen", left + 10, top + 7, 18, WHITE);
-            boolean count = packs.size() > 1 && (!ready || manager);
-            skin.text(heading, left + 26, top + 7, 12f, true, WHITE, inner - (count ? 100 : 26));
-            if (count) {
-                long installed = states.values().stream().filter(s -> s.state() == State.READY).count();
-                skin.centered(text("lib.dialog.count", installed, packs.size()).getString(), box.right() - 36, top + 7,
-                        9f, true, skin.light, 72);
-            }
-            skin.line(left, box.rowsY() - 3, inner);
-        } else {
-            g.blitSprite(GuiPipeline.TEXTURED, BACKGROUND, box.x(), box.y(), box.width(), box.height());
-            g.centeredText(font, Component.literal(fit(heading, inner)).withStyle(ChatFormatting.BOLD), center, top + 2, WHITE);
-        }
+        g.blitSprite(GuiPipeline.TEXTURED, BACKGROUND, box.x(), box.y(), box.width(), box.height());
+        g.centeredText(font, Component.literal(fit(heading, inner)).withStyle(ChatFormatting.BOLD), center, top + 2, WHITE);
 
         for (int i = 0; i < packs.size(); i++) drawRow(g, packs.get(i), box.row(i));
         if (compactDone) return;
@@ -467,58 +419,43 @@ final class LibraryDownloadScreen extends Screen {
             notice = text("lib.dialog.failure");
             color = ERROR;
         }
-        if (skin != null) {
-            skin.centered(notice.getString(), center, box.noticeY() + 4, 8.5f, false, color, inner);
-        } else {
-            g.centeredText(font, Component.literal(fit(notice.getString(), inner)), center, box.noticeY(), color);
-        }
+        g.centeredText(font, Component.literal(fit(notice.getString(), inner)), center, box.noticeY(), color);
     }
 
     private void drawRow(GuiGraphicsExtractor g, Pack pack, int y) {
         var status = states.get(pack);
+        boolean hasAction = !actions.isEmpty() && status.state() != State.READY;
+        int left = box.left(), right = box.right() - (hasAction ? box.actionWidth() + 6 : 0);
+        String name = text(pack.key()).getString();
+        String state = hasAction && status.state() == State.MISSING ? "" : describe(status);
+        int center = y + box.rowHeight() / 2;
         boolean downloading = status.state() == State.DOWNLOADING;
         int color = switch (status.state()) {
             case READY -> OK;
             case ERROR -> ERROR;
-            case DOWNLOADING -> skin == null ? WHITE : skin.light;
+            case DOWNLOADING -> WHITE;
             case CANCELLED -> 0xFFFFDD77;
             default -> MUTED;
         };
-        boolean hasAction = !actions.isEmpty() && status.state() != State.READY;
-        int left = box.left(), right = box.right() - (hasAction ? box.actionWidth() + 6 : 0);
-        int offset = downloading ? 3 : 0;
-        int middle = y + box.rowHeight() / 2 - offset;
-        String name = text(pack.key()).getString();
-        String state = hasAction && status.state() == State.MISSING ? "" : describe(status);
+        int middle = center - (downloading ? 3 : 0);
         int limit = (right - left) / 2;
-        if (skin != null) {
-            int space = state.isBlank() ? 0 : downloading ? limit : Math.min(limit, 68);
-            skin.text(name, left + 2, middle, 10f, true, HyperionSkin.TEXT, right - left - space - 6);
-            if (space > 0) skin.centered(state, right - space / 2f, middle, 9f, false, color, space);
-        } else {
-            if (downloading && status.totalBytes() > 0 && font.width(state) + font.width(name) + 8 > right - left) {
-                state = Math.round(status.progress() * 100) + "%";
-            }
-            state = fit(state, right - left - Math.min(font.width(name) + 8, limit));
-            int statusWidth = font.width(state);
-            g.text(font, fit(name, right - left - statusWidth - 8), left, middle - 4, WHITE);
-            g.text(font, state, right - statusWidth, middle - 4, color);
+        if (downloading && status.totalBytes() > 0 && font.width(state) + font.width(name) + 8 > right - left) {
+            state = Math.round(status.progress() * 100) + "%";
         }
+        state = fit(state, right - left - Math.min(font.width(name) + 8, limit));
+        int statusWidth = font.width(state);
+        g.text(font, fit(name, right - left - statusWidth - 8), left, middle - 4, WHITE);
+        g.text(font, state, right - statusWidth, middle - 4, color);
         if (downloading) {
             int w = right - left, barY = middle + 6;
             boolean known = status.totalBytes() > 0;
             int amount = known ? Math.round(status.progress() * w) : w / 4;
             int start = known ? 0 : (int) ((System.nanoTime() / 10_000_000L) % (w - amount));
-            if (skin != null) {
-                skin.rail(left, barY, w, 2.5f, WHITE, .18f);
-                skin.rail(left + start, barY, amount, 2.5f, skin.accent, 1f);
-            } else {
-                g.blitSprite(GuiPipeline.TEXTURED, BAR, left, barY, w, 5);
-                if (amount > 0) {
-                    g.enableScissor(left + start, barY, left + start + amount, barY + 5);
-                    g.blitSprite(GuiPipeline.TEXTURED, PROGRESS, left, barY, w, 5);
-                    g.disableScissor();
-                }
+            g.blitSprite(GuiPipeline.TEXTURED, BAR, left, barY, w, 5);
+            if (amount > 0) {
+                g.enableScissor(left + start, barY, left + start + amount, barY + 5);
+                g.blitSprite(GuiPipeline.TEXTURED, PROGRESS, left, barY, w, 5);
+                g.disableScissor();
             }
         }
     }
@@ -543,15 +480,11 @@ final class LibraryDownloadScreen extends Screen {
     }
 
     private final class DialogButton extends Button.Plain {
+        // Hyperion uses the same description for its own tooltips.
         private Component description;
-        private HyperionSkin.Help measured;
-        private boolean prominent;
-        private float hot;
-        private long lastFrame;
 
-        DialogButton(Runnable action, boolean prominent) {
+        DialogButton(Runnable action) {
             super(0, 0, 1, 1, Component.empty(), button -> action.run(), DEFAULT_NARRATION);
-            this.prominent = prominent;
         }
 
         void place(int x, int y, int w) {
@@ -565,36 +498,7 @@ final class LibraryDownloadScreen extends Screen {
 
         void help(Component value) {
             description = value;
-            measured = null;
-            setTooltip(Tooltip.create(value)); // Keep vanilla narration in both themes.
-        }
-
-        @Override protected void extractTooltipForNextRenderPass(GuiGraphicsExtractor g) {
-            if (skin == null) super.extractTooltipForNextRenderPass(g);
-            else if (isHighlighted() && description != null) requestedTip = this;
-        }
-
-        void drawHelp() {
-            if (measured == null) measured = skin.measure(description.getString());
-            float scale = box.scale();
-            skin.tooltip(measured, (getX() + getWidth() * .5f) / scale, getY() / scale,
-                    (getY() + getHeight()) / scale, LibraryDownloadScreen.this.width / scale,
-                    LibraryDownloadScreen.this.height / scale);
-        }
-
-        @Override protected void extractContents(GuiGraphicsExtractor g) {
-            if (skin == null) {
-                super.extractContents(g);
-                return;
-            }
-            long now = System.nanoTime();
-            float hover = isHighlighted() && active ? 1f : 0f;
-            hot = !skin.motion || lastFrame == 0 ? hover :
-                    hover + (hot - hover) * (float) Math.exp((lastFrame - now) * 2.2e-8);
-            lastFrame = now;
-            float scale = box.scale();
-            skin.button(getX() / scale, getY() / scale, getWidth() / scale, getHeight() / scale,
-                    getMessage().getString(), prominent, active, hot, isFocused());
+            setTooltip(Tooltip.create(value));
         }
     }
 }

@@ -1,11 +1,8 @@
 package dev.voxlumen;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -15,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Keeps the optional side panel's draft, library shortcut and pre-save prompt in sync.
+ * Shares the draft, runtime status and pre-save prompt with Hyperion. The host owns its toolbar.
  * No Hyperion classes are linked at compile time. Resolve the supported panel shape before
  * intervening, so other releases can still use their normal schema and post-save prompt.
  */
@@ -28,7 +25,7 @@ public final class HyperionPanel {
     private final Screen owner;
     private final Map<String, Object> draft;
     private final Map<?, ?> initial;
-    private final Field rowField, part, x, y, w, h, ox, oy, scale, scroll, peek, tab;
+    private final Field rowField, part, tab;
     private final Object algorithmField, presetField, generatorField, multiplierField;
     private final Method preview, apply;
     private final Object aaChoice;
@@ -39,8 +36,6 @@ public final class HyperionPanel {
     private Method compose, values;
     private final PresetTransfer files = new PresetTransfer();
     private final SystemToast.SystemToastId fileToast = new SystemToast.SystemToastId();
-    private final Shortcut libraries = new Shortcut(), loadPreset = new Shortcut(), savePreset = new Shortcut();
-    private int mouseX, mouseY;
     private long nextCheck, generation = -1;
     private List<RuntimeLibraries.Pack> missing = List.of();
     private String caption;
@@ -55,11 +50,10 @@ public final class HyperionPanel {
     }
 
     public static HyperionPanel connect(Screen screen) {
-        if (!HyperionSkin.available()) return null;
         try {
             return new HyperionPanel(screen);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            Config.LOG.warn("Using standard Hyperion settings without inline library controls", e);
+            Config.LOG.warn("Using standard Hyperion settings without the draft integration", e);
             return null;
         }
     }
@@ -86,21 +80,12 @@ public final class HyperionPanel {
         selection = previous.selection();
         preview = method(type, "preview");
         apply = method(type, "apply");
-        ox = field(type, "ox");
-        oy = field(type, "oy");
-        scale = field(type, "k");
-        scroll = field(type, "scroll");
-        peek = field(type, "peek");
         tab = field(type, "tab");
 
         // Match the fields by their bound Config keys, never by order or translated text.
         Class<?> control = Class.forName(type.getName() + "$Control", false, type.getClassLoader());
         part = field(control, "part");
         rowField = field(control, "field");
-        x = field(control, "x");
-        y = field(control, "y");
-        w = field(control, "w");
-        h = field(control, "h");
         schema = field(type, "api").get(screen);
         try {
             compose = method(schema.getClass(), "compose", Map.class);
@@ -147,7 +132,7 @@ public final class HyperionPanel {
         return null;
     }
 
-    public boolean active() { return !broken && HyperionSkin.available(); }
+    public boolean active() { return !broken; }
 
     private void disable(Throwable error) {
         broken = true;
@@ -291,15 +276,6 @@ public final class HyperionPanel {
         return true;
     }
 
-    public void begin(GuiGraphicsExtractor g, int pointerX, int pointerY) {
-        if (libraries.inside(pointerX, pointerY) || loadPreset.inside(pointerX, pointerY) || savePreset.inside(pointerX, pointerY)) {
-            g.requestCursor(com.mojang.blaze3d.platform.cursor.CursorTypes.POINTING_HAND);
-        }
-        libraries.visible = loadPreset.visible = savePreset.visible = false;
-        mouseX = pointerX;
-        mouseY = pointerY;
-    }
-
     private void refresh() {
         long now = System.nanoTime();
         if (now < nextCheck && generation == RuntimeLibraries.generation()) return;
@@ -309,93 +285,9 @@ public final class HyperionPanel {
         caption = SettingsScreen.libraryLabel(missing).getString();
     }
 
-    /** Called inside the host's scissor and panel transform. Keep its normal paint for every other row. */
-    public boolean paint(Object canvas, Object control) {
-        try {
-            Object field = rowField.get(control);
-            if (field != algorithmField && field != multiplierField && field != presetField) return false;
-            String role = ((Enum<?>)part.get(control)).name();
-            if (locked(field)) {
-                if (role.equals("LABEL")) {
-                    var skin = HyperionSkin.wrap(canvas);
-                    float middle = y.getInt(control) + h.getInt(control) * .5f;
-                    skin.text(SettingsScreen.text("frameGenMultiplier").getString(), x.getInt(control), middle, 15, false, HyperionSkin.SUB, 120);
-                    String value = selection.generator() == FrameGen.Backend.OFF ? "—" : SettingsScreen.text("multiplier.fixedValue").getString();
-                    skin.centered(value, 260, middle, 14, true, HyperionSkin.SUB, 104);
-                }
-                return true;
-            }
-            if (field == presetField && role.equals("ESTIMATE")) {
-                var window = Minecraft.getInstance().getWindow();
-                int width = Math.max(1, window.getWidth()), height = Math.max(1, window.getHeight());
-                var size = selection.estimate(width, height);
-                var skin = HyperionSkin.wrap(canvas);
-                float middle = y.getInt(control) + h.getInt(control) * .5f;
-                skin.text(SettingsScreen.text("estimate.label").getString(), x.getInt(control), middle, 13, false, HyperionSkin.SUB, 90);
-                String value = size.width() + "×" + size.height() + " → " + width + "×" + height;
-                skin.right(value, x.getInt(control) + w.getInt(control), middle, 13, true, HyperionSkin.TEXT);
-                return true;
-            }
-            if (field == presetField && role.equals("LABEL") && values != null && w.getInt(control) >= 260) {
-                var skin = HyperionSkin.wrap(canvas);
-                int left = x.getInt(control), right = left + w.getInt(control), top = y.getInt(control) + 2;
-                int tint = files.busy() ? HyperionSkin.SUB : files.confirming() ? 0xFFCD80 : skin.light;
-                skin.text(SettingsScreen.text("mode").getString(), left, top + 14, 15, true, HyperionSkin.TEXT, right - left - 174);
-                loadPreset.draw(skin, right - 166, top, 80, tint, SettingsScreen.text("preset." + files.action(false)).getString());
-                savePreset.draw(skin, right - 80, top, 80, tint, SettingsScreen.text("preset." + files.action(true)).getString());
-                return true;
-            }
-            if (field == algorithmField && role.equals("LABEL")) {
-                var skin = HyperionSkin.wrap(canvas);
-                int tint = missing.isEmpty() ? skin.light : 0xFFCD80;
-                libraries.draw(skin, x.getInt(control) + w.getInt(control) - 124, y.getInt(control) + 2, 124, tint, caption);
-            }
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            disable(failure);
-        }
-        return false;
-    }
-
-    private final class Shortcut {
-        boolean visible;
-        float minX, minY, maxX, maxY;
-
-        boolean inside(double x, double y) {
-            return visible && x >= minX && x < maxX && y >= minY && y < maxY;
-        }
-
-        void draw(HyperionSkin skin, int left, int top, int width, int tint, String label) throws IllegalAccessException {
-            float k = scale.getFloat(owner), offset = oy.getFloat(owner), body = top - scroll.getFloat(owner);
-            minX = ox.getFloat(owner) + k * left;
-            minY = offset + k * Math.max(60, body);
-            maxX = minX + k * width;
-            maxY = offset + k * Math.min(529, body + 28);
-            visible = !peek.getBoolean(owner) && maxY > minY;
-            skin.slice("smallTab", left, top, width, 28, tint, inside(mouseX, mouseY) ? .24f : .10f);
-            skin.centered(label, left + width * .5f, top + 14, 13, true, tint, width - 9);
-        }
-    }
-
-    public boolean click(MouseButtonEvent event) {
-        if (event.button() != 1) return false;
-        var mc = Minecraft.getInstance();
-        boolean export = savePreset.inside(event.x(), event.y());
-        if (export || loadPreset.inside(event.x(), event.y())) {
-            if (files.busy()) return true;
-            AbstractWidget.playButtonClickSound(mc.getSoundManager());
-            if (files.confirming()) files.confirm(export);
-            else {
-                var config = snapshot();
-                if (config != null) files.choose(PresetPicker.choose(mc.getWindow().handle(), export),
-                        config, export ? Config.path() : null);
-            }
-            return true;
-        }
-        if (!libraries.inside(event.x(), event.y())) return false;
-        AbstractWidget.playButtonClickSound(mc.getSoundManager());
-        restorePreview = true;
-        mc.gui.setScreen(LibraryDownloadScreen.forSelection(owner, selection.missing()));
-        return true;
+    /** Expose the same algorithm-specific render size used by the native settings screen. */
+    public RenderSize estimate(int width, int height) {
+        return selection.estimate(width, height);
     }
 
     public String hint(Object control) {
@@ -403,9 +295,6 @@ public final class HyperionPanel {
             Object field = rowField.get(control);
             if (locked(field)) return SettingsScreen.hint(selection.generator() == FrameGen.Backend.FSR_FG
                     ? "multiplier.fixed" : "multiplier.off").getString();
-            if (field == algorithmField && libraries.inside(mouseX, mouseY)) return SettingsScreen.hint("lib.manage").getString();
-            if (field == presetField && (loadPreset.inside(mouseX, mouseY) || savePreset.inside(mouseX, mouseY)))
-                return SettingsScreen.fileHint(files, savePreset.inside(mouseX, mouseY)).getString();
         } catch (IllegalAccessException failure) {
             disable(failure);
         }

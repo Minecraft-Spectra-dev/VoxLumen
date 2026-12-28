@@ -1,18 +1,14 @@
 package dev.voxlumen;
 
-/** The vanilla popup and the optional Hyperion skin share the same hit boxes and tab order. */
+/** Layout in scaled GUI units for the standalone runtime dialog. */
 record LibraryLayout(int x, int y, int width, int height, int padding, int gap, int rowHeight,
                      int rowsY, int toolsY, int noticeY, int footerY, float scale) {
     static final int BUTTON = 20;
 
-    static LibraryLayout fit(int viewWidth, int viewHeight, int count, int guiScale,
-                             boolean themed, boolean toolbar, boolean done) {
+    static LibraryLayout fit(int viewWidth, int viewHeight, int count, boolean toolbar, boolean done) {
         if (count < 1 || count > RuntimeLibraries.Pack.values().length) throw new IllegalArgumentException("Pack count");
-        // Hyperion works in physical units even at very large GUI scales.
-        float scale = themed ? Math.min(2.5f / Math.max(1, guiScale),
-                Math.min(viewWidth / 530f, viewHeight / 374f)) : 1f;
-        scale = Math.max(.1f, scale);
-        int w = Math.round(viewWidth / scale), h = Math.round(viewHeight / scale);
+        float scale = 1f;
+        int w = viewWidth, h = viewHeight;
         boolean compact = h < 240 + 16 * (count - 1);
         int pad = compact ? 10 : 16;
         int gap = compact ? 3 : 6;
@@ -26,7 +22,7 @@ record LibraryLayout(int x, int y, int width, int height, int padding, int gap, 
         int width = Math.min(count == 1 ? 326 : 354, w - 14);
         // Minecraft normally guarantees at least 320x240. Also fit smaller embedded windows.
         if (width < 300 || desired > h - 8) {
-            scale *= Math.max(.1f, Math.min((w - 14) / 300f, (h - 8) / (float) desired));
+            scale = Math.max(.1f, Math.min((w - 14) / 300f, (h - 8) / (float) desired));
             w = Math.round(viewWidth / scale);
             h = Math.round(viewHeight / scale);
             width = Math.min(count == 1 ? 326 : 354, w - 14);

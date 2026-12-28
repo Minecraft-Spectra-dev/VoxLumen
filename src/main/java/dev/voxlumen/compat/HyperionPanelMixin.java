@@ -1,9 +1,7 @@
 package dev.voxlumen.compat;
 
 import dev.voxlumen.HyperionPanel;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
@@ -45,7 +43,8 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
         if (vl$ui != null) vl$ui.finishPreview();
     }
 
-    @Inject(method = "tick()V", at = @At("TAIL"), require = 0)
+    // Advance the transfer before the host reads its status, including on early-return paths.
+    @Inject(method = "tick()V", at = @At("HEAD"), require = 0)
     private void vl$refreshLibraries(CallbackInfo ci) {
         if (vl$managesLibraries()) vl$ui.tick();
     }
@@ -72,17 +71,6 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
         if (label != null) ci.setReturnValue(label);
     }
 
-    @Inject(method = "drawPage", at = @At("HEAD"), require = 0)
-    private void vl$start(GuiGraphicsExtractor g, int x, int y, CallbackInfo ci) {
-        if (vl$managesLibraries()) vl$ui.begin(g, x, y);
-    }
-
-    @Inject(method = "paint", at = @At("HEAD"), cancellable = true, require = 0)
-    private void vl$row(@Coerce Object canvas, @Coerce Object control, int accent, int light,
-                        int fill, float fade, CallbackInfo ci) {
-        if (vl$managesLibraries() && vl$ui.paint(canvas, control)) ci.cancel();
-    }
-
     @Inject(method = "locked", at = @At("HEAD"), cancellable = true, require = 0)
     private void vl$lockMultiplier(@Coerce Object field, CallbackInfoReturnable<Boolean> ci) {
         if (vl$managesLibraries() && vl$ui.locked(field)) ci.setReturnValue(true);
@@ -94,10 +82,5 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
             String hint = vl$ui.hint(control);
             if (hint != null) ci.setReturnValue(hint);
         }
-    }
-
-    @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true, require = 0)
-    private void vl$libraries(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> ci) {
-        if (vl$managesLibraries() && vl$ui.click(event)) ci.setReturnValue(true);
     }
 }

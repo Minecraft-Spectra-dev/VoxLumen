@@ -186,7 +186,7 @@ public final class ArchiveVerifier {
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
             for (String name : List.of("PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
-                    "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "HyperionSkin", "LibraryPrompts", "RuntimeLibraries",
+                    "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
