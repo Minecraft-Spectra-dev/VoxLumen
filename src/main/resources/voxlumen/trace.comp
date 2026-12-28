@@ -370,6 +370,14 @@ void main() {
         else if(comparison==WATERFALL_SAMPLE && (hit.flags&DYNAMIC)!=0u) comparison=-1.;
         // Emitters must not light themselves again via neighbouring cells
         // or spawn diffuse rays across a lake.
+        if(nameLabel(hit.flags)) {
+            direct+=weight*hit.base*(1.25*hit.alpha);
+            if(hit.alpha>=.999) {finished=true;break;}
+            weight*=1.-hit.alpha;
+            origin=p+direction*BIAS;
+            minT=BIAS;
+            continue;
+        }
         if ((hit.flags&LAVA)!=0u || (hit.flags&(FIRE_KIND|DYNAMIC|PARTICLE))==(FLAME|DYNAMIC|PARTICLE)) {
             direct+=weight*((hit.flags&LAVA)!=0u?lavaSurface(hit,p,direction,travel):hit.base);
             finished=true;

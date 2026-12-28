@@ -259,7 +259,22 @@ public final class EntityFixture {
                         && data.getInt(QUAD+24)==(flags|SIGN_MASK),"Sign atlas or glyph count");
                 check(data.getInt(20)==0xff563412 && data.getFloat(QUAD+12)==.5f
                         && data.getFloat(QUAD)-data.getFloat(0)==6,"Sign dye, UV or advance");
-            } else check(data.position()==0,"Non-sign label included");
+            } else check(data.position()==2*QUAD && data.getInt(24)==(flags|LABEL_COLOR)
+                    && data.getInt(QUAD+24)==(flags|LABEL_MASK),"Missing name tag");
+            data.clear();
+        }
+        for(boolean reverse:new boolean[]{true,false}) {
+            for(boolean normal:new boolean[]{reverse,!reverse})
+                storage.submitText(pose,1,2,text,false,normal?Font.DisplayMode.NORMAL:Font.DisplayMode.SEE_THROUGH,
+                        0,normal?0xff123456:0x80ffffff,normal?0:0x40000000,0);
+            capture.consume(storage,font);
+            int ink=0,background=0;
+            for(int p=0;p<data.position();p+=QUAD) {
+                int tint=data.getInt(p+20);
+                if(tint==0xff563412)ink++;
+                if(tint==0x40000000)background++;
+            }
+            check(ink==2 && background==1 && data.position()==3*QUAD,"Duplicated name tag or missing background");
             data.clear();
         }
         for(int side:new int[]{1,-1}) {
@@ -282,7 +297,7 @@ public final class EntityFixture {
         storage.submitText(pose,0,0,FormattedCharSequence.EMPTY,false,Font.DisplayMode.POLYGON_OFFSET,0,-1,0,0);
         capture.consume(storage,font);
         check(data.position()==0,"Stale sign text");
-        System.out.println("  Sign layout, grayscale, dye, outline depth, budget and label filtering PASS");
+        System.out.println("  Sign layout, grayscale, dye, outline depth, budget and paired name tags PASS");
     }
     private static void leashes(Dynamic capture,ByteBuffer data) {
         var storage=new SubmitNodeStorage();

@@ -23,6 +23,7 @@ public final class Geometry {
     static final int BANNER_LAYERS=31<<OVERLAY; // Vanilla overlay codes end at 16.
     static final int SIGN_MASK=29<<OVERLAY, SIGN_COLOR=30<<OVERLAY;
     static final int BEAM_CORE=27<<OVERLAY, BEAM_GLOW=28<<OVERLAY;
+    static final int LABEL_MASK=25<<OVERLAY, LABEL_COLOR=26<<OVERLAY;
     // Both triangles read an odd second corner. Its high byte is free on
     // entity models: two bits for the eye mask and six for its texture slot.
     static final int EYE_LAYER=1<<30, DRAGON_EYES=2<<30, ALLAY_EYES=3<<30, EYE_SLOT=24;

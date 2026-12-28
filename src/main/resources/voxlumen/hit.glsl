@@ -7,6 +7,11 @@ const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SEL
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
 const uint SIGN_MASK=29u<<12, SIGN_COLOR=30u<<12;
+const uint LABEL_MASK=25u<<12, LABEL_COLOR=26u<<12;
+bool nameLabel(uint material) {
+    uint tag=material&(DYNAMIC|OVERLAY_MASK);
+    return tag==(DYNAMIC|LABEL_MASK) || tag==(DYNAMIC|LABEL_COLOR);
+}
 const uint BEAM_CORE=27u<<12, BEAM_GLOW=28u<<12;
 bool beaconBeam(uint material) {
     uint tag=material&(DYNAMIC|OVERLAY_MASK);
@@ -85,7 +90,8 @@ vec4 texel(uint material,vec2 uv,float lod) {
     if (slot>=64u) return vec4(1);
     vec4 pixel=textureLod(sampler2D(images[nonuniformEXT(slot)],pixelSampler),uv,lod);
     // Minecraft stores grayscale glyph coverage in R8, colored glyphs in RGBA8.
-    return (material&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|SIGN_MASK) ? vec4(1,1,1,pixel.r) : pixel;
+    uint tag=material&(DYNAMIC|OVERLAY_MASK);
+    return tag==(DYNAMIC|SIGN_MASK) || tag==(DYNAMIC|LABEL_MASK) ? vec4(1,1,1,pixel.r) : pixel;
 }
 bool signInk(uint material) {
     uint tag=material&(DYNAMIC|OVERLAY_MASK);
@@ -209,6 +215,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     }
     if(!primary && (material&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE)) return false;
     if(shadow && signInk(material)) return false;
+    if(!primary && nameLabel(material))return false;
     if(beaconBeam(material))return !shadow;
 #ifdef STATIC_ONLY
     if((material&DYNAMIC)!=0u) return false;
@@ -254,7 +261,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
         float unused;
         alpha=max(alpha,grassLayer(id,prim,a.material,vec3(1.-bary.x-bary.y,bary),0.,unused).a);
     }
-    return alpha>=.28;
+    return alpha>=(nameLabel(material)?.004:.28);
 }
 bool acceptShadow(uint material,uint id,uint group,uint prim,vec2 bary,vec3 ray) {
     float density;
@@ -519,7 +526,8 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // The medium uses biome tint. Wind and contact normals replace the tiled water animation.
     vec2 uv=interpUv(a,b,c,bc);
 #ifdef LAB_PBR
-    if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags))labSurface(a,b,c,d,primary,waterSun,uv,hit);
+    if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags) && !nameLabel(hit.flags))
+        labSurface(a,b,c,d,primary,waterSun,uv,hit);
 #endif
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
     if(beaconBeam(hit.flags)) {
@@ -541,6 +549,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         vec4 layer=grassLayer(id,prim,a.material,weights,lod,hit.skyAccess);
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
         albedo.a+=layer.a*(1-albedo.a);
+    }
+    if(nameLabel(hit.flags)) {
+        hit.base=albedo.rgb*albedo.rgb;
+        hit.alpha=albedo.a;
+        return true;
     }
     if(signInk(hit.flags)) {
         hit.flags&=~OVERLAY_MASK;

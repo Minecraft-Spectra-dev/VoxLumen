@@ -45,7 +45,7 @@ public final class Dynamic implements VertexConsumer {
     private final Map<EntityRenderState,EyeLayers> eyeLayers=new LinkedHashMap<>();
     private final QuadInstance instance = new QuadInstance();
     private final FlameFeatureRenderer flames=new FlameFeatureRenderer();
-    private final SignGlyphs glyphs=new SignGlyphs();
+    private final WorldGlyphs glyphs=new WorldGlyphs();
     private final PoseStack pose = new PoseStack();
     private final int limit;
     private ByteBuffer data;
@@ -140,9 +140,8 @@ public final class Dynamic implements VertexConsumer {
                 else model(model);
             }
             else if (font!=null && submit instanceof TextFeatureRenderer.Submit text
-                    && text.displayMode()==Font.DisplayMode.POLYGON_OFFSET
                     && text.content() instanceof TextFeatureRenderer.Content.Text)
-                glyphs.lines.add(text);
+                glyphs.add(text);
             else if (submit instanceof FlameFeatureRenderer.Submit flame) flame(flame);
             else if (submit instanceof LeashFeatureRenderer.Submit leash) leash(leash);
             else if (submit instanceof ItemFeatureRenderer.Submit item && item.outlineColor()==0) item(item);
@@ -171,7 +170,7 @@ public final class Dynamic implements VertexConsumer {
         eyeLayers.clear();
         for (var layers : banners.values()) banner(layers,instanceStart);
         banners.clear();
-        if(!glyphs.lines.isEmpty()) glyphs.draw(font);
+        if(!glyphs.lines.isEmpty() || !glyphs.labels.isEmpty()) glyphs.draw(font);
     }
     private void endPortal(CustomFeatureRenderer.Submit custom) {
         // Vanilla submits only positions. The star layer uses the regular
@@ -221,18 +220,45 @@ public final class Dynamic implements VertexConsumer {
             data.putInt(offset+STRIDE+20,reference);
         }
     }
-    private final class SignGlyphs implements Font.GlyphVisitor {
+    private record Label(org.joml.Matrix4fc pose,float x,float y,net.minecraft.util.FormattedCharSequence text) {}
+    private final class WorldGlyphs implements Font.GlyphVisitor {
         private final List<TextFeatureRenderer.Submit> lines=new ArrayList<>();
+        private final Map<Label,TextFeatureRenderer.Submit> labels=new LinkedHashMap<>();
         private final Matrix4f transform=new Matrix4f();
         private int light;
+        private boolean label;
+
+        void add(TextFeatureRenderer.Submit submit) {
+            if(submit.displayMode()==Font.DisplayMode.POLYGON_OFFSET) {
+                lines.add(submit);
+                return;
+            }
+            var line=(TextFeatureRenderer.Content.Text)submit.content();
+            // Vanilla splits a name tag into NORMAL ink and a SEE_THROUGH
+            // background. Both refer to the same visual-order sequence.
+            var key=new Label(submit.pose(),line.x(),line.y(),line.string());
+            labels.merge(key,submit,(a,b)->{
+                var ink=a.displayMode()==Font.DisplayMode.NORMAL?a:b;
+                var other=ink==a?b:a;
+                var text=(TextFeatureRenderer.Content.Text)ink.content();
+                int bg=((TextFeatureRenderer.Content.Text)other.content()).backgroundColor();
+                if(bg==0 || text.backgroundColor()!=0)return ink;
+                return new TextFeatureRenderer.Submit(ink.pose(),ink.displayMode(),ink.lightCoords(),
+                        new TextFeatureRenderer.Content.Text(text.x(),text.y(),text.string(),text.dropShadow(),
+                                text.color(),bg,text.outlineColor()));
+            });
+        }
 
         void draw(Font font) {
+            lines.addAll(labels.values());
+            labels.clear();
             // Draw all ink before spending up to eight more quads per glyph on outlines.
             for(int pass=0;pass<2;pass++) for(var submit:lines) {
                 var line=(TextFeatureRenderer.Content.Text)submit.content();
                 if(pass==1 && line.outlineColor()==0) continue;
                 if(data.remaining()<QUAD) { reportLimit(); break; }
                 transform.set(submit.pose());
+                label=submit.displayMode()!=Font.DisplayMode.POLYGON_OFFSET;
                 light=submit.lightCoords();
                 if(pass==0) {
                     // Replace polygon offset with a fraction of a font pixel along
@@ -249,11 +275,12 @@ public final class Dynamic implements VertexConsumer {
         }
         @Override public void acceptRenderable(TextRenderable glyph) {
             if(data.remaining()<QUAD) { reportLimit(); return; }
-            int slot=texture(glyph.renderType(Font.DisplayMode.POLYGON_OFFSET));
+            int slot=texture(glyph.renderType(label?Font.DisplayMode.NORMAL:Font.DisplayMode.POLYGON_OFFSET));
             if(slot==WHITE) return;
-            int format=glyph.guiPipeline()==GuiPipeline.TEXT_GRAYSCALE ? SIGN_MASK : SIGN_COLOR;
+            boolean gray=glyph.guiPipeline()==GuiPipeline.TEXT_GRAYSCALE;
+            int format=label?(gray?LABEL_MASK:LABEL_COLOR):(gray?SIGN_MASK:SIGN_COLOR);
             // A level of 7 gives about unit linear radiance without adding a block light.
-            begin(slot,CUTOUT|format|(light==LightCoordsUtil.FULL_BRIGHT ? 7<<EMISSION : 0),false);
+            begin(slot,CUTOUT|format|(!label && light==LightCoordsUtil.FULL_BRIGHT ? 7<<EMISSION : 0),false);
             glyph.render(transform,Dynamic.this,light,false);
         }
     }
