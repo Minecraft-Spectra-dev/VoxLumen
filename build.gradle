@@ -72,7 +72,9 @@ tasks.register('compileSpirv', JavaExec) {
 	mainClass = 'dev.voxlumen.Spirv'
 	args 'src/main/resources/voxlumen', 'build/generated/shaders/voxlumen'
 	jvmArgs '--enable-native-access=ALL-UNNAMED', '-XX:ActiveProcessorCount=2', '-Xmx192m'
-	inputs.dir 'src/main/resources/voxlumen'
+	inputs.files(fileTree('src/main/resources/voxlumen') {
+		include '*.comp', '*.glsl'
+	}).withPathSensitivity(PathSensitivity.RELATIVE)
 	outputs.dir 'build/generated/shaders'
 }
 
