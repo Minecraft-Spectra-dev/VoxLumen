@@ -19,11 +19,12 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
-import static dev.voxlumen.SettingsScreen.hint;
 import static dev.voxlumen.SettingsScreen.text;
 
 /** A resource operation, separate from the two-level settings draft. */
 final class LibraryDownloadScreen extends Screen {
+    private static Component hint(String key) { return text("hint." + key); }
+
     private static final Identifier BACKGROUND = Identifier.withDefaultNamespace("popup/background");
     private static final Identifier BAR = Identifier.withDefaultNamespace("boss_bar/green_background");
     private static final Identifier PROGRESS = Identifier.withDefaultNamespace("boss_bar/green_progress");

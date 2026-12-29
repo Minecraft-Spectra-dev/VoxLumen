@@ -259,7 +259,7 @@ public final class MenuChecks {
         public interface OnValueChange { void onValueChange(AbstractCycleButton widget, Object v); }
         public static class Builder {
             Object[] values;
-            OptionInstance.TooltipSupplier hint;
+            OptionInstance.TooltipSupplier hint = value -> null;
             public Builder withValues(Object... values) { this.values = values; return this; }
             public Builder withTooltip(OptionInstance.TooltipSupplier hint) { this.hint = hint; return this; }
         }
@@ -382,14 +382,11 @@ public final class MenuChecks {
                     if (Set.of("reconstruction", "toneMap").contains(key)) continue;
                     require(messages.has("voxlumen." + key) && !messages.get("voxlumen." + key).getAsString().isBlank(),
                             language + " missing label for " + key);
-                    String hint = "voxlumen.hint." + key;
-                    if (messages.has(hint)) require(!messages.get(hint).getAsString().isBlank(), language + " blank " + hint);
                 }
                 for(var mode:Config.AutoExposure.values()) {
                     String key="autoExposure."+mode.name().toLowerCase(Locale.ROOT);
-                    for(String prefix:List.of("voxlumen.","voxlumen.hint."))
-                        require(messages.has(prefix+key) && !messages.get(prefix+key).getAsString().isBlank(),
-                                language+" missing "+prefix+key);
+                    require(messages.has("voxlumen."+key) && !messages.get("voxlumen."+key).getAsString().isBlank(),
+                            language+" missing "+key);
                 }
             }
         }
@@ -420,11 +417,7 @@ public final class MenuChecks {
         }
         require(widgets.size() == 108 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
-        for (String key : List.of("temperature", "handLighting", "cloudThickness", "saturation"))
-            require(widgets.get(key).tooltip == null, "No redundant tooltip on " + key);
-        for (String key : List.of("terrainMiB", "dynamicQuads", "progressive", "denoise", "labPbr"))
-            require(widgets.get(key).tooltip.message().translationKey().equals("voxlumen.hint." + key),
-                    "Keep resource and dependency guidance for " + key);
+        widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
             require(stream != null,"Missing Hyperion menu");
@@ -787,11 +780,7 @@ public final class MenuChecks {
                 require(bound.add(path) && option.get("preview").getAsBoolean(),"Missing preview or duplicate " + path);
                 var w = widgets.remove(prop);
                 require(w != null, "Unknown or duplicate property " + prop);
-                if (!Set.of("upscaler", "reconstruction", "frameGen", "frameGenMultiplier", "reflex", "toneMap", "autoExposure").contains(prop)) {
-                    require(option.has("hint") == (w.tooltip != null), "Native and Hyperion hint visibility for " + prop);
-                    if (w.tooltip != null) require(option.get("hint").getAsString().equals(w.tooltip.message().translationKey()),
-                            "Native and Hyperion hint text for " + prop);
-                }
+                require(!option.has("hint"), "Unexpected Hyperion setting hint for " + prop);
                 var trials=new ArrayList<String>();
                 if (w instanceof CycleButton cycle) {
                     String key=cycle.name.translationKey().substring("voxlumen.".length());
@@ -804,6 +793,7 @@ public final class MenuChecks {
                         require(kind.equals("choice") && choices.size()==cycle.values.length,"Choices " + prop);
                         for (int i=0; i<choices.size(); i++) {
                             var item=choices.get(i);
+                            require(!item.isJsonObject() || !item.getAsJsonObject().has("hint"), "Unexpected choice hint " + prop);
                             String value=(item.isJsonObject() ? item.getAsJsonObject().get("value") : item).getAsString();
                             require(value.equals(cycle.values[i].toString()),"Choice mismatch " + prop + " " + value);
                             trials.add(value);
@@ -881,12 +871,11 @@ public final class MenuChecks {
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
                 fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
         require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE, "Native defaults");
-        require(fg.tooltip == null && mult.tooltip.message().translationKey().equals("voxlumen.hint.multiplier.off"),
-                "Explain the disabled multiplier without an extra Off tooltip");
+        require(controls.stream().allMatch(w -> w.tooltip == null), "No descriptions for native settings");
         algorithm.next();
         require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.QUALITY, "First DLSS choice");
-        require(algorithm.tooltip.message().translationKey().equals("voxlumen.hint.upscaler.dlss") && preset.tooltip == null
-                && !((StringWidget)field(panel, "estimate")).text.isBlank(), "Keep GPU guidance and show the estimate only once");
+        require(algorithm.tooltip == null && preset.tooltip == null
+                && !((StringWidget)field(panel, "estimate")).text.isBlank(), "Keep the render size without descriptions");
         require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
         fg.next(); mult.next(); mult.next();
         require(mult.active && mult.value.equals(4), "DLSS can select 4x");
@@ -999,9 +988,8 @@ public final class MenuChecks {
                 + ((StringWidget)header.elements.getLast()).h <= root.layout.headerHeight, "File header fits 320px menu");
         var load = row.buttons.get(2);
         var save = row.buttons.getLast();
-        require(((StringWidget)field(root, "fileStatus")).text.isEmpty()
-                && load.tooltip.message().translationKey().equals("voxlumen.hint.preset.import"),
-                "Drag-and-drop help belongs on Import, not in the idle status row");
+        require(((StringWidget)field(root, "fileStatus")).text.isEmpty() && row.buttons.stream().allMatch(b -> b.tooltip == null),
+                "No preset descriptions in the idle header");
         require(load.message.translationKey().equals("voxlumen.preset.import") &&
                 save.message.translationKey().equals("voxlumen.preset.export"), "Import/export header");
         var draft = (Properties)field(root, "draft");

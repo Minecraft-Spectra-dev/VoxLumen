@@ -70,11 +70,6 @@ public final class SettingsScreen extends OptionsSubScreen {
         var lang = Minecraft.getInstance().getLanguageManager().getSelected();
         return Component.translatableWithFallback("voxlumen." + key, fallback(key, lang.startsWith("zh_")), args);
     }
-    static Component hint(String key) { return text("hint." + key); }
-    // Plain settings need no tooltip. Never show a missing translation key on hover.
-    static Tooltip optionTooltip(String key) {
-        return EN.containsKey("voxlumen.hint." + key) ? Tooltip.create(hint(key)) : null;
-    }
     public static Component titleText() { return text("title"); }
 
     public SettingsScreen(Screen parent, Options options) {
@@ -109,7 +104,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 builtins.add(row.addChild(Button.builder(text(builtin.key), b -> {
                     files.drop(List.of(builtin.entry), Config.parse(draft));
                     refreshFiles();
-                }).width(70).tooltip(hint(builtin.key)).build()));
+                }).width(70).build()));
             }
             loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(79).build());
             savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(79).build());
@@ -182,19 +177,12 @@ public final class SettingsScreen extends OptionsSubScreen {
                 .copy().withColor(color);
     }
 
-    static Component fileHint(PresetTransfer files, boolean right) {
-        var help = hint("preset." + files.action(right)).copy();
-        if (files.file() != null) help.append(Component.literal("\n" + files.file()));
-        return help;
-    }
-
     private void refreshFiles() {
         if (fileStatus == null) return;
         fileStatus.setMessage(fileMessage(files));
         loadPreset.setMessage(text("preset." + files.action(false)));
         savePreset.setMessage(text("preset." + files.action(true)));
-        loadPreset.setTooltip(Tooltip.create(fileHint(files, false)));
-        savePreset.setTooltip(Tooltip.create(fileHint(files, true)));
+        savePreset.setTooltip(files.confirming() ? Tooltip.create(Component.literal(files.file().toString())) : null);
         loadPreset.active = savePreset.active = !files.busy();
         boolean editable = !files.busy() && !files.confirming();
         for (var button : builtins) button.active = editable;
@@ -209,14 +197,7 @@ public final class SettingsScreen extends OptionsSubScreen {
         if (needed.equals(missing) && busy == libraryBusy) return;
         missing = needed;
         libraryBusy = busy;
-        if (libraries != null) {
-            libraries.setMessage(libraryLabel(needed));
-            var help = hint("lib.manage").copy();
-            for (var pack : needed) help.append(Component.literal("\n")).append(text(pack.key()));
-            libraries.setTooltip(Tooltip.create(help));
-        }
-        algorithm.setTooltip(upscalerHint(quality.algorithm()));
-        generation.setTooltip(frameGenHint(quality.generator()));
+        if (libraries != null) libraries.setMessage(libraryLabel(needed));
     }
 
     static Component libraryLabel(List<RuntimeLibraries.Pack> needed) {
@@ -240,7 +221,6 @@ public final class SettingsScreen extends OptionsSubScreen {
         if (!multiplier.active) {
             boolean fsr = quality.generator() == FrameGen.Backend.FSR_FG;
             multiplier.setMessage(text(fsr ? "multiplier.fixed" : "multiplier.off"));
-            multiplier.setTooltip(Tooltip.create(hint(fsr ? "multiplier.fixed" : "multiplier.off")));
         }
         if (estimate != null) estimate.setMessage(estimate().copy().withColor(0xFFCCCCCC));
         missing = null;
@@ -262,13 +242,12 @@ public final class SettingsScreen extends OptionsSubScreen {
     private int value(String key) { return Integer.parseInt(draft.getProperty(key)); }
     private CycleButton<Boolean> toggleButton(String key) {
         return CycleButton.onOffBuilder(Boolean.parseBoolean(draft.getProperty(key)))
-                .withTooltip(v -> optionTooltip(key))
                 .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
     }
     private void toggle(String key) { list.addBig(toggleButton(key)); }
     private CycleButton<Integer> choiceButton(String key, String prefix, Integer... values) {
         return CycleButton.<Integer>builder(v -> prefix.isEmpty() ? Component.literal(v.toString()) : text(prefix + "." + v),
-                    value(key)).withValues(values).withTooltip(v -> optionTooltip(key))
+                    value(key)).withValues(values)
                 .create(0, 0, 310, 20, text(key), (button, v) -> draft.setProperty(key, v.toString()));
     }
     private void choice(String key, String prefix, Integer... values) {
@@ -292,22 +271,8 @@ public final class SettingsScreen extends OptionsSubScreen {
     private <E extends Enum<E>> void gradingChoice(String key,E initial,E[] values) {
         list.addBig(CycleButton.<E>builder(mode->text(key+"."+mode.name().toLowerCase(Locale.ROOT)),initial)
                 .withValues(values)
-                .withTooltip(mode->Tooltip.create(hint(key+"."+mode.name().toLowerCase(Locale.ROOT))))
                 .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.name())));
     }
-    private Tooltip upscalerHint(Upscaler.Backend backend) {
-        return libraryHint("upscaler." + backend.name().toLowerCase(Locale.ROOT), backend.library);
-    }
-    private Tooltip frameGenHint(FrameGen.Backend backend) {
-        return libraryHint("frameGen." + backend.name().toLowerCase(Locale.ROOT), backend.library);
-    }
-    private static Tooltip libraryHint(String key, RuntimeLibraries.Pack library) {
-        if (library != null && !RuntimeLibraries.isInstalled(library)) {
-            return Tooltip.create(hint(key).copy().append(Component.literal("\n")).append(text("lib.tip.missing")));
-        }
-        return optionTooltip(key);
-    }
-
     @Override protected void addOptions() {
         switch (page) {
             case "" -> {
@@ -321,25 +286,24 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "upscaling" -> {
                 algorithm = CycleButton.<Upscaler.Backend>builder(b -> text("upscaler.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.algorithm())
-                        .withValues(Upscaler.Backend.values()).withTooltip(this::upscalerHint)
+                        .withValues(Upscaler.Backend.values())
                         .create(0, 0, 150, 20, text("upscaler"), (button, v) -> { quality.algorithm(v); changed(); });
                 preset = CycleButton.<Reconstruction>builder(this::modeName, quality.preset())
-                        .withValues(Reconstruction.values()).withTooltip(v -> optionTooltip(v.name().toLowerCase(Locale.ROOT)))
+                        .withValues(Reconstruction.values())
                         .create(0, 0, 150, 20, text("mode"), (button, v) -> { quality.preset(v); changed(); });
                 pair(algorithm, preset);
                 generation = CycleButton.<FrameGen.Backend>builder(b -> text("frameGen.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.generator())
-                        .withValues(FrameGen.Backend.values()).withTooltip(this::frameGenHint)
+                        .withValues(FrameGen.Backend.values())
                         .create(0, 0, 150, 20, text("frameGen"), (button, v) -> { quality.generator(v); changed(); });
                 multiplier = CycleButton.<Integer>builder(v -> text("multiplier." + v), quality.multiplier())
-                        .withValues(2, 3, 4).withTooltip(v -> Tooltip.create(hint("multiplier." + v)))
+                        .withValues(2, 3, 4)
                         .create(0, 0, 150, 20, text("frameGenMultiplier"), (button, v) -> { quality.multiplier(v); changed(); });
                 pair(generation, multiplier);
                 var reflex = Reflex.Mode.parse(draft.getProperty("reflex"));
                 list.addBig(CycleButton.<Reflex.Mode>builder(
                             m -> text("reflex." + m.name().toLowerCase(Locale.ROOT)), reflex)
                         .withValues(Reflex.Mode.values())
-                        .withTooltip(m -> optionTooltip("reflex." + m.name().toLowerCase(Locale.ROOT)))
                         .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
                 syncQuality();
             }

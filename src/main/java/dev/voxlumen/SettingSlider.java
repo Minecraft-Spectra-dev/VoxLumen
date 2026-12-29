@@ -17,7 +17,6 @@ final class SettingSlider extends AbstractSliderButton {
         this.max=max;
         this.step=step;
         this.change=change;
-        setTooltip(SettingsScreen.optionTooltip(key));
         updateMessage();
     }
     private int number() {

@@ -255,12 +255,12 @@ public final class ArchiveVerifier {
                         if (opt.get("property").getAsString().equals("denoise"))
                             require(opt.getAsJsonArray("values").size() == 5, "Missing NRD choices");
                         schemaKeys.add(opt.get("label").getAsString());
-                        if (opt.has("hint")) schemaKeys.add(opt.get("hint").getAsString());
+                        require(!opt.has("hint"), "Unexpected setting description");
                         if (opt.has("values")) for (var choice : opt.getAsJsonArray("values")) {
-                            if (choice.isJsonObject()) for (var key : List.of("label", "hint")) {
-                                var o = choice.getAsJsonObject();
-                                if (o.has(key)) schemaKeys.add(o.get(key).getAsString());
-                            }
+                            if (!choice.isJsonObject()) continue;
+                            var o = choice.getAsJsonObject();
+                            require(!o.has("hint"), "Unexpected choice description");
+                            if (o.has("label")) schemaKeys.add(o.get("label").getAsString());
                         }
                     }
                 }
@@ -312,13 +312,11 @@ public final class ArchiveVerifier {
                     require(nonEmptyString(messages, "voxlumen.page." + page), "Missing native category " + page);
                 }
                 for (String tone : List.of("aces", "agx", "reinhard", "linear")) {
-                    require(nonEmptyString(messages, "voxlumen.toneMap." + tone)
-                            && nonEmptyString(messages, "voxlumen.hint.toneMap." + tone), "Missing mapper " + tone);
+                    require(nonEmptyString(messages, "voxlumen.toneMap." + tone), "Missing mapper " + tone);
                 }
                 require(nonEmptyString(messages, "voxlumen.autoExposure"), "Missing auto exposure control");
                 for (String mode : List.of("off", "histogram", "log_average", "center_weighted", "spot", "highlight_priority")) {
-                    require(nonEmptyString(messages, "voxlumen.autoExposure." + mode)
-                            && nonEmptyString(messages, "voxlumen.hint.autoExposure." + mode), "Missing metering mode " + mode);
+                    require(nonEmptyString(messages, "voxlumen.autoExposure." + mode), "Missing metering mode " + mode);
                 }
                 for (String line : defaults) {
                     if (line.isEmpty() || line.startsWith("#")) continue;
@@ -326,27 +324,20 @@ public final class ArchiveVerifier {
                     String key = eq >= 0 ? line.substring(0, eq) : line;
                     if (Set.of("reconstruction", "toneMap", "autoExposure").contains(key)) continue;
                     require(nonEmptyString(messages, "voxlumen." + key), "Missing setting " + key);
-                    String hint = "voxlumen.hint." + key;
-                    require(messages.has(hint) == schemaKeys.contains(hint), "Inconsistent setting hint " + key);
                 }
                 for (String mode : List.of("native", "dlaa", "quality", "balanced", "performance", "ultra_performance")) {
                     require(messages.has("voxlumen.mode." + mode), "Missing mode " + mode);
                 }
                 for (String key : List.of("upscaler.native", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr",
                         "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
-                        "hint.reflex.on", "hint.reflex.on_boost", "hint.upscaler.dlss", "hint.upscaler.dlss_rr", "hint.upscaler.fsr",
-                        "hint.frameGen.dlss_fg", "hint.frameGen.fsr_fg", "hint.terrainMiB", "hint.dynamicQuads", "hint.progressive",
-                        "section.frameGen", "section.rayTracing", "hint.reconstruction",
-                        "estimate.label", "multiplier.fixedValue", "page.quality.short",
-                        "mode.native_aa", "multiplier.off", "multiplier.fixed", "hint.multiplier.off",
-                        "preset.high", "preset.low", "preset.builtin", "preset.readOnly", "hint.preset.high", "hint.preset.low",
-                        "preset.import", "preset.export", "preset.keep", "preset.replace", "hint.preset.import",
-                        "hint.preset.export", "hint.preset.keep", "hint.preset.replace", "preset.choosing",
+                        "section.frameGen", "section.rayTracing", "estimate.label", "multiplier.fixedValue", "page.quality.short",
+                        "mode.native_aa", "multiplier.off", "multiplier.fixed",
+                        "preset.high", "preset.low", "preset.builtin", "preset.readOnly",
+                        "preset.import", "preset.export", "preset.keep", "preset.replace", "preset.choosing",
                         "preset.reading", "preset.writing", "preset.imported", "preset.exported", "preset.confirm",
                         "preset.invalid", "preset.unsupported", "preset.tooLarge", "preset.protected", "preset.changed", "preset.pickerFailed",
                         "preset.readFailed", "preset.writeFailed",
-                        "hint.multiplier.fixed", "hint.multiplier.2", "hint.multiplier.3", "hint.multiplier.4",
-                        "lib.manage", "hint.lib.manage", "lib.selection.busy", "lib.selection.missing", "lib.tip.missing",
+                        "lib.manage", "lib.selection.busy", "lib.selection.missing",
                         "lib.dialog.title", "lib.dialog.titleManage", "lib.dialog.count", "lib.dialog.source",
                         "lib.dialog.browse", "lib.dialog.paste", "lib.dialog.openFolder", "lib.dialog.dropHint",
                         "lib.dialog.downloadApply", "lib.dialog.skipApply", "lib.dialog.background", "lib.dialog.retryApply",

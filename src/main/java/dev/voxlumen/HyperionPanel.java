@@ -299,14 +299,14 @@ public final class HyperionPanel {
         return selection.estimate(width, height);
     }
 
-    public String hint(Object control) {
+    // Hyperion supplies its own fallback descriptions, including a title-screen
+    // warning for every locked control. Leave the host's toolbar untouched.
+    public boolean isSetting(Object control) {
         try {
-            Object field = rowField.get(control);
-            if (locked(field)) return SettingsScreen.hint(selection.generator() == FrameGen.Backend.FSR_FG
-                    ? "multiplier.fixed" : "multiplier.off").getString();
+            return rowField.get(control) != null;
         } catch (IllegalAccessException failure) {
             disable(failure);
+            return false;
         }
-        return null;
     }
 }

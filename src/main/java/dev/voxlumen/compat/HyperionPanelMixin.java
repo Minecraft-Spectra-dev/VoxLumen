@@ -77,10 +77,7 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
     }
 
     @Inject(method = "hint", at = @At("HEAD"), cancellable = true, require = 0)
-    private void vl$contextHint(@Coerce Object control, CallbackInfoReturnable<String> ci) {
-        if (vl$managesLibraries()) {
-            String hint = vl$ui.hint(control);
-            if (hint != null) ci.setReturnValue(hint);
-        }
+    private void vl$omitSettingHint(@Coerce Object control, CallbackInfoReturnable<String> ci) {
+        if (vl$managesLibraries() && vl$ui.isSetting(control)) ci.setReturnValue("");
     }
 }
