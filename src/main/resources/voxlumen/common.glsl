@@ -27,6 +27,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 materialGain;
     vec4 environmentGain;
     vec4 lens;          // defocus strength, manual inverse depth (0 for auto), aperture clipping, reserved
+    vec4 ao;            // ambient occlusion strength and radius, zw reserved
     vec4 air;           // relative density, range, forward scattering, cloud shadow strength
     vec4 volumeLight;   // active sun or moon, local, lightning, underwater gain
     uvec4 volumeGrid;   // columns, rows, depth slices, base index after sky and active cloud maps
@@ -52,8 +53,39 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uint puddleRadius, puddleStart; // chunk radius and first vec4 after instances / strike trees
     uvec2 materials[64]; // LabPBR device address for each albedo view, zero when absent
     uvec4 lightGrid; // receiver table, light data and packed 16-bit index offsets in objects[]
+    vec2 distantProjection; // m22, m32 in column-major order
+    float seaLevel;
+    uint distantMode; // 0 standard, 1 DH materials, 2/3 SG fallback, 4 SG materials
+    uvec4 heights;   // LOD height buffer address, mask/max Y, resident level bits
+    vec4 curve;      // signed radius, flat inner half-width, camera-to-anchor offset in XZ
     uvec4 objects[]; // vertex buffer device address (lo,hi), opaque quad count, possible opaque light owners
 } scene;
+
+// Recover the local frame of the provider's curved terrain. Combining
+// radius and the projected XZ before subtraction keeps low hills stable.
+vec4 terrainFrame(vec3 p) {
+    vec2 q=p.xz+scene.curve.zw;
+    vec2 offset=q-clamp(q,vec2(-scene.curve.y),vec2(scene.curve.y));
+    float r=length(offset);
+    float axis=abs(scene.curve.x)+sign(scene.curve.x)*(p.y+scene.cloudOrigin.z-scene.seaLevel);
+    if(scene.curve.x<0. && axis<0.) {
+        r=length(q);
+        for(int i=0;i<2;i++) {
+            float edge=scene.curve.y*smoothstep(0.,.6,atan(r,-axis));
+            offset=q-clamp(q,vec2(-edge),vec2(edge));
+            r=length(offset);
+        }
+    }
+    if(r<.001)return vec4(0,0,1,0);
+    vec2 cs=normalize(vec2(axis,sign(scene.curve.x)*r));
+    return vec4(offset/r,cs);
+}
+vec3 terrainRotate(vec3 v,vec4 basis) {
+    float radial=dot(v.xz,basis.xy);
+    v.xz+=basis.xy*(radial*(basis.z-1.)+v.y*basis.w);
+    v.y=v.y*basis.z-radial*basis.w;
+    return v;
+}
 
 uvec2 lightRange(vec3 p) {
     if(scene.lightGrid.x==0u)return uvec2(0,uint(scene.lightCount));
@@ -91,7 +123,7 @@ float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool progressiveRendering() { return (scene.effects&8u)!=0u; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 bool vanillaWater() { return (scene.effects&(1u<<14))!=0u; }
-bool spatialGI() { return (scene.effects&(1u<<15))!=0u; }
+bool spatialGI() { return (scene.effects&(1u<<19))!=0u; }
 float lensFlare() { return 1.+scene.opticsGain.z; }
 float bloomStrength() { return 1.+scene.opticsGain.w; }
 float oreGlow() { return 1.+scene.materialGain.x; }

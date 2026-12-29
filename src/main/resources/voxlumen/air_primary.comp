@@ -3,6 +3,7 @@
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
 #include "common.glsl"
 #include "atmosphere.glsl"
 #include "weather.glsl"
@@ -10,7 +11,10 @@
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
 #define LAB_PBR
+#define LOD_PATHS
 #include "hit.glsl"
+#include "lod_common.glsl"
+#include "lod_surface.glsl"
 #include "labpbr.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #define WRITE_TILE_QUEUE
@@ -24,6 +28,7 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "shadow.glsl"
 #include "lightning.glsl"
 #include "radiance.glsl"
+#include "distant.glsl"
 #include "path.glsl"
 #include "primary.glsl"
 
@@ -37,6 +42,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     Surface hit;
     bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),scene.forwardFar.w,true,false,hit);
     if(needsFullTrace)return RETRY_PRIMARY;
+    if(!found)found=lodCamera(pixel,vec3(0),ray,hit);
     if(found && (scene.mode.z&SHORE)!=0u && openSurface(hit)) {
         // The continuation slots are unused until the bed is shaded.
         origins.data[index]=floatBitsToUint(waterMaterial(hit));
@@ -54,7 +60,8 @@ uint shadeAir(ivec2 pixel,uint index) {
     float depth=scene.forwardFar.w,comparison=-1.,irradiance=0.;
     uvec4 origin=uvec4(0);
     if(!found) {
-        if(reachesSky(vec3(0),ray,scene.forwardFar.w))direct+=weight*skyLight(ray,true);
+        if(reachesSky(vec3(0),ray,scene.forwardFar.w))
+            direct+=weight*cameraBackground(pixel,ray,depth,packed);
     }
     else {
         if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
@@ -64,11 +71,13 @@ uint shadeAir(ivec2 pixel,uint index) {
             packed=encodeNormal(n);
             if(outline(p))packed|=EDGE_BIT;
             weight*=visibility;
+            distantHaze(ray,0.,depth,direct,weight);
             direct+=weight*emitted(hit);
             response=weight*labResponse(hit,ray);
             uint ambient=ambientPath(hit);
             if(ambient==0u)direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
-            vec3 offset=p+hit.face*BIAS;
+            direct+=response*lodLamp(hit);
+            vec3 offset=p+hit.face*surfaceBias(p);
             comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
             irradiance*=hit.reliefSun;
             uint flags=PATH_ACTIVE|ambient|(hit.relief==0. && axisAligned(packed)?PATH_PLANAR:0u)

@@ -33,9 +33,10 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
         // At the edge of the water cache the live ray needs the same
         // missing-roof test as the cached sunlight.
         vec3 visible=reachesSky(entry,scene.sun.xyz,min(scene.forwardFar.w,130.)) ?
-                beamFilter(p,beam,t,mask) : vec3(0);
+                beamFilter(p,beam,t,sunRayMask(mask)) : vec3(0);
         if(any(greaterThan(visible,vec3(0))))
-            visible*=beamFilter(entry+beam*.004,scene.sun.xyz,min(scene.forwardFar.w,130.),mask);
+            visible*=terrainShadow(entry,scene.sun.xyz) ? vec3(0)
+                    : beamFilter(entry+beam*.004,scene.sun.xyz,sunRayExtent(entry,scene.sun.xyz),sunRayMask(mask));
         intensity=mix(visible,intensity,w);
     }
     float trans=cloudTransmission(entry,scene.sun.xyz);
@@ -72,6 +73,7 @@ void throughWater(vec3 origin,vec3 direction,float len,float top,float surfaceAc
     vec3 fog=waterAmbient(origin,top,surfaceAccess);
     direct+=weight*fog*(1.-trans);
     if((scene.water.x&WATER_SCATTER)!=0u && guide.x==0. && len>.012 &&
+       all(lessThan(abs(origin),vec3(65000.))) &&
        (top!=DRY || (scene.lightCount>0. && scene.volumeLight.y>0.))) {
         guide=vec2(min(24.,len),luma(weight));
         if(representativeRay)path=encodeWaterPath(origin,direction,guide.x,top==DRY?-4096.:top-scene.tide.z);
@@ -220,15 +222,5 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
     velocity=field.w;
     if(scene.weather.w>0. && geometric.y>.99 && (scene.water.x&WIND_ENABLED)!=0u)
         field.xy+=rainSlope(p,footprint.y)*scene.waveStrength;
-    // Limit only the slope along the projected view. Abruptly switching to the
-    // flat normal at grazing angles turns whole patches into identical mirrors.
-    vec3 tilt=-sign(geometric.y)*vec3(field.x,0,field.y);
-    tilt-=geometric*dot(geometric,tilt);
-    tilt*=inversesqrt(1.+dot(tilt,tilt)/.36);
-    float facing=max(.00001,-dot(d,geometric));
-    vec3 tangent=d+geometric*facing;
-    float along=dot(tangent,tilt);
-    float extra=max(0.,along-.16*facing);
-    float remove=extra*extra/(.14*facing+extra);
-    return normalize(geometric+tilt-tangent*(remove/max(1e-6,dot(tangent,tangent))));
+    return waveNormal(geometric,d,field.xy);
 }

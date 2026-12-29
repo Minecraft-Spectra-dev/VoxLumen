@@ -1,6 +1,7 @@
 package dev.voxlumen;
 
 import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.backend.vulkan.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -16,6 +17,7 @@ public final class PathRenderer implements AutoCloseable {
     private final Accel accel;
     private final Kernels kernels;
     private final Flashback flashback = Flashback.connect();
+    private DistantTerrain distant = new DistantTerrain();
     private final LabPbr materials=new LabPbr();
     private Dynamic dynamic;
     private int dynamicBudget, terrainBudget;
@@ -44,7 +46,7 @@ public final class PathRenderer implements AutoCloseable {
         dynamic = new Dynamic(dynamicBudget);
     }
 
-    public void draw(Minecraft minecraft, boolean showOutline) {
+    public void draw(Minecraft minecraft, boolean showOutline, GpuBufferSlice fog) {
         var game = minecraft.gameRenderer;
         var target = game.mainRenderTarget();
         int width = target.width, height = target.height;
@@ -80,6 +82,12 @@ public final class PathRenderer implements AutoCloseable {
         // Sky reload is a resource event. A world change can also happen at
         // matching coordinates and must never validate the old radiance/meter.
         if (scene == null || resizeTerrain || minecraft.level != world || level.viewArea() != area || state.levelRenderState.shouldResetSkyRenderer) {
+            // Retire both observers before either provider can publish the new world's first tiles.
+            // A view-distance change can replace the ViewArea without rebuilding resident LOD meshes.
+            if (world != null && world != minecraft.level) {
+                distant.close();
+                distant = new DistantTerrain();
+            }
             world = minecraft.level;
             area = level.viewArea();
             if (scene != null) gpu.later(scene::close);
@@ -103,7 +111,8 @@ public final class PathRenderer implements AutoCloseable {
         var frame = available.removeFirst();
         boolean visible = showOutline && !state.guiRenderState.isHudHidden
                 && !state.levelRenderState.cameraRenderState.isPanoramicMode;
-        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config);
+        var layer = distant.collect(minecraft, fog);
+        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config, layer);
         if (materials.refresh(gpu, config.labPbr())) previous=null;
 
         long libGen = RuntimeLibraries.generation();
@@ -168,8 +177,10 @@ public final class PathRenderer implements AutoCloseable {
             previous=null;
 
         var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
+        float limit = Scene.traceDistance(level);
+        if (layer != null) limit = DistantTerrain.nearRange(limit, view.eye().y - minecraft.level.getSeaLevel());
         boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,
-                config, visible, images.isUpscaling(), images.isRayReconstruction(), Scene.traceDistance(level));
+                config, visible, images.isUpscaling(), images.isRayReconstruction(), limit);
         view.writeHandRange(frame.sceneUpload.mapped, frame.dynamicUpload.mapped, dynamic.handStart());
         var state3d = state.levelRenderState;
         var weather = ((Weather.Link) state3d.cameraRenderState).vl$weather();
@@ -183,9 +194,10 @@ public final class PathRenderer implements AutoCloseable {
         if (seek) scene.resetTimeline(contacts);
         double seconds = (state3d.gameTime + (double) state3d.worldPartialTicks) / 20;
         var header = frame.sceneUpload.mapped;
+        if (layer != null) distant.write(minecraft, layer, frame, cmd);
         if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
         previousSeconds = seconds;
-        var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts, kernels);
+        var tlas = scene.build(cmd, frame, level, view, dynamic, seconds, contacts, kernels, limit);
         frame.mark(cmd, FrameStats.Stage.SCENE);
         long exposureTime = frame.exportFrameMillis > 0 ? flashback.outputNanos() : System.nanoTime();
         // Keep metering the first frame while terrain arrives during export warmup.
@@ -254,6 +266,7 @@ public final class PathRenderer implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
+        distant.close();
         var fg = frameGen;
         frameGen = null;
         FrameGen.detach(fg);

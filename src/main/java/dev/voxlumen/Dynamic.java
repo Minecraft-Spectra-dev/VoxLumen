@@ -39,6 +39,7 @@ public final class Dynamic implements VertexConsumer {
     public static final int TEXTURES = 64, WHITE = TEXTURES;
     private static final Direction[] SIDES = Direction.values();
     private final long[] views = new long[TEXTURES];
+    private int textureLimit = TEXTURES;
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
     private final Map<Matrix4f,List<ModelFeatureRenderer.Submit<?>>> banners = new LinkedHashMap<>();
@@ -73,15 +74,19 @@ public final class Dynamic implements VertexConsumer {
         enhancedLava=config.enhancedLava();
         boats.clear();
         vertex = -1;
+        textureLimit = TEXTURES;
         slots.clear();
         typeSlots.clear();
     }
-    public void collect(Minecraft client, ByteBuffer target, Config config) {
+    void collect(Minecraft client, ByteBuffer target, Config config, DistantTerrain.Layer layer) {
         reset(target,client.getAtlasManager(),config);
         textures = client.getTextureManager();
         int block = texture(client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).location());
         if (block != 0) throw new IllegalStateException("VoxLumen needs the 26.4 block texture atlas");
         Arrays.fill(views,1,views.length,views[0]);
+        // Reserve the provider views only for an active LOD frame, before actor
+        // textures are assigned. A new skin must never erase the horizon.
+        if (layer != null) textureLimit = layer.bind(views);
 
         var game = client.gameRenderer;
         var state = game.gameRenderState();
@@ -293,7 +298,7 @@ public final class Dynamic implements VertexConsumer {
     private int texture(Identifier id) {
         Integer known = slots.get(id);
         if (known != null) return known;
-        if (slots.size() >= TEXTURES) { reportLimit(); return WHITE; }
+        if (slots.size() >= textureLimit) { reportLimit(); return WHITE; }
         var view = textures.getTexture(id).textureView();
         if (!(view instanceof VulkanGpuTextureView vk) || vk.isClosed() || (vk.texture().usage() & 16) != 0)
             return WHITE;

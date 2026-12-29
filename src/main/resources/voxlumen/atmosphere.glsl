@@ -21,6 +21,9 @@ float segmentVisibility(float travel,float lengthToHit,float skyAccess) {
     float start=.5*end;
     if(scene.sky.w<.5 || travel+lengthToHit<=start || skyAccess<=0.)return 1.;
     float amount=.16*fogDensity()*airDensity()*smoothstep(0.,.65,skyAccess)*(1.-scene.orbit.w);
+    // With a second atmosphere column, a short vanilla distance must not
+    // squeeze all the haze of a 32-chunk horizon into the first few chunks.
+    if((scene.effects&(1u<<15))!=0u)amount*=min(1.,end/512.);
     float before=1.-amount*smoothstep(start,end,travel);
     float after=1.-amount*smoothstep(start,end,travel+lengthToHit);
     return after/max(1e-5,before);

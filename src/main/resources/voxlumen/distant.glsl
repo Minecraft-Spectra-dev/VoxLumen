@@ -1,0 +1,195 @@
+#ifdef ORBITAL_SKY
+// At orbital heights each SGVK texel can represent thousands of blocks.
+// Filter its projected colour without pulling in the clear colour at the edge.
+vec3 distantAverage(ivec2 p,ivec2 size,vec3 base,float footprint,float z,uint tag) {
+    if(footprint<=64. || tag==7u)return base;
+    vec3 sum=4.*base;
+    float total=4.;
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) {
+        if(x==0 && y==0)continue;
+        ivec2 q=clamp(p+ivec2(x,y),ivec2(0),size-1);
+        float other=lodZ(q,false);
+        if(other<=0. || abs(other-z)>4.*footprint)continue;
+        vec4 adjacent=lodTexel(q,false);
+        if((lodData(adjacent)&7u)!=tag)continue;
+        vec3 c=adjacent.rgb;
+        float w=x*y==0?2.:1.;
+        sum+=c*c*w;
+        total+=w;
+    }
+    return mix(base,sum/total,smoothstep(64.,520.,footprint));
+}
+
+// Blend adjacent, fixed world scales. Scaling the pattern continuously
+// with the eye height would make every formation move during a climb.
+vec4 distantClouds(vec3 d,float t,float slope) {
+    if(scene.cloudLayer.w<=0. || scene.cloudLayer.z<=0.)return vec4(0);
+    float scale=scene.cloudShape.x*(6./35.);
+    float area=2.*scene.upY.w*t*scale/(float(scene.dims.y)*max(slope,.12));
+    float projected=area*float(scene.dims.y)/float(scene.dims.w);
+    float level=clamp(log2(max(1.,projected/.004))/3.,0.,5.);
+    float band=floor(level);
+    vec2 eye=vec2(scene.weatherOrigin)+scene.weatherOffset;
+    vec3 world=d*t+vec3(eye.x,scene.cloudOrigin.z,eye.y);
+    // Use a different part of the lattice at each scale. At the origin a
+    // single phase would repeat the pattern when the altitude grows eightfold.
+    const vec3 shift=vec3(21.41,13.17,27.07);
+    vec3 offset=vec3(12.78,2.8,27.43)+band*shift;
+    float ratio=exp2(-3.*band);
+    vec3 p=world*(scale*ratio);
+    // The finest band still follows the wind and needs sub-block precision.
+    vec3 fine=band==0. ? d*(t*scale)+vec3(6.*scene.orbit.x,scene.cloudOrigin.z*scale,6.*scene.orbit.y) : p;
+    vec4 deck=orbitalClouds(fine+offset,scene.sun.xyz,area*ratio,true);
+    deck.rgb*=deck.a;
+    float blend=smoothstep(.0,1.,fract(level));
+    if(blend>0.) {
+        vec4 coarse=orbitalClouds(p*.125+offset+shift,scene.sun.xyz,area*ratio*.125,true);
+        coarse.rgb*=coarse.a;
+        deck=mix(deck,coarse,blend);
+    }
+    return deck;
+}
+#endif
+
+// A camera miss may still be a first surface. Feed it to the same path as
+// the block mesh, before accumulating air, reflection or diffuse lighting.
+bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,inout Surface hit) {
+    if(!lodEnabled() || !lodMaterials())return false;
+    ivec2 size=lodSize(false);
+    vec2 uv=(vec2(pixel)+.5+scene.jitter.xy)/vec2(scene.dims.xy);
+    ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
+    float z=lodZ(c,false);
+    if(z<=0. || !reachesSky(origin,d,scene.forwardFar.w))return false;
+    float forward=dot(scene.forwardFar.xyz,d);
+    if(forward<=0.)return false;
+    float t=(z-dot(origin,scene.forwardFar.xyz))/forward;
+    if(t<=BIAS)return false;
+    vec4 texel=lodTexel(c,false);
+    vec3 surface=distantPoint(c,size,z);
+    lodSurface(texel,surface,d,t,hit);
+    // The receiver is sampled at a full-size pixel centre, the ray at a
+    // jittered subpixel. Re-intersect just that face, never the next bank.
+    float footprint=2.*z*scene.upY.w/float(size.y);
+    float slope=dot(hit.face,d);
+    if(abs(slope)>.025) {
+        float corrected=dot(hit.face,surface-origin)/slope;
+        if(corrected>BIAS && abs(corrected-t)<min(.05*t,footprint/abs(slope)))
+            hit.distance=corrected;
+    }
+#ifdef ORBITAL_SKY
+    if(scene.orbit.w>0.)hit.base=distantAverage(c,size,hit.base,footprint,z,lodData(texel)&7u);
+#endif
+    return true;
+}
+
+// Refraction can reach a submerged face only a few texels wide. Refine the
+// hardware hit against the unblended bed, or recover it in a gap in the mesh.
+// The depth *behind* the water is projected along the transmitted direction.
+bool lodBed(vec3 p,vec3 d,float minT,float limit,bool found,inout Surface bed) {
+    if(!lodOpaqueLayer() || limit<=minT || (scene.curve.x==0. && d.y>=-.01))return found;
+    if(found && dot(p+d*bed.distance,p+d*bed.distance)<scene.forwardFar.w*scene.forwardFar.w)return true;
+    ivec2 size=lodSize(true);
+    float t=found?bed.distance:0.;
+    for(int i=0;i<3;i++) {
+        ivec2 c;
+        if(!lodProject(p+t*d,size,c))break;
+        float z=lodZ(c,true);
+        if(z<=0.)break;
+        vec4 texel=lodTexel(c,true);
+        uint tag=lodData(texel)&7u;
+        if(tag==6u)break;
+        vec3 b=distantPoint(c,size,z);
+        if(dot(b,b)<scene.forwardFar.w*scene.forwardFar.w)break;
+        // At the limb a neighbouring bed texel can be higher in camera Y
+        // while remaining below the water in the local tangent frame.
+        vec3 up=lodFace(1u,b);
+        float vertical=dot(up,d),height=dot(b-p,up);
+        if(vertical>=-.01 || height>=0.)break;
+        vec3 n=tag==1u ? up : lodFace(tag,b);
+        float slope=dot(n,d);
+        float next=slope<-.05?dot(b-p,n)/slope:height/vertical;
+        if(next<=minT || next>limit)break;
+        float pixel=2.*z*scene.upY.w/float(size.y);
+        if(abs(next-t)<max(.035,pixel)) {
+            vec3 point=p+next*d;
+            if(abs(dot(point,scene.forwardFar.xyz)-z)>.5+pixel*3.)break;
+            // At grazing incidence the height estimate can project onto a
+            // side wall without ever crossing it. Keep the measured bed.
+            if(found && tag>=2u && tag<6u && slope>=-.05 &&
+                    abs(dot(point-b,n))>max(.012,z*1.e-6))break;
+            lodSurface(texel,b,d,next,bed);
+            return true;
+        }
+        t=next;
+    }
+    return found;
+}
+
+// A complete cloud column is already integrated in the sky map. Use its
+// premultiplied light as well as its opacity when looking down onto LODs.
+bool crossesClouds(vec3 d,float travel,float distance) {
+    return lodEnabled() && travel==0. && distance>scene.forwardFar.w && scene.cloudOrigin.z>scene.cloudLayer.x
+            && scene.cloudOrigin.z+d.y*distance<scene.cloudLayer.x;
+}
+
+// Integrate only the extra column beyond the ordinary segment. The camera
+// and all of its lighting paths then see the same atmospheric throughput.
+void distantHaze(vec3 d,float travel,float distance,inout vec3 direct,inout vec3 weight) {
+    if(!lodEnabled() || scene.sky.w<.5 || travel+distance<=scene.forwardFar.w)return;
+    float haze=fogDensity()*airDensity();
+    float slope=abs(d.y);
+    float column=min(distance,travel+distance-scene.forwardFar.w)/(1.+abs(distance*d.y)/460.);
+    float air=column*haze;
+    // Continue the near clear-air extinction (~0.16 per 512 blocks).
+    // Rain and thunder retain their own, much shorter visibility ranges.
+    float optical=2.3*(1.-exp(-air*.00014));
+    float visibility=exp(-optical-air*(.0024*scene.weather.x+.0028*scene.weather.y));
+    vec3 fog=skyLight(d,false);
+    vec4 layer=vec4(0);
+    if(crossesClouds(d,travel,distance) && scene.orbit.w<1.)layer=cloudAt(d);
+#ifdef ORBITAL_SKY
+    float y=scene.cloudOrigin.z;
+    if(scene.orbit.w>0. && crossesClouds(d,travel,distance) && d.y<-.001) {
+        float h=max(y-scene.cloudLayer.x-scene.cloudLayer.y,1.);
+        float t=h/slope;
+        float sun=scene.sun.y;
+        if(scene.curve.x>0.) {
+            CloudShell shell=cloudShell(d,false);
+            t=min(distance,shellDistance(shell,slope));
+            vec3 up=terrainRotate(vec3(0,1,0),terrainFrame(d*t));
+            sun=dot(scene.sun.xyz,up);
+        }
+        vec4 deck=distantClouds(d,t,slope);
+        float day=smoothstep(-.155,.29,sun);
+        float dusk=smoothstep(-.31,-.045,sun)*(1.-smoothstep(.025,.36,sun));
+        vec3 light=mix(vec3(.007,.010,.024)*nightBrightness(),vec3(1),day);
+        light*=mix(vec3(1),vec3(1.3,.72,.42),dusk*(.45+.55*max(dot(d,scene.sun.xyz),0.)));
+        float space=smoothstep(25000.,125000.,y);
+        vec3 rim=mix(vec3(.52,.71,1.),mix(vec3(.12,.34,.73),vec3(.06,.17,.38),
+                smoothstep(.02,.5,slope)),space)*light;
+        fog=mix(fog,rim,scene.orbit.w);
+        visibility=mix(visibility,exp(-.16*haze/max(slope,.02)),scene.orbit.w);
+        deck.rgb*=light;
+        layer=mix(layer,deck,scene.orbit.w);
+    }
+#endif
+    direct+=weight*((1.-visibility)*fog+visibility*layer.rgb);
+    weight*=visibility*(1.-layer.a);
+}
+
+// Only used when an optional renderer could supply a finished image but
+// its material pipeline was unavailable. Do not relight a baked image.
+vec3 cameraBackground(ivec2 pixel,vec3 d,inout float depth,inout uint packed) {
+    if(!lodEnabled() || lodMaterials())return skyLight(d,true);
+    ivec2 size=lodSize(false);
+    vec2 uv=(vec2(pixel)+.5+scene.jitter.xy)/vec2(scene.dims.xy);
+    ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
+    float z=lodZ(c,false);
+    if(z<=0.)return skyLight(d,true);
+    if(scene.distantMode!=0u) {
+        depth=length(distantPoint(c,size,z));
+        packed=encodeNormal(vec3(0,1,0));
+    }
+    vec3 baked=lodTexel(c,false).rgb;
+    return baked*baked;
+}

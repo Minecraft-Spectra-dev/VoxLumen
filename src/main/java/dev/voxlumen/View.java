@@ -193,9 +193,6 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (e.progressive()) flags |= Frame.PROGRESSIVE;
         if (e.restirGI()) flags |= Frame.RESTIR_GI;
         if (cfg.stageDebug()) flags |= Frame.STAGE_DEBUG;
-        // The high bits are unused by material controls. Zero keeps the baked fill path.
-        if (e.rtao() && e.aoStrength()>0 && e.fillLightStrength()>0 && cfg.bounces()>=2)
-            flags |= (e.aoStrength()<<Frame.AO_STRENGTH_SHIFT) | (e.aoRadius()<<Frame.AO_RADIUS_SHIFT);
         if (cfg.water().vanilla()) flags |= Frame.VANILLA_WATER;
         // Bits 4..5 carry the sky occlusion level. Keep these in the cached view.
         flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);
@@ -210,6 +207,11 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat(lens.depthOfField()?lens.dofStrength()*.01f:0)
            .putFloat(lens.autoFocus()?0:1f/lens.focusDistance())
            .putFloat(lens.catEye()?lens.catEyeStrength()*.01f:0).putFloat(0);
+        // Keep AO independent of both distant terrain flags and the reflection limit.
+        if (e.rtao() && e.aoStrength()>0 && e.fillLightStrength()>0 && cfg.bounces()>=2)
+            out.putFloat(e.aoStrength()*.01f).putFloat(e.aoRadius()*.01f);
+        else out.putLong(0);
+        out.putLong(0);
     }
 
     boolean underWater() { return medium == CameraMedium.WATER; }

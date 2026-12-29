@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, glareSource, glare;
+    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, lodMesh, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
     private long stageDebug;
@@ -58,6 +58,7 @@ final class Kernels implements AutoCloseable {
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
         airPrimary = gpu.pipeline(layout, "air_primary");
         shore = gpu.pipeline(layout, "shore");
+        lodMesh = gpu.pipeline(layout, "lod_mesh");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -544,6 +545,21 @@ final class Kernels implements AutoCloseable {
         }
     }
 
+    void distantMesh(VkCommandBuffer cmd, Frame frame, long[] views, Gpu.Buffer vertices, int columns, int rows) {
+        try (var s = MemoryStack.stackPush()) {
+            var writes = VkWriteDescriptorSet.calloc(4, s);
+            for (int i = 0; i < 4; i++) writes.get(i).sType$Default().dstSet(frame.distantSet)
+                    .dstBinding(i + 1).descriptorType(RayLayout.type(i + 1));
+            writeBuffer(s, writes.get(0), frame.scene);
+            writeTextures(s, writes.get(1), writes.get(2), views);
+            writeBuffer(s, writes.get(3), vertices);
+            vkUpdateDescriptorSets(gpu.d, writes, null);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.distantSet), null);
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(columns, rows));
+            dispatch(cmd, lodMesh, columns, rows);
+        }
+    }
+
     private Gpu.Buffer bind(VkCommandBuffer cmd, Frame frame, Accel.Structure tlas, long[] views, Images images,
                             boolean odd, boolean bounce, boolean wet) {
         try (var s = MemoryStack.stackPush()) {
@@ -814,6 +830,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);
         vkDestroyPipeline(gpu.d, shore, null);
+        vkDestroyPipeline(gpu.d, lodMesh, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
         vkDestroyPipeline(gpu.d, clouds, null);

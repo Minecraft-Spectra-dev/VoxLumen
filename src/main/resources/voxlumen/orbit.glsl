@@ -25,9 +25,9 @@ vec3 orbitalStars(vec3 d,vec3 light,bool endSky,float space) {
 // Shade the cloud tops with a finite difference towards the star. Rotate the
 // lattice between octaves with a periodic integer transform, and drop detail
 // as the projected footprint stretches towards the limb.
-vec3 cloudSea(vec3 pos,vec3 light,float footprint,bool endSky) {
-    vec3 sea=endSky ? vec3(.018,.009,.067) : vec3(.025,.084,.19);
-    if(scene.cloudLayer.w<=0. || scene.cloudLayer.z<=0.) return sea;
+vec4 orbitalClouds(vec3 pos,vec3 light,float footprint,bool terrain) {
+    if(scene.cloudLayer.w<=0. || scene.cloudLayer.z<=0.) return vec4(0);
+    float pixelSize=footprint;
     float f=0., grad=0., amp=.56;
     vec3 drift=vec3(noiseAt(pos+17.2),noiseAt(pos.yzx+9.3),noiseAt(pos.zxy+31.1));
     pos+=.82*(drift-.5);
@@ -47,19 +47,46 @@ vec3 cloudSea(vec3 pos,vec3 light,float footprint,bool endSky) {
     }
     float v=clamp(.56+.92*f+.52*grad,0.,1.);
     vec3 deck=mix(vec3(.092,.102,.149),vec3(1.44,1.36,1.32),v*v);
-    float cover=smoothstep(-.36,.21,f+scene.cloudLayer.z*1.5-.42);
+    // The opaque backdrop hides empty space. Above actual terrain the same
+    // coverage slider must leave gaps, including when the last octave filters out.
+    // The folded octave has a positive mean after interpolation. Centre
+    // coverage on the slider so a half-covered world still has clear regions.
+    float cover=terrain ? smoothstep(-.125,.125,f-.065+.85*(scene.cloudLayer.z-.5))
+                        : smoothstep(-.36,.21,f+scene.cloudLayer.z*1.5-.42);
+    if(terrain)cover=mix(cover,scene.cloudLayer.z,smoothstep(.45,1.4,pixelSize));
     float opacity=(1.-exp2(-5.5*scene.cloudLayer.w))*smoothstep(0.,.19,scene.cloudLayer.z)*cover;
-    return mix(sea,endSky ? deck*vec3(.39,.31,.72) : deck,opacity);
+    return vec4(deck,opacity);
+}
+
+// Use one shell for the visible limb and the cloud intersection on real
+// terrain. SGVK can place the curvature origin under a detached player.
+struct CloudShell {
+    float radius, height, cosine, dip;
+};
+CloudShell cloudShell(vec3 d,bool endSky) {
+    float top=scene.cloudLayer.x+scene.cloudLayer.y;
+    float h=endSky ? max(1000.,108000.+scene.cloudOrigin.z) : max(scene.cloudOrigin.z-top,1.);
+    float R=11300000., cosine=d.y;
+    if(!endSky && scene.curve.x>0.) {
+        R=scene.curve.x+top-scene.seaLevel;
+        vec2 offset=scene.curve.zw-clamp(scene.curve.zw,vec2(-scene.curve.y),vec2(scene.curve.y));
+        vec3 eye=vec3(offset.x,R+h,offset.y);
+        float r=length(eye);
+        cosine=dot(eye,d)/r;
+        h+=dot(offset,offset)/(r+eye.y);
+    }
+    // Factor the discriminant to preserve the rim close to the shell.
+    return CloudShell(R,h,cosine,sqrt(h*(2.*R+h))/(R+h));
+}
+float shellDistance(CloudShell shell,out float incidence) {
+    incidence=sqrt(max(0.,(shell.cosine+shell.dip)*(shell.cosine-shell.dip)));
+    return shell.height*(1.+shell.radius/(shell.radius+shell.height))/max(.00001,incidence-shell.cosine);
 }
 
 vec3 orbitalSky(vec3 d,bool endSky) {
-    float h=endSky ? max(1000.,108000.+scene.cloudOrigin.z) :
-                    max(scene.cloudOrigin.z-scene.cloudLayer.x-scene.cloudLayer.y,1.);
-    const float R=11300000.;
-    float r=R+h;
-    // Factor the discriminant to preserve the rim close to the cloud shell.
-    float dip=sqrt(h*(2.*R+h))/r;
-    float s=d.y+dip;
+    CloudShell shell=cloudShell(d,endSky);
+    float h=shell.height, dip=shell.dip;
+    float s=shell.cosine+dip;
     // Switch cloud representations above the layer, then thin the atmosphere
     // independently so the sky at ordinary flight altitudes stays blue.
     float space=endSky ? 1. : smoothstep(3000.,95000.,h);
@@ -70,6 +97,14 @@ vec3 orbitalSky(vec3 d,bool endSky) {
     vec3 illumination=mix(vec3(.007,.010,.024)*nightBrightness(),vec3(1.),day);
     illumination=mix(illumination,vec3(.91,.32,.20),dusk*(.22+.7*sun));
     vec3 edge=mix(vec3(.52,.71,1.),vec3(1.4,1.24,1.24),.44+.51*sun);
+    // Project the atmospheric thickness into view space. A fixed angular
+    // halo would eventually outgrow the entire world when zooming out.
+    if(!endSky && scene.curve.x>0.) {
+        float r=shell.radius+h;
+        float scale=max(1.,dip*r*(r/shell.radius)/520000.);
+        s*=scale;
+        edge=mix(edge,vec3(.075,.22,.44),space);
+    }
     float air=max(0.,s);
     vec3 scatter=vec3(.048,.173,.46)*exp2(-air*24.)+vec3(.012,.022,.039)*exp2(-air*7.);
     scatter+=edge*exp2(-air*75.);
@@ -79,12 +114,14 @@ vec3 orbitalSky(vec3 d,bool endSky) {
     if(s>=0.) {
         color=orbitalStars(d,light,endSky,space)*smoothstep(.0,.143,s)+scatter*illumination;
     } else {
-        float w=sqrt(max(0.,s*(d.y-dip)));
-        float t=h*(1.+R/r)/(-d.y+w);
+        float w;
+        float t=shellDistance(shell,w);
         float scale=scene.cloudShape.x/35.;
         vec3 p=d*(t*scale)+vec3(scene.orbit.x,0,scene.orbit.y)+vec3(12.78,2.8,27.43);
         float pixel=2.*scene.upY.w/float(scene.dims.y);
-        vec3 c=cloudSea(p,light,pixel*t*scale/max(w,.12),endSky);
+        vec3 sea=endSky ? vec3(.018,.009,.067) : vec3(.025,.084,.19);
+        vec4 cloud=orbitalClouds(p,light,pixel*t*scale/max(w,.12),false);
+        vec3 c=mix(sea,endSky ? cloud.rgb*vec3(.39,.31,.72) : cloud.rgb,cloud.a);
         vec3 haze=mix(vec3(.71,.85,1.02),vec3(1.4,1.12,1.1),.37+.56*sun);
         if(endSky) haze*=vec3(.65,.44,.96);
         color=mix(c,haze,exp2(s*7.4));

@@ -143,6 +143,19 @@ float apron(vec2 local){
     vec2 distanceToEye=abs(local-scene.tide.xy);
     return 1.-smoothstep(10.5,13.85,max(distanceToEye.x,distanceToEye.y));
 }
+vec3 waveNormal(vec3 geometric,vec3 d,vec2 field) {
+    // Limit only the slope along the projected view. Abruptly switching to the
+    // flat normal at grazing angles turns whole patches into identical mirrors.
+    vec3 tilt=-sign(geometric.y)*vec3(field.x,0,field.y);
+    tilt-=geometric*dot(geometric,tilt);
+    tilt*=inversesqrt(1.+dot(tilt,tilt)/.36);
+    float facing=max(.00001,-dot(d,geometric));
+    vec3 tangent=d+geometric*facing;
+    float along=dot(tangent,tilt);
+    float extra=max(0.,along-.16*facing);
+    float remove=extra*extra/(.14*facing+extra);
+    return normalize(geometric+tilt-tangent*(remove/max(1e-6,dot(tangent,tangent))));
+}
 vec4 swellAt(vec2 relative,float exposure,vec2 footprint) {
     vec4 swell=windBand(relative,0,footprint);
     vec4 wind=windBand(relative+swell.xy*1.2,1,footprint);

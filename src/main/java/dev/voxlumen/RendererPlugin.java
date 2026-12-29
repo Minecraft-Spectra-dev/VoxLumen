@@ -5,6 +5,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -36,13 +37,36 @@ public final class RendererPlugin implements IMixinConfigPlugin {
         return enabled(mixin, SODIUM, SODIUM_ACTIVE);
     }
 
+    private boolean mainConfig;
+
     @Override public void onLoad(String pkg) {
-        if (!SODIUM || !pkg.equals("dev.voxlumen.mixin")) return;
+        mainConfig = pkg.equals("dev.voxlumen.mixin");
+        if (!SODIUM || !mainConfig) return;
         var log = LoggerFactory.getLogger("VoxLumen");
         if (SODIUM_ACTIVE) log.info("Using Sodium terrain meshes for ray tracing");
         else log.warn("Ray tracing disabled. VoxLumen requires Sodium 0.9.4+mc26.4 without Iris, or vanilla terrain.");
     }
-    @Override public List<String> getMixins() { return List.of(); }
+    @Override public List<String> getMixins() {
+        if (!mainConfig || (SODIUM && !SODIUM_ACTIVE)) return List.of();
+        var mixins = new ArrayList<String>();
+        if (SODIUM_ACTIVE && LOADER.isModLoaded("sgvulkanite")) {
+            mixins.add("VulkaniteDepthMixin");
+            mixins.add("sg.SgPipelineMixin");
+            mixins.add("sg.SgPassMixin");
+            if (LOADER.getModContainer("sgvulkanite").filter(SgHeightApi::supports).isPresent()) {
+                mixins.add("sg.SgTileDataMixin");
+                mixins.add("sg.SgMeshMixin");
+                mixins.add("sg.SgTileLifeMixin");
+            }
+        }
+        if (LOADER.getModContainer("distanthorizons")
+                .filter(mod -> "3.5.0".equals(mod.getMetadata().getVersion().getFriendlyString())).isPresent()) {
+            mixins.add("dh.DhTerrainMixin");
+            mixins.add("dh.DhFogMixin");
+            mixins.add("dh.DhHeightMixin");
+        }
+        return mixins;
+    }
     @Override public String getRefMapperConfig() { return null; }
     @Override public void acceptTargets(Set<String> mine, Set<String> others) {}
     @Override public void preApply(String name, ClassNode target, String mixin, IMixinInfo info) {}

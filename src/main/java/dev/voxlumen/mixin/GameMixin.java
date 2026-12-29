@@ -69,7 +69,7 @@ abstract class GameMixin {
             }
         }
         RenderSystem.isRenderingLevel = true;
-        try { vl$renderer.draw(minecraft,outline); }
+        try { vl$renderer.draw(minecraft,outline,fog); }
         finally { RenderSystem.isRenderingLevel = false; }
     }
 
@@ -101,7 +101,9 @@ abstract class GameMixin {
     private void vl$endHud(CallbackInfo ci) { useUiLightmap=false; }
 
     @Redirect(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/Lightmap;render(Lnet/minecraft/client/renderer/state/LightmapRenderState;)V"))
-    private void vl$noRasterLightmap(Lightmap owner, LightmapRenderState state) {}
+    private void vl$noRasterLightmap(Lightmap owner, LightmapRenderState state) {
+        if (DistantTerrain.INSTALLED) owner.render(state);
+    }
 
     @Inject(method="applyPostEffects", at=@At("HEAD"), cancellable=true)
     private void vl$noScenePost(CallbackInfo ci) { ci.cancel(); }

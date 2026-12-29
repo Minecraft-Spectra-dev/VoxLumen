@@ -33,6 +33,11 @@ public final class Checks {
         MenuChecks.run();
         FlashbackChecks.run();
         SodiumTerrainChecks.run();
+        DistantHorizonsChecks.run();
+        SeedGenVulkaniteChecks.run();
+        SgMaterialsChecks.run();
+        SgHeightChecks.run();
+        DhHeightChecks.run();
         testIndigoStream();
         TerrainProbe.checkCpu();
         WaterChecks.run();
@@ -811,22 +816,32 @@ public final class Checks {
         check(!cfg.leafCulling(),"Leaf culling must be opt-in for existing worlds");
         var aoView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
         View.writeEffects(aoView,cfg);
-        int base=aoView.getInt(0)&0xffff;
+        int base=aoView.getInt(0), ambient=Frame.AO-Frame.EFFECTS;
+        check(Frame.AO==Frame.LENS+16 && ambient+16==Frame.EFFECT_BYTES && aoView.position()==Frame.EFFECT_BYTES,
+                "RTAO must keep the lens, reflection depth and volume offsets distinct");
         check(cfg.effects().rtao() && cfg.effects().aoStrength()==70 && cfg.effects().aoRadius()==100 &&
-                aoView.getInt(0)==(base|(70<<16)|(100<<23)), "RTAO defaults and GPU layout");
+                aoView.getFloat(ambient)==.7f && aoView.getFloat(ambient+4)==1f && aoView.getLong(ambient+8)==0,
+                "RTAO defaults and GPU layout");
         var ao=cfg.properties();
         ao.setProperty("aoStrength","108");
         ao.setProperty("aoRadius","300");
         View.writeEffects(aoView.clear(),Config.parse(ao));
-        check(aoView.getInt(0)==(base|(100<<16)|(250<<23)),"RTAO range overlaps material flags");
+        check(aoView.getInt(0)==base && aoView.getFloat(ambient)==1f && aoView.getFloat(ambient+4)==2.5f,
+                "RTAO range overlaps material flags");
         ao.setProperty("stageDebug","true");
         View.writeEffects(aoView.clear(),Config.parse(ao));
-        check(aoView.getInt(0)==(base|(100<<16)|(250<<23)|Frame.STAGE_DEBUG), "Debug flag overlaps RTAO");
+        check(aoView.getInt(0)==(base|Frame.STAGE_DEBUG) && aoView.getFloat(ambient)==1f &&
+                aoView.getFloat(ambient+4)==2.5f, "Debug flag overlaps RTAO");
+        ao.setProperty("restirGI","true");
+        View.writeEffects(aoView.clear(),Config.parse(ao));
+        check(aoView.getInt(0)==(base|Frame.STAGE_DEBUG|Frame.RESTIR_GI) &&
+                (aoView.getInt(0)&(DistantTerrain.ENABLED|DistantTerrain.FORWARD_Z|DistantTerrain.OPAQUE|DistantTerrain.RAY_MESH))==0,
+                "GI and stage debug must not activate distant terrain");
         for(String key:List.of("rtao","aoStrength","fillLightStrength","bounces")) {
             var disabled=cfg.properties();
             disabled.setProperty(key,key.equals("rtao")?"false":key.equals("bounces")?"1":"0");
             View.writeEffects(aoView.clear(),Config.parse(disabled));
-            check(aoView.getInt(0)==base,"Unexpected RTAO with "+key+" disabled");
+            check(aoView.getInt(0)==base && aoView.getLong(ambient)==0,"Unexpected RTAO with "+key+" disabled");
         }
         var legacy = new Properties();
         for (int i = 0; i <= 3; i++) for (boolean enabled : List.of(false, true)) {
@@ -1709,7 +1724,8 @@ public final class Checks {
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
-                    && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID), "Vertex or scene ABI " + offsets);
+                    && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
+                    && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);
         }
     }
 }

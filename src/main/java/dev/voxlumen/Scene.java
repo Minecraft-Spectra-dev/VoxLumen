@@ -63,10 +63,10 @@ final class Scene implements AutoCloseable {
         var area=renderer.viewArea();
         return area==null ? 32f : area.getViewDistance()*16f;
     }
-    private int select(LevelRenderer renderer,Vec3 eye,int dynamicCount) {
+    private int select(LevelRenderer renderer,Vec3 eye,int dynamicCount,float limit) {
         pending.clear(); buildList.clear();
         // Include sections whose center is outside the far plane but a corner is inside.
-        double radius=traceDistance(renderer)+14;
+        double radius=limit+14;
         // Apply accepted Sodium builds and removals together, before validating the resident set.
         Iterable<?> visible=RendererPlugin.SODIUM_ACTIVE ? SodiumTerrain.sections() : renderer.visibleSections();
         var it=resident.keySet().iterator();
@@ -153,7 +153,8 @@ final class Scene implements AutoCloseable {
             int asOffset=FreeList.padded(dataBytes);
             var build=accel.new Build(s,false,t.quads(),t.opaque(),false);
             var slice=arena.allocate((long)asOffset+build.bytes);
-            if (slice==null || old==null && resident.size()>=Frame.MAX_INSTANCES-3) {
+            // Reserve actor, self, hand and distant-terrain instances.
+            if (slice==null || old==null && resident.size()>=Frame.MAX_INSTANCES-4) {
                 if (slice!=null) slice.release();
                 makeSpace(eye,c.score,old==null?null:c.section);
                 break;
@@ -177,14 +178,15 @@ final class Scene implements AutoCloseable {
     }
 
     Accel.Structure build(VkCommandBuffer cmd,Frame frame,LevelRenderer renderer,View view,Dynamic geometry,
-                          double seconds,WaterContacts.Snapshot events,Kernels kernels) {
+                          double seconds,WaterContacts.Snapshot events,Kernels kernels,float limit) {
         Vec3 eye=view.eye();
         accel.begin();
         lights.reset(config.effects().portalGlow()*.01f,eye.x,eye.y,eye.z);
         if(config.handLighting()) geometry.addLights(lights);
         int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
-        int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)));
-        accel.ensureIndices(cmd,max);
+        int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)),limit);
+        int lodQuads=frame.distant.plan(frame.sceneUpload.mapped,view.size());
+        accel.ensureIndices(cmd,Math.max(max,lodQuads));
         // At most 32 section builds share this short-lived stack frame. Reuse the layouts
         // used by the size query instead of asking the driver to size each BLAS twice.
         try (var s=MemoryStack.stackPush()) {
@@ -241,9 +243,14 @@ final class Scene implements AutoCloseable {
             int wf=frame.sceneUpload.mapped.getInt(Frame.WATER_OFFSET)|WaterPass.NO_WORLD_ACTORS;
             frame.sceneUpload.mapped.putInt(Frame.WATER_OFFSET,wf);
         }
-        lights.append(frame.sceneUpload.mapped);
-        frame.uploadScene(cmd,tiles);
-        Accel.uploadsReady(cmd);
+        try (var s=MemoryStack.stackPush()) {
+            var build=lodQuads==0 ? null : accel.new Build(s,false,lodQuads,lodQuads,true);
+            var blas=build==null ? null : frame.distant.attach(frame,build);
+            lights.append(frame.sceneUpload.mapped);
+            frame.uploadScene(cmd,tiles);
+            Accel.uploadsReady(cmd);
+            if(build!=null)frame.distant.record(cmd,frame,kernels,geometry.views(),build,blas);
+        }
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
         Accel.topReady(cmd);

@@ -8,7 +8,7 @@ VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径
 
 需要 **Minecraft 26.4.x**、**Fabric Loader 0.20.1+**、**Java 25+** 和支持 Vulkan 硬件光追的显卡。只需在客户端安装，无需 Fabric API 或光影包。
 
-开发版可与 **Sodium 0.9.4**（MC 26.4）一起使用。其他 Sodium 版本或同时安装 Iris 时会停用光追。使用正式版 0.0.4 时请移除 Sodium。
+开发版可搭配 Flashback、Distant Horizons 或 SeedGen Vulkanite（需 Sodium 和 Fabric API）。Sodium 仅支持 **0.9.4（MC 26.4）**，其他版本或同时安装 Iris 时会停用光追。使用正式版 0.0.4 时请移除 Sodium。
 
 1. 从发布页的 **Assets** 下载 `.jar` 文件，放入游戏实例的 `mods/` 目录。升级时移除旧版。
 2. 打开 **选项 → 视频设置**，确认渲染后端为 **Vulkan**。如果切换了后端，请重启游戏。

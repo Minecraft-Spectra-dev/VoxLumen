@@ -61,11 +61,18 @@ struct Surface {
     float smoke; vec4 glow; float fireDepth; uint fireGuide;
     float skyAccess,shade; // baked occlusion on solids, animated crest mask on open water
     bool animated;
+#ifdef LOD_PATHS
+    float blockLight;
+#endif
 };
 #ifdef LAB_PBR
 void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,inout vec2 uv,inout Surface hit);
 #endif
 const uint NO_OWNER=0x3ffffffu;
+#ifdef LOD_PATHS
+void lodSurface(vec4 texel,vec3 p,vec3 ray,float t,inout Surface hit);
+vec4 lodDetail(vec3 p,vec4 coarse,float footprint);
+#endif
 uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
     return (instance<<12)|((flags>>12)&4095u);
@@ -421,6 +428,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.glow=vec4(0);
     hit.fireDepth=0.;
     hit.fireGuide=0u;
+#ifdef LOD_PATHS
+    hit.blockLight=0.;
+#endif
 #ifdef TRACE_FIRE
     if(volumes && front.entry<limit) {
         hit.glow=integrateFire(front,p,d,minT,limit,primary);
@@ -440,6 +450,18 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
     uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
     triangle(id,rayQueryGetIntersectionGeometryIndexEXT(q,true),prim,a,b,c);
+#ifdef LOD_PATHS
+    // The LOD BLAS has one opaque group. Its instance has a tagged count,
+    // so ordinary translucent groups keep their original vertex offsets.
+    if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+        vec4 material=unpackUnorm4x8(a.color);
+#ifndef LOD_DIFFUSE
+        material=lodDetail(p+d*limit,material,a.u);
+#endif
+        lodSurface(material,p+d*limit,d,limit,hit);
+        return true;
+    }
+#endif
     vec2 bc=rayQueryGetIntersectionBarycentricsEXT(q,true);
     vec3 weights=vec3(1-bc.x-bc.y,bc);
     vec3 n=normalize(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)));

@@ -35,7 +35,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
+            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "lod_mesh", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
             "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
@@ -367,6 +367,14 @@ public final class ArchiveVerifier {
                     && names.contains("dev/voxlumen/RendererPlugin.class")
                     && clientMixins.asList().stream().anyMatch(el -> "SodiumNoticeMixin".equals(el.getAsString())),
                     "Missing Sodium fallback or title warning");
+            for (var shader : List.of("terrain.vsh", "terrain.fsh"))
+                require(names.contains("assets/voxlumen/shaders/dh/" + shader), "Missing DH terrain shader " + shader);
+            for (var name : List.of("DistantTerrain", "DistantHorizons", "DhMaterials", "SeedGenVulkanite",
+                    "SgMaterials", "SgShader", "DistantMesh", "DistantOpaque", "DistantHeights", "SgHeightApi",
+                    "SgHeightTiles", "DhHeightTiles", "mixin/VulkaniteDepthMixin", "mixin/sg/SgPipelineMixin",
+                    "mixin/sg/SgPassMixin", "mixin/sg/SgMeshMixin", "mixin/sg/SgTileLifeMixin", "mixin/sg/SgTileDataMixin",
+                    "mixin/dh/DhTerrainMixin", "mixin/dh/DhFogMixin", "mixin/dh/DhHeightMixin"))
+                require(names.contains("dev/voxlumen/" + name + ".class"), "Missing LOD bridge " + name);
             for (JsonElement el : clientMixins) {
                 String name = el.getAsString();
                 require(names.contains(pkg + "/" + name + ".class"), "Missing mixin " + name);

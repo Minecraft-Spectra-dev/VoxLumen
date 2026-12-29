@@ -1,0 +1,131 @@
+package dev.voxlumen;
+
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+
+/** Material outputs for the SGVK pipelines selected by SgMaterials. Keep the
+ * provider's mesh decoding, visibility, atlas sampling and biome blending. */
+enum SgShader {
+    SHADE, OPAQUE, TRANSLUCENT, MODEL, COMPOSITE, POST;
+
+    static SgShader pass(String path) {
+        return switch (path) {
+            case "pipeline/lod_shade", "pipeline/lod_shade_arena" -> SHADE;
+            case "pipeline/lod_opaque", "pipeline/lod_opaque_solid",
+                    "pipeline/lod_opaque_exact", "pipeline/lod_opaque_solid_exact" -> OPAQUE;
+            case "pipeline/lod_translucent", "pipeline/lod_translucent_tiles",
+                    "pipeline/lod_translucent_exact", "pipeline/lod_translucent_tiles_exact" -> TRANSLUCENT;
+            case "pipeline/lod_model", "pipeline/lod_model_exact" -> MODEL;
+            case "pipeline/lod_half_composite", "pipeline/lod_half_composite_plain" -> COMPOSITE;
+            case "pipeline/lod_ao", "pipeline/lod_edge", "pipeline/lod_beam", "pipeline/lod_beam_exact",
+                    "pipeline/lod_dark" -> POST;
+            default -> null;
+        };
+    }
+
+    // Ordinary surfaces use DH's face and light layout. For an emitter,
+    // store the exact model emission in bits 3..6 and outdoor light in bit 7.
+    private static final String OUTPUT = """
+            uint vlKind = vlWater ? 6u : min(vlFace, 5u);
+            uint vlSky = ((vlLight & 15u) * 7u + 7u) / 15u;
+            uint vlBlock = (((vlLight >> 4u) & 15u) * 3u + 7u) / 15u;
+            uint vlTag = vlEmission != 0u ? 7u | (vlEmission << 3u) | ((vlLight & 8u) << 4u)
+                                         : vlKind | (vlSky << 3u) | (vlBlock << 6u);
+            fragColor = vec4(color.rgb, float(vlTag) / 255.);
+            return;
+            """;
+
+    private static final String VISIBILITY = """
+            uint vlFace = face;
+            uint vlLight = light;
+            uint vlEmission = (flags >> 8u) & 15u;
+            bool vlWater = (flags & 4096u) != 0u;
+            """;
+    private static final String DIRECT = """
+            uint vlFace = uint(maskTile.w);
+            uint vlLight = lightData == 0u ? 15u : lightData;
+            uint vlEmission = (lightData >> 12u) & 15u;
+            bool vlWater = (faceData.x & (1u << 21u)) != 0u;
+            """;
+    private static final String MODEL_FACE = """
+            uint vlFace = (modelBits.y >> 8u) & 7u;
+            uint vlLight = (modelBits.y & 0x80000000u) == 0u ? 15u : modelBits.y >> 16u;
+            uint vlEmission = (modelBits.y >> 12u) & 15u;
+            bool vlWater = false;
+            """;
+
+    String adapt(String text, ShaderType type) {
+        if (type == ShaderType.VERTEX) {
+            // Normally SGVK only passes lightData to level zero for smooth
+            // lighting. Send raw light levels at every LOD in the same varying.
+            return switch (this) {
+                case OPAQUE, TRANSLUCENT -> atVertexEnd(text, "lightData =", """
+                        lightData = 0x80000000u | (light & 255u) | (((flags >> 8u) & 15u) << 12u);
+                        """);
+                case MODEL -> model(text);
+                default -> text;
+            };
+        }
+        if (type != ShaderType.FRAGMENT || this == POST) return text;
+        if (this == COMPOSITE) return composite(text);
+        if (this == MODEL) return before(text, "fragColor = apply_fog(", MODEL_FACE + OUTPUT);
+        // Both paths have finished applying their biome tint at this point.
+        // Returning here lets the compiler eliminate lightmap and fog work.
+        return before(text, this == SHADE ? "color.rgb *= vertexColor" : "vec3 lit = vertexColor",
+                (this == SHADE ? VISIBILITY : DIRECT) + OUTPUT);
+    }
+
+    private static String model(String text) {
+        // Leave model selection, tint and geometry intact. Light, directional
+        // shading and occlusion are supplied by the ray pass for both layers.
+        String light = "#include <sgvulkanite:lodlight.glsl>";
+        String model = "#include <sgvulkanite:modelquad.glsl>";
+        unique(text, light);
+        unique(text, model);
+        text = text.replace(light, "#define textureLod(s, p, l) vec4(1.)\n" + light + "\n#undef textureLod")
+                .replace(model, "#define minecraft_mix_light(a, b, n, c) (c)\n" + model + "\n#undef minecraft_mix_light");
+        int call = unique(text, "(entry, bakedLight, q,");
+        int start = text.lastIndexOf('\n', call) + 1;
+        if (start <= unique(text, "ModelQuad q;")) throw new IllegalArgumentException("Unknown SGVK model shader");
+        // Only clear the two shading flags on the already culled quad.
+        // The baked data still determines the dimensions of merged models.
+        text = text.substring(0, start) + "q.bits &= ~(16u | 512u);\nq.baked = false;\n" + text.substring(start);
+        return atVertexEnd(text, "ModelQuad q;", """
+                uint vlEmission = (q.bits & 8192u) == 0u ? max((q.bits >> 5u) & 15u, (q.m2.y >> 8u) & 15u) : 0u;
+                modelBits.y |= 0x80000000u | ((q.bits & 7u) << 8u) | (vlEmission << 12u) | ((entry.w >> 24u) << 16u);
+                """);
+    }
+
+    // Retain SGVK's reconstruction filter for color. Pick the material of the
+    // winning reversed-Z sample instead of interpolating a packed bit field.
+    private static String composite(String text) {
+        String init = "float depth = 0.0;", select = "depth = max(depth, d);", store = "gl_FragDepth = depth;";
+        if (!text.contains(init) || !text.contains(select) || !text.contains(store))
+            throw new IllegalArgumentException("Unknown SGVK half-resolution composite");
+        return text.replace(init, init + "\nfloat vlTag = 0., vlBest = -1.;")
+                .replace(select, """
+                        if (d > depth || (d == depth && w > vlBest)) {
+                            vlTag = texelFetch(LodSmall, t, 0).a;
+                            vlBest = w;
+                        }
+                        """ + select)
+                .replace(store, "fragColor.a = vlTag;\n" + store);
+    }
+
+    private static String atVertexEnd(String text, String anchor, String body) {
+        int end = text.lastIndexOf('}');
+        if (end < unique(text, anchor)) throw new IllegalArgumentException("Unknown SGVK vertex shader");
+        return text.substring(0, end) + body + text.substring(end);
+    }
+
+    private static String before(String text, String anchor, String body) {
+        int at = unique(text, anchor);
+        return text.substring(0, at) + body + text.substring(at);
+    }
+
+    private static int unique(String text, String anchor) {
+        int i = text.indexOf(anchor);
+        if (i < 0 || i != text.lastIndexOf(anchor))
+            throw new IllegalArgumentException("Missing or ambiguous SGVK material output: " + anchor);
+        return i;
+    }
+}

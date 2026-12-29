@@ -12,17 +12,17 @@ final class Frame implements AutoCloseable {
     static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
     // Effect offsets are fixed for all world programs. Zero denotes the default gain.
-    static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, EFFECT_BYTES=80;
+    static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, AO=LENS+16, EFFECT_BYTES=96;
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
-    static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<15;
-    static final int AO_STRENGTH_SHIFT=16, AO_RADIUS_SHIFT=23;
-    static final int STAGE_DEBUG=1<<31;
+    // DistantTerrain reserves bits 15..18 for the active layer and mesh.
+    static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<19, STAGE_DEBUG=1<<31;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int MATERIALS=SPLASHES+444*4;
-    static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, HEADER=LIGHT_GRID+16;
+    static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, DISTANT=LIGHT_GRID+16, HEIGHTS=DISTANT+16;
+    static final int CURVE=HEIGHTS+16, HEADER=CURVE+16;
     static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+
             PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES;
     SkyOcclusion skyOcclusion;
@@ -35,11 +35,12 @@ final class Frame implements AutoCloseable {
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
-    final long set, coverageSet, pool, timestamps;
+    final DistantMesh distant;
+    final long set, coverageSet, distantSet, pool, timestamps;
     int worldQuads, skyPeriod, sceneRevision;
     float exportFrameMillis;
     private int queryCount,generation;
-    private Gpu.Buffer staging, actorIndices;
+    private Gpu.Buffer staging, heightStaging, actorIndices;
 
     float upscalerMillis(long lastTime, long now) {
         if (exportFrameMillis > 0) return exportFrameMillis;
@@ -57,12 +58,13 @@ final class Frame implements AutoCloseable {
         self=accel.new Reusable();
         hands=accel.new Reusable();
         tlas=accel.new Reusable();
+        distant=new DistantMesh(accel);
         try (var s=MemoryStack.stackPush()) {
             var sizes=RayLayout.pool(s);
-            // Coverage runs before the TLAS exists. Never update a descriptor set
+            // Coverage and LOD reconstruction run before the TLAS exists. Never update a set
             // already referenced by a recorded dispatch in this command buffer.
-            for (var size:sizes) size.descriptorCount(size.descriptorCount()*2);
-            var ci=VkDescriptorPoolCreateInfo.calloc(s).sType$Default().maxSets(2).pPoolSizes(sizes);
+            for (var size:sizes) size.descriptorCount(size.descriptorCount()*3);
+            var ci=VkDescriptorPoolCreateInfo.calloc(s).sType$Default().maxSets(3).pPoolSizes(sizes);
             var out=s.callocLong(1);
             Gpu.check(vkCreateDescriptorPool(gpu.d,ci,null,out),"descriptor pool");
             pool=out.get(0);
@@ -71,6 +73,8 @@ final class Frame implements AutoCloseable {
             set=out.get(0);
             Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"actor coverage set");
             coverageSet=out.get(0);
+            Gpu.check(vkAllocateDescriptorSets(gpu.d,ai,out),"distant mesh set");
+            distantSet=out.get(0);
             if (gpu.timeBits>0) {
                 var qi=VkQueryPoolCreateInfo.calloc(s).sType$Default().queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(FrameStats.QUERIES);
                 Gpu.check(vkCreateQueryPool(gpu.d,qi,null,out),"timestamp pool");
@@ -82,6 +86,8 @@ final class Frame implements AutoCloseable {
     void start(VkCommandBuffer cmd,FrameStats stats,boolean detailed) {
         instances.mapped.clear();
         sceneUpload.mapped.clear();
+        sceneUpload.mapped.putLong(HEIGHTS,0).putLong(HEIGHTS+8,0);
+        sceneUpload.mapped.putLong(CURVE,0).putLong(CURVE+8,0);
         water=null;
         skyOcclusion=null;
         lightning=null;
@@ -109,6 +115,15 @@ final class Frame implements AutoCloseable {
     void end(VkCommandBuffer cmd) {
         if (timestamps!=0) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,queryCount-1);
     }
+    Gpu.Buffer heightStaging(int bytes) {
+        if (heightStaging==null || heightStaging.bytes<bytes) {
+            if (heightStaging!=null) heightStaging.close();
+            heightStaging=gpu.upload(FreeList.padded(Math.max(1<<19,bytes+bytes/4)),Gpu.UPLOAD);
+        }
+        heightStaging.mapped.clear();
+        return heightStaging;
+    }
+
     Gpu.Buffer staging(int bytes) {
         if (staging==null || staging.bytes<bytes) {
             if (staging!=null) staging.close();
@@ -144,7 +159,8 @@ final class Frame implements AutoCloseable {
         }
         if(cache!=null) {
             cache.plan(data,gpu.maxStorage);
-            skyPeriod=cache.skyPeriod();
+            // The LOD provider can fill an empty pixel while our camera is still.
+            skyPeriod=(data.getInt(EFFECTS)&DistantTerrain.ENABLED)!=0 ? 1 : cache.skyPeriod();
         }
         sceneRevision=cache==null?0:cache.revision();
         if(skyOcclusion!=null)skyOcclusion.append(data,readySections);
@@ -164,7 +180,8 @@ final class Frame implements AutoCloseable {
     public void close() {
         if (timestamps!=0) vkDestroyQueryPool(gpu.d,timestamps,null);
         vkDestroyDescriptorPool(gpu.d,pool,null);
-        tlas.close(); actors.close(); self.close(); hands.close();
+        tlas.close(); actors.close(); self.close(); hands.close(); distant.close();
+        if (heightStaging!=null) heightStaging.close();
         if (staging!=null) staging.close();
         if (actorIndices!=null) actorIndices.close();
         instances.close(); scene.close(); sceneUpload.close(); dynamicUpload.close(); dynamic.close();

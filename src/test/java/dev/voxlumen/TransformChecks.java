@@ -103,11 +103,16 @@ final class TransformChecks {
                 if (!head || !button || !open) throw new AssertionError("Missing video settings entry or action");
             }
             if (target.equals("net.minecraft.client.renderer.GameRenderer")) {
-                int guiCalls=0, hudCalls=0, debugCalls=0, rasterWorld=0, traces=0;
+                int guiCalls=0, hudCalls=0, debugCalls=0, rasterWorld=0, traces=0, lightmaps=0;
+                boolean fogPassed=false;
                 for (MethodNode m:node.methods) for(var insn:m.instructions) {
                     if(insn instanceof MethodInsnNode call &&
                           call.owner.equals("net/minecraft/client/gui/render/GuiRenderer") &&
                           call.name.equals("render") && m.name.equals("render")) guiCalls++;
+                    if(insn instanceof MethodInsnNode c && m.name.contains("vl$noRasterLightmap")
+                            && c.owner.equals("net/minecraft/client/renderer/Lightmap") && c.name.equals("render")) lightmaps++;
+                    if(insn instanceof MethodInsnNode c && m.name.contains("vl$trace") && c.name.equals("draw")
+                            && c.owner.equals("dev/voxlumen/PathRenderer") && c.desc.contains("GpuBufferSlice")) fogPassed=true;
                     if(insn instanceof MethodInsnNode c && m.name.equals("renderLevel")) {
                         if(c.name.equals("render3dHud")) hudCalls++;
                         if(c.owner.endsWith("/LevelRenderer") && c.name.equals("render")) rasterWorld++;
@@ -119,6 +124,7 @@ final class TransformChecks {
                           call.owner.endsWith("/GuiRenderState") && call.name.equals("reset"))
                         throw new AssertionError("Mod must not discard the vanilla HUD");
                 }
+                if(lightmaps!=1 || !fogPassed) throw new AssertionError("LOD lighting or fog state missing");
                 if(guiCalls!=1 || hudCalls!=1 || debugCalls!=1 || rasterWorld!=0 || traces!=1)
                     throw new AssertionError("Vanilla HUD, debug crosshair or world replacement missing");
                 System.out.println("  Vanilla GUI, 3D HUD and debug crosshair preserved. No raster world or HUD reset.");

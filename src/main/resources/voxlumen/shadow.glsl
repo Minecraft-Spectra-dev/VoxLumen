@@ -1,3 +1,115 @@
+// The sky test only knows vanilla columns. Opaque LOD geometry can
+// still block a beam after it leaves them, notably near sunrise.
+float sunRayExtent(vec3 p,vec3 l) {
+    float near=min(130.,scene.forwardFar.w);
+    if((scene.effects&(1u<<18))==0u)return near;
+    return max(near,(384.-scene.cloudOrigin.z-p.y)/max(.002,l.y-scene.shadow.x));
+}
+uint sunRayMask(uint mask) { return (scene.effects&(1u<<18))!=0u ? mask|32u : mask; }
+
+// Cached top faces also cover hidden and off-screen terrain. Unknown columns
+// are transparent. The real TLAS remains authoritative for nearby geometry.
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer TerrainIndex { uvec4 entries[]; };
+layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer TerrainColumns { uint words[]; };
+
+uvec4 terrainPage(ivec2 block,int level) {
+    ivec2 tile=block>>(5+level);
+    uint h=uint(tile.x)*73856093u ^ uint(tile.y)*19349663u ^ uint(level)*83492791u;
+    uint mask=scene.heights.z&65535u;
+    uint i=(h^(h>>16))&mask;
+    TerrainIndex table=TerrainIndex(scene.heights.xy);
+    for(uint n=0u;n<=mask;n++) {
+        uvec4 item=table.entries[i];
+        if(item.w==0u || (all(equal(item.xy,uvec2(tile))) && (item.z&255u)==uint(level)))return item;
+        i=(i+1u)&mask;
+    }
+    return uvec4(0);
+}
+
+int terrainTop(uint start,int index) {
+    uint pair=TerrainColumns(scene.heights.xy).words[start+uint(index>>1)];
+    return bitfieldExtract(int(pair),(index&1)*16,16);
+}
+
+bool terrainShadow(vec3 p,vec3 l) {
+    if(scene.heights.w==0u)return false;
+    float height=scene.cloudOrigin.z+p.y;
+    if(scene.curve.x!=0.) {
+        vec4 basis=terrainFrame(p);
+        if(basis.w!=0.) {
+            float radius=abs(scene.curve.x), angle=atan(abs(basis.w),basis.z);
+            float fold=scene.curve.x<0. ? smoothstep(0.,.6,3.14159265-angle) : 1.;
+            if(fold<1.e-5)return false;
+            float edge=scene.curve.y*fold;
+            vec2 q=p.xz+scene.curve.zw;
+            vec2 inner=clamp(q,vec2(-edge),vec2(edge));
+            float r=length(q-inner);
+            p.xz=inner/fold+basis.xy*(radius*angle)-scene.curve.zw;
+            float delta=height-scene.seaLevel;
+            height=basis.z>0. ? height+r*basis.w/(1.+basis.z)
+                    : scene.seaLevel+sign(scene.curve.x)*(length(vec2(r,radius+sign(scene.curve.x)*delta))-radius);
+            l=terrainRotate(l,vec4(basis.xyz,-basis.w));
+        }
+    }
+    if(l.y<=0.)return false;
+    float high=float(int(scene.heights.z)>>16);
+    if(height>=high || height< -2048.)return false;
+    float radius=scene.forwardFar.w;
+    // Jump over the full-detail sphere. The height field must not fill its
+    // arches, cave openings or overhangs. Keep camera fractions separate
+    // from integer block coordinates even at the world border.
+    float t=.08;
+    float delta=radius*radius-dot(p,p);
+    if(delta>0.) {
+        float along=dot(p,l);
+        t=max(t,sqrt(delta+along*along)-along);
+    }
+    if(height+t*l.y>=high)return false;
+    vec2 pos=p.xz+scene.weatherOffset;
+    ivec2 origin=scene.weatherOrigin+ivec2(floor(pos));
+    vec2 sub=fract(pos);
+    vec2 inv=1./max(abs(l.xz),vec2(1.e-8));
+    ivec2 previous=ivec2(-2147483647);
+    int level=0, tileShift=5;
+    uvec4 page=uvec4(0);
+    for(int step=0;step<56;step++) {
+        float y=height+t*l.y+.055;
+        if(y>=high)break;
+        vec2 local=sub+l.xz*t;
+        ivec2 b=origin+ivec2(floor(local));
+        if(any(notEqual(previous,b>>tileShift))) {
+            uint levels=scene.heights.w;
+            do {
+                level=findLSB(levels);
+                page=terrainPage(b,level);
+                if(page.w!=0u)break;
+                levels&=levels-1u;
+            } while(levels!=0u);
+            // A resident child may start before the next coarse tile boundary.
+            tileShift=5+(page.w==0u ? findLSB(scene.heights.w) : int((page.z>>8)&255u));
+            previous=b>>tileShift;
+        }
+        // Cross empty tiles in one step, otherwise visit exact cell faces.
+        int shift=tileShift;
+        if(page.w!=0u && float(int(page.z)>>16)>y) {
+            ivec2 cell=(b>>level)&31;
+            if(float(terrainTop(page.w+512u,(cell.y>>2)*8+(cell.x>>2)))>y) {
+                if(float(terrainTop(page.w,cell.y*32+cell.x))>y)return true;
+                shift=min(shift,level);
+            } else shift=min(shift,level+2);
+        }
+        int span=1<<shift;
+        vec2 from=vec2(b&(span-1))+fract(local);
+        vec2 next=mix(from,vec2(span)-from,greaterThan(l.xz,vec2(0)))*inv;
+        // Ignore a stationary axis, even at an exact block boundary. At
+        // large distances a fixed epsilon may be smaller than a float step.
+        next=mix(next,vec2(1.e30),equal(l.xz,vec2(0)));
+        float edge=t+min(next.x,next.y);
+        t=max(edge+.002,uintBitsToFloat(floatBitsToUint(edge)+1u));
+    }
+    return false;
+}
+
 vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
     vec3 a=normalize(cross(dir,abs(dir.y)<.9?vec3(0,1,0):vec3(1,0,0)));
     float phi=float(k)*2.39996323;
@@ -10,8 +122,9 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     uint blur=shadowBudget();
     float radius=scene.shadow.x;
     int taps=int[](1,3,5,9)[blur];
-    float limit=min(130,scene.forwardFar.w);
-    if(!reachesSky(p,l,limit))return vec3(0);
+    if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
+    float limit=sunRayExtent(p,l);
+    mask=sunRayMask(mask);
     if(blur==0u)return beamFilter(p,l,limit,mask);
     if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
         // An indirect path already averages over pixels and frames in resolve.

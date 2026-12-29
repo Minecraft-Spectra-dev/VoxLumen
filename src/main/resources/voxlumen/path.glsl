@@ -13,8 +13,8 @@ const uint PATH_MAPPED=2048u;
 const uint PATH_NO_REUSE=1u<<15;
 // Bit 16 is otherwise only used by glossy paths for roughness.
 const uint PATH_RTAO=1u<<16;
-float aoStrength() { return float((scene.effects>>16)&127u)*.01; }
-float aoRadius() { return float((scene.effects>>23)&255u)*.01; }
+float aoStrength() { return scene.ao.x; }
+float aoRadius() { return scene.ao.y; }
 uint diffuseFace(vec3 face,vec3 n) {
     if(dot(face,n)>.9999)return 0u;
     vec3 a=abs(face);

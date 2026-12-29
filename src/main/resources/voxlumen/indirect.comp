@@ -3,13 +3,18 @@
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
 #include "common.glsl"
 #include "atmosphere.glsl"
 
 #include "water.glsl"
 #define CLIP_BOAT_INTERIORS
 #define LAB_PBR
+#define LOD_PATHS
+#define LOD_DIFFUSE
 #include "hit.glsl"
+#include "lod_common.glsl"
+#include "lod_surface.glsl"
 #include "labpbr.glsl"
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
@@ -108,7 +113,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         Surface hit;
         bool trimWater=medium==IN_WATER && adaptiveWater();
         float limit=min(scene.forwardFar.w,trimWater ? (direction.y>.05?48.:28.) : 72.);
-        if(!traceSurface(origin,direction,bounce==1u ? firstMask : SCENE_MASK,limit,hit)) {
+        if(!traceSurface(origin,direction,lodMask(bounce==1u ? firstMask : SCENE_MASK),limit,hit)) {
             // No exit through the surface within this path. A bounded
             // underwater miss is not an unoccluded source of skylight.
             if(medium==IN_ICE || medium==IN_WATER || !reachesSky(origin,direction,limit))break;
@@ -196,11 +201,11 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
             continue;
         }
-        origin=p+BIAS*hit.face;
+        origin=p+surfaceBias(p)*hit.face;
         bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
         vec3 specular;
         vec3 diffuse=labResponse(hit,direction,false,specular)*(metal?.26:1.);
-        vec3 exitant=directSun(origin,n,true);
+        vec3 exitant=directSun(origin,n,true)+lodLamp(hit);
         if(glossy && bounce==1u && medium==IN_AIR) {
             // The last bounce in a reflection needs the same sky access
             // as a mirror ray. Do not brighten enclosed rooms.

@@ -111,7 +111,12 @@ final class WaterPass implements AutoCloseable {
         var scene=frame.sceneUpload.mapped;
         hullBytes=0;
         var meta=scene.duplicate().order(ByteOrder.nativeOrder()).position(Frame.WATER_OFFSET);
-        boolean waves=hasWater && cfg.enabled() && cfg.strength()>0;
+        // LOD water has no local sheet. Keep the world-anchored spectrum up to
+        // the same five-block pixel footprint used by the far reflection shader.
+        boolean distant=(scene.getInt(Frame.EFFECTS)&DistantTerrain.ENABLED)!=0 &&
+                scene.getInt(Frame.DISTANT+12)!=0 && scene.getFloat(Frame.SKY_OFFSET+12)>.5f &&
+                Math.abs(eye.y-scene.getFloat(Frame.DISTANT+8))*scene.getFloat(28)<2.5*size.height();
+        boolean waves=(hasWater || distant) && cfg.enabled() && cfg.strength()>0;
         boolean interactions=hasWater && cfg.enabled() && cfg.interactionStrength()>0;
         boolean local=map.layers>0;
         float sx=scene.getFloat(Frame.SUN_OFFSET),sy=scene.getFloat(Frame.SUN_OFFSET+4),sz=scene.getFloat(Frame.SUN_OFFSET+8);

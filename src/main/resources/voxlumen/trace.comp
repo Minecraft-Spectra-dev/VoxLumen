@@ -3,6 +3,7 @@
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
 #include "common.glsl"
 #include "atmosphere.glsl"
 #include "weather.glsl"
@@ -14,7 +15,10 @@
 #define TRACE_PORTALS
 #define CLIP_BOAT_INTERIORS
 #define LAB_PBR
+#define LOD_PATHS
 #include "hit.glsl"
+#include "lod_common.glsl"
+#include "lod_surface.glsl"
 #include "labpbr.glsl"
 #include "flame.glsl"
 #include "lava.glsl"
@@ -38,6 +42,7 @@ vec3 skyRadiance(vec3 d);
 #include "orbit.glsl"
 #endif
 #include "radiance.glsl"
+#include "distant.glsl"
 #include "portal.glsl"
 #include "path.glsl"
 #include "primary.glsl"
@@ -129,7 +134,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
-        bool found=traceSurface(p,d,mask,minT,max(.01,scene.forwardFar.w-travel),false,s);
+        bool found=traceSurface(p,d,lodMask(mask),minT,lodReflectionRange(travel),false,s);
         accum+=atten*s.glow.rgb;
         atten*=1.-s.glow.a;
         if(scene.strikeCount!=0u && medium==IN_AIR)
@@ -173,7 +178,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             if (water || s.waterline>=0. || next==IN_WATER) nearWater=true;
             vec3 optical=s.normal;
             vec3 r=transmittedRay(d,s.face,optical,ior(medium)/ior(next));
-            float eps=max(1.5e-4,(travel+s.distance)*2e-5);
+            float eps=interfaceOffset(hitPos,s.face,travel+s.distance,water);
             if (dot(r,r)<.01) {
                 d=labReflection(s,d);
                 p=hitPos+s.face*eps;
@@ -199,8 +204,8 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         if ((s.flags&LAVA)!=0u) color=lavaSurface(s,hitPos,d,travel+s.distance);
         else if((s.flags&PORTAL_KIND)==END_PORTAL && portalGlow()>0.)color=emitted(s);
         else {
-            vec3 hit=hitPos+s.face*BIAS;
-            vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false);
+            vec3 hit=hitPos+s.face*surfaceBias(hitPos);
+            vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false)+lodLamp(s);
             if(!wet)lit+=lightningLight(hit,s.normal,mask);
             color=reflectedDiffuse(s,lit,travel+s.distance,d);
         }
@@ -208,6 +213,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
             float visible=cloudVisibility(p,d,s.distance);
             if(medium==IN_AIR)visible*=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(p,d,s.distance);
             if(visible<1) color=mix(scatteredSky(d),color,visible);
+            if(medium==IN_AIR)distantHaze(d,travel,s.distance,accum,atten);
         }
         return accum+atten*color;
     }
@@ -281,9 +287,20 @@ void main() {
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
         if(!found) {
             float maxDist=underwater ? waterHorizon(weight*(direction.y>0.?4.:1.)) : scene.forwardFar.w;
-            if(maxDist>minT)found=traceSurface(origin,direction,reflected ? SCENE_MASK : WORLD_MASK,minT,maxDist,
+            bool cameraRay=segment==0 || (!reflected && medium==IN_AIR && dot(direction,rayDirection(pixel))>.999999);
+            uint mask=reflected ? SCENE_MASK : WORLD_MASK;
+            if(!cameraRay && lodMesh()) {
+                mask|=LOD_MASK;
+                if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
+            }
+            if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
                     true,true,underwater && top!=DRY,hit);
             else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
+            if(!found && cameraRay && !underwater && !ice && lodCamera(pixel,origin,direction,hit)) {
+                found=true;
+                reactive=true;
+            } else if(underwater && top!=DRY && segment>0)
+                found=lodBed(origin,direction,minT,maxDist,found,hit);
         }
         if(segment==0 && fireGuide==0u)fireGuide=hit.fireGuide;
         reactive=reactive || hit.glow.a>0. || hit.smoke>0. || (found && hit.animated);
@@ -318,7 +335,21 @@ void main() {
                 // would otherwise black out the sky at its lower boundary.
                 // This exception is only for the visible sky, never lighting.
                 bool cutaway=spectatorView() && !reflected && direction.y>0.;
-                if(cutaway || reachesSky(origin,direction,scene.forwardFar.w))direct+=weight*skyLight(direction,true);
+                if(cutaway || reachesSky(origin,direction,scene.forwardFar.w)) {
+                    // Straight-through panes can still see the camera layer. Reflections
+                    // and bent rays must never sample the terrain behind their pixel.
+                    bool cameraRay=segment==0 || (!reflected && dot(direction,rayDirection(pixel))>.999999);
+                    if(cameraRay) {
+                        float surface=scene.forwardFar.w;
+                        uint normal=SKY_BIT;
+                        direct+=weight*cameraBackground(pixel,direction,surface,normal);
+                        if(segment==0 && normal!=SKY_BIT) {
+                            depth=surface;
+                            packed=normal;
+                            reactive=true;
+                        }
+                    } else direct+=weight*skyLight(direction,true);
+                }
                 if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
             }
             finished=true;
@@ -345,10 +376,12 @@ void main() {
         if(!foreground) {
             float visibility=medium==IN_AIR?segmentVisibility(travel,hit.distance,hit.skyAccess):1.;
             if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
-            if(!underwater && !ice)visibility*=cloudVisibility(origin,direction,hit.distance);
+            if(!underwater && !ice && !crossesClouds(direction,travel,hit.distance))
+                visibility*=mix(cloudVisibility(origin,direction,hit.distance),1.,max(scene.orbit.w,0.));
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);
             if(visibility<1) direct+=weight*(1-visibility)*scatteredSky(direction);
             weight*=visibility;
+            if(medium==IN_AIR)distantHaze(direction,travel,hit.distance,direct,weight);
             travel+=hit.distance;
             if(throughPane>0. && medium==IN_AIR)throughPane=travel;
             if(visibility<=0) { finished=true; break; }
@@ -419,7 +452,7 @@ void main() {
                 direct+=weight*scatter*frost*iceFill;
                 weight*=1.-scatter;
             }
-            float eps=foreground?BIAS:max(1.5e-4,travel*2e-5);
+            float eps=foreground?BIAS:interfaceOffset(p,n,travel,water);
             vec3 r=transmittedRay(direction,n,optical,before/after);
             if (dot(r,r)<.01) {
                 direction=water?reflect(direction,optical):labReflection(hit,direction);
@@ -474,7 +507,7 @@ void main() {
             continue;
         }
         uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
-        vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+BIAS*n;
+        vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+surfaceBias(p)*n;
         n=hit.normal;
         bool mapped=hit.lab.r>=0.;
         float metal=!mapped && (hit.flags&METAL)!=0u ? .74:0;
@@ -492,7 +525,7 @@ void main() {
         bool dryReceiver=medium==IN_AIR && segment==0;
         bool conductor=hit.lab.g>=230.;
         uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
-        vec3 fill=ambient==0u?shadowFill(hit,travel):vec3(0);
+        vec3 fill=(ambient==0u?shadowFill(hit,travel):vec3(0))+lodLamp(hit);
         if(ambient==0u && dryReceiver && !glossy && (scene.mode.y>1u || conductor))
             fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
         if(conductor && !glossy && dryReceiver && scene.mode.y==1u && scene.sky.w>.5)

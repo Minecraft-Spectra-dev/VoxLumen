@@ -30,6 +30,10 @@ void main() {
     uint lane=gl_LocalInvocationIndex;
     uint mode=exposureMode();
     bool binned=mode==HISTOGRAM || mode==HIGHLIGHT_PRIORITY;
+    // At orbital distances black space can fill almost the entire view.
+    // Keep histogram metering on the visible globe as its solid angle shrinks.
+    float skyWeight=scene.curve.x>0. && scene.orbit.w>0.
+            ? mix(64.,1.,smoothstep(25000.,125000.,scene.cloudOrigin.z)) : 64.;
     histogram[lane]=0u;
     barrier();
 
@@ -78,7 +82,7 @@ void main() {
         // Highlight priority needs the full sky. Split between adjacent quarter-stop
         // bins so smooth light changes don't step between EV levels.
         float weight=256.;
-        if(mode==HISTOGRAM) weight=((flags&SKY_BIT)!=0u ? 64. : 256.)/(1.+2.*radius2);
+        if(mode==HISTOGRAM) weight=max(1.,((flags&SKY_BIT)!=0u ? skyWeight : 256.)/(1.+2.*radius2));
         float bin=clamp(40.+4.*logY,0.,63.);
         uint upper=uint(round(weight*fract(bin)));
         atomicAdd(histogram[uint(bin)],uint(round(weight))-upper);
