@@ -9,19 +9,71 @@ final class DirectProbe {
     static boolean testNrd() {
         return DirectProbe.class.getResource("/voxlumen/win64/nrd.sha256") != null;
     }
-    static final int W=640,H=360,PERIOD=72,BOUNDARY=PERIOD*7,FRAMES=BOUNDARY+6+(testNrd()?2*PERIOD:0);
+    static final int W=640,H=360,PERIOD=72,BOUNDARY=PERIOD*7;
+    private static final int GRID=BOUNDARY+6+(testNrd()?2*PERIOD:0);
+    static final int FRAMES=GRID+4;
     private static final int PAN=40,REVEAL=52,CHANGE=60;
     private final double[] times=new double[24],last=new double[W*H];
     private final int[][] reference=new int[PERIOD][W*H];
     private double delta,error,bias,ghost,peak,mean;
     private double stratifiedError,stratifiedMotion,stratifiedFlicker,restirFlicker;
     private int mode,count,faces;
+    private final LightSet grid=new LightSet();
+    private double gridReference;
 
     private static void quad(ByteBuffer b,float x0,float x1,float y0,float y1,float z,int color,int flags) {
         StormProbe.quad(b,color,flags,x0,y0,z,x1,y0,z,x1,y1,z,x0,y1,z);
     }
 
+    // The wall is eight times farther away. Narrow both camera frusta to
+    // retain the same footprint and exercise shared 2x2 light reservoirs.
+    private int gridMesh(Frame frame,Kernels.Images images,int t) {
+        var view=frame.sceneUpload.mapped;
+        images.direct.enabled=t!=1;
+        images.direct.reuse=true;
+        for(int offset:new int[]{0,48})view.putFloat(offset+12,.15f).putFloat(offset+28,.084375f);
+        view.putFloat(96,0).putFloat(108,t==3?1:0).putFloat(124,0).putLong(128,0).putLong(136,0);
+        view.putInt(160,t).putInt(Frame.FLAGS_OFFSET,2|256);
+        View.writeShadows(view.duplicate().order(view.order()).position(Frame.SHADOW_OFFSET),67,100);
+        var dst=frame.dynamicUpload.mapped.clear();
+        quad(dst,-6,6,-4,4,-32,0xffa0a0a0,0);
+
+        // The camera lights cannot reach the wall. Only the 24 red emitters
+        // qualify, all with IDs above 255 after the first overflow frame.
+        int near=t==0?Frame.LIGHTS+1-24:256;
+        grid.reset();
+        for(int i=0;i<near;i++)
+            grid.add(new Geometry.Light((i%16-7.5f)*.5f,(i/16-7.5f)*.5f,1,.24f,0,1,0,63),0,0,0);
+        for(int i=0;i<24;i++)
+            grid.add(new Geometry.Light((i%6-2.5f)*.65f,(i/6-1.5f)*.65f,-29.3f,.24f,1,0,0,63),0,0,0);
+        grid.write(view);
+        return 1;
+    }
+
+    void append(Frame frame,int f) {
+        if(f>=GRID)grid.append(frame.sceneUpload.mapped);
+    }
+
+    private void verifyGrid(Frame frame,ByteBuffer rgb,int t) {
+        var view=frame.sceneUpload.mapped;
+        int count=(view.getInt(Frame.LIGHT_GRID)-view.getInt(Frame.LIGHT_GRID+4)-1)/2;
+        if(count!=(t==0?Frame.LIGHTS+1:280) || view.getFloat(Frame.VIEW_BYTES-4)!=Frame.LIGHTS ||
+                view.getInt(Frame.VIEW_BYTES-8)!=(t==1?1:2))
+            throw new AssertionError("Grid DI routing "+t);
+        double red=0,green=0;
+        for(int y=H/2-32;y<H/2+32;y++)for(int x=W/2-32;x<W/2+32;x++) {
+            int c=rgb.getInt((y*W+x)*4);
+            red+=c&255;
+            green+=c>>>8&255;
+        }
+        if(red<green+4096*20)throw new AssertionError("Grid DI lost distant emitters "+t);
+        if(t==1)gridReference=red;
+        if(t>=2 && Math.abs(red/gridReference-1)>.08)
+            throw new AssertionError("Grid DI changed receiver energy "+t);
+    }
+
     int mesh(Frame frame,Kernels.Images images,int f) {
+        if(f>=GRID)return gridMesh(frame,images,f-GRID);
         int t=f>=BOUNDARY+6?(f-BOUNDARY-6)%PERIOD:f%PERIOD;
         boolean area=f>=3*PERIOD;
         boolean boundary=f>=BOUNDARY && f<BOUNDARY+6;
@@ -56,6 +108,10 @@ final class DirectProbe {
     }
 
     void verify(Frame frame,ByteBuffer rgb,int f) {
+        if(f>=GRID) {
+            verifyGrid(frame,rgb,f-GRID);
+            return;
+        }
         boolean nrd=f>=BOUNDARY+6;
         int t=nrd?(f-BOUNDARY-6)%PERIOD:f%PERIOD;
         if(t==0) delta=error=bias=ghost=peak=mean=0;

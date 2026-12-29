@@ -9,12 +9,12 @@ import static org.lwjgl.vulkan.VK12.*;
 final class DirectReservoirs implements AutoCloseable {
     private final Gpu gpu;
     private final int bytes;
-    private final float[] previous = new float[Frame.LIGHTS*8];
+    private ByteBuffer previous;
     private final int[] order=new int[Frame.LIGHTS];
     private final float[] hue=new float[Frame.LIGHTS];
     private Gpu.Buffer a, b;
     private int count, idle;
-    private boolean failed, valid;
+    private boolean failed, valid, indexed;
     boolean enabled = true, reuse = true;
 
     DirectReservoirs(Gpu gpu, RenderSize size) {
@@ -24,24 +24,34 @@ final class DirectReservoirs implements AutoCloseable {
 
     // Indices only survive if all emitters remain in the same world position
     // and order. Hand motion and replacements invalidate the proposals.
-    private boolean matches(ByteBuffer view, int lights) {
+    private boolean matches(ByteBuffer view, int base, int lights) {
+        int bytes=lights*32;
         boolean same=lights==count;
         count=lights;
-        for(int i=0;i<lights*8;i++) {
-            int field=i&7;
-            float cur=view.getFloat(Frame.VIEW_BYTES+4*i);
-            if(field<3) same &= Math.abs(cur+view.getFloat(96+4*field)-previous[i])<.001f;
-            else same &= Float.floatToRawIntBits(cur)==Float.floatToRawIntBits(previous[i]);
-            previous[i]=cur;
+        if(previous==null || previous.capacity()<bytes)
+            previous=ByteBuffer.allocate(Integer.highestOneBit(bytes-1)<<1).order(view.order());
+        previous.limit(bytes);
+        float dx=view.getFloat(96), dy=view.getFloat(100), dz=view.getFloat(104);
+        // A stationary camera can compare the contiguous source table directly.
+        // No walk over the section index or copy of unchanged emitters is needed.
+        if(same && dx==0 && dy==0 && dz==0 && previous.mismatch(view.slice(base,bytes))<0)return true;
+        for(int i=0;same && i<bytes;i+=32) {
+            int p=base+i;
+            same=Math.abs(view.getFloat(p)+dx-previous.getFloat(i))<.001f &&
+                    Math.abs(view.getFloat(p+4)+dy-previous.getFloat(i+4))<.001f &&
+                    Math.abs(view.getFloat(p+8)+dz-previous.getFloat(i+8))<.001f &&
+                    view.getLong(p+12)==previous.getLong(i+12) &&
+                    view.getLong(p+20)==previous.getLong(i+20) && view.getInt(p+28)==previous.getInt(i+28);
         }
+        previous.put(0,view,base,bytes);
         return same;
     }
 
-    private static boolean denseFaces(ByteBuffer view,int lights) {
+    private static boolean denseFaces(ByteBuffer view,int base,int lights) {
         int faces=0;
         for(int i=0;i<lights;i++)
-            if((view.getInt(Frame.VIEW_BYTES+32*i+28)&63)!=0) faces++;
-        return faces>=16;
+            if((view.getInt(base+32*i+28)&63)!=0 && ++faces>=16)return true;
+        return false;
     }
 
     // Sort just the candidate indices by hue. Keep scene order intact for
@@ -62,10 +72,16 @@ final class DirectReservoirs implements AutoCloseable {
 
     void plan(ByteBuffer view,boolean reset) {
         int flags=view.getInt(Frame.FLAGS_OFFSET);
-        int lights=(int)view.getFloat(Frame.VIEW_BYTES-4);
-        if(!enabled || failed || lights<24 || (flags&255)<2 || (flags&View.RR_MODE_BIT)!=0 ||
+        // LightGrid stores every source before the phase vector and section table.
+        // Its IDs differ from the nearest 64 entries in the fixed light list.
+        int table=view.getInt(Frame.LIGHT_GRID), start=view.getInt(Frame.LIGHT_GRID+4);
+        indexed=table!=0;
+        int base=indexed?Frame.HEADER+16*start:Frame.VIEW_BYTES;
+        int lights=indexed?(table-start-1)/2:(int)view.getFloat(Frame.VIEW_BYTES-4);
+        if(!enabled || failed || lights<24 || (indexed?lights<=Frame.LIGHTS || lights>LightGrid.LIMIT:lights>Frame.LIGHTS) ||
+                (flags&255)<2 || (flags&View.RR_MODE_BIT)!=0 ||
                 view.getInt(Frame.PATH_DEPTH_OFFSET)<2 || (view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0 ||
-                view.getFloat(Frame.SHADOW_OFFSET+8)<.03f || !denseFaces(view,lights)) {
+                view.getFloat(Frame.SHADOW_OFFSET+8)<.03f || !denseFaces(view,base,lights)) {
             count=0;
             if(a!=null && ++idle>=64) retire();
             return;
@@ -82,8 +98,8 @@ final class DirectReservoirs implements AutoCloseable {
             }
         }
         idle=0;
-        valid=matches(view,lights) && reuse && !reset && view.getFloat(108)>0;
-        if(!valid)stratify(view,lights);
+        valid=matches(view,base,lights) && reuse && !reset && view.getFloat(108)>0;
+        if(!indexed && !valid)stratify(view,lights);
         view.putInt(Frame.VIEW_BYTES-8,2);
     }
 
@@ -93,11 +109,13 @@ final class DirectReservoirs implements AutoCloseable {
                 vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,s.ints(0,0,0,0));
                 return;
             }
-            Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT,
-                    VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-            vkCmdUpdateBuffer(cmd,b.handle,0,s.ints(order));
-            Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
+            if(!indexed) {
+                Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+                vkCmdUpdateBuffer(cmd,b.handle,0,s.ints(order));
+                Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
+            }
             long read=valid?a.address:0, write=b.address;
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,
                     s.ints((int)read,(int)(read>>>32),(int)write,(int)(write>>>32)));
@@ -111,6 +129,7 @@ final class DirectReservoirs implements AutoCloseable {
         if(a!=null) gpu.later(a::close);
         if(b!=null) gpu.later(b::close);
         a=b=null;
+        previous=null;
     }
 
     @Override public void close() {

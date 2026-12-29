@@ -243,34 +243,37 @@ void main() {
     // a low-probability sky reflection from flashing on and off across an entire water plane.
     for (int segment=0;segment<10;segment++) {
         Surface hit;
-        // Resolve both hands first. Restart the world ray at the eye after transparent
-        // items so a wall between the camera and the item remains visible through it.
-        bool found=false;
-        if(foreground) {
-            found=traceSurface(origin,direction,HAND_MASK,minT,scene.forwardFar.w,true,hit);
+        // A hand miss continues the same segment from the eye. Share the
+        // material query with the world, including after a transparent item.
+        bool found=false,cameraRay=false;
+        float maxDist=scene.forwardFar.w;
+        for(;;) {
+            uint mask=HAND_MASK;
+            if(!foreground) {
+                mask=reflected ? SCENE_MASK : WORLD_MASK;
+                cameraRay=segment==0 || (!reflected && medium==IN_AIR && dot(direction,rayDirection(pixel))>.999999);
+                if(medium==IN_WATER)maxDist=waterHorizon(weight*(direction.y>0.?4.:1.));
+                if(cameraRay && medium==IN_AIR)maxDist=cameraRange();
+                if(!cameraRay && lodMesh()) {
+                    if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
+                    mask=lodSegmentMask(mask,origin,direction,maxDist);
+                }
+            }
+            if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
+                    true,true,!foreground && medium==IN_WATER && top!=DRY,foreground?0.:travel,hit);
+            else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
+            if(!foreground)break;
             if(segment==0)fireGuide=hit.fireGuide;
             direct+=weight*hit.glow.rgb;
             weight*=1.-hit.glow.a;
-            if(!found) {
-                foreground=false;
-                origin=vec3(0);
-                medium=scene.mode.w;
-                minT=cameraMinT(direction);
-            }
+            if(found)break;
+            foreground=false;
+            origin=vec3(0);
+            medium=scene.mode.w;
+            minT=cameraMinT(direction);
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
-        if(!found) {
-            float maxDist=underwater ? waterHorizon(weight*(direction.y>0.?4.:1.)) : scene.forwardFar.w;
-            bool cameraRay=segment==0 || (!reflected && medium==IN_AIR && dot(direction,rayDirection(pixel))>.999999);
-            uint mask=reflected ? SCENE_MASK : WORLD_MASK;
-            if(cameraRay && medium==IN_AIR)maxDist=cameraRange();
-            if(!cameraRay && lodMesh()) {
-                if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
-                mask=lodSegmentMask(mask,origin,direction,maxDist);
-            }
-            if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
-                    true,true,underwater && top!=DRY,travel,hit);
-            else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
+        if(!foreground) {
             if(cameraRay && !underwater && !ice && lodCamera(pixel,origin,direction,found,hit)) {
                 found=true;
                 reactive=true;

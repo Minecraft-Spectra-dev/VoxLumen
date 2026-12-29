@@ -345,14 +345,21 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
 #ifdef LOD_PATHS
             if(lodVisibleAir(p+t*d,true))continue;
 #endif
-            return vec3(0);
+            // All shadow queries use TerminateOnFirstHit. Commit blockers
+            // through the query loop instead of leaving a live candidate.
+            rayQueryConfirmIntersectionEXT(q);
+            continue;
         }
         uint material=candidateMaterial(id,group,prim);
         if((owner>>12)==id && owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
         if((material&GLASS)!=0u) {
             if(color) {
                 uint dye=shadowDye(material);
-                if(dye==17u)return vec3(0); // Tinted glass blocks light but is see-through.
+                if(dye==17u) {
+                    // Tinted glass blocks light but is see-through.
+                    rayQueryConfirmIntersectionEXT(q);
+                    continue;
+                }
                 // Palette values are sqrt(linear). Entry and exit each carry
                 // half the optical depth, so a pane applies its linear RGB once.
                 if(dye!=0u)tint*=layerTint(material,dye);

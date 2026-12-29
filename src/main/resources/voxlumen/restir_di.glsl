@@ -1,5 +1,6 @@
-// Six disjoint light domains per receiver. A reservoir stores the emitter
-// index, effective history weight M and the normalized contribution W.
+// Six disjoint light domains per receiver. A reused reservoir always counts
+// as one proposal. Zero FP16 weight marks an empty sample. The two spare
+// bits above the 15-bit ID and positive weight identify the receiver cell.
 layout(buffer_reference,std430,buffer_reference_align=4) buffer Reservoirs { uint data[]; };
 layout(push_constant) uniform Resampling { uvec2 previous; uvec2 current; } di;
 const uint DI_GROUPS=6u;
@@ -17,7 +18,7 @@ uint diHash(uint x) {
 float diRand(uint x) { return float(diHash(x)>>8)*(1./16777216.); }
 
 float diTarget(vec3 point,vec3 n,int id) {
-    Emitter light=scene.lights[id];
+    Emitter light=lightAt(id);
     vec3 d=light.centerPower.xyz-point;
     float d2=dot(d,d), cosine=dot(n,d);
     if(d2>=225. || cosine<=0.)return 0.;
@@ -33,16 +34,33 @@ uint diPlane(vec3 point,vec3 n) {
     return (floatBitsToUint(dot(n,point))&~7u)|face;
 }
 
-uint diHistory(ivec2 cell,uint plane) {
+// Two receivers that see the same lamp are less than 30 blocks apart.
+// Sections four cells apart have at least 48 blocks between them, so the
+// low two bits per axis disambiguate every possible shared emitter.
+uvec3 diSection(vec3 point) {
+    vec3 phase=uintBitsToFloat(scene.objects[scene.lightGrid.x-1u].xyz);
+    uvec3 key=uvec3(ivec3(floor((point+phase)/16.)));
+    return ((key&1u)<<15u)|((key&2u)<<30u);
+}
+
+uint diHistory(ivec2 cell,uint plane,uvec3 section) {
     if(any(greaterThanEqual(uvec2(cell)*2u,scene.dims.xy)))return 0u;
     uint offset=diIndex(cell);
     uint entry=Reservoirs(di.previous).data[offset];
     if((entry&7u)!=(plane&7u) ||
        abs(uintBitsToFloat(entry&~7u)-uintBitsToFloat(plane&~7u))>.003)return 0u;
+    // A light can remain in the same stratum number across a seam while
+    // that stratum's other emitters (and therefore its total power) change.
+    if(scene.lightGrid.x!=0u) for(uint axis=0u;axis<3u;axis++) {
+        uint word=Reservoirs(di.previous).data[offset+1u+axis];
+        if((word&0x80008000u)!=section[axis])return 0u;
+    }
     return offset+1u;
 }
 
-vec3 resampleDirect(vec3 point,vec3 n,ivec2 base,uint pixel) {
+vec3 resampleDirect(vec3 point,vec3 n,ivec2 base,uint pixel,uvec2 range) {
+    bool indexed=scene.lightGrid.x!=0u;
+    uvec3 section=indexed?diSection(point):uvec3(0);
     uint outIndex=diIndex(base/2);
     Reservoirs(di.current).data[outIndex]=diPlane(point,n);
     uint rng=diHash(pixel+scene.mode.x*1664525u);
@@ -57,21 +75,29 @@ vec3 resampleDirect(vec3 point,vec3 n,ivec2 base,uint pixel) {
             ivec2 cell=ivec2(floor(uv*.5));
             const ivec2 taps[4]=ivec2[](ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1));
             uint plane=diPlane(prev,n);
-            old.x=diHistory(cell,plane);
-            old.y=diHistory(cell+taps[rng&3u]*int(1u+((rng>>2u)&3u)),plane);
+            old.x=diHistory(cell,plane,section);
+            old.y=diHistory(cell+taps[rng&3u]*int(1u+((rng>>2u)&3u)),plane,section);
         }
     }
     vec3 sum=vec3(0);
-    int count=int(scene.lightCount);
+    int count=int(range.y);
     for(uint group=0u;group<DI_GROUPS;group++) {
         int start=int(group)*count/int(DI_GROUPS), end=int(group+1u)*count/int(DI_GROUPS);
         float total=0.,selected=0.;
         int chosen=-1;
+        uvec2 previous=uvec2(0);
+        for(int k=0;k<2;k++) {
+            if(old[k]!=0u)previous[k]=Reservoirs(di.previous).data[old[k]+group];
+        }
+        vec2 target=vec2(0);
         // The fresh proposal enumerates this stratum once. It contributes
         // one complete estimate, in the same units as a reused reservoir.
         for(int slot=start;slot<end;slot++) {
-            int id=int(Reservoirs(di.current).data[slot]);
+            int id=indexed?lightId(range,slot):int(Reservoirs(di.current).data[slot]);
             float w=diTarget(point,n,id);
+            // Revalidate both proposals against the current candidate list.
+            if((previous.x&32767u)==uint(id))target.x=w;
+            if((previous.y&32767u)==uint(id))target.y=w;
             total+=w;
             if(w>0. && diRand(rng+uint(id)) * total < w) {
                 selected=w;
@@ -80,29 +106,24 @@ vec3 resampleDirect(vec3 point,vec3 n,ivec2 base,uint pixel) {
         }
         float m=1.;
         if(chosen>=0) for(int k=0;k<2;k++) {
-            if(old[k]==0u)continue;
-            uint packed=Reservoirs(di.previous).data[old[k]+group];
-            if(packed==0u)continue;
-            int id=int(packed&63u);
-            if(id>=count)continue;
-            float target=diTarget(point,n,id);
-            if(target<=0.)continue;
-            float history=min(float((packed>>6)&15u),1.);
-            float w=target*history*unpackHalf2x16(packed).y;
+            uint packed=previous[k]&0x7fff7fffu;
+            if((packed>>16)==0u || target[k]<=0.)continue;
+            float w=target[k]*unpackHalf2x16(packed).y;
             total+=w;
-            m+=history;
-            if(diRand(rng+64u+2u*group+uint(k))*total<w) {
-                selected=target;
-                chosen=id;
+            m+=1.;
+            if(diRand(rng+(indexed?32768u:64u)+2u*group+uint(k))*total<w) {
+                selected=target[k];
+                chosen=int(packed&32767u);
             }
         }
-        uint saved=0u;
+        uint saved=group<3u?section[group]:0u;
         if(chosen>=0) {
             float scale=total/(m*selected);
             // Never reuse visibility. The current ray still resolves colored
             // glass, moving occluders and the actual emitter face integral.
-            sum+=scale*illuminate(point,n,chosen,pixel+uint(chosen)*1307u,true,SCENE_MASK,true);
-            if(scale<65504.)saved=uint(chosen)|(uint(m)<<6)|(packHalf2x16(vec2(0,scale))&0xffff0000u);
+            sum+=scale*illuminate(point,n,chosen,pixel+uint(chosen)*1307u,true,SCENE_MASK);
+            // Fresh proposals include the winner, hence scale >= 1/m.
+            if(scale<65504.)saved|=uint(chosen)|(packHalf2x16(vec2(0,scale))&0x7fff0000u);
         }
         Reservoirs(di.current).data[outIndex+1u+group]=saved;
     }

@@ -50,7 +50,10 @@ void main() {
     vec3 sharedLight=vec3(0);
     if(merge) {
         vec3 point=sum*.25+normal*BIAS;
-        sharedLight=reuse?resampleDirect(point,normal,base,first):localLight(point,normal,first,true);
+        // A dense world may still have sparse receiving sections.
+        uvec2 range=reuse?lightRange(point):uvec2(0);
+        sharedLight=range.y>=24u ? resampleDirect(point,normal,base,first,range)
+                                 : localLight(point,normal,first,true);
     }
     for(int i=0;i<4;i++) {
         if((activeMask&(1u<<i))==0u) continue;

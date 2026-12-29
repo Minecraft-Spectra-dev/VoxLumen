@@ -10,7 +10,7 @@ float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
     vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
     return .5*abs(dot(n,integral));
 }
-vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask,bool resampled) {
+vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask) {
     int axis=face>>1;
     vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
     facing[axis]=(face&1)==0 ? -1:1;
@@ -27,17 +27,11 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
     bool filtering=temporal && ((scene.mode.z&255u)!=0u || progressiveRendering());
     uint blur=shadowBudget();
-    if(blur==0u) {
-        float dist=sqrt(d2);
-        return power*beamFilter(p,center/dist,dist-BIAS,rayMask);
-    }
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
             : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
-    // Spend rays on distinct emitters. Preserve the full near-field integral.
-    if(resampled && filtering && d2>=4.)taps=d2<9.?2:1;
     float spread=scene.shadow.y;
     vec2 phase=vec2(0);
-    if(filtering) {
+    if(filtering && blur!=0u) {
         uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
         h=((h>>((h>>28u)+4u))^h)*277803737u;
         h=(h>>22u)^h;
@@ -46,24 +40,30 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     }
     float total=0;
     vec3 visible=vec3(0);
+    // A sharp shadow uses the centre without the soft filter's plane bias.
+    if(blur==0u)taps=1;
     for(int k=0;k<taps;k++) {
-        vec2 xy;
-        if (!filtering) xy=taps==9 ? (vec2(k%3,k/3)+.5)/3 : taps==4 ? (vec2(k&1,k>>1)+.5)*.5 : vec2(.5);
-        else if (taps==6) xy=(vec2(k%3,k/3)+fract(phase+float(k)*vec2(.31,.61)))/vec2(3,2);
-        else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
-        else xy=fract(phase+float(k)*vec2(.5,.5));
-        // Stay just inside the face footprint and just outside its plane.
-        vec3 toFace=center+u*((xy.x*2-1)*spread)+v*((xy.y*2-1)*spread)+facing*BIAS;
-        float len2=max(1e-9,dot(toFace,toFace));
-        float len=sqrt(len2);
-        float w=max(dot(n,toFace),0)/(len2*len2);
+        vec3 toFace=center;
+        float len2=d2,w=1.;
+        if(blur!=0u) {
+            vec2 xy;
+            if (!filtering) xy=taps==9 ? (vec2(k%3,k/3)+.5)/3 : taps==4 ? (vec2(k&1,k>>1)+.5)*.5 : vec2(.5);
+            else if (taps==6) xy=(vec2(k%3,k/3)+fract(phase+float(k)*vec2(.31,.61)))/vec2(3,2);
+            else if (taps==4) xy=(vec2(k&1,k>>1)+fract(phase+float(k)*vec2(.31,.61)))*.5;
+            else xy=fract(phase+float(k)*vec2(.5,.5));
+            // Stay just inside the face footprint and just outside its plane.
+            toFace=center+u*((xy.x*2-1)*spread)+v*((xy.y*2-1)*spread)+facing*BIAS;
+            len2=max(1e-9,dot(toFace,toFace));
+            w=max(dot(n,toFace),0)/(len2*len2);
+        }
         total+=w;
+        float len=sqrt(len2);
         if(w>0)visible+=w*beamFilter(p,toFace/len,len-BIAS,rayMask);
     }
     return power*visible/max(total,1e-9);
 }
 
-vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool resampled) {
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
     if(id<0) return vec3(0);
     Emitter light=lightAt(id);
     vec4 emitter=light.centerPower;
@@ -84,94 +84,102 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
         // Held lights in first person sit inside the player's collision sphere (<= 0.25 blocks
         // from the eye). Exclude the self-player BLAS so the player's head does not trap them.
         uint lightMask=(owner==NO_OWNER && dot(emitter.xyz,emitter.xyz)<.1) ? WORLD_MASK : rayMask;
-        if(temporal && taps>1) {
+        // A temporal sample uses one point of the full disk sequence.
+        bool single=temporal && taps>1;
+        int first=0;
+        if(single) {
             uint h=pixel*747796405u+2891336453u;
             // An unchanged tile may be visited exactly once per 16 frames.
             // Rotate its phase too, or it will see only two of the 32 taps.
             uint cycle=scene.mode.x+((scene.mode.z&CACHE_REUSE)!=0u?scene.mode.x>>4u:0u);
-            int sampleId=int(((h>>16u)+cycle*11u)&31u);
-            if(progressiveRendering())sampleId=int(((h>>16u)+scene.mode.x*1265u)&2047u);
-            vec3 ray=delta+diskOffset(dir,sampleId,progressiveRendering()?2048:32,radius);
-            float len=length(ray);
-            vec3 visible=beamFilter(p,ray/len,len-BIAS,owner,lightMask,true,flags);
-            return color*energy*max(dot(n,dir),0)*visible/(d2+.65);
+            first=int(((h>>16u)+cycle*11u)&31u);
+            if(progressiveRendering())first=int(((h>>16u)+scene.mode.x*1265u)&2047u);
+            taps=progressiveRendering()?2048:32;
+        } else if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) {
+            taps=min(taps,3);
         }
-        if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) taps=min(taps,3);
+        int samples=single?1:taps;
         vec3 visible=vec3(0);
-        for(int k=0;k<taps;k++) {
-            vec3 ray=taps==1 ? delta : delta+diskOffset(dir,k,taps,radius);
-            float dist=max(.0001,length(ray));
+        for(int k=0;k<samples;k++) {
+            vec3 ray=taps==1 ? delta : delta+diskOffset(dir,first+k,taps,radius);
+            float dist=length(ray);
+            if(!single)dist=max(.0001,dist);
             visible+=beamFilter(p,ray/dist,dist-BIAS,owner,lightMask,true,flags);
         }
-        return color.rgb*energy*max(dot(n,dir),0)*visible/(float(taps)*(d2+.65));
+        return color.rgb*energy*max(dot(n,dir),0)*visible/(float(samples)*(d2+.65));
     }
     int faces=visibleFaces(-delta,mask);
     vec3 sum=vec3(0);
     while(faces!=0) {
         int face=findLSB(faces);
         faces&=faces-1;
-        sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask,resampled);
+        sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask);
     }
     return color.rgb*(energy*.76*sum);
 }
 
-// One weighted reservoir per stratum. A selected emitter represents the
-// total incident power in its stratum, without assuming identical colors.
-// Keep the receiver normal, actual emitter visibility and soft shadow test.
-vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered,uvec2 range) {
-    vec3 sum=vec3(0);
-    int count=int(range.y);
-    uint h=(pixel*747796405u+2891336453u);
-    h=((h>>((h>>28u)+4u))^h)*277803737u;
-    int stepSize=(count+7)/8;
-    float phase=fract(float((h^(h>>22u))&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
-    if(!filtered){phase=.5;stepSize=(count+15)/16;}
-    for(int first=0;first<count;first+=stepSize) {
-        float total=0.,chosenWeight=0.;
-        int chosen=-1;
-        for(int i=first;i<min(first+stepSize,count);i++) {
-            int id=lightId(range,i);
-            Emitter light=lightAt(id);
-            vec3 diff=light.centerPower.xyz-p;
-            float d2=dot(diff,diff);
-            float cosine=dot(n,diff);
-            if(d2>=225. || cosine<=0.)continue;
-            float w=cosine*inversesqrt(max(.001,d2))*light.centerPower.w*(1.-d2/225.)/(d2+.65);
-            if(w<.0001)continue;
-            uint mask=light.tag&63u;
-            if(mask!=0u && visibleFaces(-diff,mask)==0)continue;
-            total+=w;
-            // Recycle the residual uniform deviate after the binary choice.
-            float draw=phase*total;
-            if(draw<w || chosen<0) {
-                chosen=id;
-                chosenWeight=w;
-                phase=draw/w;
-            }else phase=(draw-w)/max(total-w,1e-10);
-            phase=fract(phase+.618033989);
-        }
-        if(chosen>=0)sum+=illuminate(p,n,chosen,pixel+uint(chosen)*1307u,filtered,rayMask,false)*(total/chosenWeight);
+// Select one emitter per stratum. The weighted path represents the entire
+// stratum, while the exact path evaluates every qualifying source directly.
+int chooseLight(vec3 p,vec3 n,uvec2 range,int begin,int end,inout float phase,out float scale) {
+    int chosen=-1;
+    float total=0.,chosenWeight=0.;
+    for(int i=begin;i<end;i++) {
+        int id=lightId(range,i);
+        Emitter light=lightAt(id);
+        vec3 diff=light.centerPower.xyz-p;
+        float d2=dot(diff,diff);
+        float cosine=dot(n,diff);
+        if(d2>=225. || cosine<=0.)continue;
+        float w=cosine*inversesqrt(max(.001,d2))*light.centerPower.w*(1.-d2/225.)/(d2+.65);
+        if(w<.0001)continue;
+        uint mask=light.tag&63u;
+        if(mask!=0u && visibleFaces(-diff,mask)==0)continue;
+        total+=w;
+        // Recycle the residual uniform deviate after the binary choice.
+        float draw=phase*total;
+        if(draw<w || chosen<0) {
+            chosen=id;
+            chosenWeight=w;
+            phase=draw/w;
+        }else phase=(draw-w)/max(total-w,1e-10);
+        phase=fract(phase+.618033989);
     }
-    return sum;
+    scale=chosen<0 ? 0. : total/chosenWeight;
+    return chosen;
 }
+
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     if(scene.lightCount==0.) return vec3(0);
     uvec2 range=lightRange(p);
     int count=int(range.y);
     if(count==0) return vec3(0);
-    if((scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32))
-        return gatherLights(p,n,pixel,rayMask,filtered,range);
+    bool gather=(scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32);
+    int stepSize=gather ? (filtered ? (count+7)/8 : (count+15)/16) : 1;
+    float phase=.5;
+    if(gather && filtered) {
+        uint h=pixel*747796405u+2891336453u;
+        h=((h>>((h>>28u)+4u))^h)*277803737u;
+        phase=fract(float((h^(h>>22u))&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
+    }
+    bool temporal=filtered && (gather || (scene.mode.z&255u)!=0u || progressiveRendering());
     vec3 sum=vec3(0);
-    for(int i=0;i<count;i++) {
-        int id=lightId(range,i);
-        vec4 source=lightAt(id).centerPower;
-        vec3 diff=source.xyz-p;
-        float d2=dot(diff,diff);
-        float cosine=dot(n,diff);
-        if(d2>=225 || cosine<=0) continue;
-        float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
-        if(w<.0001) continue;
-        sum+=illuminate(p,n,id,pixel+uint(id)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask,false);
+    for(int first=0;first<count;first+=stepSize) {
+        int id;
+        float scale=1.;
+        if(gather) {
+            id=chooseLight(p,n,range,first,min(first+stepSize,count),phase,scale);
+            if(id<0)continue;
+        } else {
+            id=lightId(range,first);
+            vec4 source=lightAt(id).centerPower;
+            vec3 diff=source.xyz-p;
+            float d2=dot(diff,diff);
+            float cosine=dot(n,diff);
+            if(d2>=225 || cosine<=0)continue;
+            float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
+            if(w<.0001)continue;
+        }
+        sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask)*scale;
     }
     return sum;
 }
