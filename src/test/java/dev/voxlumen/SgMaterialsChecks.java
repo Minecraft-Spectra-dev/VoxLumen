@@ -28,6 +28,13 @@ final class SgMaterialsChecks {
 
     static void run() {
         terrainFilter();
+        if (SgMaterials.transitionClock(232) != 232) throw new AssertionError("Ordinary SGVK transition");
+        try (var ignored = SgMaterials.begin(null, null, new DistantOpaque(), true)) {
+            for (int start : new int[]{0, 206, 235, 255}) for (int elapsed = 0; elapsed < 50; elapsed++) {
+                int phase = (int) SgMaterials.transitionClock((start + elapsed) & 255);
+                if (((phase - start) & 255) < 50) throw new AssertionError("Mixed tile depths at wrap");
+            }
+        }
         var pass = RenderPassLayout.simple("SGVK", GpuFormat.RGBA8_UNORM, 1, GpuFormat.D32_FLOAT).subpass(0);
         var opaque = descriptor("lod_opaque");
         SgMaterials.remember(opaque);

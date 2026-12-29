@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
@@ -22,6 +23,15 @@ abstract class SgMeshMixin {
     }, require = 0, expect = 2)
     private Matrix4fc vl$farProjection(Matrix4fc original) {
         return SeedGenVulkanite.farProjection(original);
+    }
+
+    // CameraFract.w is SGVK's 8-bit transition clock. Water already uses
+    // the incoming tile exclusively. Make depth and material agree with it.
+    @ModifyArg(method = "mOmzFsaOjk", at = @At(value = "INVOKE", ordinal = 0,
+            target = "Lcom/mojang/blaze3d/buffers/Std140Builder;putVec4(FFFF)Lcom/mojang/blaze3d/buffers/Std140Builder;"),
+            index = 3, require = 0)
+    private float vl$tileTransition(float clock) {
+        return SgMaterials.transitionClock(clock);
     }
 
     // The experimental water and model mesh programs bypass PipelineBuilder.

@@ -59,8 +59,10 @@ public final class RendererPlugin implements IMixinConfigPlugin {
                 mixins.add("sg.SgTileLifeMixin");
                 if (System.getProperty("sgvulkanite.detailheight") == null
                         && System.getProperty("sgvulkanite.detailppd") == null
-                        && mod.findPath(SgHeightApi.DETAIL.replace('.', '/') + ".class").isPresent())
+                        && mod.findPath(SgHeightApi.DETAIL.replace('.', '/') + ".class").isPresent()) {
                     mixins.add("sg.SgDetailMixin");
+                    if (SgHeightApi.hasProjectedWidth(mod)) mixins.add("sg.SgFootprintMixin");
+                }
             });
         }
         if (LOADER.getModContainer("distanthorizons")

@@ -53,8 +53,29 @@ public final class SgMaterials implements AutoCloseable {
     // rays and temporal reconstruction, so use the output grid for selection.
     // SGVK still applies its own detailPixels and render-distance settings.
     public static double detailScale(double original) {
+        return materialPass() ? 1.0 : original;
+    }
+
+    public static boolean materialPass() {
         var scope = CURRENT.get();
-        return scope != null && scope.enabled && !scope.failed ? 1.0 : original;
+        return scope != null && scope.enabled && !scope.failed;
+    }
+
+    // Both horizontal axes of a 32x32 tile can contribute to its screen
+    // width. If even that lower bound exceeds SGVK's estimate, use their
+    // harmonic mean. It lets thin banks split without a very wide tile
+    // driving the estimate up by more than one level.
+    public static double cellFootprint(double original, double widthPixels) {
+        double lateral = widthPixels / 64.0;
+        if (!(lateral > original && original > 0 && Double.isFinite(lateral))) return original;
+        return 2 * original * lateral / (original + lateral);
+    }
+
+    // In 0.1.0 each live transition lasts 50 ticks. Evaluating the end
+    // of the fade keeps its incoming surface intact for secondary rays,
+    // instead of alternating two different world depths in a 4x4 pattern.
+    public static float transitionClock(float clock) {
+        return materialPass() ? ((int) clock + 50) & 255 : clock;
     }
 
     public static boolean meshShading(boolean enabled) {

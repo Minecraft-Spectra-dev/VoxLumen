@@ -3,6 +3,8 @@ package dev.voxlumen;
 import net.fabricmc.loader.api.ModContainer;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,6 +13,8 @@ import java.util.List;
 
 import static org.objectweb.asm.Opcodes.ACC_PUBLIC;
 import static org.objectweb.asm.Opcodes.ACC_STATIC;
+import static org.objectweb.asm.Opcodes.DLOAD;
+import static org.objectweb.asm.Opcodes.DMUL;
 
 /** Only the upload observers depend on this SGVK build's internal mesh format. */
 public final class SgHeightApi {
@@ -18,6 +22,10 @@ public final class SgHeightApi {
     public static final String RENDERER = "mobius.sgvulkanite.pecf44813.CjoUiwEvio";
 
     public static final String DETAIL = "mobius.sgvulkanite.pecf44813.CeqVIzJzNk";
+    public static final String TILES = "mobius.sgvulkanite.p450d8cfc.CQMcOxGiDU";
+    public static final String WALK = "mEMxYhZIeN(DDDLorg/joml/Matrix4f;DDDDFJII)V";
+    public static final String SIZE = "moEgJZpIHQ(IDDIDDDZ)D";
+    public static final int PROJECTED_WIDTH = 26;
 
     private SgHeightApi() {}
 
@@ -30,6 +38,28 @@ public final class SgHeightApi {
         } catch (IOException | RuntimeException | LinkageError ignored) {
             return false;
         }
+    }
+
+    // Only capture the local on builds where it actually feeds sqrt(width * height).
+    static boolean hasProjectedWidth(ModContainer mod) {
+        var file = mod.findPath(TILES.replace('.', '/') + ".class");
+        if (file.isEmpty()) return false;
+        try (var input = Files.newInputStream(file.get())) {
+            var node = new ClassNode();
+            new ClassReader(input).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            for (var method : node.methods) {
+                if (!SIZE.equals(method.name + method.desc)) continue;
+                for (var op : method.instructions) {
+                    if (op instanceof MethodInsnNode call && call.owner.equals("java/lang/Math") && call.name.equals("sqrt")) {
+                        var product = op.getPrevious();
+                        return product.getOpcode() == DMUL && product.getPrevious().getOpcode() == DLOAD
+                                && product.getPrevious().getPrevious() instanceof VarInsnNode width
+                                && width.getOpcode() == DLOAD && width.var == PROJECTED_WIDTH;
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException | LinkageError ignored) {}
+        return false;
     }
 
     private static boolean matches(ModContainer mod, String type, String... signatures) throws IOException {

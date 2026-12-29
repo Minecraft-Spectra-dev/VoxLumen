@@ -83,6 +83,7 @@ final class SeedGenVulkaniteChecks {
 
     static void run() throws ReflectiveOperationException {
         checkJitter();
+        checkFootprint();
         float distance = DistantTerrain.nearRange(128, 98);
         if (distance < Math.hypot(128, 98) || distance > 182
                 || DistantTerrain.nearRange(128, 143) < Math.hypot(128, 143)
@@ -148,6 +149,29 @@ final class SeedGenVulkaniteChecks {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private static void checkFootprint() {
+        // A 128-block coastal tile spans 232 pixels near the left edge of
+        // a 99 degree view, despite a radial estimate below 2 px per cell.
+        double focal = 540 / Math.tan(Math.toRadians(99 * .5));
+        double radial = 4 * focal / 1126;
+        double edge = SgMaterials.cellFootprint(radial, 232);
+        if (radial >= 2 || edge <= 2 || edge > radial * 2)
+            throw new AssertionError("SGVK wide-angle tile footprint");
+        if (SgMaterials.cellFootprint(radial, radial * 64) != radial
+                || SgMaterials.cellFootprint(radial, 0) != radial
+                || SgMaterials.cellFootprint(0, 1920) != 0
+                || SgMaterials.cellFootprint(radial, 1920) <= edge
+                || SgMaterials.cellFootprint(radial, 1920) >= radial * 2)
+            throw new AssertionError("SGVK central, clipped or extreme tile");
+        if (SgMaterials.materialPass()) throw new AssertionError("SGVK material selection outside draw");
+        try (var ignored = SgMaterials.begin(null, null, new DistantOpaque(), true)) {
+            if (!SgMaterials.materialPass()) throw new AssertionError("SGVK material walk");
+            try (var fallback = SgMaterials.begin(null, null, new DistantOpaque(), false)) {
+                if (SgMaterials.materialPass()) throw new AssertionError("SGVK fallback walk");
             }
         }
     }
