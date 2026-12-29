@@ -4,6 +4,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK12.*;
@@ -22,6 +23,7 @@ final class DistantMesh implements AutoCloseable {
     private final DistantFaces.Selection selection = new DistantFaces.Selection();
     private DistantFaces source;
     private Gpu.Buffer vertices, detail;
+    private IntBuffer detailWords;
     private int faces;
     private int columns, rows, sourceWidth, sourceHeight;
 
@@ -52,6 +54,12 @@ final class DistantMesh implements AutoCloseable {
         return (float) (near * Math.max(0, .999 - span - (1 + span) * Math.hypot(dx, dy)));
     }
 
+    // Indices and vertices cover any selection at this resolution. A turn can
+    // replace every tile, but must not free and resize either in-flight slot.
+    private int capacity() {
+        return columns * rows + (source == null ? 0 : DistantFaces.MAX_FACES);
+    }
+
     int plan(ByteBuffer scene) {
         int mode = scene.getInt(Frame.DISTANT + 12);
         if ((scene.getInt(Frame.EFFECTS) & DistantTerrain.ENABLED) == 0 ||
@@ -70,7 +78,7 @@ final class DistantMesh implements AutoCloseable {
                 scene.getFloat(12), scene.getFloat(28), scene.getFloat(44));
         scene.putFloat(Frame.LOD_SHIFT + 8, 1f / rows).putFloat(Frame.LOD_SHIFT + 12, inner * inner);
         faces = selection.plan(source, scene, rows);
-        return columns * rows + faces;
+        return capacity();
     }
 
     // Together with the selected immutable Tile[] these are all inputs to
@@ -112,16 +120,16 @@ final class DistantMesh implements AutoCloseable {
         boolean sameOrigin = key.equals(transform);
         boolean sameBlocks = split && cached != null;
         if (faces != 0) {
-            // This mapped buffer belongs to the current in-flight slot.
-            if (detail == null || detail.bytes < selection.bytes()) {
-                if (detail != null) detail.close();
-                int capacity = Math.ceilDiv(selection.bytes(), 65536) * 65536;
-                detail = frame.gpu.upload(capacity, Gpu.STORAGE);
+            // The selection already enforces this limit including the header.
+            // Allocate only on first use, not at every 64 KiB crossing.
+            if (detail == null) {
+                detail = frame.gpu.upload(DistantFaces.MAX_WORDS * Integer.BYTES, Gpu.STORAGE);
+                detailWords = detail.mapped.asIntBuffer();
                 selection.reset();
             }
-            if (selection.upload(detail.mapped.asIntBuffer())) sameBlocks = false;
+            if (selection.upload(detailWords)) sameBlocks = false;
         }
-        int bytes = Math.ceilDiv(count, 8192) * 8192 * Geometry.QUAD;
+        int bytes = Math.ceilDiv(capacity(), 8192) * 8192 * Geometry.QUAD;
         if (vertices == null || vertices.bytes < bytes) {
             sameBlocks = false;
             if (vertices != null) vertices.close();
@@ -193,6 +201,7 @@ final class DistantMesh implements AutoCloseable {
         if (detail != null) {
             detail.close();
             detail = null;
+            detailWords = null;
         }
         slot.close();
         solids.close();

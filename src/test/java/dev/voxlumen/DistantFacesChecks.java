@@ -37,6 +37,19 @@ final class DistantFacesChecks {
         source.put(10, -1, 0, records); // off axis
         source.put(-1, 80, 0, records); // unresolved
         source.put(-1, -1, 0, records);
+        // A different visible set must not resize either slot on a turn.
+        view.putInt(Frame.DIMENSIONS + 8, 3840).putInt(Frame.DIMENSIONS + 12, 2160)
+                .putInt(Frame.EFFECTS, DistantTerrain.ENABLED).putInt(Frame.DISTANT + 12, DistantTerrain.SG_MATERIALS);
+        try (var mesh = new DistantMesh(new Accel(null))) {
+            int projection = mesh.plan(view);
+            mesh.faces(source);
+            int capacity = mesh.plan(view);
+            view.putFloat(40, -1);
+            check(capacity == projection + DistantFaces.MAX_FACES && mesh.plan(view) == capacity,
+                    "Projection-only and exact geometry index bounds");
+            view.putFloat(40, 1);
+        }
+        view.putInt(Frame.DIMENSIONS + 12, 0);
         var frame = new DistantFaces.Selection();
         check(frame.plan(source, view, 192) == 3, "Only resolved distant faces in view");
         var data = IntBuffer.allocate(frame.bytes() / Integer.BYTES);

@@ -15,7 +15,8 @@ import java.util.Comparator;
  * including their parts outside the image. All calls run on the render thread.
  */
 final class DistantFaces {
-    private static final int MAX_TILES = 64, MAX_FACES = 49152;
+    private static final int MAX_TILES = 64;
+    static final int MAX_FACES = 49152;
     // Matches the open-addressed table in lod_mesh.comp. Each bucket points
     // to one tile's column offsets, followed by the face spans in each column.
     static final int BUCKETS = 128, HEADER = BUCKETS * 4, MAX_WORDS = (2 << 20) / Integer.BYTES;
