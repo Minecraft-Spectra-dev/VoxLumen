@@ -46,7 +46,9 @@ vec4 incident(vec3 p,vec3 l,float depth) {
     if(!reachesSky(p,l,distanceToSky))return vec4(0);
     vec3 gate=beamFilter(p,l,distanceToSky,NO_OWNER,depth<.45?WORLD_MASK:SCENE_MASK);
     if(!any(greaterThan(gate,vec3(0))))return vec4(0);
-    return vec4(gate*cloudTransmission(p,l,scene.air.w),luma(gate));
+    // A tinted ray still went through an opening. Its hue and transmission
+    // must not feed back into the geometric shadow boost.
+    return vec4(gate*cloudTransmission(p,l,scene.air.w),1.);
 }
 
 void main() {
@@ -132,12 +134,12 @@ void main() {
                 float nextDepth=min(last,t+ds);
                 vec4 current=incident(d*nextDepth,l,nextDepth);
                 visibility=.5*(previous+current);
-                vec3 change=current.rgb-previous.rgb;
+                vec4 change=current-previous;
                 // Bisect only when the end points disagree. The second
                 // query goes into the half with the larger transmission change.
                 if(dot(change,change)>.1) {
                     vec4 mid=incident(p,l,depth);
-                    float sub=dot(mid.rgb-visibility.rgb,change)>0.?.25:.75;
+                    float sub=dot(mid-visibility,change)>0.?.25:.75;
                     float refine=min(last,t+ds*sub);
                     visibility=.5*mid+.25*(visibility+incident(d*refine,l,refine));
                 }
@@ -149,8 +151,9 @@ void main() {
             if(sources.count>0 && depth<39.) {
                 if((k&1)==0) {
                     float nextStep=stepLength*(1.+max(0.,(t+ds)*axis-25.)/14.);
+                    if(celestial && previous.a<.02)nextStep*=.5;
                     vec3 mid=d*min(last,t+.5*min(stop-t,ds+nextStep));
-                    nearby=scatteredLocal(sources,mid,d,g,vec3(density))*.72;
+                    nearby=scatteredLocal(sources,mid,d,g,vec3(density),k/2+int(xy.x+3u*xy.y))*.72;
                 }
                 other+=nearby;
             }

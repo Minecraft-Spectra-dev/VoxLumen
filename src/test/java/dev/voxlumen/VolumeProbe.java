@@ -15,8 +15,10 @@ final class VolumeProbe {
         DISTANT, SHORT, SLIT, SLIT_STEP, GRAZING, SUN_5, SUN_10, SUN_15, GAP_25, GAP_50, GAP_80, GAP_100,
         OPEN_AIR, HIGH_AIR, SIDE_WALL, SUN_WALL,
         MOON, NO_MOON, RED_GLASS, WINDOW, CLOUD, NO_CLOUD_SHADOW,
+        DYES_GAP, DYES_JOIN, DYES_REVERSED, DYES_WALL, DYES_TINTED,
         SKY_CLEAR, LOW_START, LOW_LATER, HIGH_START, HIGH_LATER, BOTH_START, BOTH_STORM,
-        LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS,
+        LAMP, BEHIND_WALL, NO_LAMP, HELD, HELD_LEFT, HELD_RIGHT, SKYLESS,
+        MIX_COOL, MIX_WARM, MIX_REVERSED, MIX_BLOCKED, MIX_DENSE,
         WET_OFF, WET_SUN, WET_FILTER, WET_SUBMERGED, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
         WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL,
         FLASH_OFF, FLASH, MUTED_OFF, MUTED, BACKLIT, BACKLIT_HIGH
@@ -30,7 +32,8 @@ final class VolumeProbe {
     private static double sunlight,water,flash,night,muted,center,backlit,slit,openAir,sideWall,gap;
     private static double waterRed,sunRed,sunGreen;
     private static double poolRed,poolGreen,poolBlue;
-    private static double clearAir,clearGround,startAir;
+    private static double clearAir,clearGround,startAir,held;
+    private static double clearR,clearB,mixR,mixG,mixB,dyeR,dyeG,dyeB;
     private static void check(boolean ok,String message) {
         if(!ok)throw new AssertionError("Volumetrics: "+message);
     }
@@ -111,7 +114,8 @@ final class VolumeProbe {
         boolean distant=shot==Shot.DISTANT || shot==Shot.SHORT;
         boolean moon=shot==Shot.MOON || shot==Shot.NO_MOON || shot==Shot.WET_MOON || shot==Shot.WET_MOON_ZERO;
         boolean lamp=switch(shot) {
-            case LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS, WET_LAMP, WET_LAMP_ZERO -> true;
+            case LAMP, BEHIND_WALL, NO_LAMP, HELD, HELD_LEFT, HELD_RIGHT, SKYLESS,
+                    MIX_COOL, MIX_WARM, MIX_REVERSED, MIX_BLOCKED, MIX_DENSE, WET_LAMP, WET_LAMP_ZERO -> true;
             default -> false;
         };
         boolean quiet=shot==Shot.MUTED || shot==Shot.MUTED_OFF;
@@ -125,6 +129,8 @@ final class VolumeProbe {
         props.setProperty("denoise","0");
         props.setProperty("exposureTenths","20");
         if(lamp || bolt)props.setProperty("volumeSun","0");
+        if(shot.name().startsWith("MIX_"))props.setProperty("volumeQuality","0");
+        if(shot.name().startsWith("DYES_"))props.setProperty("glassTintStrength","100");
         switch(shot) {
             case OFF, WET_OFF, WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL ->
                     props.setProperty("volumetricLighting","false");
@@ -220,6 +226,21 @@ final class VolumeProbe {
         }
         if(shot==Shot.NEAR_WALL)wall(b,-3,0xff000000,0);
         if(shot==Shot.RED_GLASS)plane(b,top+.01f,-12,-4.2f,12,-5.8f,-1,GLASS|(15<<GLASS_COLOR));
+        if(shot.name().startsWith("DYES_")) {
+            int red=Geometry.glass("red_stained_glass"),blue=Geometry.glass("light_blue_stained_glass");
+            boolean reverse=shot==Shot.DYES_REVERSED;
+            plane(b,top+.05f,-20,4,20,-20,-1,reverse?blue:red);
+            if(shot==Shot.DYES_GAP) {
+                plane(b,top+.15f,-20,4,20,-20,-1,red);
+                plane(b,top+.25f,-20,4,20,-20,-1,blue);
+            } else {
+                int join=red|GLASS_JOIN|((blue>>>GLASS_COLOR)<<12);
+                if(shot==Shot.DYES_TINTED)join=Geometry.glass("tinted_glass")|GLASS_JOIN|(15<<12);
+                plane(b,top+.15f,-20,4,20,-20,-1,join);
+            }
+            plane(b,top+.35f,-20,4,20,-20,-1,reverse?red:blue);
+            if(shot==Shot.DYES_WALL)plane(b,top+.45f,-20,4,20,-20,0xff000000,0);
+        }
         if(shot==Shot.WINDOW) {
             wall(b,1,0xff000000,0); // Keep reflected sky out of the glass transmission measurement.
             wall(b,-1,-1,GLASS|FULL_GLASS);
@@ -227,8 +248,24 @@ final class VolumeProbe {
         }
         if(lamp) {
             var emitters=new LightSet();
-            emitters.add(shot==Shot.HELD ? BlockLights.source("torch",14,.12f,0,-.18f,0) :
-                    BlockLights.source("torch",14,0,.37f,shot==Shot.BEHIND_WALL?-10:-4.5f,0),0,0,0);
+            if(shot.name().startsWith("MIX_")) {
+                float dz=shot==Shot.MIX_BLOCKED?-10:-4.5f;
+                float dy=shot==Shot.MIX_COOL?-.0125f:.0125f;
+                Light warm=new Light(0,1.5f+dy,dz,5,1,.08f,.02f,0);
+                Light cool=new Light(0,-1.5f+dy,dz,5,.02f,.11f,1,0);
+                emitters.add(shot==Shot.MIX_REVERSED?cool:warm,0,0,0);
+                int n=shot==Shot.MIX_DENSE?14:1;
+                for(int j=0;j<n;j++) {
+                    double angle=2*Math.PI*(j+.5)/n;
+                    float radius=n==1?1.25f:1.5f;
+                    emitters.add(new Light(radius*(float)Math.cos(angle),radius*(float)Math.sin(angle),dz,
+                            5,.18f,.82f,.21f,0),0,0,0);
+                }
+                emitters.add(shot==Shot.MIX_REVERSED?warm:cool,0,0,0);
+            } else if(shot==Shot.HELD || shot==Shot.HELD_LEFT || shot==Shot.HELD_RIGHT) {
+                float x=shot==Shot.HELD_LEFT?-.2f:shot==Shot.HELD_RIGHT?.2f:.12f;
+                emitters.add(BlockLights.source("torch",14,x,0,-.18f,0),0,0,0);
+            } else emitters.add(BlockLights.source("torch",14,0,.37f,shot==Shot.BEHIND_WALL?-10:-4.5f,0),0,0,0);
             emitters.write(view);
         }
         if(wet) {
@@ -322,7 +359,8 @@ final class VolumeProbe {
         red/=samples; green/=samples; blue/=samples;
         System.out.printf("Volume %-16s | HDR mean %.7f %.7f %.7f peak G %.7f%n",shot,red,green,blue,peak);
         switch(shot) {
-            case OFF, CLOSED, NO_AIR, NO_SUN, NO_MOON, NO_LAMP, BEHIND_WALL, NEAR_WALL, HAND_VIEW, SHORT ->
+            case OFF, CLOSED, NO_AIR, NO_SUN, NO_MOON, NO_LAMP, BEHIND_WALL, NEAR_WALL, HAND_VIEW, SHORT,
+                    DYES_TINTED, DYES_WALL, MIX_BLOCKED ->
                     check(peak<.00001,"Leak or disabled effect "+shot);
             case SUN -> {
                 check(green>.00035 && peak>green*1.8,"No distinct sun shafts");
@@ -330,6 +368,8 @@ final class VolumeProbe {
                 for(int i=0;i<W*H/4;i++)if((data[i]>>8&255)>140)lit++;
                 check(lit>W*H/100,"Missing illuminated floor");
                 sunlight=green;
+                clearR=red;
+                clearB=blue;
                 center=centroid;
                 reference=data;
             }
@@ -362,6 +402,14 @@ final class VolumeProbe {
             case LOW, HIGH -> check(Math.abs(green/sunlight-1)<.22,"Quality changed energy");
             case MOON -> check(blue>red*1.8 && green>.00005 && green<sunlight,"Moon color or power");
             case RED_GLASS -> check(red>green*3 && blue<red*.3,"Stained glass transmission");
+            case DYES_GAP -> {
+                // Red and light blue, two interfaces each. The palette stores sqrt(linear).
+                check(Math.abs(red/clearR-.06944)<.004 && Math.abs(green/sunlight-.01774)<.002 &&
+                        Math.abs(blue/clearB-.02161)<.002,"Incorrect double filter");
+                dyeR=red;dyeG=green;dyeB=blue;
+            }
+            case DYES_REVERSED, DYES_JOIN -> check(Math.abs(red/dyeR-1)<.01 && Math.abs(green/dyeG-1)<.01 &&
+                    Math.abs(blue/dyeB-1)<.01,"Glass interface changed transmitted color "+shot);
             case WINDOW -> check(green>sunlight*.6 && green<sunlight*1.2,"Glass did not preserve the air behind it");
             case CLOUD -> check(green<sunlight*.85,"Clouds did not shadow the medium");
             case NO_CLOUD_SHADOW -> check(Math.abs(green/sunlight-1)<.01,"Cloud shadow slider");
@@ -378,6 +426,30 @@ final class VolumeProbe {
                 else check(air>0 && air<startAir-.06,"No moving shadow "+shot+" "+air+" vs "+startAir);
             }
             case LAMP, HELD, SKYLESS -> check(red>blue*2 && green>.0002,"Missing warm local light "+shot);
+            case HELD_LEFT -> {check(green>.0002,"Hand light lost");held=green;}
+            case HELD_RIGHT -> check(Math.abs(green/held-1)<.025,"Unbalanced hand light");
+            case MIX_COOL, MIX_WARM, MIX_REVERSED, MIX_DENSE -> {
+                double r=0,g=0,b=0;
+                int n=0;
+                for(int y=height/2-5;y<height/2+5;y++)for(int x=width/2-5;x<width/2+5;x++) {
+                    int i=16*(y*width+x);
+                    r+=Float.float16ToFloat(guides.getShort(i));
+                    g+=Float.float16ToFloat(guides.getShort(i+2));
+                    b+=Float.float16ToFloat(guides.getShort(i+4));
+                    n++;
+                }
+                r/=n;g/=n;b/=n;
+                if(shot==Shot.MIX_DENSE)check(g>mixG*6 && r>mixR && b>mixB,"Lost dense sources");
+                else {
+                    check(Math.min(r,Math.min(g,b))>.001,"Missing light in mixed illumination "+shot);
+                    if(shot!=Shot.MIX_COOL) {
+                        double limit=shot==Shot.MIX_WARM?.04:.002;
+                        check(Math.abs(r/mixR-1)<limit && Math.abs(g/mixG-1)<limit &&
+                                Math.abs(b/mixB-1)<limit,"Light selection popped "+shot);
+                    }
+                    mixR=r;mixG=g;mixB=b;
+                }
+            }
             case WET_OFF -> {water=green;waterRed=red;}
             case WET_SUN -> {
                 sunGreen=green-water;

@@ -10,40 +10,45 @@ vec3 beamEnergy() {
     return sunEnergy()*scene.volumeLight.x*(scene.sun.y<0.?2.6:1.);
 }
 
-// Cull against the full visible segment once. Retain the strongest contributors
-// near that segment, so the shadow-ray cost stays bounded in a room full of lamps.
-struct Sources { ivec4 ids; int count; };
+// The two words cover the 64 entries in Frame.LIGHTS. Keep nearby lamps
+// (including the held light) on every step. Rotate the remaining lights
+// across depth and neighboring rays without a frame-dependent selection.
+struct Sources { uvec2 mask,nearby; int count; int stride; };
 Sources sourcesAlong(vec3 origin,vec3 d,float len) {
-    Sources s=Sources(ivec4(-1),0);
+    Sources s=Sources(uvec2(0),uvec2(0),0,1);
     if(scene.volumeLight.y<=0.)return s;
-    int budget=scene.volumeGrid.z<=12u?2:4;
-    vec4 scores=vec4(0);
     for(int id=0;id<int(scene.lightCount);id++) {
         vec4 source=scene.lights[id].centerPower;
         vec3 r=source.xyz-origin;
         r-=d*clamp(dot(r,d),0.,len);
         float r2=dot(r,r);
-        float score=source.w*(1.-r2/225.)/(.65+r2);
-        if(score<=.001)continue;
-        int slot=s.count;
-        if(slot==budget) {
-            slot=scores.x<scores.y?0:1;
-            if(budget==4) {
-                if(scores.z<scores[slot])slot=2;
-                if(scores.w<scores[slot])slot=3;
-            }
-            if(score<=scores[slot])continue;
-        } else s.count++;
-        scores[slot]=score;
-        s.ids[slot]=id;
+        if(source.w*(1.-r2/225.)<=.001*(.65+r2))continue;
+        uint bit=1u<<(id&31);
+        s.mask[id>>5]|=bit;
+        if(r2<=1. || dot(source.xyz,source.xyz)<.1)s.nearby[id>>5]|=bit;
+        s.count++;
     }
+    int budget=scene.volumeGrid.z<=12u?4:6;
+    // Use power-of-two strides so an id can be selected with one bit mask.
+    // A new, distant lamp cannot renumber the other candidates on this ray.
+    if(s.count>budget)s.stride=s.count<=2*budget?2:s.count<=4*budget?4:s.count<=8*budget?8:16;
     return s;
 }
 
-vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction) {
+vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int phase) {
     vec3 sum=vec3(0);
-    for(int i=0;i<sources.count;i++) {
-        Emitter light=scene.lights[sources.ids[i]];
+    int stride=sources.stride;
+    uvec2 batch=sources.mask;
+    if(stride>1) {
+        uint pattern=stride==2?0x55555555u:stride==4?0x11111111u:stride==8?0x01010101u:0x00010001u;
+        batch&=uvec2(pattern<<(phase&(stride-1)));
+    }
+    uvec2 pending=batch|sources.nearby;
+    while(any(notEqual(pending,uvec2(0)))) {
+        int word=pending.x==0u?1:0;
+        int bit=findLSB(pending[word]);
+        pending[word]&=pending[word]-1u;
+        Emitter light=scene.lights[(word<<5)+bit];
         vec3 r=light.centerPower.xyz-p;
         float r2=dot(r,r);
         if(r2>=225.)continue;
@@ -51,6 +56,14 @@ vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction) {
         if(exposed!=0u && visibleFaces(-r,exposed)==0)continue;
         float power=light.centerPower.w*(1.-r2/225.)/(.65+r2);
         if(power<.001)continue;
+        power*=smoothstep(.001,.003,power);
+        // Blend full sampling at short distances into interleaved sampling.
+        // Each light still receives unit weight over one complete cycle.
+        if(stride>1 && dot(light.centerPower.xyz,light.centerPower.xyz)>=.1) {
+            float weight=(batch[word]&(1u<<bit))!=0u?float(stride):0.;
+            power*=mix(1.,weight,smoothstep(.25,1.,r2));
+            if(power==0.)continue;
+        }
         float dist=sqrt(max(1e-8,r2));
         vec3 dir=r/dist;
         uint owner=light.tag>>6;
