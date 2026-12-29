@@ -13,7 +13,9 @@
 #define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
-#ifndef INTEGRATED_RR
+#ifdef INTEGRATED_RR
+#define SHORE_RECEIVER
+#else
 #define LAB_PBR
 #endif
 #define LOD_PATHS
@@ -125,21 +127,34 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     // transmittedRay may have corrected the optical normal. RR keeps
     // its full octahedral precision for wave motion and reprojection.
     if(rr)packed|=encodeWaterNormal(optical);
+#ifdef INTEGRATED_RR
+    // Neither Fresnel nor the transmitted segment depends on reflected
+    // radiance. Finish the optical normal before entering reflection.
+    float f=fresnel(ray,transmitted,optical,ETA);
+    vec3 origin=p-n*eps,d=normalize(transmitted);
+#endif
     vec3 reflected;
     float specDistance;
     float eyeCos=dot(ray,scene.forwardFar.xyz);
     if(!reflection(p+eps*n,reflect(ray,optical),depth,eyeCos,eps*.25,index,reflected,specDistance))return false;
+#ifndef INTEGRATED_RR
     float f=fresnel(ray,transmitted,optical,ETA);
+#endif
     direct+=weight*f*reflected;
     weight*=1.-f;
     if(vanillaWater())pixelWater(p,ray,material.rgb,material.w,crest,direct,weight);
     weight*=mix(vec3(1),sqrt(material.rgb),.09);
 
+#ifndef INTEGRATED_RR
     vec3 origin=p-n*eps,d=normalize(transmitted);
+#endif
     float maxBed=waterHorizon(weight*(d.y>0.?4.:1.));
     Surface bed;
     uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
     bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,eyeCos,bed);
+#ifdef SHORE_RECEIVER
+    if(needsFullTrace)return false;
+#endif
     found=lodBed(origin,d,eps*.25,maxBed,found,bed);
     if(needsFullTrace || (found && (!ordinary(bed) || bed.lab.g>=230.)))return false;
     float top=scene.tide.z+p.y;
@@ -151,6 +166,9 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=path;
     vec3 response=vec3(0);
     uvec4 continuation=uvec4(0);
+#ifdef INTEGRATED_RR
+    vec3 receiver;
+#endif
     if(found) {
         vec3 point=origin+bed.distance*d;
         vec3 offset=point+surfaceBias(point)*bed.face;
@@ -160,7 +178,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         // bed's local lights once. It is never a deferred primary plane.
         direct+=response*(shadowFill(bed,depth+bed.distance)+lodLamp(bed));
 #ifdef INTEGRATED_RR
-        direct=addBedSun(direct,response,surfaceSun(offset,bed.normal,true,top));
+        receiver=offset;
 #else
         direct+=response*surfaceSun(offset,bed.normal,true,top)*bed.reliefSun;
 #endif
@@ -171,7 +189,9 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         }
     }
     origins.data[index]=continuation;
+#ifndef INTEGRATED_RR
     uvec4 guide=primaryGuide(direct,response,packed);
+#endif
     // Only the scattering integral is clipped. RR motion uses the actual
     // transmitted length even when scattering is off. A negative specular
     // distance (including -0) identifies a real first-interface bed.
@@ -183,9 +203,20 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
             comparison=-comparison;
         }
     }
+#ifdef INTEGRATED_RR
+    // The last disk query has no dependency on the continuation, motion
+    // guide or noisy sample. End their lifetimes before tracing the disk.
+    uint metadata=waterGuide(wet,true,speed);
+    noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
+    if(found)direct=addBedSun(direct,response,surfaceSun(receiver,bed.normal,true,top));
+    uvec4 guide=primaryGuide(direct,response,packed);
+    guide.w=metadata;
+    guides.data[index]=guide;
+#else
     guide.w=waterGuide(wet,true,speed);
     guides.data[index]=guide;
     noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
+#endif
 #ifndef INTEGRATED_RR
     // refresh.comp only uses depth on fully diffuse tiles. Water always
     // refreshes, so the low bits need no per-pixel distance reduction.
@@ -195,22 +226,31 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     return true;
 }
 
+#ifdef INTEGRATED_RR
+// The RR queue receives a fresh interface from air_primary. Return the
+// retry decision directly instead of reloading the sample just written.
+bool retryWater(ivec2 pixel) {
+    if(any(greaterThanEqual(pixel,ivec2(scene.dims.xy))))return false;
+    uint index=addressOf(pixel);
+    uint route=noisy.data[index].w;
+    if(route!=WATER_HIT)return route==RETRY_PRIMARY;
+    vec3 ray=rayDirection(pixel);
+    vec4 face=normals.data[index],material=uintBitsToFloat(origins.data[index]);
+    if(shadeWater(pixel,index,ray,face,material))return false;
+    noisy.data[index].w=RETRY_PRIMARY;
+    return true;
+}
+#else
 void shadePixel(ivec2 pixel) {
     if(any(greaterThanEqual(pixel,ivec2(scene.dims.xy))))return;
     uint index=addressOf(pixel);
     vec3 ray=rayDirection(pixel);
     vec4 face,material;
-    // The compact RR queue always has a fresh interface from air_primary.
-#ifndef INTEGRATED_RR
-    if((scene.mode.z&AIR_PRIMARY)!=0u)
-#endif
-    {
+    if((scene.mode.z&AIR_PRIMARY)!=0u) {
         if(noisy.data[index].w!=WATER_HIT)return;
         face=normals.data[index];
         material=uintBitsToFloat(origins.data[index]);
-    }
-#ifndef INTEGRATED_RR
-    else {
+    } else {
         // Last frame's guide is only a routing hint. Query the surface again
         // to respect moving entities, animation, hands and water edits.
         noisy.data[index].w=RETRY_PRIMARY;
@@ -223,9 +263,9 @@ void shadePixel(ivec2 pixel) {
         face=vec4(hit.normal,hit.distance);
         material=waterMaterial(hit);
     }
-#endif
     if(!shadeWater(pixel,index,ray,face,material))noisy.data[index].w=RETRY_PRIMARY;
 }
+#endif
 
 shared uint pending;
 void main() {
@@ -237,7 +277,12 @@ void main() {
     uvec2 tile;
     ivec2 p;
     if(compact) {
+#ifdef INTEGRATED_RR
+        // Neighbouring X groups take adjacent entries from the water queue.
+        uint slot=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+#else
         uint slot=gl_WorkGroupID.x*gl_NumWorkGroups.y+gl_WorkGroupID.y;
+#endif
         if(slot>=noisy.data[shoreIndex()].w)return;
         tile=noisy.data[tileIndex(uvec2(0))+slot].xy;
         p=ivec2(tile*8u+gl_LocalInvocationID.xy);
@@ -245,6 +290,11 @@ void main() {
         barrier();
     } else p=ivec2(queuedPixel());
 
+#ifdef INTEGRATED_RR
+    // The consumer starts after the dispatch barrier. The first retry
+    // can safely append the tile while the remaining lanes finish shading.
+    if(retryWater(p) && atomicOr(pending,1u)==0u)appendTile(tile);
+#else
     // Keep a single inlined copy of the optical path for both queues.
     shadePixel(p);
     if(!compact)return;
@@ -253,4 +303,5 @@ void main() {
         atomicOr(pending,1u);
     barrier();
     if(gl_LocalInvocationIndex==0u && pending!=0u)appendTile(tile);
+#endif
 }

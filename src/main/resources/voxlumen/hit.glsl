@@ -240,6 +240,15 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #endif
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
+#ifdef SHORE_RECEIVER
+    // Only a grate needs the winding test. Consume the positions before
+    // loading UVs so both sets need not stay live during the shadow test.
+    if(!pairedGrass(material) && portal==GRATE) {
+        Vertex x,y,z;
+        triangle(id,group,prim,x,y,z);
+        if(dot(cross(positionOf(y)-positionOf(x),positionOf(z)-positionOf(x)),ray)>=0.)return false;
+    }
+#endif
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     bool grass=pairedGrass(a.material);
@@ -251,10 +260,12 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
             && scene.objects[id].w==0u && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
         return false;
 #endif
+#ifndef SHORE_RECEIVER
     // A grate is a single outward-facing cutout shell. Testing its far
     // face a second time would close most holes, including in shadows.
     if(!grass && portal==GRATE && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
         return false;
+#endif
     vec2 uv=interpUv(a,b,c,bary);
 #ifdef TRACE_FIRE
     uint effect=a.material&PARTICLE_KIND;
@@ -527,6 +538,18 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
+#ifdef SHORE_RECEIVER
+    // The integrated path uses both near hits only as diffuse receivers.
+    // A real near hit always wins the LOD refinement. Retry the full path
+    // before any atlas, overlay or dielectric work on a rejected material.
+    const uint complex=GLASS|LAVA|METAL|DYNAMIC;
+    if((hit.flags&complex)!=0u) {
+        needsFullTrace=true;
+        return false;
+    }
+    // Make the known-zero bits explicit for constant folding below.
+    hit.flags&=~complex;
+#endif
     // Geometry.cornerMaterial shares bits 12..19 between diffuse sky access
     // and free water surfaces. Strip them before decoding solid interfaces.
     hit.skyAccess=0.;
@@ -564,6 +587,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         hit.flags&=~(31u<<24);
     hit.owner=ownerOf(id,hit.flags);
     hit.waterline=-1.;
+#ifndef SHORE_RECEIVER
     if(glassJoin(hit.flags)) {
         hit.base=cameraDye(hit.flags>>24)*cameraDye((hit.flags>>12)&31u);
         hit.alpha=0.;
@@ -596,6 +620,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
             hit.waterline=abs(n.y)>.5?0.:float(fill)/63.-localY;
         }
     }
+#endif
     float pixelWidth=2.*scene.upY.w*hit.distance/float(scene.dims.y);
     float footprint=16.*pixelWidth;
     // A pixel subtends a solid angle proportional to cos(view)^3. Project
@@ -630,6 +655,10 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags) && !nameLabel(hit.flags))
         labSurface(a,b,c,d,primary,waterSun,pixelWidth,uv,hit);
 #endif
+#ifdef SHORE_RECEIVER
+    // All surviving near surfaces use the block atlas, including cutouts.
+    vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(0u,uv,lod)*tint;
+#else
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
     if(beaconBeam(hit.flags)) {
         hit.base=tint.rgb*tint.rgb*mix(vec3(.55),vec3(1.),albedo.rgb);
@@ -646,11 +675,13 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         else if(dye==17u) albedo=vec4(glassDye[16],.93);
         else if(dye==0u && albedo.a<.02) albedo=vec4(.97,.99,1,.04);
     }
+#endif
     if(grass) {
         vec4 layer=grassLayer(id,prim,a.material,weights,lod,hit.skyAccess);
         albedo.rgb=mix(albedo.rgb,layer.rgb,layer.a);
         albedo.a+=layer.a*(1-albedo.a);
     }
+#ifndef SHORE_RECEIVER
     if(nameLabel(hit.flags)) {
         hit.base=albedo.rgb*albedo.rgb;
         hit.alpha=albedo.a;
@@ -665,6 +696,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         vec4 overlay=entityOverlay(a.material)*weights.x+entityOverlay(b.material)*weights.y+entityOverlay(c.material)*weights.z;
         albedo.rgb=mix(overlay.rgb,albedo.rgb,overlay.a);
     }
+#endif
     hit.base=albedo.rgb*albedo.rgb;
     hit.alpha=albedo.a;
     return true;
