@@ -45,6 +45,7 @@ bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
     Surface s;
     bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,false,travel,s);
     if(needsFullTrace)return false;
+    found=lodReflection(origin,d,minT,found,s);
     if(!found) {
         color=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,true):vec3(0);
         return true;

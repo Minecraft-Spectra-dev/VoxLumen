@@ -105,6 +105,8 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         Surface s;
         bool wet=medium==IN_WATER;
         bool found=traceSurface(p,d,lodMask(mask),minT,lodReflectionRange(travel),false,true,false,travel,s);
+        if(hop==0 && medium==IN_AIR && (found || waterReflection))
+            found=lodReflection(p,d,minT,found,s);
         accum+=atten*s.glow.rgb;
         atten*=1.-s.glow.a;
         if(scene.strikeCount!=0u && medium==IN_AIR)

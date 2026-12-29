@@ -63,6 +63,7 @@ struct Surface {
     bool animated;
 #ifdef LOD_PATHS
     float blockLight;
+    bool distant;
 #endif
 };
 #ifdef LAB_PBR
@@ -431,6 +432,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.fireGuide=0u;
 #ifdef LOD_PATHS
     hit.blockLight=0.;
+    hit.distant=false;
 #endif
 #ifdef TRACE_FIRE
     if(volumes && front.entry<limit) {

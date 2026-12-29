@@ -37,6 +37,7 @@ void lodSurface(vec4 texel,vec3 p,vec3 ray,float t,inout Surface hit) {
     hit.base=texel.rgb*texel.rgb;
     hit.alpha=1.;
     hit.owner=NO_OWNER;
+    hit.distant=true;
     bool sgEmitter=tag==7u && scene.distantMode==SG_MATERIALS;
     uint emission=sgEmitter ? (code>>3)&15u : tag==7u ? 15u : 0u;
     hit.flags=water ? GLASS|WATER : emission<<8;

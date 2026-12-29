@@ -198,6 +198,67 @@ bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,bool found,inout Surface hit) {
     return true;
 }
 
+// The ray mesh covers several display pixels per primitive. Correct its
+// reflected hit on the full opaque depth layer before evaluating lighting.
+// Real geometry, off-screen rays and occluded proxy hits keep their RT result.
+bool lodReflection(vec3 p,vec3 d,float minT,bool found,inout Surface hit) {
+    if(!lodMesh() || (found && !hit.distant))return found;
+    float dz=dot(d,scene.forwardFar.xyz);
+    if(dz<=.015)return found;
+    float z0=dot(p,scene.forwardFar.xyz);
+    float near=scene.forwardFar.w;
+    float t;
+    if(found)t=hit.distance;
+    else {
+        // A missing proxy can be a sub-cell ridge. Start at the boundary
+        // of the ray-traced world, then follow the depth along the ray.
+        float b=dot(p,d),c=dot(p,p)-near*near;
+        t=c<0.?sqrt(b*b-c)-b:max(minT,.05*z0);
+        if(d.y>0. && scene.heights.w!=0u &&
+                scene.cloudOrigin.z+p.y+t*d.y>float(int(scene.heights.z)>>16))return false;
+    }
+    ivec2 size=lodSize(true);
+    float from=minT;
+    for(int i=0;i<5;i++) {
+        ivec2 q;
+        if(!lodProject(p+t*d,size,q))break;
+        float z=lodZ(q,true);
+        if(z<=0.)break;
+        vec3 b=distantPoint(q,size,z);
+        float pixel=max(.02,2.*z*scene.upY.w/float(size.y));
+        float gap=z-(z0+t*dz);
+        if(!found && gap>pixel*2. && i<3) {
+            from=t;
+            t+=gap/dz;
+            continue;
+        }
+        vec4 texel=lodTexel(q,true);
+        uint tag=lodData(texel)&7u;
+        if(tag==6u || dot(b,b)<near*near)break;
+        vec3 n=lodFace(tag,b);
+        float slope=dot(n,d);
+        float next=tag!=7u && abs(slope)>.025?dot(b-p,n)/slope:(z-z0)/dz;
+        if(next<=minT)break;
+        // Accept only a crossing of this texel, not another bank projected
+        // onto the same line, or an extrapolated plane beyond a silhouette.
+        vec3 error=p+next*d-b;
+        float tolerance=1.2*pixel+.02;
+        if(dot(error,error)<tolerance*tolerance) {
+            if(found && abs(next-hit.distance)>max(1.,pixel*10.))break;
+            lodSurface(texel,b,d,next,hit);
+            return true;
+        }
+        if(gap<0. && !found)t=.5*(t+from);
+        else {
+            if(found && abs(next-hit.distance)>max(1.,pixel*10.))break;
+            if(abs(next-t)<.05*pixel)break;
+            from=t;
+            t=next;
+        }
+    }
+    return found;
+}
+
 // Refraction can reach a submerged face only a few texels wide. Refine the
 // hardware hit against the unblended bed, or recover it in a gap in the mesh.
 // The depth *behind* the water is projected along the transmitted direction.
