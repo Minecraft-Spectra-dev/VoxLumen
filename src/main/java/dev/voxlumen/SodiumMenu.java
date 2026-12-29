@@ -3,6 +3,7 @@ package dev.voxlumen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import java.util.function.Consumer;
 
 /** Fabric adapts this method to Sodium's ConfigEntryPoint when Sodium requests it. */
@@ -27,8 +28,12 @@ public final class SodiumMenu {
 
             // Resolve the API before registering. Sodium rejects mods with no pages.
             var register = config.getMethod("registerOwnModOptions");
-            var addPage = register.getReturnType().getMethod("addPage", Class.forName(API + "PageBuilder"));
-            addPage.invoke(register.invoke(builder), page);
+            var options = register.getReturnType();
+            var addPage = options.getMethod("addPage", Class.forName(API + "PageBuilder"));
+            var setIcon = options.getMethod("setNonTintedIcon", Identifier.class);
+            var mod = register.invoke(builder);
+            addPage.invoke(mod, page);
+            setIcon.invoke(mod, Identifier.fromNamespaceAndPath("voxlumen", "icon.png"));
         } catch (ReflectiveOperationException | LinkageError e) {
             Config.LOG.warn("Cannot register VoxLumen in Sodium video settings", e);
         }
