@@ -557,7 +557,7 @@ final class Kernels implements AutoCloseable {
     }
 
     void distantMesh(VkCommandBuffer cmd, Frame frame, long[] views, Gpu.Buffer vertices, int columns, int rows,
-                     Gpu.Buffer detail, int faces, int levels) {
+                     Gpu.Buffer detail, int faces, int levels, boolean reuse) {
         try (var s = MemoryStack.stackPush()) {
             var writes = VkWriteDescriptorSet.calloc(5, s);
             for (int i = 0; i < 5; i++) writes.get(i).sType$Default().dstSet(frame.distantSet)
@@ -569,7 +569,9 @@ final class Kernels implements AutoCloseable {
             vkUpdateDescriptorSets(gpu.d, writes, null);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.distantSet), null);
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(columns, rows, faces, levels));
-            dispatch(cmd, lodMesh, columns, rows + Math.ceilDiv(faces, columns));
+            // Keep the face prefix and coverage lookup in the push constants.
+            // Padding in a partial last group can only rewrite identical faces.
+            dispatch(cmd, lodMesh, columns, rows + (reuse ? 0 : Math.ceilDiv(faces, columns)));
         }
     }
 

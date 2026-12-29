@@ -11,7 +11,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Shadows from visible LOD geometry and off-camera terrain, including tile eviction. */
 final class LodProbe implements AutoCloseable {
-    static final int W = 384, H = 216, FRAMES = 5;
+    static final int W = 384, H = 216, FRAMES = 6;
     private static final int RGB = 0x7894b0, USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     private static final float M22 = .0001f, M32 = .05f;
     private static final long LEFT = DistantHeights.key(-11, -6, 0), RIGHT = DistantHeights.key(10, -6, 0);
@@ -32,7 +32,9 @@ final class LodProbe implements AutoCloseable {
         // Both it and the receiver are outside the ordinary 120-block ray limit.
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
             boolean blocker = x >= 208 && x < 224 && y >= 132 && y < 148;
-            data.mapped.putFloat(M32 / (blocker ? 240 : 320) - M22);
+            // One actual texel at the centre of a four-pixel proxy cell.
+            boolean thin = x == 278 && y == 150;
+            data.mapped.putFloat(M32 / (blocker ? 240 : thin ? 312 : 320) - M22);
         }
         try (var stack = MemoryStack.stackPush()) {
             var copy = VkBufferImageCopy.calloc(1, stack);
@@ -78,7 +80,7 @@ final class LodProbe implements AutoCloseable {
             scene.putFloat(Frame.CURVE, 6_371_000).putFloat(Frame.CURVE + 4, 128);
             int top = 1 << 24 | (4096 - 4) << 10 | 28, color = RGB | (1 | 7 << 3) << 24;
             if (f == 3) faces.put(-1, -10, 0, new int[]{top | 2 << 5, color, 2, top, color, 2});
-            else faces.clear();
+            else if (f == 5) faces.clear();
             frame.distant.faces(faces);
         }
         var dst = frame.dynamicUpload.mapped.clear();
@@ -92,21 +94,31 @@ final class LodProbe implements AutoCloseable {
         if (f >= 3) {
             // Rays (0,.6,.8) from the wall cross y=-4 at z=-317.53,
             // -318.87 (the gap), and -319.93 (only 0.08 blocks away).
+            // At this focal length the isolated texel casts from z=-312
+            // to (276.34,89.44) on the wall. Its extrapolated patch would
+            // also shade both neighbours. Exercise both BLAS layouts.
+            int left = output.getInt(4 * (89 * W + 275));
+            int center = output.getInt(4 * (89 * W + 276));
+            int right = output.getInt(4 * (89 * W + 277));
             int wall = output.getInt(4 * (49 * W + 168));
             int above = output.getInt(4 * (59 * W + 168));
             int contact = output.getInt(4 * (67 * W + 168));
             int beside = output.getInt(4 * (49 * W + 196));
             System.out.printf("LOD ledge %s | ABGR wall=%08x above=%08x contact=%08x beside=%08x%n",
-                    f == 3 ? "loaded" : "removed", wall, above, contact, beside);
+                    f == 3 ? "loaded" : f == 4 ? "cached" : "removed", wall, above, contact, beside);
             for (int shift = 0; shift < 24; shift += 8) {
                 int lit = beside >>> shift & 255, target = wall >>> shift & 255;
                 if (lit < 60 || Math.abs(lit - (above >>> shift & 255)) > 4)
                     throw new AssertionError("LOD ledge shadow outside its projected bounds");
-                if (f == 3 ? target + 40 > lit : Math.abs(target - lit) > 4)
-                    throw new AssertionError(f == 3 ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
+                if (f < 5 ? target + 40 > lit : Math.abs(target - lit) > 4)
+                    throw new AssertionError(f < 5 ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
+                if (Math.abs(lit - (left >>> shift & 255)) > 4 || Math.abs(lit - (right >>> shift & 255)) > 4)
+                    throw new AssertionError("LOD proxy shadow outside its measured footprint");
+                if ((center >>> shift & 255) + 40 > lit)
+                    throw new AssertionError("Missing single-texel LOD shadow");
                 int close = contact >>> shift & 255;
-                if (f == 3 ? close + 40 > lit : Math.abs(close - lit) > 4)
-                    throw new AssertionError(f == 3 ? "Skipped short LOD shadow" : "Stale short LOD shadow");
+                if (f < 5 ? close + 40 > lit : Math.abs(close - lit) > 4)
+                    throw new AssertionError(f < 5 ? "Skipped short LOD shadow" : "Stale short LOD shadow");
             }
             return;
         }

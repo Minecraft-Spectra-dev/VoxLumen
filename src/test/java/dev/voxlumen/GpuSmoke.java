@@ -309,11 +309,12 @@ public final class GpuSmoke {
                 if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
                 if (shore) shoreProbe.schedule(frame, f);
                 if (lighting) LightingProbe.rangeLights(frame, currentView, f);
-                var lodBuild = lod ? accel.new Build(s, false, distant, distant, true) : null;
-                var lodBlas = lod ? frame.distant.attach(frame, lodBuild) : null;
+                var lodBuild = lod ? frame.distant.attach(frame, s) : null;
+                if (lod && ((lodBuild.blocks() != null && lodBuild.exact() == null) != (f == 4)))
+                    throw new AssertionError("Unexpected LOD face reuse at frame " + f);
                 frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : tileCache);
                 Accel.uploadsReady(cmd);
-                if (lod) frame.distant.record(cmd, frame, kernels, textures, lodBuild, lodBlas);
+                if (lod) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);

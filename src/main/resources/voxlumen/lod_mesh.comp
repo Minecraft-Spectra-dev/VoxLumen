@@ -121,12 +121,12 @@ vec3 corner(ivec2 c,ivec2 size,vec3 p,vec3 n,uint tag,float z,float footprint) {
 void main() {
     ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
     if(cell.x>=grid.cells.x)return;
-    uint first=4u*uint(cell.y*grid.cells.x+cell.x);
     if(cell.y>=grid.cells.y) {
         uint id=uint((cell.y-grid.cells.y)*grid.cells.x+cell.x);
-        if(id<grid.faces)blockFace(first,id);
+        if(id<grid.faces)blockFace(4u*id,id);
         return;
     }
+    uint first=4u*(grid.faces+uint(cell.y*grid.cells.x+cell.x));
     ivec2 size=lodSize(true);
     ivec2 lo=cell*size/grid.cells;
     ivec2 hi=min((cell+1)*size/grid.cells,size-1);

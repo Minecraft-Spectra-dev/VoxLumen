@@ -248,15 +248,14 @@ final class Scene implements AutoCloseable {
             frame.sceneUpload.mapped.putInt(Frame.WATER_OFFSET,wf);
         }
         try (var s=MemoryStack.stackPush()) {
-            var build=lodQuads==0 ? null : accel.new Build(s,false,lodQuads,lodQuads,true);
-            var blas=build==null ? null : frame.distant.attach(frame,build);
+            var build=lodQuads==0 ? null : frame.distant.attach(frame,s);
             var data=frame.sceneUpload.mapped;
             lights.append(data);
             frame.torchOffset=(data.position()-Frame.HEADER)/16;
             frame.torchCount=torches.append(data);
             frame.uploadScene(cmd,tiles);
             Accel.uploadsReady(cmd);
-            if(build!=null)frame.distant.record(cmd,frame,kernels,geometry.views(),build,blas);
+            if(build!=null)frame.distant.record(cmd,frame,kernels,geometry.views(),build);
         }
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);

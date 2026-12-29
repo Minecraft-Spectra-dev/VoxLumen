@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 import java.nio.ByteBuffer;
@@ -12,7 +13,10 @@ final class DistantMesh implements AutoCloseable {
     // Separate from world, hand, water and self masks. Keep ordinary primary intersections authoritative.
     static final int MASK = 32;
     private static final int MAX_QUADS = 65536;
-    private final Accel.Reusable slot;
+    private final Accel accel;
+    private final Accel.Reusable slot, solids;
+    private Accel.Structure cached;
+    private Transform transform;
     private final DistantFaces.Selection selection = new DistantFaces.Selection();
     private DistantFaces source;
     private Gpu.Buffer vertices, detail;
@@ -20,7 +24,9 @@ final class DistantMesh implements AutoCloseable {
     private int columns, rows, sourceWidth, sourceHeight;
 
     DistantMesh(Accel accel) {
+        this.accel = accel;
         slot = accel.new Reusable();
+        solids = accel.new Reusable();
     }
 
     void faces(DistantFaces faces) { source = faces; }
@@ -65,8 +71,32 @@ final class DistantMesh implements AutoCloseable {
         return columns * rows + faces;
     }
 
-    Accel.Structure attach(Frame frame, Accel.Build build) {
+    // Together with the selected immutable Tile[] these are all inputs to
+    // blockFace and curveVertex. Compare raw bits even for sub-block motion.
+    record Transform(long origin, long offset, int eyeY, int sea, long radius, long anchor) {
+        Transform(ByteBuffer data) {
+            this(data.getLong(Frame.WEATHER_OFFSET + 16), data.getLong(Frame.WEATHER_OFFSET + 24),
+                    data.getInt(Frame.VIEW_BYTES - 56), data.getInt(Frame.DISTANT + 8),
+                    data.getLong(Frame.CURVE), data.getLong(Frame.CURVE + 8));
+        }
+    }
+
+    // A nearly full TLAS still gets all faces via the original two-group BLAS.
+    static boolean split(int faces, int instances) {
+        if (instances >= Frame.MAX_INSTANCES) throw new IllegalStateException("No room for distant geometry");
+        return faces > 0 && instances < Frame.MAX_INSTANCES - 1;
+    }
+
+    // The Build descriptors live only until the enclosing MemoryStack pops.
+    record Builds(Accel.Build dynamic, Accel.Structure patches, long address,
+                  Accel.Build exact, Accel.Structure blocks, Transform key) {}
+
+    Builds attach(Frame frame, MemoryStack stack) {
         int count = columns * rows + faces;
+        boolean split = split(faces, frame.count());
+        var data = frame.sceneUpload.mapped;
+        Transform key = split ? new Transform(data) : null;
+        boolean reuse = split && cached != null && key.equals(transform);
         if (faces != 0) {
             // This mapped buffer belongs to the current in-flight slot.
             if (detail == null || detail.bytes < selection.bytes()) {
@@ -75,38 +105,64 @@ final class DistantMesh implements AutoCloseable {
                 detail = frame.gpu.upload(capacity, Gpu.STORAGE);
                 selection.reset();
             }
-            selection.upload(detail.mapped.asIntBuffer());
+            if (selection.upload(detail.mapped.asIntBuffer())) reuse = false;
         }
         int bytes = Math.ceilDiv(count, 8192) * 8192 * Geometry.QUAD;
         if (vertices == null || vertices.bytes < bytes) {
+            reuse = false;
             if (vertices != null) vertices.close();
             vertices = frame.gpu.buffer(bytes, Gpu.INPUT | Gpu.STORAGE);
         }
-        var blas = slot.fit(build);
-        // Mark this single opaque group so secondary rays can decode its material directly.
-        frame.add(blas, vertices.address, count | Integer.MIN_VALUE, MASK, 0, 0, 0, 0);
-        var data = frame.sceneUpload.mapped;
+        Accel.Build exact = null;
+        Accel.Structure blocks = null;
+        if (!reuse) cached = null;
+        if (split) {
+            if (reuse) blocks = cached;
+            else {
+                exact = accel.new Build(stack, false, faces, faces, true);
+                blocks = solids.fit(exact);
+            }
+            frame.add(blocks, vertices.address, Integer.MIN_VALUE | faces, MASK, 0, 0, 0, 0);
+        }
+        // Use local primitive indices for the non-opaque patches. Both the
+        // triangle input and the hit shader start at this same vertex base.
+        int first = split ? faces : 0;
+        int opaque = faces - first;
+        long address = vertices.address + (long) first * Geometry.QUAD;
+        var dynamic = accel.new Build(stack, false, count - first, opaque, true);
+        var patches = slot.fit(dynamic);
+        frame.add(patches, address, Integer.MIN_VALUE | opaque, MASK, 0, 0, 0, 0);
         data.putInt(Frame.EFFECTS, data.getInt(Frame.EFFECTS) | DistantTerrain.RAY_MESH);
-        return blas;
+        return new Builds(dynamic, patches, address, exact, blocks, key);
     }
 
-    void record(VkCommandBuffer cmd, Frame frame, Kernels kernels, long[] views, Accel.Build build, Accel.Structure blas) {
-        kernels.distantMesh(cmd, frame, views, vertices, columns, rows, faces == 0 ? frame.scene : detail, faces, selection.levels());
+    void record(VkCommandBuffer cmd, Frame frame, Kernels kernels, long[] views, Builds builds) {
+        boolean reuse = builds.blocks != null && builds.exact == null;
+        kernels.distantMesh(cmd, frame, views, vertices, columns, rows, faces == 0 ? frame.scene : detail,
+                faces, selection.levels(), reuse);
         // The BLAS reads positions and the subsequent ray queries read material attributes.
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT);
-        build.record(cmd, blas, vertices.address);
+        if (builds.exact != null) builds.exact.record(cmd, builds.blocks, vertices.address);
+        builds.dynamic.record(cmd, builds.patches, builds.address);
+        // The encoder returns this Frame to the pool only after execution.
+        // Never publish a fitted slot as built from attach().
+        cached = builds.blocks;
+        transform = builds.key;
     }
 
     @Override public void close() {
         source = null;
+        cached = null;
+        transform = null;
         selection.clear();
         if (detail != null) {
             detail.close();
             detail = null;
         }
         slot.close();
+        solids.close();
         if (vertices != null) {
             vertices.close();
             vertices = null;

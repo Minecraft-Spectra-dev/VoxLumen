@@ -73,6 +73,7 @@ const uint NO_OWNER=0x3ffffffu;
 #ifdef LOD_PATHS
 void lodSurface(vec4 texel,vec3 p,vec3 ray,float t,inout Surface hit);
 vec4 lodDetail(vec3 p,vec4 coarse,float footprint);
+bool lodVisibleAir(vec3 p,bool patchHit);
 #endif
 uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
@@ -108,7 +109,7 @@ bool signInk(uint material) {
 // Accel.Inputs builds triangle-only BLASes. Every candidate is a triangle,
 // and both the material probe and full fetch use the same indexed quad.
 uint quadBase(uvec4 entry,uint group,uint primitive) {
-    return ((primitive>>1)+(group>0u ? entry.z:0u))*4u;
+    return ((primitive>>1)+(group>0u ? entry.z&0x7fffffffu:0u))*4u;
 }
 void triangle(Vertices verts,uint base,bool odd,out Vertex a,out Vertex b,out Vertex c) {
     a=verts.v[base+(odd?2u:0u)];
@@ -329,9 +330,6 @@ uint shadowFlags(uint owner) {
 // be able to block the entire beam. Geometry-only probes skip the tint.
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
     if(limit<2*BIAS)return vec3(1);
-    // The projected patches and exact block faces share one opaque BLAS.
-    // Inspect candidates only for sun rays that need a proxy exclusion.
-    if(proxyMin>BIAS)flags|=gl_RayFlagsNoOpaqueEXT;
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     vec3 tint=vec3(1);
@@ -339,15 +337,15 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
-        if(proxyMin>BIAS && group==0u) {
-            uvec4 entry=scene.objects[id];
-            if((entry.z&0x80000000u)!=0u) {
-                if(rayQueryGetIntersectionTEXT(q,false)<proxyMin &&
-                   Vertices(entry.xy).v[(prim>>1)*4u].u>=0.)continue;
-                return vec3(0);
-            }
-            // A nonempty opaque prefix still blocks the sun at any distance.
-            if(entry.z!=0u)return vec3(0);
+        if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+            // Only projected patches are non-opaque. Leave real ledges and
+            // near geometry on the hardware's opaque traversal path.
+            float t=rayQueryGetIntersectionTEXT(q,false);
+            if(t<proxyMin)continue;
+#ifdef LOD_PATHS
+            if(lodVisibleAir(p+t*d,true))continue;
+#endif
+            return vec3(0);
         }
         uint material=candidateMaterial(id,group,prim);
         if((owner>>12)==id && owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
@@ -418,6 +416,15 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+#ifdef LOD_PATHS
+        if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+            if(!lodVisibleAir(p+d*t,true)) {
+                rayQueryConfirmIntersectionEXT(q);
+                heat=0.;
+            }
+            continue;
+        }
+#endif
         if(inspectShell && group==0u && scene.objects[id].z!=0u) {
             // The TLAS only translates the section. FaceBakery's original
             // corner winding therefore gives the world-facing normal here.
@@ -482,11 +489,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
     uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
 #ifdef LOD_PATHS
-    // One opaque group, with the same material and footprint on every
-    // corner of a proxy quad. Neither triangle needs vertex interpolation.
+    // Both source faces and projected patches have flat attributes.
     if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
-        Vertices verts=Vertices(scene.objects[id].xy);
-        uint base=(prim>>1)*4u;
+        uvec4 entry=scene.objects[id];
+        Vertices verts=Vertices(entry.xy);
+        uint base=quadBase(entry,rayQueryGetIntersectionGeometryIndexEXT(q,true),prim);
         vec4 material=unpackUnorm4x8(verts.v[base].color);
 #ifndef LOD_DIFFUSE
         float footprint=verts.v[base].u;

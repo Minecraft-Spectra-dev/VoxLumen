@@ -314,8 +314,8 @@ final class DistantFaces {
         int levels() { return levels; }
         int bytes() { return words * Integer.BYTES; }
 
-        void upload(IntBuffer data) {
-            if (count == written && Arrays.equals(chosen, 0, count, uploaded, 0, written)) return;
+        boolean upload(IntBuffer data) {
+            if (count == written && Arrays.equals(chosen, 0, count, uploaded, 0, written)) return false;
             // Resolve collisions on the CPU. Reading a write-combined Vulkan
             // upload allocation to probe each slot can stall the render thread.
             Arrays.fill(header, 0);
@@ -337,6 +337,7 @@ final class DistantFaces {
             reset();
             System.arraycopy(chosen, 0, uploaded, 0, count);
             written = count;
+            return true;
         }
 
         void reset() {
