@@ -32,7 +32,7 @@ vec3 endPortalSurface(uint starSlot,uint skySlot,vec3 ray);
 const uint SMOKE=DYNAMIC|PARTICLE|(1u<<27), SPARK=DYNAMIC|PARTICLE|(1u<<28);
 const uint PARTICLE_KIND=DYNAMIC|PARTICLE|(31u<<24);
 // Bounds carry their center and half-size in the unused UV / tint words.
-struct Flame { vec3 center; vec3 radius; uint flags; float entry; };
+struct Flame { vec3 center; vec3 radius; uint flags; float entry; uint owner; };
 #ifdef TRACE_FIRE
 vec3 flameColor(float heat,bool soul,bool copper);
 vec4 integrateFire(Flame fire,vec3 origin,vec3 ray,float nearT,float farT,bool primary);
@@ -209,6 +209,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
             fire.center=vec3(a.u,a.v,uintBitsToFloat(a.color))-local+t*ray;
             fire.radius=vec3(b.u,b.v,uintBitsToFloat(b.color));
             fire.flags=material;
+            fire.owner=ownerOf(id,material);
             fire.entry=t;
             if(dot(cross(vb-va,vc-va),ray)>=0.) {
                 vec3 ext=abs(fire.radius);
@@ -433,6 +434,12 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
 #endif
 #ifdef TRACE_FIRE
     if(volumes && front.entry<limit) {
+#ifdef TORCH_COVERAGE
+        // Leave overlapping volumes to the full optical path. In particular
+        // a torch behind another flame must not shine through its centre.
+        if(mask==WORLD_MASK && (front.owner!=torchOwner || (back.entry<limit && back.owner!=torchOwner)))
+            return false;
+#endif
         hit.glow=integrateFire(front,p,d,minT,limit,primary);
         hit.fireDepth=min(limit,max(.01,dot(front.center,d)));
         if(primary && scene.oldForward.w>0. && hit.glow.a>.23) {

@@ -21,6 +21,7 @@ final class Scene implements AutoCloseable {
     private boolean warned;
     private final NativeTiles tiles=new NativeTiles();
     private final LightSet lights = new LightSet();
+    private final TorchCoverage torches = new TorchCoverage();
     private final WaterPass water;
     private static final int UPLOAD_BUDGET = 6<<20;
     private record Candidate(TerrainSection section, Geometry.SectionLink mesh, Geometry.Terrain terrain, double score) {}
@@ -202,6 +203,7 @@ final class Scene implements AutoCloseable {
             uploads.clear();
         }
         frame.sceneUpload.mapped.position(Frame.HEADER);
+        torches.begin(view,limit);
         boolean rebuild=water.map.begin(eye.x,eye.y,eye.z);
         // Position subtraction is double precision, before conversion to the TLAS's float space.
         for (var entry:resident.values()) {
@@ -211,6 +213,8 @@ final class Scene implements AutoCloseable {
             float x=(float)(bx-eye.x),y=(float)(by-eye.y),z=(float)(bz-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);
             lights.section(entry.terrain.lights(),x,y,z,frame.count()-1);
+            if(view.medium()==CameraMedium.AIR && !entry.terrain.fireBounds().isEmpty())
+                torches.section(entry.terrain.fireBounds(),x,y,z,frame.count()-1);
         }
         lights.write(frame.sceneUpload.mapped);
         if(rebuild)water.map.finish();
@@ -246,7 +250,10 @@ final class Scene implements AutoCloseable {
         try (var s=MemoryStack.stackPush()) {
             var build=lodQuads==0 ? null : accel.new Build(s,false,lodQuads,lodQuads,true);
             var blas=build==null ? null : frame.distant.attach(frame,build);
-            lights.append(frame.sceneUpload.mapped);
+            var data=frame.sceneUpload.mapped;
+            lights.append(data);
+            frame.torchOffset=(data.position()-Frame.HEADER)/16;
+            frame.torchCount=torches.append(data);
             frame.uploadScene(cmd,tiles);
             Accel.uploadsReady(cmd);
             if(build!=null)frame.distant.record(cmd,frame,kernels,geometry.views(),build,blas);

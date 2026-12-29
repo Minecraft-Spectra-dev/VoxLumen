@@ -336,6 +336,7 @@ final class TerrainProbe {
                 var terrain=new Terrain(grass.solid(),variant,null);
                 require(terrain.forFire(false).quads()==5 && terrain.forFire(false).fires().isEmpty() &&
                         terrain.forFire(false).opaque()==2,"Remove flames without losing the torch or grass");
+                require(terrain.forFire(false).fireBounds()==terrain.fires(),"Lost vanilla torch projection "+id);
                 require(terrain.fires().size()==1 && terrain.opaque()==2 && terrain.quads()==11,"Lit caps "+id);
                 var wick=terrain.fires().getFirst();
                 require(wick.x()==4.5f && wick.z()==6.5f && (wick.flags()&FIRE_KIND)==WICK &&

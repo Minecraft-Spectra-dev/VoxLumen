@@ -262,7 +262,7 @@ public final class Geometry {
     static int ownerBit(int cell) { return 1 << ((cell * 0x9e3779b9) >>> 27); }
 
     public record Terrain(Layer solid, Layer cutout, Layer translucent, List<Light> lights, GrassSides grass,
-                          List<FireVolume> fires,Terrain original) {
+                          List<FireVolume> fireBounds,Terrain original) {
         public Terrain(Layer solid,Layer cutout,Layer translucent) {
             this(solid,cutout,translucent,List.of());
         }
@@ -273,8 +273,11 @@ public final class Geometry {
             this(mesh.solid(),mesh.cutout(),mesh.translucent(),lights,
                     GrassSides.pair(mesh.solid(),mesh.cutout(),mesh.translucent()),mesh.fires(),
                     mesh.fires().isEmpty()?null:new Terrain(solid,cutout,translucent,lights,
-                            GrassSides.pair(solid,cutout,translucent),List.of(),null));
+                            GrassSides.pair(solid,cutout,translucent),mesh.fires(),null));
         }
+        // Both variants retain the original wick positions. Only the enhanced
+        // mesh uploads volume geometry in addition to its textured faces.
+        public List<FireVolume> fires() { return original==null ? List.of() : fireBounds; }
         // Keep the original atlas quads on the worker snapshot. Only sections
         // containing a flame need a second layout, sharing their model data.
         Terrain forFire(boolean enabled) {
@@ -285,7 +288,7 @@ public final class Geometry {
         // expanding the quads. Grass pairing is derived from these same layers.
         boolean sameRendering(Terrain other) {
             return this==other || (opaque()==other.opaque() && quads()==other.quads() &&
-                    lights.equals(other.lights) && fires.equals(other.fires) &&
+                    lights.equals(other.lights) && fireBounds.equals(other.fireBounds) &&
                     sameLayer(solid,other.solid) && sameLayer(cutout,other.cutout) &&
                     sameLayer(translucent,other.translucent));
         }
@@ -302,8 +305,8 @@ public final class Geometry {
         private int records() {return (solid==null?0:solid.count())+(cutout==null?0:cutout.count())
                 +(translucent==null?0:translucent.count());}
         public int opaque() { return grass!=null ? grass.opaque : solid==null ? 0 : solid.count(); }
-        public int quads() { return (grass!=null ? grass.count : records())+FireVolume.FACES*fires.size(); }
-        public int storageBytes() { return Math.multiplyExact(records()+FireVolume.FACES*fires.size(),QUAD); }
+        public int quads() { return (grass!=null ? grass.count : records())+FireVolume.FACES*fires().size(); }
+        public int storageBytes() { return Math.multiplyExact(records()+FireVolume.FACES*fires().size(),QUAD); }
         // Only solid contributes to the opaque BLAS prefix. Pairing grass can
         // remove faces, never add any. Use the final fire/leaf variant, so
         // procedural flames in the transparent suffix need no special case.
@@ -327,7 +330,7 @@ public final class Geometry {
                 if (cutout != null) cutout.write(dst);
                 if (translucent != null) translucent.write(dst);
             }
-            for(var fire:fires) fire.write(dst);
+            for(var fire:fires()) fire.write(dst);
             if(grass!=null) grass.writeMasks(dst,start,quads());
         }
     }

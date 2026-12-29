@@ -9,7 +9,12 @@ final class LightingProbe {
     private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
     static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, OWNER_FIRST=GLASS_FIRST+GlassProbe.FRAMES;
     private static final int CAVE_FIRST=OWNER_FIRST+4;
-    private enum Range { SINGLE, OFF, DENSE, OUTSIDE, CROWDED }
+    private enum Range {
+        SINGLE, OFF, DENSE, OUTSIDE, CROWDED,
+        GAP, CENTER, BLOCKED, OTHER_CELL, BRIGHT;
+        boolean torch() { return ordinal()>=GAP.ordinal(); }
+        float shift() { return this==CENTER?.09375f:0; }
+    }
     private static final int RANGE_FIRST=CAVE_FIRST+CaveProbe.FRAMES;
     static final int FRAMES=RANGE_FIRST+Range.values().length;
     static int opaqueQuads(int f) {
@@ -67,8 +72,18 @@ final class LightingProbe {
             var scene=frame.sceneUpload.mapped;
             scene.putFloat(108,0).putFloat(140,0).putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,2|(1<<8));
             shadows(scene,67,0);
-            quad(frame.dynamicUpload.mapped.clear(),-5,5,-50,-1,0);
-            return 1;
+            var shot=Range.values()[index-RANGE_FIRST];
+            var dst=frame.dynamicUpload.mapped.clear();
+            quad(dst,-5,5,shot==Range.BLOCKED?-12:-50,-1,shot==Range.BRIGHT?(15<<EMISSION)|(23<<12):0);
+            if(!shot.torch())return 1;
+            // At z=-30 this red 2x2 texel tip is 2/3 px wide. Only the
+            // half-pixel shift puts a primary sample inside it.
+            float shift=shot.shift();
+            for(int i=0;i<4;i++)
+                dst.putFloat(shift+(i==0||i==3?-.0625f:.0625f)).putFloat(shift+(i<2?-.0625f:.0625f))
+                        .putFloat(-30).putFloat(0).putFloat(0).putInt(0xff0000ff)
+                        .putInt(CUTOUT|TORCH|(14<<EMISSION)|(7<<12));
+            return 2;
         }
         if(index>=CAVE_FIRST)return CaveProbe.mesh(frame,index-CAVE_FIRST);
         if(index>=OWNER_FIRST) {
@@ -254,9 +269,23 @@ final class LightingProbe {
         lights.write(scene);
         return dst.position()/QUAD;
     }
-    static void rangeLights(ByteBuffer scene,int f) {
+    static void rangeLights(Frame frame,View view,int f) {
         if(f<RANGE_FIRST)return;
+        var scene=frame.sceneUpload.mapped;
         var shot=Range.values()[f-RANGE_FIRST];
+        if(shot.torch()) {
+            var coverage=new TorchCoverage();
+            coverage.begin(view,120);
+            int cell=shot==Range.OTHER_CELL?8:7;
+            var wick=new FireVolume(shot.shift(),shot.shift()+.166f,-30,FireVolume.TORCH_RADIUS,.18f,
+                    FireVolume.TORCH_RADIUS,WICK|(14<<EMISSION)|(cell<<12));
+            coverage.section(java.util.List.of(wick),0,0,0,0);
+            frame.torchOffset=(scene.position()-Frame.HEADER)/16;
+            frame.torchCount=coverage.append(scene);
+            // Simulate a view between two hands whose combined bounds cover the torch.
+            if(shot==Range.GAP)scene.putInt(Frame.VIEW_BYTES-16,384<<16).putInt(Frame.VIEW_BYTES-12,216<<16);
+            return;
+        }
         var lights=new LightSet();
         // Face the near lights away from the wall. They activate deferred shading
         // or fill the camera's light list without contributing to the measured pixel.
@@ -279,6 +308,17 @@ final class LightingProbe {
             var shot=Range.values()[f-RANGE_FIRST];
             int center=b.getInt(4*(108*384+192)),r=center&255,g=center>>8&255;
             System.out.printf("Distant lamp %s | red %d green %d%n",shot,r,g);
+            if(shot.torch()) {
+                int adjacent=b.getInt(4*(108*384+191))&255;
+                switch(shot) {
+                    case GAP -> check(r>40 && adjacent>40,"Subpixel torch missed between two rays");
+                    case CENTER -> check(r>40 && adjacent<5,"Centred torch missing or halo outside its footprint");
+                    case OTHER_CELL, BLOCKED -> check(r<5 && adjacent<5,"Torch leaked through occluder or owner mismatch");
+                    case BRIGHT -> check(r>g+10 && g>15,"Lost silhouette or background emitter");
+                    default -> throw new AssertionError(shot);
+                }
+                return;
+            }
             boolean dark=shot==Range.OFF || shot==Range.OUTSIDE;
             check((dark ? r<5 : r>80) && g<5,"Distant lamp "+shot+" lost or leaked light");
             return;

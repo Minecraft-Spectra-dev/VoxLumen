@@ -82,5 +82,8 @@ vec4 integrateFire(Flame fire,vec3 origin,vec3 ray,float nearT,float farT,bool p
         result+=(1.-result.a)*alpha*vec4(emission,1.);
         if(result.a>.984)break;
     }
-    return result*(1.-smoothstep(.78*scene.forwardFar.w,scene.forwardFar.w,start));
+    // A torch is often less than one pixel wide at the end of the view.
+    // Keep the flame visible until the last two blocks of its host mesh.
+    float fade=kind==WICK && radius>=.1 && (fire.flags&DYNAMIC)==0u ? min(2.,.22*scene.forwardFar.w) : .22*scene.forwardFar.w;
+    return result*(1.-smoothstep(scene.forwardFar.w-fade,scene.forwardFar.w,start));
 }

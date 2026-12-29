@@ -24,7 +24,7 @@ final class Frame implements AutoCloseable {
     static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, DISTANT=LIGHT_GRID+16, HEIGHTS=DISTANT+16;
     static final int CURVE=HEIGHTS+16, HEADER=CURVE+16;
     static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+
-            PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES;
+            PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES+TorchCoverage.MAX_BYTES;
     SkyOcclusion skyOcclusion;
     final int[] readySections=new int[SkyOcclusion.AREA];
     static final int PATH_DEPTH_OFFSET = 10*16+4; // scene.mode.y
@@ -38,6 +38,7 @@ final class Frame implements AutoCloseable {
     final DistantMesh distant;
     final long set, coverageSet, distantSet, pool, timestamps;
     int worldQuads, skyPeriod, sceneRevision;
+    int torchOffset, torchCount;
     float exportFrameMillis;
     private int queryCount,generation;
     private Gpu.Buffer staging, heightStaging, actorIndices;
@@ -88,6 +89,7 @@ final class Frame implements AutoCloseable {
         sceneUpload.mapped.clear();
         sceneUpload.mapped.putLong(HEIGHTS,0).putLong(HEIGHTS+8,0);
         sceneUpload.mapped.putLong(CURVE,0).putLong(CURVE+8,0);
+        torchCount=0;
         water=null;
         skyOcclusion=null;
         lightning=null;

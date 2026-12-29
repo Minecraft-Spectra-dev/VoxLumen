@@ -1,0 +1,120 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "common.glsl"
+#include "atmosphere.glsl"
+#include "weather.glsl"
+#include "water.glsl"
+#include "block_clouds.glsl"
+#include "cloud_density.glsl"
+#define TRACE_FIRE
+#define TORCH_COVERAGE
+#define CLIP_BOAT_INTERIORS
+#define LAB_PBR
+uint torchOwner;
+#include "hit.glsl"
+#include "labpbr.glsl"
+#include "flame.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+#include "cache.glsl"
+layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
+#include "cloud_map.glsl"
+#include "air.glsl"
+#include "optics.glsl"
+#include "shadow.glsl"
+#include "lightning.glsl"
+#include "radiance.glsl"
+#include "path.glsl"
+#include "primary.glsl"
+
+layout(push_constant) uniform TorchList { uint start,count; } pc;
+shared vec4 samples[64];
+
+// The projected bounds only select work. Even the faintest contribution
+// must pass the ordinary cutout, entity, terrain and volume visibility tests.
+vec4 torchSample(ivec2 pixel,vec2 offset,float distance) {
+    vec2 uv=(vec2(pixel)+offset+scene.jitter.xy)*2./vec2(scene.dims.xy)-1.;
+    vec3 ray=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)
+                                         +scene.upY.xyz*(uv.y*scene.upY.w));
+    Surface hit;
+    // handRange is the union of both hands' bounding rectangles. Keep
+    // visibility in the gap, including frames where they fill the viewport.
+    if(handPixel(pixel) && (traceSurface(vec3(0),ray,HAND_MASK,BIAS,scene.forwardFar.w,true,hit)
+            || hit.glow.a>0.))return vec4(0);
+    bool found=traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,hit);
+    bool tip=found && hit.owner==torchOwner;
+    // If the centre hit the shaft, some neighbouring rays may instead
+    // see a luminous wall behind it. Resolve that radiance in the same pass.
+    bool emitter=found && hit.owner!=NO_OWNER && hit.distance>=distance-1.
+        && (hit.flags&(GLASS|DYNAMIC|LAVA))==0u;
+    if(!emitter && hit.glow.a==0.)return vec4(0);
+    // Match the primary path: the flame is in front of the surface and
+    // already carries its own opacity. Apply weather to the tip only.
+    vec3 air=vec3(0),weight=vec3(1.-hit.smoke);
+    float prefix=0.;
+    if(hit.glow.a>0. && scene.volumeGrid.x!=0u) {
+        prefix=hit.fireDepth;
+        throughAir(pixel,0.,prefix,1.,air,weight);
+    }
+    vec3 light=weight*hit.glow.rgb;
+    float alpha=hit.glow.a;
+    if(emitter) {
+        float reach=segmentVisibility(0.,hit.distance,hit.skyAccess);
+        throughAir(pixel,prefix,hit.distance-prefix,reach,air,weight);
+        reach*=weatherVisibility(vec3(0),ray,hit.distance)*cloudVisibility(vec3(0),ray,hit.distance);
+        vec3 source=emitted(hit);
+        light+=weight*(1.-alpha)*reach*source;
+        if(tip)alpha+=(1.-alpha)*reach;
+    }
+    return vec4(light,alpha*(1.-hit.smoke));
+}
+
+// Two pixels per workgroup. Each gets a rank-1 lattice across its area
+// plus a centre sample to remove emission already counted by the primary.
+void main() {
+    uint id=gl_LocalInvocationIndex,lane=id&31u;
+    uint i=gl_WorkGroupID.x*2u+id/32u;
+    uvec4 record=scene.objects[pc.start+min(i,pc.count-1u)];
+    uint index=record.x;
+    ivec2 pixel=ivec2(index%scene.dims.x,index/scene.dims.x);
+    bool evaluate=i<pc.count && !retainedTile(uvec2(pixel)/8u);
+    torchOwner=record.y;
+    vec2 offset=lane==31u ? vec2(.5) : (vec2(lane,(lane*12u)%31u)+.5)/31.;
+    samples[id]=evaluate ? torchSample(pixel,offset,uintBitsToFloat(record.z)) : vec4(0);
+    barrier();
+    if(lane!=31u || !evaluate)return;
+    vec4 center=samples[id],average=vec4(0);
+    // The slope of a filmic highlight shoulder falls off as 1/Y^2.
+    // Weight HDR samples accordingly so a bright wall cannot wash out
+    // the silhouette. Below diffuse white keep a plain area average.
+    float total=0.;
+    for(uint j=1u;j<=31u;j++) {
+        vec4 s=samples[id-j];
+        float y=max(.9,luma(s.rgb));
+        float w=1./(y*y);
+        average+=w*s;
+        total+=w;
+    }
+    average/=total;
+    if(average.a==0. && center.a==0.)return;
+    // A moving flame may be visible only to the subpixel rays.
+    if((scene.mode.z&(CACHE_SEED|CACHE_REUSE))!=0u && (scene.mode.z&VANILLA_FIRE)==0u)
+        atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,0x80000000u);
+
+    // Preserve the centre ray's guides and indirect path. Attenuate only
+    // the fraction of background newly covered by the emitter.
+    uvec4 g=guides.data[index];
+    vec2 pair=unpackHalf2x16(g.y);
+    vec3 direct=vec3(unpackHalf2x16(g.x),pair.x);
+    vec3 response=vec3(pair.y,unpackHalf2x16(g.z));
+    float retain=clamp((1.-average.a)/max(.001,1.-center.a),0.,1.);
+    if(center.a>=.999)retain=average.a;
+    float blend=uintBitsToFloat(record.w);
+    vec3 filtered=max(direct-center.rgb,vec3(0))*retain+average.rgb;
+    vec3 color=mix(direct,filtered,blend);
+    if(!any(isnan(color)) && !any(isinf(color)))
+        guides.data[index].xyz=guideData(min(color,vec3(32)),response*mix(1.,retain,blend)).xyz;
+}

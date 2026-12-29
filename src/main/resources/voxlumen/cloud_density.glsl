@@ -83,3 +83,36 @@ float highDensity(vec3 p,float footprint) {
 float highOptical() {
     return scene.highCloud.w*(.35+.46*scene.cloudProfile.w)*min(1.,scene.cloudLayer.w*1.4);
 }
+
+// Only integrate the cloud volume between the ray origin and the nearest surface.
+float layerVisibility(vec3 origin,vec3 d,float distance,bool upper) {
+    float y=scene.cloudOrigin.z+origin.y;
+    vec2 layer=upper ? scene.cloudProfile.xy : scene.cloudLayer.xy;
+    float bottom=layer.x, thickness=layer.y;
+    float endY=y+d.y*distance;
+    if(scene.cloudShape.z==0 || max(y,endY)<=bottom || min(y,endY)>=bottom+thickness) return 1;
+    float start=0,end=distance;
+    if(abs(d.y)>.00001) {
+        float a=(bottom-y)/d.y,b=(bottom+thickness-y)/d.y;
+        start=max(0,min(a,b));
+        end=min(end,max(a,b));
+    }
+    float rain=1-scene.sun.w;
+    int steps=clamp(int(ceil((end-start)*8/thickness)),1,8);
+    float dt=(end-start)/float(steps);
+    float density=0;
+    for(int i=0;i<steps;i++) {
+        vec3 point=origin+d*(start+dt*(i+.5));
+        vec2 coord=upper ? scene.highCloud.xy+point.xz/1800. : scene.cloudOrigin.xy+point.xz*scene.cloudShape.x;
+        vec3 pos=vec3(coord.x,(scene.cloudOrigin.z+point.y-bottom)/thickness,coord.y);
+        density+=upper ? highDensity(pos,dt/900.) : densityAt(pos,
+                          int(scene.cloudShape.y),min(1,scene.cloudLayer.z+rain*.28+scene.weather.y*.075));
+    }
+    return exp(-(upper ? highOptical() : lowOptical())*density*dt/thickness);
+}
+float cloudVisibility(vec3 origin,vec3 d,float distance) {
+    if(scene.cloudShape.z<=0.) return 1.;
+    float trans=layerVisibility(origin,d,distance,false);
+    if(scene.highCloud.w>0.) trans*=layerVisibility(origin,d,distance,true);
+    return trans;
+}

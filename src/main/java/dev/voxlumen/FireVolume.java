@@ -9,6 +9,7 @@ import static dev.voxlumen.Geometry.*;
 record FireVolume(float x,float y,float z,float rx,float ry,float rz,int flags) {
     private static final int[][] CORNERS={{0,4,6,2},{5,1,3,7},{0,1,5,4},{6,7,3,2},{1,0,2,3},{4,5,7,6}};
     static final int FACES=CORNERS.length;
+    static final float TORCH_RADIUS=.112f;
 
     void write(ByteBuffer dst) {
         // Items carry a half-axis instead of upright extents. Enclose the
@@ -94,7 +95,7 @@ record FireVolume(float x,float y,float z,float rx,float ry,float rz,int flags) 
             float x=channel(pos)+(ax+cx)*.5f,z=channel(pos>>>16)+(az+cz)*.5f;
             float y=channel(pos>>>8)+(layer.coordinate(model,0,1)+layer.coordinate(model,2,1))*.5f;
             boolean candle=kind==CANDLE;
-            float r=candle?.055f:.112f,h=candle?.082f:.18f;
+            float r=candle?.055f:TORCH_RADIUS,h=candle?.082f:.18f;
             volumes.add(new FireVolume(x,y+h+(candle?.04f:-.014f),z,r,h,r,(material&~FIRE_KIND)|WICK));
         }
         return excluded==null ? layer : layer.without(excluded);

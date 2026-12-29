@@ -10,7 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
-    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, lodMesh, glareSource, glare;
+    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, torch, lodMesh, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
     private long stageDebug;
@@ -58,6 +58,7 @@ final class Kernels implements AutoCloseable {
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
         airPrimary = gpu.pipeline(layout, "air_primary");
         shore = gpu.pipeline(layout, "shore");
+        torch = gpu.pipeline(layout, "torch");
         lodMesh = gpu.pipeline(layout, "lod_mesh");
     }
 
@@ -716,6 +717,15 @@ final class Kernels implements AutoCloseable {
         }
         paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
         next(cmd);
+        if (frame.torchCount != 0) {
+            try (var s = MemoryStack.stackPush()) {
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                        s.ints(frame.torchOffset, frame.torchCount));
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, torch);
+                vkCmdDispatch(cmd, Math.ceilDiv(frame.torchCount, 2), 1, 1);
+                next(cmd);
+            }
+        }
         frame.mark(cmd, FrameStats.Stage.TRACE);
         long indirectProgram = images.gi.program(layout, view, indirect);
         if (bounce) {
@@ -830,6 +840,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);
         vkDestroyPipeline(gpu.d, shore, null);
+        vkDestroyPipeline(gpu.d, torch, null);
         vkDestroyPipeline(gpu.d, lodMesh, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
