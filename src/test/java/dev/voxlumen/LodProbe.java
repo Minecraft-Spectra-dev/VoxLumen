@@ -11,7 +11,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Shadows from visible LOD geometry and off-camera terrain, including tile eviction. */
 final class LodProbe implements AutoCloseable {
-    static final int W = 384, H = 216, FRAMES = 6;
+    static final int W = 384, H = 216, BED = 6, FRAMES = BED + 2;
     private static final int RGB = 0x7894b0, USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     private static final float M22 = .0001f, M32 = .05f;
     private static final long LEFT = DistantHeights.key(-11, -6, 0), RIGHT = DistantHeights.key(10, -6, 0);
@@ -36,6 +36,27 @@ final class LodProbe implements AutoCloseable {
             boolean thin = x == 278 && y == 150;
             data.mapped.putFloat(M32 / (blocker ? 240 : thin ? 312 : 320) - M22);
         }
+        upload(cmd, data, views);
+    }
+
+    void uploadBed(Gpu gpu, VkCommandBuffer cmd, long[] views) {
+        var data = gpu.upload(8 * W * H, Gpu.UPLOAD);
+        gpu.later(data::close);
+        // Blue floor at y=-48. Odd x=201 is neither a corner nor the centre
+        // of a 4x4 proxy. The two green wall texels only affect refinement.
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+            int i = 4 * (y * W + x);
+            boolean wall = x == 201 && (y == 48 || y == 53);
+            float z = wall ? (y == 48 ? 128 : 139.8f) : 48 * 160 / (107.5f - y);
+            data.mapped.putInt(i, wall ? 0x3c00ff00 : 0x39ff0000);
+            data.mapped.putFloat(i + 4 * W * H, z > 0 ? Math.max(0, M32 / z - M22) : 0);
+        }
+        upload(cmd, data, views);
+        views[60] = color.view;
+        views[61] = depth.view;
+    }
+
+    private void upload(VkCommandBuffer cmd, Gpu.Buffer data, long[] views) {
         try (var stack = MemoryStack.stackPush()) {
             var copy = VkBufferImageCopy.calloc(1, stack);
             copy.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
@@ -59,6 +80,15 @@ final class LodProbe implements AutoCloseable {
         scene.putFloat(Frame.SUN_OFFSET, f == 0 ? .36f : -.36f);
         scene.putFloat(Frame.EFFECTS + 4, -1).putFloat(Frame.EFFECTS + 56, -1);
         scene.putFloat(108, 0).putInt(Frame.PATH_DEPTH_OFFSET, 1).putInt(Frame.FLAGS_OFFSET, 1 << 8);
+        if (f >= BED) {
+            // A real air-to-water interface, with RR's transmitted distance
+            // but no waves or temporal reconstruction. First isolate the BLAS.
+            scene.putInt(Frame.FLAGS_OFFSET, View.RR_MODE_BIT | 1 << 8);
+            if (f > BED) scene.putInt(Frame.EFFECTS, scene.getInt(Frame.EFFECTS) | DistantTerrain.OPAQUE);
+            StormProbe.quad(frame.dynamicUpload.mapped.clear(), -1, Geometry.GLASS | Geometry.WATER | 240 << 12,
+                    -60,-40,-147, -60,-40,-100, 60,-40,-100, 60,-40,-147);
+            return 1;
+        }
         // Both hills (|x| >= 320, -192 <= z < -160) lie wholly outside the frustum.
         // Keep the right tile resident to exercise GPU index removal on the last frame.
         if (f == 0) {
@@ -90,7 +120,25 @@ final class LodProbe implements AutoCloseable {
         return 1;
     }
 
-    static void pixels(ByteBuffer output, int f) {
+    private static void bedPixel(ByteBuffer guides, int y, boolean wall, float expected) {
+        int i = 16 * (y * W + 201), tag = guides.getInt(i + 12);
+        float green = Float.float16ToFloat(guides.getShort(i + 8));
+        float blue = Float.float16ToFloat(guides.getShort(i + 10));
+        float travel = (tag & 16383) / 512f;
+        System.out.printf("LOD bed y=%d green=%.4f blue=%.4f travel=%.4f%n", y, green, blue, travel);
+        if ((tag >>> 30) != 3 || Math.abs(travel - expected) > .015f ||
+                !(wall ? green > .1f && blue < .001f : blue > .1f && green < .001f))
+            throw new AssertionError("Unexpected refracted LOD surface at row " + y);
+    }
+
+    static void pixels(ByteBuffer output, ByteBuffer guides, int f) {
+        if (f >= BED) {
+            // Both rays see a -X wall almost edge-on. Only row 59 intersects
+            // its plane (error .00016). Row 55 misses the plane by .096.
+            bedPixel(guides, 59, f > BED, f > BED ? 10.943f : 11.490f);
+            bedPixel(guides, 55, false, 11.405f);
+            return;
+        }
         if (f >= 3) {
             // Rays (0,.6,.8) from the wall cross y=-4 at z=-317.53,
             // -318.87 (the gap), and -319.93 (only 0.08 blocks away).

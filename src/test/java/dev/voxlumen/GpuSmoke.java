@@ -108,7 +108,7 @@ public final class GpuSmoke {
              var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater ? new WaterPass(gpu) : null;
              var marks = shore ? gpu.upload(ShoreProbe.META_BYTES, Gpu.COPY) : null;
              var shoreInputs = shore ? gpu.upload(2*image.guides.bytes, Gpu.COPY) : null;
-             var radiance = tiles || heat || storm || caustics || volumetric || emission || labPbr || mirrors ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var radiance = tiles || heat || storm || caustics || volumetric || emission || labPbr || mirrors || lod ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var shafts = caustics ? gpu.upload(WaterPass.pathBytes(image.input), Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
              var portals = portal ? new PortalProbe() : null;
@@ -154,6 +154,7 @@ public final class GpuSmoke {
                     vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
                 if (f == 0 && terrainLayer != null) terrainLayer.upload(gpu, cmd, textures);
+                if (lod && f == LodProbe.BED) terrainLayer.uploadBed(gpu, cmd, textures);
                 Gpu.sync(cmd);
                 frame.start(cmd, stats, nrd || restir || gi || ao);
                 if (shore && f == ShoreProbe.RR) image.upscaler = new ShoreProbe.Input(image, shoreInputs);
@@ -241,7 +242,8 @@ public final class GpuSmoke {
                     PipelineProbe.mesh(frame, f);
                     quads = 4; opaque = 2; hands = 1;
                 } else if (lod) {
-                    quads = opaque = terrainLayer.mesh(frame, cmd, f);
+                    quads = terrainLayer.mesh(frame, cmd, f);
+                    if (f < LodProbe.BED) opaque = quads;
                 } else if (lighting) {
                     quads = LightingProbe.mesh(frame, f);
                     opaque = LightingProbe.opaqueQuads(f);
@@ -436,7 +438,7 @@ public final class GpuSmoke {
                 }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
                 if (pipelines) { PipelineProbe.verify(readback.mapped, f); continue; }
-                if (lod) { LodProbe.pixels(readback.mapped, f); continue; }
+                if (lod) { LodProbe.pixels(readback.mapped, radiance.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
                 if (exposure || storm || lightning || caustics || volumetric || heat || orbit) {
