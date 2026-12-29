@@ -186,7 +186,7 @@ final class Scene implements AutoCloseable {
         if(config.handLighting()) geometry.addLights(lights);
         int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
         int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)),limit);
-        int lodQuads=frame.distant.plan(frame.sceneUpload.mapped,view.size());
+        int lodQuads=frame.distant.plan(frame.sceneUpload.mapped);
         accel.ensureIndices(cmd,Math.max(max,lodQuads));
         // At most 32 section builds share this short-lived stack frame. Reuse the layouts
         // used by the size query instead of asking the driver to size each BLAS twice.

@@ -5,6 +5,7 @@ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
 import java.lang.reflect.InvocationTargetException;
@@ -37,7 +38,9 @@ final class SeedGenVulkaniteChecks {
         static final LevelRenderState state = new LevelRenderState();
         static final GpuBufferSlice fog = new GpuBufferSlice(null, 0, 16);
         static final Matrix4fStack stack = new Matrix4fStack(2);
-        static boolean active, other, fail;
+        static final Matrix4f cached = new Matrix4f().rotateZ(.02f);
+        static final Matrix4f raster = new Matrix4f().m20(-.001f).m21(.002f).m23(-1).m32(.05f).m33(0);
+        static boolean active, other, fail, uncached, upload, uploaded;
         static final StringBuilder events = new StringBuilder();
 
         public static void viewIn() { events.append("in "); }
@@ -45,11 +48,23 @@ final class SeedGenVulkaniteChecks {
             if (sample() != MAIN) throw new AssertionError("SGVK depth binding survived drawLods");
             events.append("out");
         }
-        public static org.joml.Matrix4fc renderProjection() { return state.cameraRenderState.projectionMatrix; }
+        public static org.joml.Matrix4fc renderProjection() { return uncached ? null : cached; }
+        public static void setRenderProjection(Matrix4f projection) {
+            if (uncached) throw new AssertionError("SGVK cache enabled during a fallback frame");
+            cached.set(projection);
+        }
         public static boolean otherLevel() { return other; }
         public static boolean drawsLods() { return active; }
         public static void drawLods(LevelRenderState level, GpuBufferSlice slice) {
             if (level != state || slice != fog || stack.m30() != 5f) throw new AssertionError("SGVK camera or fog");
+            if (raster.equals(uncached ? level.cameraRenderState.projectionMatrix : cached) != (active && !uploaded))
+                throw new AssertionError("SGVK projection did not follow the LOD pass");
+            if (upload) {
+                var expected = new Matrix4f(raster).mul(level.cameraRenderState.viewRotationMatrix);
+                if (!expected.equals(SeedGenVulkanite.farProjection(cached)))
+                    throw new AssertionError("SGVK far projection differs from raster projection");
+                uploaded = true;
+            }
             if (sample() != (active ? EMPTY : MAIN)
                     || SeedGenVulkanite.sampledDepth("voxlumen:sgvulkanite/pipeline/lod_half_composite_plain",
                             "MainDepth", MAIN, OUTPUTS) != (active ? EMPTY : MAIN)
@@ -67,6 +82,7 @@ final class SeedGenVulkaniteChecks {
     }
 
     static void run() throws ReflectiveOperationException {
+        checkJitter();
         float distance = DistantTerrain.nearRange(128, 98);
         if (distance < Math.hypot(128, 98) || distance > 182
                 || DistantTerrain.nearRange(128, 143) < Math.hypot(128, 143)
@@ -98,14 +114,52 @@ final class SeedGenVulkaniteChecks {
         Host.other = false;
         Host.fail = true;
         check(api, false, "in clear draw out");
+        Host.uncached = true;
+        check(api, false, "in clear draw out");
+        Host.fail = false;
+        check(api, true, "in clear draw out");
+        Host.uncached = false;
+        Host.upload = true;
+        check(api, true, "in clear draw out");
+        check(api, true, "in clear draw out");
+        if (SeedGenVulkanite.farProjection(Host.cached) != Host.cached)
+            throw new AssertionError("SGVK matrix upload escaped its pass");
+        Host.upload = Host.uploaded = false;
+    }
+
+    private static void checkJitter() {
+        for (var mode : Reconstruction.values()) {
+            for (int width : new int[]{1920, 1919}) {
+                int input = mode.estimate(width, 1080).width();
+                for (int f = 0; f < mode.phases; f++) {
+                    for (int base = 2; base <= 3; base++) {
+                        float jitter = mode.jitter(f, base);
+                        float shift = DistantTerrain.rasterShift(jitter, input, width);
+                        if (Math.abs(shift * width) > .50001f || (mode == Reconstruction.NATIVE && shift != 0))
+                            throw new AssertionError("LOD raster offset outside pixel");
+                        double uv = (input / 2 + .5 + jitter) / input;
+                        for (int size : new int[]{width, (width + 1) / 2}) {
+                            int c = (int) ((uv + shift) * size);
+                            double point = (c + .5) / size - shift;
+                            double error = Math.abs(point - uv) * size;
+                            if (error > (size == width && width % input == 0 ? 1e-5 : .50001)
+                                    || (int) ((point + shift) * size) != c)
+                                throw new AssertionError("LOD sample mismatch " + mode + " at " + size);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static void check(SeedGenVulkanite.Api api, boolean expected, String events)
             throws ReflectiveOperationException {
         Host.events.setLength(0);
         var fog = RenderSystem.getShaderFog();
+        var before = new Matrix4f(Host.cached);
+        var camera = new Matrix4f(Host.state.cameraRenderState.projectionMatrix);
         try {
-            boolean drawn = api.draw(Host.state, Host.fog, Host.stack, () -> {
+            boolean drawn = api.draw(Host.state, Host.fog, Host.stack, Host.raster, () -> {
                 Host.events.append("clear ");
                 return new SeedGenVulkanite.Depth(MAIN, EMPTY);
             });
@@ -113,7 +167,8 @@ final class SeedGenVulkaniteChecks {
         } catch (InvocationTargetException e) {
             if (!Host.fail || !(e.getCause() instanceof IllegalStateException)) throw e;
         }
-        if (!events.contentEquals(Host.events) || Host.stack.m30() != 3f || RenderSystem.getShaderFog() != fog)
+        if (!events.contentEquals(Host.events) || Host.stack.m30() != 3f || RenderSystem.getShaderFog() != fog
+                || !before.equals(Host.cached) || !camera.equals(Host.state.cameraRenderState.projectionMatrix))
             throw new AssertionError("SGVK view lifecycle " + Host.events);
     }
 }

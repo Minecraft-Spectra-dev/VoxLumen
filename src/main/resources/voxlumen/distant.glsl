@@ -51,12 +51,72 @@ vec4 distantClouds(vec3 d,float t,float slope) {
 }
 #endif
 
+// The ray mesh spans several pixels per quad. Recover contact at voxel
+// boundaries from the original, unfiltered depth before any temporal pass.
+// Test above the receiver plane so a flat slope cannot shadow itself.
+void lodContact(ivec2 c,ivec2 size,vec3 p,float z,float pixel,inout Surface hit) {
+    if(pixel>=8.)return;
+    vec3 n=hit.face;
+    float bias=max(.025,pixel*.1);
+    float radius=max(2.,2.5*pixel);
+    float amount=0.;
+    // Integrate only the lighting normal where a primary sample spans
+    // multiple blocks. Keep the actual face for offsets and intersections.
+    float coverage=smoothstep(.7,1.9,pixel*float(size.y)/float(scene.dims.y));
+    vec3 sum=vec3(0);
+    float count=0.;
+    const ivec2 ring[4]=ivec2[](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
+    int stride=clamp(int(.65/pixel+.5),1,4);
+    for(int i=0;i<4;i++) {
+        ivec2 q=clamp(c+stride*ring[i],ivec2(0),size-1);
+        float other=lodZ(q,false);
+        if(other<=0. || abs(other-z)>=radius)continue;
+        vec3 delta=distantPoint(q,size,other)-p;
+        float r2=dot(delta,delta);
+        float facing=max(0.,dot(delta,n)-bias)*inversesqrt(max(.0001,r2));
+        amount+=facing*max(0.,1.-r2/(radius*radius));
+        if(coverage>0. && r2<radius*radius) {
+            uint face=lodData(lodTexel(q,false))&7u;
+            if(face>=6u)continue;
+            vec3 v=lodFace(face,p);
+            if(dot(v,p)>0.)v=-v;
+            if(dot(v,n)<-.05)continue;
+            sum+=v;
+            count+=1.;
+        }
+    }
+    float fade=1.-smoothstep(2.,8.,pixel);
+    hit.ao*=1.-.16*amount*fade;
+    if(count>=3.)hit.normal=normalize(mix(n,sum/count,.65*fade*coverage));
+
+    vec3 light=scene.sun.y>=0. ? scene.sun.xyz : -scene.sun.xyz;
+    if(dot(n,light)<=0. || scene.sun.w<=0.)return;
+    // Short sunward depth tests catch thin ledges between proxy samples.
+    // A foreground bank crossing the screen ray is not a local blocker.
+    float reach=max(1.,1.25*pixel);
+    ivec2 q;
+    for(int i=1;i<=3;i++) {
+        vec3 samplePoint=p+light*(float(i)*reach);
+        if(!lodProject(samplePoint,size,q))break;
+        float other=lodZ(q,false);
+        float gap=dot(samplePoint,scene.forwardFar.xyz)-other;
+        if(other<=0. || gap<=bias || gap>=reach*1.5)continue;
+        vec3 delta=distantPoint(q,size,other)-p;
+        // A depth fetch lands at the texel centre. A slope can therefore
+        // be in front of the ray without crossing it. Fade partial coverage.
+        float above=dot(delta,n);
+        if(above<=bias || (lodData(lodTexel(q,false))&7u)==6u)continue;
+        float occlusion=smoothstep(bias,bias+.5*pixel,min(gap,above))*(1.-smoothstep(.8,1.5,gap/reach));
+        hit.reliefSun=min(hit.reliefSun,1.-occlusion*fade);
+    }
+}
+
 // A camera miss may still be a first surface. Feed it to the same path as
 // the block mesh, before accumulating air, reflection or diffuse lighting.
 bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,inout Surface hit) {
     if(!lodEnabled() || !lodMaterials())return false;
     ivec2 size=lodSize(false);
-    vec2 uv=(vec2(pixel)+.5+scene.jitter.xy)/vec2(scene.dims.xy);
+    vec2 uv=lodCameraUV(pixel);
     ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
     float z=lodZ(c,false);
     if(z<=0. || !reachesSky(origin,d,scene.forwardFar.w))return false;
@@ -67,9 +127,10 @@ bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,inout Surface hit) {
     vec4 texel=lodTexel(c,false);
     vec3 surface=distantPoint(c,size,z);
     lodSurface(texel,surface,d,t,hit);
-    // The receiver is sampled at a full-size pixel centre, the ray at a
-    // jittered subpixel. Re-intersect just that face, never the next bank.
+    // Fractional scaling can still leave the ray off centre. Re-intersect
+    // just that face, never the next bank.
     float footprint=2.*z*scene.upY.w/float(size.y);
+    if((lodData(texel)&7u)<6u)lodContact(c,size,surface,z,footprint,hit);
     float slope=dot(hit.face,d);
     if(abs(slope)>.025) {
         float corrected=dot(hit.face,surface-origin)/slope;
@@ -182,7 +243,7 @@ void distantHaze(vec3 d,float travel,float distance,inout vec3 direct,inout vec3
 vec3 cameraBackground(ivec2 pixel,vec3 d,inout float depth,inout uint packed) {
     if(!lodEnabled() || lodMaterials())return skyLight(d,true);
     ivec2 size=lodSize(false);
-    vec2 uv=(vec2(pixel)+.5+scene.jitter.xy)/vec2(scene.dims.xy);
+    vec2 uv=lodCameraUV(pixel);
     ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
     float z=lodZ(c,false);
     if(z<=0.)return skyLight(d,true);

@@ -64,11 +64,11 @@ final class DistantHorizons implements AutoCloseable {
         }
     }
 
-    Layer render(Minecraft minecraft) {
+    Layer render(Minecraft minecraft, Matrix4f raster) {
         if (api == null || minecraft.level == null) return null;
         try {
             var state = minecraft.gameRenderer.gameRenderState().levelRenderState;
-            var layer = api.render(state.cameraRenderState, state.skyRenderState, RenderSystem.getModelViewStack(),
+            var layer = api.render(state.cameraRenderState, raster, state.skyRenderState, RenderSystem.getModelViewStack(),
                     minecraft.getDeltaTracker().getRealtimeDeltaTicks());
             if (layer == null) return null;
             int mode = layer.mode() != DistantTerrain.DH_MATERIALS ? 1 : layer.hasOpaque() ? 3 : 2;
@@ -156,7 +156,7 @@ final class DistantHorizons implements AutoCloseable {
             return level.invoke(world);
         }
 
-        Layer render(CameraRenderState camera, SkyRenderState sky, Matrix4fStack stack, float ticks)
+        Layer render(CameraRenderState camera, Matrix4f raster, SkyRenderState sky, Matrix4fStack stack, float ticks)
                 throws ReflectiveOperationException {
             opaque.reset();
             Object renderer = renderProxy.get(null);
@@ -173,7 +173,7 @@ final class DistantHorizons implements AutoCloseable {
                 stack.mul(camera.viewRotationMatrix);
                 // DhApiMat4f copies rows, whereas JOML's default export is column-major.
                 Object view = matrix.newInstance(stack.transpose(transpose).get(rows));
-                Object projection = matrix.newInstance(camera.projectionMatrix.transpose(transpose).get(rows));
+                Object projection = matrix.newInstance(raster.transpose(transpose).get(rows));
                 // DH normally adds its own cloud layer and changes vanilla clouds and chunk fade on first draw.
                 try (var cloudState = disable(clouds); var vanillaState = disable(changeVanillaSettings);
                      var frame = materials == null ? null : materials.begin(wrapper, saveOpaque);

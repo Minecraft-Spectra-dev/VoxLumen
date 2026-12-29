@@ -20,8 +20,12 @@ float lodZ(ivec2 p,bool opaque) {
     float z=scene.distantProjection.y/(raw+scene.distantProjection.x);
     return z>0. && !isinf(z) ? z : 0.;
 }
+vec2 lodCameraUV(ivec2 pixel) {
+    return (vec2(pixel)+.5+scene.jitter.xy)/vec2(scene.dims.xy)+scene.lodShift.xy;
+}
 vec3 distantPoint(ivec2 p,ivec2 size,float z) {
-    vec2 ndc=(vec2(p)+.5)*2./vec2(size)-1.;
+    // The opaque and translucent grids can differ. Both share a UV shift.
+    vec2 ndc=((vec2(p)+.5)/vec2(size)-scene.lodShift.xy)*2.-1.;
     return z*(scene.forwardFar.xyz+scene.rightX.xyz*(ndc.x*scene.rightX.w)
             +scene.upY.xyz*(ndc.y*scene.upY.w));
 }

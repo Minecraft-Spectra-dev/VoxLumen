@@ -58,6 +58,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uint distantMode; // 0 standard, 1 DH materials, 2/3 SG fallback, 4 SG materials
     uvec4 heights;   // LOD height buffer address, mask/max Y, resident level bits
     vec4 curve;      // signed radius, flat inner half-width, camera-to-anchor offset in XZ
+    vec4 lodShift;   // xy raster offset in UV, z reciprocal ray mesh height
     uvec4 objects[]; // vertex buffer device address (lo,hi), opaque quad count, possible opaque light owners
 } scene;
 

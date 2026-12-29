@@ -111,9 +111,6 @@ public final class PathRenderer implements AutoCloseable {
         var frame = available.removeFirst();
         boolean visible = showOutline && !state.guiRenderState.isHudHidden
                 && !state.levelRenderState.cameraRenderState.isPanoramicMode;
-        var layer = distant.collect(minecraft, fog);
-        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config, layer);
-        if (materials.refresh(gpu, config.labPbr())) previous=null;
 
         long libGen = RuntimeLibraries.generation();
         var dlssPreset = switch (config.upscaler()) {
@@ -135,6 +132,11 @@ public final class PathRenderer implements AutoCloseable {
         }
         var size = images.input;
         if (config.stageDebug()) images.debugChinese = minecraft.getLanguageManager().getSelected().startsWith("zh_");
+        var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
+        distant.projection(view, width, height);
+        var layer = distant.collect(minecraft, fog);
+        dynamic.collect(minecraft, frame.dynamicUpload.mapped, config, layer);
+        if (materials.refresh(gpu, config.labPbr())) previous=null;
 
         // Async FG owns stable snapshots. A single-queue context references the upscaler's
         // depth and motion directly and must release its views before those images retire.
@@ -184,7 +186,6 @@ public final class PathRenderer implements AutoCloseable {
         if(materials.bind(gpu,cmd,frame.sceneUpload.mapped,dynamic.textureSlots(),minecraft.getResourceManager()))
             previous=null;
 
-        var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
         float limit = Scene.traceDistance(level);
         if (layer != null) limit = DistantTerrain.nearRange(limit, view.eye().y - minecraft.level.getSeaLevel());
         boolean reset = view.write(frame.sceneUpload.mapped, previous, state.levelRenderState, width, height, number,

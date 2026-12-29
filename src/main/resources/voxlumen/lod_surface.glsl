@@ -55,7 +55,7 @@ void lodSurface(vec4 texel,vec3 p,vec3 ray,float t,inout Surface hit) {
 bool lodProject(vec3 p,ivec2 size,out ivec2 coord) {
     float z=dot(p,scene.forwardFar.xyz);
     if(z<=0.)return false;
-    vec2 uv=.5+.5*vec2(dot(p,scene.rightX.xyz)/scene.rightX.w,dot(p,scene.upY.xyz)/scene.upY.w)/z;
+    vec2 uv=.5+.5*vec2(dot(p,scene.rightX.xyz)/scene.rightX.w,dot(p,scene.upY.xyz)/scene.upY.w)/z+scene.lodShift.xy;
     if(any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))return false;
     coord=ivec2(uv*vec2(size));
     return true;

@@ -20,18 +20,21 @@ final class DistantMesh implements AutoCloseable {
         slot = accel.new Reusable();
     }
 
-    int plan(ByteBuffer scene, RenderSize size) {
+    int plan(ByteBuffer scene) {
         int mode = scene.getInt(Frame.DISTANT + 12);
         if ((scene.getInt(Frame.EFFECTS) & DistantTerrain.ENABLED) == 0 ||
                 (mode != DistantTerrain.DH_MATERIALS && mode != DistantTerrain.SG_MATERIALS)) {
             if (vertices != null) close();
             return 0;
         }
-        // Keep cells square in projection. Neither the number of LOD chunks nor
-        // an unbounded render distance can grow the BLAS or its vertex buffer.
-        double scale = Math.min(.25, Math.sqrt((double) MAX_QUADS / size.width() / size.height()));
-        columns = Math.clamp((int) (size.width() * scale), 1, MAX_QUADS);
-        rows = Math.clamp((int) (size.height() * scale), 1, MAX_QUADS / columns);
+        // The provider renders at the output extent. Scaling its ray mesh by the
+        // already reduced input would lower reflection detail a second time.
+        // Keep the same upper bound even at 4K or world-border view distance.
+        int width = scene.getInt(Frame.DIMENSIONS + 8), height = scene.getInt(Frame.DIMENSIONS + 12);
+        double scale = Math.min(.25, Math.sqrt((double) MAX_QUADS / width / height));
+        columns = Math.clamp((int) (width * scale), 1, MAX_QUADS);
+        rows = Math.clamp((int) (height * scale), 1, MAX_QUADS / columns);
+        scene.putFloat(Frame.LOD_SHIFT + 8, 1f / rows);
         return columns * rows;
     }
 

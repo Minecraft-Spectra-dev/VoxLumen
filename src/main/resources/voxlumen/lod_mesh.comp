@@ -14,14 +14,14 @@ layout(push_constant) uniform Grid { ivec2 cells; } grid;
 // At silhouettes, continue the centre face only to this cell's boundary.
 // Clamp the tangent displacement at grazing angles to avoid horizon-sized
 // triangles without lifting a corner off its supporting plane.
-vec3 corner(ivec2 c,ivec2 size,vec3 p,vec3 n,float z,float footprint) {
+vec3 corner(ivec2 c,ivec2 size,vec3 p,vec3 n,uint tag,float z,float footprint) {
     vec3 ray=distantPoint(c,size,1.);
     float slope=dot(ray,n);
     float height=dot(p-ray*z,n);
     float span=min(.25*z,12.*footprint);
     float other=lodZ(c,true);
     if(other>0. && abs(other-z)<span && abs((other-z)*slope-height)<.06+.15*footprint
-            && (lodData(lodTexel(c,true))&7u)!=6u)
+            && (lodData(lodTexel(c,true))&7u)==tag)
         return ray*other;
     float offset=abs(slope)>.0001 ? clamp(height/slope,-span,span) : 0.;
     return ray*(z+offset)+n*(height-offset*slope);
@@ -52,7 +52,7 @@ void main() {
     uint color=packUnorm4x8(texel);
     for(uint i=0u;i<4u;i++) {
         ivec2 c=ivec2(i==0u || i==3u ? lo.x : hi.x,i<2u ? lo.y : hi.y);
-        vec3 v=corner(c,size,p,n,z,footprint);
+        vec3 v=corner(c,size,p,n,tag,z,footprint);
         mesh.vertices[first+i]=Vertex(v.x,v.y,v.z,footprint,0.,color,0u);
     }
 }

@@ -3,6 +3,7 @@ package dev.voxlumen;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.SkyRenderState;
 import net.minecraft.world.level.dimension.DimensionType.Skybox;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
 import java.lang.reflect.InvocationTargetException;
@@ -50,6 +51,7 @@ final class DistantHorizonsChecks {
             if (enableSsao.get() || enableAntiAliasing.get() || DhMaterials.skipFog())
                 throw new AssertionError("DH material preprocessing or fog disabled before capturing materials");
             if (sky.skybox != Skybox.NONE || level != this || ticks != .5f || view.rows[3] != 2f
+                    || projection.rows[2] != -.001f || projection.rows[6] != .002f
                     || projection.rows[11] != .05f || projection.rows[14] != -1f)
                 throw new AssertionError("DH camera conversion");
             passes += transparent ? 10 : 1;
@@ -68,6 +70,7 @@ final class DistantHorizonsChecks {
         var camera = new CameraRenderState();
         camera.viewRotationMatrix.translation(2f, 0f, 0f);
         camera.projectionMatrix.m23(-1f).m32(.05f);
+        var raster = new Matrix4f(camera.projectionMatrix).m20(-.001f).m21(.002f);
         var stack = new Matrix4fStack(2);
         var dh = Fake.INSTANCE;
         int[] saves = {0};
@@ -88,35 +91,36 @@ final class DistantHorizonsChecks {
         if (Math.abs(materials.m32 / (.5f + materials.m22) - 512f/257f) > 1e-5f)
             throw new AssertionError("DH reversed depth conversion");
         dh.sky.skybox = Skybox.OVERWORLD;
-        if (api.render(camera, dh.sky, stack, .5f) != null) throw new AssertionError("DH still initializing");
+        if (api.render(camera, raster, dh.sky, stack, .5f) != null) throw new AssertionError("DH still initializing");
         Fake.renderProxy = Fake.worldProxy = dh;
         dh.compositePending = true;
-        if (api.render(camera, dh.sky, stack, .5f) != null || dh.passes != 1 || dh.reads != 0)
+        if (api.render(camera, raster, dh.sky, stack, .5f) != null || dh.passes != 1 || dh.reads != 0)
             throw new AssertionError("Stale DH textures");
         if (Fake.enableCloudRendering.mcVersionOverridePresent() || Fake.overrideVanillaGraphicsSettings.mcVersionOverridePresent())
             throw new AssertionError("DH settings override remained after a skipped frame");
         dh.deferred = dh.draw = true;
         Fake.enableCloudRendering.override = true;
         Fake.overrideVanillaGraphicsSettings.override = false;
-        if (api.render(camera, dh.sky, stack, .5f) != null || dh.passes != 12 || dh.reads != 2)
+        if (api.render(camera, raster, dh.sky, stack, .5f) != null || dh.passes != 12 || dh.reads != 2)
             throw new AssertionError("DH deferred pass or invalid texture view");
         if (!Boolean.TRUE.equals(Fake.enableCloudRendering.override) || !Boolean.FALSE.equals(Fake.overrideVanillaGraphicsSettings.override))
             throw new AssertionError("Existing DH compatibility flags were changed");
         Fake.overrideVanillaGraphicsSettings.override = null;
         dh.fail = true;
         try {
-            api.render(camera, dh.sky, stack, .5f);
+            api.render(camera, raster, dh.sky, stack, .5f);
             throw new AssertionError("Missing DH failure");
         } catch (InvocationTargetException expected) {
             if (!(expected.getCause() instanceof IllegalStateException)) throw expected;
         }
         if (dh.compositePending || dh.sky.skybox != Skybox.OVERWORLD || stack.m30() != 0f
+                || camera.projectionMatrix.m20() != 0 || camera.projectionMatrix.m21() != 0
                 || Fake.enableSsao.mcVersionOverridePresent() || Fake.enableAntiAliasing.mcVersionOverridePresent()
                 || DhMaterials.skipFog() || materials.m22 != 0 || materials.m32 != 0
                 || !Boolean.TRUE.equals(Fake.enableCloudRendering.override) || Fake.overrideVanillaGraphicsSettings.mcVersionOverridePresent())
             throw new AssertionError("DH leaked render state");
         Fake.renderProxy = Fake.worldProxy = null;
-        if (api.render(camera, dh.sky, stack, .5f) != null || dh.compositePending)
+        if (api.render(camera, raster, dh.sky, stack, .5f) != null || dh.compositePending)
             throw new AssertionError("DH render after disconnect");
     }
 }

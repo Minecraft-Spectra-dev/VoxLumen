@@ -8,7 +8,9 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Matrix4fc;
 import org.joml.Vector4f;
@@ -22,13 +24,14 @@ import java.util.function.Supplier;
 /** SGVK normally draws into the main target during LevelRenderer's opaque pass. */
 public final class SeedGenVulkanite implements AutoCloseable {
     private static final float FAR_DEPTH = 0f; // Minecraft's reversed Z clear value
-    private static final ThreadLocal<Depth> ACTIVE = new ThreadLocal<>();
+    private static final ThreadLocal<Api> ACTIVE = new ThreadLocal<>();
     record Depth(GpuTextureView target, GpuTextureView empty) {}
 
     private final Api api = bind();
     private final DistantOpaque opaque = new DistantOpaque();
     private final DistantHeights heights = new DistantHeights();
     private final SgHeightTiles tiles = new SgHeightTiles(heights);
+    private ProjectionMatrixBuffer projectionBuffer;
     private GpuTextureView emptyDepth;
     private boolean warned, fallback;
     private int reported;
@@ -50,7 +53,7 @@ public final class SeedGenVulkanite implements AutoCloseable {
         }
     }
 
-    DistantTerrain.Layer render(Minecraft game, GpuBufferSlice fog) {
+    DistantTerrain.Layer render(Minecraft game, GpuBufferSlice fog, Matrix4f raster) {
         if (api == null || game.level == null) return null;
         try {
             var target = game.gameRenderer.mainRenderTarget();
@@ -61,10 +64,19 @@ public final class SeedGenVulkanite implements AutoCloseable {
                 return null;
             var state = game.gameRenderer.gameRenderState().levelRenderState;
             try (var layer = SgMaterials.begin(color, depth, opaque, !fallback)) {
+                var oldProjection = RenderSystem.getProjectionMatrixBuffer();
+                var type = RenderSystem.getProjectionType();
                 tiles.begin(game.level);
                 try {
-                    if (!api.draw(state, fog, RenderSystem.getModelViewStack(), () -> prepare(color, depth))) return null;
+                    if (!api.draw(state, fog, RenderSystem.getModelViewStack(), raster, () -> {
+                        // Local vertices use Minecraft's ProjMat. Far vertices
+                        // use SGVK's separate high-precision view-projection.
+                        if (projectionBuffer == null) projectionBuffer = new ProjectionMatrixBuffer("VoxLumen SGVK");
+                        RenderSystem.setProjectionMatrix(projectionBuffer.getBuffer(raster), type);
+                        return prepare(color, depth);
+                    })) return null;
                 } finally {
+                    RenderSystem.setProjectionMatrix(oldProjection, type);
                     tiles.end();
                 }
                 // A failure in a later pass can leave two encodings in the
@@ -121,14 +133,27 @@ public final class SeedGenVulkanite implements AutoCloseable {
                                               List<GpuTextureView> attachments) {
         if (!SgMaterials.composite(pipeline)) return view;
         var active = ACTIVE.get();
-        if (active == null || !attachments.contains(active.target)) return view;
-        if ("MainDepth".equals(uniform) && view == active.target) return active.empty;
+        if (active == null || !attachments.contains(active.depth.target)) return view;
+        if ("MainDepth".equals(uniform) && view == active.depth.target) return active.depth.empty;
         SgMaterials.sampled(uniform, view);
         return view;
     }
 
+    // Only the two raster matrices in the LOD frame use jitter. SGVK also
+    // compares its camera matrix between frames to schedule terrain jobs.
+    public static Matrix4fc farProjection(Matrix4fc original) {
+        var active = ACTIVE.get();
+        if (active == null) return original;
+        active.separateUpload = true;
+        return active.far;
+    }
+
     @Override
     public void close() {
+        if (projectionBuffer != null) {
+            projectionBuffer.close();
+            projectionBuffer = null;
+        }
         tiles.close();
         heights.close();
         opaque.close();
@@ -151,7 +176,10 @@ public final class SeedGenVulkanite implements AutoCloseable {
     }
 
     static final class Api {
-        private final Method enter, exit, otherLevel, active, draw, projection;
+        private final Method enter, exit, otherLevel, active, draw, projection, setProjection;
+        private final Matrix4f saved = new Matrix4f(), far = new Matrix4f();
+        private Depth depth;
+        private boolean separateUpload;
         private float m22, m32;
         private final Integer radiusOverride = Integer.getInteger("sgvulkanite.curvature");
         private Method config;
@@ -207,6 +235,7 @@ public final class SeedGenVulkanite implements AutoCloseable {
                 camera = current;
             } catch (ReflectiveOperationException | LinkageError ignored) {}
             projection = host.getMethod("renderProjection");
+            setProjection = host.getMethod("setRenderProjection", Matrix4f.class);
             enter = host.getMethod("viewIn");
             exit = host.getMethod("viewOut");
             otherLevel = host.getMethod("otherLevel");
@@ -214,7 +243,26 @@ public final class SeedGenVulkanite implements AutoCloseable {
             draw = host.getMethod("drawLods", LevelRenderState.class, GpuBufferSlice.class);
         }
 
-        boolean draw(LevelRenderState state, GpuBufferSlice fog, Matrix4fStack stack, Supplier<Depth> prepare)
+        // Until a matrix upload hook has actually run, use the public projection
+        // API. Other versions can keep rendering without linking to internals.
+        private void drawWithProjection(LevelRenderState state, GpuBufferSlice fog, Matrix4f raster)
+                throws ReflectiveOperationException {
+            Matrix4fc cached = (Matrix4fc) projection.invoke(null);
+            var camera = state.cameraRenderState.projectionMatrix;
+            // The setter overwrites the borrowed matrix in place. If it was
+            // absent, don't turn on SGVK's persistent cache.
+            saved.set(cached == null ? camera : cached);
+            try {
+                if (cached == null) camera.set(raster);
+                else setProjection.invoke(null, raster);
+                draw.invoke(null, state, fog);
+            } finally {
+                if (cached == null) camera.set(saved);
+                else setProjection.invoke(null, saved);
+            }
+        }
+
+        boolean draw(LevelRenderState state, GpuBufferSlice fog, Matrix4fStack stack, Matrix4f raster, Supplier<Depth> prepare)
                 throws ReflectiveOperationException {
             enter.invoke(null);
             try {
@@ -224,21 +272,23 @@ public final class SeedGenVulkanite implements AutoCloseable {
                 stack.pushMatrix();
                 try {
                     stack.mul(state.cameraRenderState.viewRotationMatrix);
-                    if (drawing) ACTIVE.set(prepare.get());
                     // SGVK also services its session and releases views while paused.
-                    draw.invoke(null, state, fog);
-                    if (drawing) {
-                        cameraShift(state);
-                        Matrix4fc matrix = (Matrix4fc) projection.invoke(null);
-                        if (matrix == null || matrix.m23() != -1 || matrix.m33() != 0 || !(matrix.m32() > 0)
-                                || matrix.m22() < 0 || !Float.isFinite(matrix.m22() + matrix.m32()))
-                            matrix = state.cameraRenderState.projectionMatrix;
-                        m22 = matrix.m22();
-                        m32 = matrix.m32();
+                    if (!drawing) {
+                        draw.invoke(null, state, fog);
+                        return false;
                     }
-                    return drawing;
+                    depth = prepare.get();
+                    far.set(raster).mul(state.cameraRenderState.viewRotationMatrix);
+                    ACTIVE.set(this);
+                    if (separateUpload) draw.invoke(null, state, fog);
+                    else drawWithProjection(state, fog, raster);
+                    cameraShift(state);
+                    m22 = raster.m22();
+                    m32 = raster.m32();
+                    return true;
                 } finally {
                     if (drawing) ACTIVE.remove();
+                    depth = null;
                     stack.popMatrix();
                     RenderSystem.setShaderFog(oldFog);
                 }

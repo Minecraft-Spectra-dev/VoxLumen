@@ -7,7 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** A submission owns this slot until RenderPearl retires it. */
 final class Frame implements AutoCloseable {
     static final int MAX_INSTANCES = 16384, SUN_OFFSET = 7*16, SKY_OFFSET = SUN_OFFSET+16, SHADOW_OFFSET=16*16;
-    static final int FLAGS_OFFSET=10*16+8, EXPOSURE_SHIFT=17;
+    static final int DIMENSIONS=9*16, FLAGS_OFFSET=10*16+8, EXPOSURE_SHIFT=17;
     // Samples use bits 8..10. Zero flags retain the enhanced materials.
     static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
@@ -22,7 +22,7 @@ final class Frame implements AutoCloseable {
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int MATERIALS=SPLASHES+444*4;
     static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, DISTANT=LIGHT_GRID+16, HEIGHTS=DISTANT+16;
-    static final int CURVE=HEIGHTS+16, HEADER=CURVE+16;
+    static final int CURVE=HEIGHTS+16, LOD_SHIFT=CURVE+16, HEADER=LOD_SHIFT+16;
     static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+
             PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES+TorchCoverage.MAX_BYTES;
     SkyOcclusion skyOcclusion;
@@ -89,6 +89,7 @@ final class Frame implements AutoCloseable {
         sceneUpload.mapped.clear();
         sceneUpload.mapped.putLong(HEIGHTS,0).putLong(HEIGHTS+8,0);
         sceneUpload.mapped.putLong(CURVE,0).putLong(CURVE+8,0);
+        sceneUpload.mapped.putLong(LOD_SHIFT,0).putLong(LOD_SHIFT+8,0);
         torchCount=0;
         water=null;
         skyOcclusion=null;

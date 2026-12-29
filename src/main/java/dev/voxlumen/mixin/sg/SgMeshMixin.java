@@ -1,8 +1,10 @@
 package dev.voxlumen.mixin.sg;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import dev.voxlumen.SeedGenVulkanite;
 import dev.voxlumen.SgHeightApi;
 import dev.voxlumen.SgMaterials;
+import org.joml.Matrix4fc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
@@ -12,6 +14,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = SgHeightApi.RENDERER, remap = false)
 abstract class SgMeshMixin {
+    // SGVK 0.1.0 writes FarFull, then derives FarHigh from the same matrix.
+    // Leave the third read (CullViewProj) and the generator camera untouched.
+    @ModifyExpressionValue(method = "mOmzFsaOjk", at = {
+            @At(value = "INVOKE", ordinal = 0, target = "Lmobius/sgvulkanite/pecf44813/CjoUiwEvio$NblnKZCGxc;viewProjection()Lorg/joml/Matrix4fc;"),
+            @At(value = "INVOKE", ordinal = 1, target = "Lmobius/sgvulkanite/pecf44813/CjoUiwEvio$NblnKZCGxc;viewProjection()Lorg/joml/Matrix4fc;")
+    }, require = 0, expect = 2)
+    private Matrix4fc vl$farProjection(Matrix4fc original) {
+        return SeedGenVulkanite.farProjection(original);
+    }
+
     // The experimental water and model mesh programs bypass PipelineBuilder.
     // Pick their regular draw paths locally. The ID-only terrain mesh uses
     // on() without arguments and still feeds the normal material resolve.

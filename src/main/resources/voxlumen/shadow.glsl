@@ -125,6 +125,14 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
     float limit=sunRayExtent(p,l);
     mask=sunRayMask(mask);
+    // Coarse LOD quads may extend through the true receiver near a step.
+    // The height test above starts at the true surface. Only move the mesh
+    // test, within the contact pass's reach and outside the vanilla sphere.
+    if(!indirect && scene.lodShift.z>0. && scene.heights.w!=0u && dot(p,p)>scene.forwardFar.w*scene.forwardFar.w) {
+        float cell=2.*scene.upY.w*dot(p,scene.forwardFar.xyz)*scene.lodShift.z;
+        float skip=max(0.,min(cell,min(3.,length(p)-scene.forwardFar.w)));
+        p+=skip*l;
+    }
     if(blur==0u)return beamFilter(p,l,limit,mask);
     if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
         // An indirect path already averages over pixels and frames in resolve.

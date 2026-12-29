@@ -262,7 +262,7 @@ public final class GpuSmoke {
                     x = -.5f; y = -.5f; z = -3.5f;
                 } else if (quality) quads = QualityScene.mesh(frame.dynamicUpload.mapped);
                 else { quads = 1; fillMesh(frame.dynamicUpload.mapped); }
-                int distant = lod ? frame.distant.plan(frame.sceneUpload.mapped, size) : 0;
+                int distant = lod ? frame.distant.plan(frame.sceneUpload.mapped) : 0;
                 accel.ensureIndices(cmd, Math.max(Math.max(distant, quads), Math.max(self, hands)));
                 Gpu.copy(cmd, frame.dynamicUpload, 0, frame.dynamic, 0, frame.dynamicUpload.mapped.position());
                 Accel.uploadsReady(cmd);
