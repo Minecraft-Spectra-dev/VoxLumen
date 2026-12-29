@@ -20,7 +20,8 @@ abstract class SgTileLifeMixin {
     @Inject(method = "syncTables(Lmobius/sgvulkanite/p2a783ffa/CvKDNxALvq;Lmobius/sgvulkanite/p450d8cfc/CjEChPMJyI;"
             + "Lmobius/sgvulkanite/p2a783ffa/CoMrYhAuEr;)V", at = @At("HEAD"), require = 0)
     private void vl$models(@Coerce Object models, @Coerce Object biomes, @Coerce Object atlas, CallbackInfo ci) {
-        SgHeightTiles.models(this, models, biomes, atlas);
+        var observer = SgHeightTiles.models(this, models, biomes, atlas);
+        if (observer != null) vl$heights = observer;
     }
 
     @Inject(method = "putBiomes(J[B)V", at = @At("HEAD"), require = 0)

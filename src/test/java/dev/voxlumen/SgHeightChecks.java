@@ -4,6 +4,10 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 
 /** Synthetic SGVK records. The offline suite does not need the optional mod. */
 final class SgHeightChecks {
@@ -18,7 +22,57 @@ final class SgHeightChecks {
         if (SgHeightTiles.upload(renderer, mesh.key(), packed) == null) throw new AssertionError("SGVK tile not captured");
     }
 
+    private static void spareArena() {
+        Object renderer = new Object();
+        Executor fallback = Runnable::run;
+        var ready = new CompletableFuture<Thread>();
+        var finish = new CompletableFuture<Void>();
+        try (var observer = new SgHeightTiles(new DistantHeights());
+             var layer = SgMaterials.begin(null, null, new DistantOpaque(), true)) {
+            if (SgHeightTiles.arenaExecutor(renderer, fallback) != fallback)
+                throw new AssertionError("Out-of-scope arena");
+            Object world = new Object();
+            observer.begin(world);
+            var pool = (ExecutorService) SgHeightTiles.arenaExecutor(renderer, fallback);
+            Thread first = CompletableFuture.supplyAsync(Thread::currentThread, pool).join();
+            if (SgHeightTiles.models(renderer, new Object(), null, null) != observer)
+                throw new AssertionError("Missing first-frame renderer owner");
+            observer.end();
+            observer.begin(world);
+            upload(renderer, new Mesh(1, new int[]{1 << 21, 0}, new int[]{0, 1}, 32768 << 16), true);
+            if (SgHeightTiles.arenaExecutor(new Object(), fallback) != fallback)
+                throw new AssertionError("Unrelated arena");
+            try (var disabled = SgMaterials.begin(null, null, new DistantOpaque(), false)) {
+                if (SgHeightTiles.arenaExecutor(renderer, fallback) != fallback)
+                    throw new AssertionError("Disabled arena");
+            }
+            var failure = new IllegalStateException();
+            try {
+                CompletableFuture.runAsync(() -> { throw failure; }, pool).join();
+                throw new AssertionError("Lost arena failure");
+            } catch (CompletionException e) {
+                if (e.getCause() != failure) throw e;
+            }
+            if (SgHeightTiles.arenaExecutor(renderer, fallback) != pool) throw new AssertionError("Arena unexpectedly changed");
+            var pending = CompletableFuture.supplyAsync(() -> {
+                ready.complete(Thread.currentThread());
+                finish.join();
+                return Thread.currentThread().isInterrupted();
+            }, pool);
+            if (ready.join() != first || first == Thread.currentThread() || !first.isDaemon())
+                throw new AssertionError("Did not reuse arena worker");
+            observer.begin(new Object());
+            if (!pool.isShutdown() || pending.isDone())
+                throw new AssertionError("Arena lifetime crossed worlds");
+            finish.complete(null);
+            if (pending.join()) throw new AssertionError("Interrupted pending arena allocation");
+        } finally {
+            finish.complete(null);
+        }
+    }
+
     static void run() {
+        spareArena();
         seaSurface();
         residency();
         shadowWindow();

@@ -58,6 +58,14 @@ public final class SgHeightApi {
         return known(mod, BIOMES, "4866fc72125bc40d8fa199049bd232a2cd94087503a4277830c282a40da889e2");
     }
 
+    // Only this renderer schedules a single outstanding arena, with a
+    // supplier that just creates a buffer and carries no thread-local state.
+    static boolean knownArenas(ModContainer mod) {
+        return known(mod, RENDERER, "d5d6f94bcff7c5c8b6b456ed9c2f28d3ebf4a0cabef9062ae63e3353eeb3e483")
+                && known(mod, "mobius.sgvulkanite.pecf44813.CDWAdpDxRb",
+                        "ffce136b0003820002e5dcdda30032b72d750be7ccc345ef9c3fe2d112dce1d0");
+    }
+
     private static boolean known(ModContainer mod, String type, String expected) {
         var file = mod.findPath(type.replace('.', '/') + ".class");
         if (file.isEmpty()) return false;

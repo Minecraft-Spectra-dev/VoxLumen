@@ -5,6 +5,9 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Observe accepted SGVK meshes on the render thread, before frustum and Hi-Z culling. */
 public final class SgHeightTiles implements AutoCloseable {
@@ -36,7 +39,8 @@ public final class SgHeightTiles implements AutoCloseable {
     private int[] rows;
     private int seaLevel;
     private Mesh pending;
-    private boolean failed;
+    private boolean failed, synced;
+    private ExecutorService arena;
 
     SgHeightTiles(DistantHeights cache) {
         this.cache = cache;
@@ -53,7 +57,7 @@ public final class SgHeightTiles implements AutoCloseable {
             level = world;
             failed = false;
         }
-        drawn = false;
+        drawn = synced = false;
         this.seaLevel = seaLevel;
         if (world != null && !failed) DRAW.set(this);
     }
@@ -61,6 +65,27 @@ public final class SgHeightTiles implements AutoCloseable {
     void end() {
         if (DRAW.get() == this) DRAW.remove();
         pending = null;
+        if (arena != null && (!synced || !SgMaterials.materialPass())) stopArena();
+    }
+
+    // SGVK has one pending spare per renderer. Reuse its first allocation
+    // thread for later requests, only while this observer owns the renderer.
+    public static Executor arenaExecutor(Object source, Executor original) {
+        var draw = DRAW.get();
+        if (draw == null || source == null || !SgMaterials.materialPass()) return original;
+        // The first request can precede syncTables and the first mesh.
+        if (draw.renderer != null && draw.renderer != source) return original;
+        draw.renderer = source;
+        if (draw.arena == null) draw.arena = Executors.newSingleThreadExecutor(
+                Thread.ofPlatform().daemon().name("VoxLumen SGVK spare arena").factory());
+        return draw.arena;
+    }
+
+    private void stopArena() {
+        if (arena == null) return;
+        // Never interrupt accepted work. SGVK joins its own future on close.
+        arena.shutdown();
+        arena = null;
     }
 
     @Override public void close() {
@@ -82,10 +107,12 @@ public final class SgHeightTiles implements AutoCloseable {
         models(source, models, null, null);
     }
 
-    public static void models(Object source, Object models, Object biomes, Object atlas) {
+    public static SgHeightTiles models(Object source, Object models, Object biomes, Object atlas) {
         var draw = DRAW.get();
-        if (draw == null || (draw.renderer == source && draw.models == models
-                && draw.biomes == biomes && draw.atlas == atlas)) return;
+        if (draw == null) return null;
+        draw.synced = true;
+        if (draw.renderer == source && draw.models == models
+                && draw.biomes == biomes && draw.atlas == atlas) return draw;
         if (draw.renderer != null && draw.renderer != source) draw.release(draw.renderer);
         if (draw.rows != null && draw.models != models) draw.cache.clearSea();
         draw.faces.clear();
@@ -96,7 +123,7 @@ public final class SgHeightTiles implements AutoCloseable {
         draw.biomes = biomes;
         draw.atlas = atlas;
         draw.rows = null;
-        if (models == null) return;
+        if (models == null) return draw;
         try {
             var field = models.getClass().getDeclaredField("gpu");
             if (field.trySetAccessible() && field.get(models) instanceof int[] data) draw.rows = data;
@@ -104,6 +131,7 @@ public final class SgHeightTiles implements AutoCloseable {
             // A different model ABI still allows the height data to be used.
         }
         draw.colors = SgFaceColors.open(source, models, biomes, draw.rows);
+        return draw;
     }
 
     public static SgHeightTiles upload(Object source, long id, boolean packed) {
@@ -180,6 +208,7 @@ public final class SgHeightTiles implements AutoCloseable {
 
     public void release(Object source) {
         if (renderer != source) return;
+        stopArena();
         cache.clear();
         faces.clear();
         masks.clear();
