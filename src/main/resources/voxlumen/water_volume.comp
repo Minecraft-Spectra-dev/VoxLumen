@@ -12,18 +12,36 @@ layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
 #include "cloud_map.glsl"
 #include "scatter.glsl"
 
+// Four paths per 8x8 workgroup. Trace the independent visibility samples
+// in parallel, then integrate each path in the original order on lane 0.
+const int LANES=16, PATHS=64/LANES;
+shared uvec4 starts[PATHS];
+const int MAX_STEPS=48;
+shared Sources along[PATHS];
+// Keep the cloud factor separate to preserve the order of the camera,
+// submerged, cloud and sky transmission products during integration.
+shared vec4 directBelow[PATHS*MAX_STEPS];
+shared vec3 directAbove[PATHS*MAX_STEPS],localSamples[PATHS*MAX_STEPS];
+
 void main(){
-    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(p,volumeSize())) || retainedTile(uvec2(p)/2u))return;
+    int row=int(gl_LocalInvocationIndex)/LANES,lane=int(gl_LocalInvocationIndex)%LANES;
+    ivec2 p=ivec2(int(gl_WorkGroupID.x)*PATHS+row,gl_WorkGroupID.y);
+    bool valid=all(lessThan(p,volumeSize())) && !retainedTile(uvec2(p)/2u);
     uint id=pathIndex(p);
-    uvec4 path=sea.paths[id];
+    if(lane==0)starts[row]=valid?sea.paths[id]:uvec4(0);
+    barrier();
+    // Inactive lanes still participate in every barrier of a mixed group.
+    bool dry=true;
+    for(int i=0;i<PATHS;i++) dry=dry && unpackHalf2x16(starts[i].w).y<.008;
+    if(dry) {
+        if(lane==0 && valid)sea.paths[id]=uvec4(0);
+        return;
+    }
+    uvec4 path=starts[row];
     vec2 zt=unpackHalf2x16(path.y),dl=unpackHalf2x16(path.w);
     float len=dl.y;
-    if(len<.008){
-        sea.paths[id]=uvec4(0);return;
-    }
     vec3 eye=vec3(unpackHalf2x16(path.x),zt.x);
-    vec3 d=normalize(vec3(unpackHalf2x16(path.z),dl.x));
+    vec3 d=len<.008?vec3(0,-1,0):normalize(vec3(unpackHalf2x16(path.z),dl.x));
     bool day=(scene.water.x&WATER_SUN)!=0u;
     bool sky=zt.y>=-2048. && scene.volumeLight.x>0. && scene.sky.w>.5 &&
              scene.sun.w>.015 && (day || scene.sun.y<-.012);
@@ -37,7 +55,8 @@ void main(){
     float phase=(.26+.74*(1.-g*g)/pow(max(.001,1.+g*g-2.*g*dot(d,l)),1.5))/(4.*PI);
     float span=min(24.,len);
     int quality=scene.volumeGrid.z<=12u?0:scene.volumeGrid.z<=24u?1:2;
-    int samples=clamp(int(ceil(span*(2.+1.1*quality))),4,16+16*quality);
+    int maxSteps=16+16*quality;
+    int samples=clamp(int(ceil(span*(2.+1.1*quality))),4,maxSteps);
     float ds=span/float(samples);
     float dt=-d.y*ds/l.y;
     float depth=(surface-eye.y)/l.y+.5*dt;
@@ -56,12 +75,23 @@ void main(){
     // path and the path to the sun even when the viewing ray is heading up.
     vec3 trans=extinctionOver(depth+.5*ds);
     vec3 ratio=exp(-extinction*(ds+dt));
-    vec3 sum=vec3(0),local=vec3(0),nearby=vec3(0);
-    bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
+    vec3 sum=vec3(0),local=vec3(0);
     Sources lamps=Sources(uvec2(0),uvec2(0),0,1);
-    if(!localGrid)lamps=sourcesAlong(eye,d,span);
+    bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
+    if(!localGrid && scene.volumeLight.y>0.) {
+        if(lane==0)along[row]=len>=.008?sourcesAlong(eye,d,span):lamps;
+        barrier();
+        lamps=along[row];
+    }
     vec3 camera=extinctionOver(.5*ds),stepTrans=extinctionOver(ds);
-    for(int i=0;i<samples;i++){
+    int base=row*MAX_STEPS;
+    bool pair=ds<=.5;
+    bool sampleLocal=localGrid || lamps.count>0;
+    // Reproduce the per-step rounded positions even at grazing boundaries.
+    for(int j=0;j<lane;j++){ start+=increment; depth+=dt; }
+    int end=len>=.008?samples:0;
+    for(int i=lane;i<end;i+=LANES){
+        int slot=base+i;
         // Converging light also lights the suspended medium en route to the floor.
         // A volume sample has no receiver plane.
         vec3 point=eye+d*(ds*(float(i)+.5));
@@ -69,6 +99,7 @@ void main(){
             float t=max(0.,depth);
             float w=apron(start);
             vec4 visible=w>0.?sunAccess(start,top,t,vec3(0)):vec4(0);
+            directBelow[slot]=vec4(0);
             if(any(greaterThan(visible.rgb,vec3(0)))) {
                 vec3 entry=point+l*t;
                 uint below=actors|(visible.a>0.?8u:0u);
@@ -79,7 +110,7 @@ void main(){
                 // capillary modulation, in the receiver's coordinates and phase.
                 if(fine && any(greaterThan(visible.rgb,vec3(0))))
                     visible.rgb*=caustics(start,top,t*l.y,l,length(point)*REDUCTION,w*detail);
-                sum+=trans*visible.rgb*(w*cloudTransmission(entry,source));
+                directBelow[slot]=vec4(visible.rgb,w*cloudTransmission(entry,source));
             }
         } else if(sky) {
             // Moonlight follows the refracted segment and the sky segment.
@@ -87,25 +118,39 @@ void main(){
             float t=max(0.,depth);
             vec3 entry=point+l*t;
             vec3 visible=beamFilter(point,l,t,NO_OWNER,SCENE_MASK);
-            if(any(greaterThan(visible,vec3(0))) && reachesSky(entry,source,min(130.,scene.forwardFar.w)))
-                sum+=trans*visible*cloudTransmission(entry,source)*
-                     beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
-        }
-        if(lamps.count>0 || localGrid) {
-            // Only reuse a sample within one block. Long rays and the final
-            // unpaired sample still evaluate the midpoint of their own step.
-            bool pair=ds<=.5;
-            if(!pair || (i&1)==0) {
-                vec3 mid=pair && i+1<samples?point+d*(.5*ds):point;
-                int phaseIndex=(pair?i/2:i)+p.x+3*p.y;
-                nearby=scatteredLocal(lamps,mid,d,.42,extinction,phaseIndex);
+            if(any(greaterThan(visible,vec3(0))) && reachesSky(entry,source,min(130.,scene.forwardFar.w))) {
+                directBelow[slot]=vec4(visible,cloudTransmission(entry,source));
+                directAbove[slot]=beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
+            } else {
+                directBelow[slot]=vec4(0);
+                directAbove[slot]=vec3(0);
             }
-            local+=camera*nearby;
         }
+        // Share only centered samples within one block. An unpaired final
+        // step still evaluates its own midpoint, including at a lane boundary.
+        if(sampleLocal && (!pair || (i&1)==0)) {
+            vec3 mid=pair && i+1<samples?point+d*(.5*ds):point;
+            int phaseIndex=(pair?i/2:i)+p.x+3*p.y;
+            localSamples[slot]=scatteredLocal(lamps,mid,d,.42,extinction,phaseIndex);
+        }
+        if(i+LANES<end)for(int j=0;j<LANES;j++){start+=increment;depth+=dt;}
+    }
+    barrier();
+    if(lane!=0 || !valid)return;
+    if(len<.008){
+        sea.paths[id]=uvec4(0);return;
+    }
+    for(int i=0;i<samples;i++){
+        int slot=base+i;
+        if(sky) {
+            vec4 beam=directBelow[slot];
+            vec3 contribution=trans*beam.rgb*beam.w;
+            if(!day)contribution*=directAbove[slot];
+            sum+=contribution;
+        }
+        if(sampleLocal)local+=camera*localSamples[base+(pair?(i&~1):i)];
         camera*=stepTrans;
         trans*=ratio;
-        start+=increment;
-        depth+=dt;
     }
     vec3 scatter=local*ds*vec3(.032,.044,.047);
     if(sky)scatter+=sum*ds*vec3(.092,.128,.133)*beamEnergy()*phase*sunStrength();
