@@ -36,20 +36,6 @@ vec3 skyRadiance(vec3 d){
     vec3 weather=mix(overcast*(1.-scene.sun.w),storm,scene.weather.y);
     return sky.rgb*(scene.sun.w*(1.-scene.weather.y))+skyChroma(weather)*density;
 }
-// Keep the corona in the sun's tangent plane, including in reflected views.
-// The orbital plane contains world X. Crossing with X stays stable at noon.
-float solarRays(vec3 d,float r2,float pixel) {
-    vec3 axis=normalize(vec3(0.,scene.sun.z,-scene.sun.y));
-    vec2 p=vec2(dot(d,cross(scene.sun.xyz,axis)),dot(d,axis));
-    // Offset the four long and four short rays from the horizontal lens flare.
-    vec2 q=abs(mat2(.96,-.28,.28,.96)*p);
-    vec2 offset=vec2(min(q.x,q.y),.707107*abs(q.x-q.y));
-    // Broaden subpixel streaks without increasing their integrated energy.
-    float width2=.000006+.0003*r2;
-    float filtered=width2+pixel*pixel;
-    vec2 streaks=exp2(-vec2(310.,650.)*r2)/(1.+offset*offset/filtered);
-    return dot(streaks,vec2(1.95,1.22))*sqrt(width2/filtered)*smoothstep(.00018,.00053,r2);
-}
 vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
@@ -57,33 +43,25 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     float mu=clamp(dot(scene.sun.xyz,d),-1.,1.);
     float horizon=smoothstep(-.007,.007,d.y);
     float clear=scene.sun.w*scene.sun.w*horizon;
-    // Resolve the bright core at pixel resolution. The table covers the
-    // broader aureole, but cannot resolve a sharp disc close to the zenith.
-    const float radius=.021;
-    float r2=2.*(1.-mu);
-    float pixel=min(.009,max(scene.rightX.w/float(scene.dims.x),scene.upY.w/float(scene.dims.y)));
-    float aa=2.*radius*pixel;
-    float disc=1.-smoothstep(radius*radius-aa,radius*radius+aa,r2);
-    float limb2=max(0.,1.-r2/(radius*radius));
-    vec3 surface=vec3(9.,7.8,6.1)*(.45+.55*sqrt(limb2));
-    float core=1./(1.+830.*r2);
-    // The aureole remains visible with local volume scattering disabled.
-    // Keep the solar disc independent of both the halo slider and haze.
+    // A 0.53 degree disc. The chord preserves subpixel distances at high
+    // magnification where a dot product rounds to one across the centre.
+    const float radius=.00465;
+    vec3 delta=d-scene.sun.xyz;
+    float r2=dot(delta,delta);
+    float pixel=max(1.e-7,max(scene.rightX.w/float(scene.dims.x),scene.upY.w/float(scene.dims.y)));
+    float extent=max(radius,pixel),edge=min(radius,pixel);
+    float disc=(1.-smoothstep(extent-edge,extent+edge,sqrt(r2)))*(radius*radius/(extent*extent));
+    // The shorter wavelengths darken a little faster at the limb. The
+    // atmospheric column supplies the stronger colour shift at sunset.
+    float limb=1.-sqrt(max(0.,1.-r2/(radius*radius)));
+    vec3 surface=vec3(11.,10.7,10.2)*(1.-vec3(.50,.57,.65)*limb);
+    // Small-angle scattering surrounds the disc. Wider scattering is
+    // already in the sky table, and the camera handles lens artifacts.
     float halo=atmosphereEnabled()?sunHalo()*(.65+.35*hazeStrength(airDensity()))*(1.-scene.weather.y):0.;
-    float outer=1./(1.+65.*r2);
-    vec3 glow=vec3(3.8,3.3,2.7)*(core*core+.38*outer*outer);
-    // Stay inside the sky tiles refreshed every frame. Retain the low sun's
-    // existing colours, then reveal a pearl centre and a warmer, darker limb.
-    if(r2<.0064 && scene.sun.y>.08 && clear>0.) {
-        float day=smoothstep(.08,.34,scene.sun.y);
-        vec3 noon=vec3(3.,1.1,.3)+vec3(9.,10.,10.)*(limb2*limb2);
-        surface=mix(surface,noon,day);
-        float fade=day*(1.-smoothstep(.0025,.0064,r2));
-        glow*=1.-vec3(.07,.39,.96)*(core*fade);
-        glow+=vec3(1.,.96,.885)*(fade*solarRays(d,r2,pixel));
-    }
-    vec3 sun=solarBeam(scene.sun.y+.026)*clear;
-    color+=sun*(surface*disc+halo*glow);
+    float core=1./(1.+5900.*r2),outer=1./(1.+143.*r2);
+    vec3 glow=vec3(1.,.97,.93)*(2.9*core+.67*outer*outer);
+    vec3 sun=solarBeam(scene.sun.y+.026)*(scene.sun.w*scene.sun.w);
+    color+=sun*(surface*(disc*smoothstep(-pixel,pixel,d.y))+halo*glow*horizon);
     if(waterReflection && scene.sun.y>0.) {
         float glint=12.*exp2(-1420.*max(0.,1.-mu))+.39*exp2(-104.*max(0.,1.-mu));
         color+=sunEnergy()*glint*clear;

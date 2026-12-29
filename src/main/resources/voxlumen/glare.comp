@@ -30,7 +30,15 @@ vec3 ghost(vec2 q) {
     }
     int r=max(3,int(scene.dims.y/220u));
     vec3 contrast=max(vec3(0),core-.25*crossSum(p,r));
-    return contrast*smoothstep(.25,1.6,max(contrast.r,max(contrast.g,contrast.b)));
+    // The source is integrated over 8x8 input pixels. A compact highlight
+    // is diluted by the extra output area of that tile under reconstruction.
+    // Compensate only up to the knee of the glare response, leaving
+    // resolved highlights, the sky and the bloom pass at their original gain.
+    vec2 scale=vec2(scene.dims.zw)/vec2(scene.dims.xy);
+    float peak=max(contrast.r,max(contrast.g,contrast.b));
+    float area=min(4.,scale.x*scale.y);
+    float gain=clamp(1.6/max(peak,.0001),1.,area);
+    return contrast*(gain*smoothstep(.25,1.6,peak*gain));
 }
 
 void main() {

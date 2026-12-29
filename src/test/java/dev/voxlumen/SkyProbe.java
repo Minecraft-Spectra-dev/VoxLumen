@@ -49,9 +49,10 @@ final class SkyProbe {
             case SUNLIT -> { y=.6f; z=.8f; }
             case MOONLIT, DARK, BRIGHT_NIGHT -> { y=-.6f; z=-.8f; }
             case NOON, BARE_NOON -> {
-                // Look straight up, with enough angular resolution to sample the limb.
+                // Look straight up at a focal length of 4000 pixels. A
+                // 0.53 degree disc spans 37 pixels at this magnification.
                 y=1; z=0;
-                scene.putFloat(12,.6f).putFloat(20,0).putFloat(24,1).putFloat(28,.3375f)
+                scene.putFloat(12,.12f).putFloat(20,0).putFloat(24,1).putFloat(28,.0675f)
                      .putFloat(36,1).putFloat(40,0);
             }
         }
@@ -77,9 +78,9 @@ final class SkyProbe {
         if(!ok)throw new AssertionError(message);
     }
     private static void noon(int[] data,boolean halo) {
-        int center=data[H/2*W+W/2],limb=data[H/2*W+W/2+14];
-        // At the zenith the broad sky is rotationally symmetric. Compare the
-        // rays and gaps at equal distance, independent of the rays' orientation.
+        int mid=H/2*W+W/2,center=data[mid],limb=data[mid+17],outside=data[mid+20];
+        // At the zenith the aureole should be symmetric with the camera
+        // effects off. The halo slider must not change the disc's extent.
         int low=255,high=0;
         for(int i=0;i<96;i++) {
             double angle=i*(2*Math.PI/96);
@@ -89,10 +90,12 @@ final class SkyProbe {
             low=Math.min(low,value);
             high=Math.max(high,value);
         }
-        System.out.printf("Noon halo %b | center %08x limb %08x corona G %d..%d%n",halo,center,limb,low,high);
-        check(blue(center)>225 && blue(center)>blue(limb)+16 && red(limb)>blue(limb)+14,
-                "Missing bright solar center or warm limb");
-        check(halo ? high-low>10 : high-low<4,"Directional solar glow did not follow the halo control");
+        System.out.printf("Noon halo %b | center %08x limb %08x outside %08x halo G %d..%d%n",
+                halo,center,limb,outside,low,high);
+        check(blue(center)>235 && blue(center)>blue(limb)+2 && blue(limb)>220
+                && Math.abs(red(limb)-blue(limb))<12,"Missing neutral disc or gradual limb darkening");
+        check(green(limb)>green(outside)+8 && high-low<5,"Wrong disc extent or radial streaks");
+        check(halo ? green(outside)>high+5 && low>175 : high<140,"Solar halo control");
     }
     static void pixels(int[] data,int index) {
         Shot shot=Shot.values()[index];
