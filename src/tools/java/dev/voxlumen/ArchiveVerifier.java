@@ -232,10 +232,17 @@ public final class ArchiveVerifier {
             var schema = JsonParser.parseString(new String(descriptor, StandardCharsets.UTF_8)).getAsJsonObject();
             var schemaKeys = new HashSet<String>();
             var properties = new HashSet<String>();
-            require(schema.get("version").getAsInt() == 1 && schema.getAsJsonArray("menus").size() == 5,
+            var pages = List.of("upscaling", "performance", "shadows", "volumes", "materials",
+                    "waves", "sky", "cloudLayers", "exposure", "color");
+            var menus = schema.getAsJsonArray("menus");
+            require(schema.get("version").getAsInt() == 1 && menus.size() == pages.size(),
                     "Unsupported Hyperion settings layout");
-            for (var menu : schema.getAsJsonArray("menus")) {
-                var item = menu.getAsJsonObject();
+            for (int i = 0; i < menus.size(); i++) {
+                var item = menus.get(i).getAsJsonObject();
+                String id = pages.get(i);
+                require(id.equals(item.get("id").getAsString())
+                        && ("voxlumen.page." + id).equals(item.get("label").getAsString()),
+                        "Unexpected Hyperion category at " + i);
                 schemaKeys.add(item.get("label").getAsString());
                 for (var group : item.getAsJsonArray("groups")) {
                     var section = group.getAsJsonObject();
@@ -298,11 +305,7 @@ public final class ArchiveVerifier {
                 Set<String> currentKeys = messages.keySet();
                 require(keys == null || keys.equals(currentKeys), "Different language keys");
                 keys = currentKeys;
-                for (String page : List.of("quality", "lighting", "water", "clouds", "grading")) {
-                    require(nonEmptyString(messages, "voxlumen.page." + page), "Missing category " + page);
-                }
-                for (String page : List.of("upscaling", "performance", "shadows", "volumes", "materials",
-                        "waves", "sky", "cloudLayers", "exposure", "color")) {
+                for (String page : pages) {
                     require(nonEmptyString(messages, "voxlumen.page." + page), "Missing native category " + page);
                 }
                 for (String tone : List.of("aces", "agx", "reinhard", "linear")) {

@@ -430,7 +430,7 @@ public final class MenuChecks {
             }
         }
 
-        // The native menu and the optional descriptor share settings, not page boundaries.
+        // Hyperion uses the descriptor verbatim when native pages have no section headers.
         var defaultProps = Config.defaults().properties();
         var options = new Options();
         var menuRoot = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, "", defaultProps.clone());
@@ -438,6 +438,7 @@ public final class MenuChecks {
         require(menuRoot.list.controls.size() == PAGES.size() && menuRoot.list.headers.isEmpty()
                 && menuRoot.list.pairs == 5, "Five rows of two categories");
         var widgets = new LinkedHashMap<String, AbstractWidget>();
+        var pageProperties = new ArrayList<List<String>>();
         for (int i = 0; i < PAGES.size(); i++) {
             String id = PAGES.get(i);
             var button = menuRoot.list.controls.get(i);
@@ -448,6 +449,7 @@ public final class MenuChecks {
             sub.addOptions(); sub.addFooter();
             require(sub.layout.footer.buttons.size() == 1, "Single Back footer on " + id);
             require(sub.list.headers.isEmpty() && !sub.list.controls.isEmpty(), "Only settings on " + id);
+            int start = widgets.size();
             for (var w : sub.list.controls) {
                 String prop = property(w);
                 if (prop.equals("model")) {
@@ -460,6 +462,7 @@ public final class MenuChecks {
                 require(defaultProps.containsKey(prop) && widgets.putIfAbsent(prop, w) == null,
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
+            pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
         require(widgets.size() == 111 && new HashSet<>(widgets.values()).size() == 109
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
@@ -482,10 +485,23 @@ public final class MenuChecks {
             var schema = JsonParser.parseString(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
                     .getAsJsonObject();
             menus = schema.getAsJsonArray("menus");
-            require(schema.get("version").getAsInt()==1 && menus.size()==5, "Two-level Hyperion schema");
+            require(schema.get("version").getAsInt()==1 && menus.size()==PAGES.size(), "Two-level Hyperion schema");
         }
         var bound = new HashSet<String>();
-        for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
+        for (int i = 0; i < menus.size(); i++) {
+            String id = PAGES.get(i);
+            var menu = menus.get(i).getAsJsonObject();
+            require(id.equals(menu.get("id").getAsString())
+                    && ("voxlumen.page." + id).equals(menu.get("label").getAsString()), "Hyperion category " + id);
+            var groups = menu.getAsJsonArray("groups");
+            require(groups.size() == 1 && groups.get(0).getAsJsonObject().get("label").getAsString().isEmpty(),
+                    "Only direct controls on " + id);
+            var actual = new ArrayList<String>();
+            for (var option : groups.get(0).getAsJsonObject().getAsJsonArray("options"))
+                actual.add(option.getAsJsonObject().get("property").getAsString());
+            require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
+            checkSchemaPage(menu, widgets, bound);
+        }
         require(bound.size() == 111 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
