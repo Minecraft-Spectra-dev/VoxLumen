@@ -20,7 +20,7 @@ VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径
 
 默认以原生分辨率渲染，使用强降噪。帧率偏低时，可以把 **每像素采样** 从 2 降到 1、缩短原版渲染距离，或开启超分辨率。
 
-DLSS 和 DLAA 需要 NVIDIA RTX 显卡。启用超分辨率、光线重构或帧生成时，缺少的运行库可在游戏内下载或从本地导入。
+DLSS 和 DLAA 需要 NVIDIA RTX 显卡。开发版的厂商运行库按需下载，也可在游戏内从本地导入。已有的运行库会继续使用。
 
 开发版支持光追环境光遮蔽、ReSTIR 光照重采样和渲染阶段分屏。Windows x64 可选 NRD 降噪，DLSS-RR 和离线累积使用各自的降噪路径。
 
@@ -29,7 +29,7 @@ DLSS 和 DLAA 需要 NVIDIA RTX 显卡。启用超分辨率、光线重构或帧
 使用 JDK 25，在仓库根目录运行 `.\gradlew.bat build -Pdev`（Linux 下用 `./gradlew build -Pdev`）。开发版 JAR 位于 `build/libs/`。
 
 <details>
-<summary>Windows x64 发布包（含 DLSS、FSR 和 NRD 原生组件）</summary>
+<summary>Windows x64 发布包（含 NGX、FSR 和 NRD 接口）</summary>
 
 安装 Visual Studio 2022 的 MSVC x64 工具链、CMake、Python 3.9+、Git 和 Git LFS 后，在 PowerShell 中运行以下命令。
 

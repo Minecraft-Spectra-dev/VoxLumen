@@ -511,7 +511,7 @@ public final class MenuChecks {
             needsFsr.setProperty("upscaler", "FSR");
             needsFsr.setProperty("reconstruction", "QUALITY");
             needsFsr.setProperty("frameGen", "OFF");
-            saved = Config.parse(needsFsr); // FSR upscaler is missing even with bundled DLSS SR
+            saved = Config.parse(needsFsr);
             var root1 = (OptionsSubScreen) ctor.newInstance(new Screen(), options);
             root1.addOptions(); root1.addFooter();
             root1.layout.footer.buttons.get(2).press(); // Apply with missing FSR -> opens popup

@@ -39,7 +39,7 @@ final class Nrd implements AutoCloseable {
             String hash = new String(in.readAllBytes(), StandardCharsets.US_ASCII).trim();
             if (!hash.matches("[0-9a-f]{64}")) throw new IOException("Invalid NRD bridge hash");
             var dir = RuntimeLibraries.bridgeDirectory(gpu, "nrd", hash);
-            System.load(Ngx.extractBinary(dir, "voxlumen_nrd.dll", hash, true).toString());
+            System.load(Ngx.extractBinary(dir, "voxlumen_nrd.dll", hash).toString());
             loaded = true;
         }
     }

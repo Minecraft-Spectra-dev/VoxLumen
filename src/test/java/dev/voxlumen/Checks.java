@@ -1097,13 +1097,20 @@ public final class Checks {
         Path dropDir = Files.createTempDirectory("vldrop");
         try {
             Path bad = dir.resolve("nvngx_dlss.dll");
-            if (Ngx.hasBundledSr()) {
-                check(RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS, dir), "Packaged DLSS SR ready");
-                Ngx.installBundledSr(dir);
-                check(RuntimeLibraries.isValidBinary(bad), "Packaged DLSS SR extracted");
+            check(Ngx.class.getResource("/voxlumen/win64/nvngx_dlss.dll") == null, "No embedded DLSS runtime");
+            var p = Config.defaults().properties();
+            check(RuntimeLibraries.missingFor(Config.parse(p), dir).isEmpty(), "Native rendering needs no downloads");
+            p.setProperty("upscaler", "DLSS");
+            for (String mode : List.of("QUALITY", "DLAA")) {
+                p.setProperty("reconstruction", mode);
+                var missing = RuntimeLibraries.missingFor(Config.parse(p), dir);
+                check(missing.equals(List.of(RuntimeLibraries.Pack.DLSS)) &&
+                        RuntimeLibraries.missingFiles(missing, dir).equals(List.of("nvngx_dlss.dll")),
+                        "Request the SR runtime for " + mode);
             }
+            check(!Files.exists(bad), "Checking for DLSS must not install it");
             Files.writeString(bad, "<html>404</html>");
-            Ngx.installBundledSr(dir);
+            check(!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS, dir), "Invalid DLSS still missing");
             check(Files.readString(bad).equals("<html>404</html>"), "Keep existing manual runtime intact");
             check(!RuntimeLibraries.isValidBinary(bad), "Reject HTML as DLL");
             byte[] fakePe = new byte[32768];
@@ -1114,7 +1121,6 @@ public final class Checks {
             check(!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.DLSS_RR, dir), "DLSS-RR pack missing");
             check(!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR, dir), "FSR pack missing");
 
-            var p = Config.defaults().properties();
             p.setProperty("upscaler", "DLSS_RR");
             p.setProperty("reconstruction", "QUALITY");
             p.setProperty("frameGen", "FSR_FG");

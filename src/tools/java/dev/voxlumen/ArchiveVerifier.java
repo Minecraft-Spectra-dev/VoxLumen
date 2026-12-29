@@ -30,8 +30,6 @@ import java.util.zip.ZipFile;
 
 /** Verify a VoxLumen release jar without launching Fabric or touching a GPU. */
 public final class ArchiveVerifier {
-    private static final String DLSS_DLL_SHA256 =
-            "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
@@ -182,7 +180,7 @@ public final class ArchiveVerifier {
             require(iconW == iconH && iconW >= 64, "Invalid mod icon dimensions");
             System.out.println("Fabric icon " + iconW + " px, SHA-256 " + sha256(icon));
 
-            for (String legacy : List.of("dev/voxlumen/Hud.class", "voxlumen/hud.comp", "voxlumen/hud.spv")) {
+            for (String legacy : List.of("dev/voxlumen/Hud.class", "voxlumen/hud.spv")) {
                 require(!names.contains(legacy), "Legacy HUD included");
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
@@ -192,12 +190,6 @@ public final class ArchiveVerifier {
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx",
                     "SodiumMenu", "SodiumTerrain", "SodiumQuads", "TerrainSection")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
-            }
-            for (String name : names) {
-                if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".dll")) {
-                    require(Set.of("voxlumen/win64/voxlumen_ngx.dll", "voxlumen/win64/voxlumen_fsr.dll",
-                            "voxlumen/win64/voxlumen_nrd.dll", "voxlumen/win64/nvngx_dlss.dll").contains(name), "Unexpected native library " + name);
-                }
             }
             byte[] defaultsRaw = entries.get("voxlumen/default.properties");
             require(defaultsRaw != null, "Missing default.properties");
@@ -414,17 +406,13 @@ public final class ArchiveVerifier {
             System.out.println("Checked " + classCount + " Java 25 classes / " + clientMixins.size()
                     + " core mixins / " + hooks.size() + " Sodium mixins");
 
-            require(!entries.containsKey("voxlumen/win64/bridge.sha256"),
-                    "Obsolete single-bridge checksum in archive");
-            boolean hasBridge = entries.containsKey("voxlumen/win64/voxlumen_ngx.dll");
-            if (requireDlss) {
-                require(hasBridge, "Missing native DLSS bridge");
-            }
-            if (hasBridge) {
-                byte[] signed = entries.get("voxlumen/win64/nvngx_dlss.dll");
-                byte[] bridge = entries.get("voxlumen/win64/voxlumen_ngx.dll");
+            Set<String> nativeFiles = new HashSet<>();
+            byte[] bridge = entries.get("voxlumen/win64/voxlumen_ngx.dll");
+            if (requireDlss) require(bridge != null, "Missing native DLSS bridge");
+            if (bridge != null) {
+                nativeFiles.addAll(List.of("voxlumen/win64/voxlumen_ngx.dll", "voxlumen/win64/ngx.sha256",
+                        "voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt"));
                 byte[] hashFile = entries.get("voxlumen/win64/ngx.sha256");
-                require(signed != null && sha256(signed).equals(DLSS_DLL_SHA256), "DLSS release DLL");
                 require(hashFile != null && sha256(bridge).equals(new String(hashFile, StandardCharsets.US_ASCII).trim()),
                         "NGX bridge");
                 String baseVersion = modVersion.endsWith("-dev")
@@ -433,12 +421,13 @@ public final class ArchiveVerifier {
                 byte[] engine = ("VoxLumen-" + baseVersion + "\0").getBytes(StandardCharsets.US_ASCII);
                 require(containsBytes(bridge, engine), "NGX bridge version mismatch, rebuild native components");
                 require(entries.containsKey("voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt"), "NVIDIA notice");
-                System.out.println("NVIDIA DLSS SDK runtime and JNI bridge hashes OK");
+                System.out.println("NVIDIA NGX JNI bridge hash and notice OK");
             }
 
             byte[] fsr = entries.get("voxlumen/win64/voxlumen_fsr.dll");
             if (requireDlss) require(fsr != null, "Missing native FSR bridge");
             if (fsr != null) {
+                nativeFiles.addAll(List.of("voxlumen/win64/voxlumen_fsr.dll", "voxlumen/win64/fsr.sha256"));
                 byte[] hash = entries.get("voxlumen/win64/fsr.sha256");
                 require(hash != null && sha256(fsr).equals(new String(hash, StandardCharsets.US_ASCII).trim()),
                         "FSR bridge hash");
@@ -450,21 +439,34 @@ public final class ArchiveVerifier {
             byte[] nrd = entries.get("voxlumen/win64/voxlumen_nrd.dll");
             if (requireDlss) require(nrd != null, "Missing native NRD bridge");
             if (nrd != null) {
+                nativeFiles.addAll(List.of("voxlumen/win64/voxlumen_nrd.dll", "voxlumen/win64/nrd.sha256",
+                        "voxlumen/win64/NVIDIA-NRD-LICENSE.txt", "voxlumen/win64/MathLib-LICENSE.txt",
+                        "voxlumen/win64/ShaderMake-LICENSE.txt"));
                 byte[] hash = entries.get("voxlumen/win64/nrd.sha256");
                 require(hash != null && sha256(nrd).equals(new String(hash, StandardCharsets.US_ASCII).trim()),
                         "NRD bridge hash");
-                require(containsBytes(nrd, "Java_dev_voxlumen_Nrd_dispatches".getBytes(StandardCharsets.US_ASCII)),
-                        "NRD dispatch entry point missing");
-                require(entries.containsKey("voxlumen/win64/NVIDIA-NRD-LICENSE.txt") &&
-                        entries.containsKey("voxlumen/win64/MathLib-LICENSE.txt") &&
-                        entries.containsKey("voxlumen/win64/ShaderMake-LICENSE.txt"), "NRD licenses");
+                for (String method : List.of("create", "shader", "dispatches", "destroy")) {
+                    require(containsBytes(nrd, ("Java_dev_voxlumen_Nrd_" + method).getBytes(StandardCharsets.US_ASCII)),
+                            "Missing NRD entry point " + method);
+                }
+                for (String notice : List.of("NVIDIA-NRD-LICENSE.txt", "MathLib-LICENSE.txt", "ShaderMake-LICENSE.txt")) {
+                    byte[] license = entries.get("voxlumen/win64/" + notice);
+                    require(license != null && license.length > 0, "Missing NRD license " + notice);
+                }
                 System.out.println("NVIDIA NRD Vulkan bridge hash and notices OK");
+            }
+
+            for (String name : entries.keySet()) {
+                if (name.startsWith("voxlumen/win64/") || name.toLowerCase(java.util.Locale.ROOT).endsWith(".dll")) {
+                    require(nativeFiles.contains(name), "Unexpected native component " + name);
+                }
             }
 
             Set<String> expectedShaders = new HashSet<>();
             for (String s : SHADERS) expectedShaders.add("voxlumen/" + s + ".spv");
             Set<String> actualShaders = new HashSet<>();
             for (String n : entries.keySet()) {
+                require(!n.endsWith(".comp") && !n.endsWith(".glsl"), "Unexpected shader source " + n);
                 if (n.endsWith(".spv")) actualShaders.add(n);
             }
             require(actualShaders.equals(expectedShaders), "Unexpected shader manifest: " + actualShaders);

@@ -14,19 +14,8 @@ final class Ngx {
     static final int KIND_DLSS_SR = 0;
     static final int KIND_DLSS_RR = 1;
     private static boolean bridgeLoaded;
-    private static final String SR_NAME = "nvngx_dlss.dll";
-    private static final String SR_HASH = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
 
-    static boolean hasBundledSr() {
-        return Ngx.class.getResource("/voxlumen/win64/" + SR_NAME) != null;
-    }
-
-    static void installBundledSr(Path dir) throws IOException {
-        if (!hasBundledSr() || Files.exists(dir.resolve(SR_NAME), LinkOption.NOFOLLOW_LINKS)) return;
-        extractBinary(Files.createDirectories(dir), SR_NAME, SR_HASH, false);
-    }
-
-    static Path extractBinary(Path root, String name, String hash, boolean replace) throws IOException {
+    static Path extractBinary(Path root, String name, String hash) throws IOException {
         Path file = root.resolve(name);
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && RuntimeLibraries.sha256(file).equals(hash)) {
             return file;
@@ -40,8 +29,7 @@ final class Ngx {
                     throw new IOException("Binary checksum mismatch for " + name);
                 }
                 try {
-                    if (replace) Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
-                    else Files.move(temp, file);
+                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
                 } catch (IOException moveErr) {
                     if (Files.isRegularFile(file) && RuntimeLibraries.sha256(file).equals(hash)) return file;
                     throw moveErr;
@@ -66,7 +54,7 @@ final class Ngx {
         }
         if (!bridgeHash.matches("[0-9a-f]{64}")) throw new IOException("Invalid NGX bridge hash");
         Path dir = RuntimeLibraries.bridgeDirectory(gpu, "ngx", bridgeHash);
-        Path bridge = extractBinary(dir, "voxlumen_ngx.dll", bridgeHash, true);
+        Path bridge = extractBinary(dir, "voxlumen_ngx.dll", bridgeHash);
         System.load(bridge.toString());
         bridgeLoaded = true;
     }
@@ -86,7 +74,6 @@ final class Ngx {
                 ? RuntimeLibraries.Pack.DLSS_RR
                 : RuntimeLibraries.Pack.DLSS;
         Path libDir = RuntimeLibraries.directory(gpu);
-        if (pack == RuntimeLibraries.Pack.DLSS) installBundledSr(libDir);
         if (!RuntimeLibraries.isInstalled(pack, libDir)) {
             throw new IOException(pack.name() + " runtime library not downloaded in " + libDir);
         }

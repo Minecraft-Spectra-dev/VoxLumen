@@ -127,8 +127,7 @@ tasks.register('compileNgx') {
 		inputs.dir "${ngxSdk.get()}/include"
 		inputs.dir vkInclude
 		inputs.files "${ngxSdk.get()}/LICENSE.txt",
-				"${ngxSdk.get()}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
-				"${ngxSdk.get()}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
+				"${ngxSdk.get()}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib"
 	}
 	outputs.dir 'build/generated/ngx'
 	doLast {
@@ -137,14 +136,12 @@ tasks.register('compileNgx') {
 		}
 		def sdkDir = file(ngxSdk.get()).canonicalFile
 		def vkDir = file(vkInclude.get()).canonicalFile
-		def runtimeDll = new File(sdkDir, 'lib/Windows_x86_64/rel/nvngx_dlss.dll')
 		def staticLib = new File(sdkDir, 'lib/Windows_x86_64/x64/nvsdk_ngx_s.lib')
 		def licenseFile = new File(sdkDir, 'LICENSE.txt')
-		if (!runtimeDll.isFile() || !staticLib.isFile() || !licenseFile.isFile()) {
+		if (!staticLib.isFile() || !licenseFile.isFile()) {
 			throw new GradleException("Incomplete NVIDIA DLSS SDK at ${sdkDir}")
 		}
-		if (sha256Hex(runtimeDll) != 'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e' ||
-				sha256Hex(staticLib) != '7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765') {
+		if (sha256Hex(staticLib) != '7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765') {
 			throw new GradleException('Expected NVIDIA DLSS SDK commit 9981c6350dc58c0ce21f024fd65e31e851c31689 for Windows x64.')
 		}
 		def jdkHome = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
@@ -173,8 +170,6 @@ tasks.register('compileNgx') {
 		compileBridge('NGX', clArgs, objDir)
 
 		new File(outDir, 'ngx.sha256').setText(sha256Hex(bridgeDll) + '\n', 'US-ASCII')
-		java.nio.file.Files.copy(runtimeDll.toPath(), new File(outDir, 'nvngx_dlss.dll').toPath(),
-				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 		java.nio.file.Files.copy(licenseFile.toPath(), new File(outDir, 'NVIDIA-RTX-SDK-LICENSE.txt').toPath(),
 				java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 	}
@@ -223,7 +218,10 @@ tasks.register('compileNrd') {
 	}
 	outputs.dir 'build/generated/nrd'
 	doLast {
-		if (sha256Hex(new File(nrdSdk, 'Include/NRD.h')) != '9b6e0b6f9307199bcf83a0412c045a450a537bc02f8464b60617d59c59cc1631') {
+		// Git for Windows may check out the same pinned header with CRLF or LF.
+		if (!(sha256Hex(new File(nrdSdk, 'Include/NRD.h')) in [
+				'9b6e0b6f9307199bcf83a0412c045a450a537bc02f8464b60617d59c59cc1631',
+				'600bfdd987908fbab5a79c1280972a355ee199da5a85dda0f8eddb26f7deb339'])) {
 			throw new GradleException('Expected NVIDIA NRD 4.18.0. Run src/tools/python/fetch_sdks.py')
 		}
 		def jdk = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
@@ -256,6 +254,7 @@ processResources {
 
 	dependsOn 'compileNgx', 'compileFsr', 'compileNrd'
 	dependsOn 'compileSpirv'
+	exclude 'voxlumen/*.comp', 'voxlumen/*.glsl'
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
 		include { entry ->
@@ -263,14 +262,25 @@ processResources {
 					file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}
 	}
+	// Keep old SDK runtimes and checksums from leaking into incremental builds.
 	if (withNgx) {
 		from('build/generated/ngx') {
-			// Older incremental builds left the single-bridge checksum next to ngx.sha256.
-			exclude 'voxlumen/win64/bridge.sha256'
+			include 'voxlumen/win64/voxlumen_ngx.dll', 'voxlumen/win64/ngx.sha256',
+					'voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt'
 		}
 	}
-	if (withFfx) from 'build/generated/fsr'
-	if (withNrd) from 'build/generated/nrd'
+	if (withFfx) {
+		from('build/generated/fsr') {
+			include 'voxlumen/win64/voxlumen_fsr.dll', 'voxlumen/win64/fsr.sha256'
+		}
+	}
+	if (withNrd) {
+		from('build/generated/nrd') {
+			include 'voxlumen/win64/voxlumen_nrd.dll', 'voxlumen/win64/nrd.sha256',
+					'voxlumen/win64/NVIDIA-NRD-LICENSE.txt', 'voxlumen/win64/MathLib-LICENSE.txt',
+					'voxlumen/win64/ShaderMake-LICENSE.txt'
+		}
+	}
 }
 
 tasks.register('offlineChecks', JavaExec) {

@@ -1,7 +1,7 @@
-"""Fetch build-time headers, the static loader and the verified DLSS SR runtime into .gradle/sdk."""
+"""Fetch build-time headers, licenses and the static NGX loader. Build static NRD on Windows."""
 import hashlib
-import pathlib
 import os
+import pathlib
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +10,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[3] / ".gradle" / "sdk"
 
 DLSS_REPO = "https://github.com/NVIDIA/DLSS.git"
 DLSS_COMMIT = "9981c6350dc58c0ce21f024fd65e31e851c31689"
-DLSS_DLL_SHA256 = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"
 DLSS_LIB_SHA256 = "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765"
 
 FFX_REPO = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git"
@@ -31,7 +30,12 @@ def build_nrd() -> None:
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sdk, text=True).strip()
     if rev != NRD_COMMIT:
         raise RuntimeError(f"Unexpected NRD checkout {rev} at {sdk}")
-    subprocess.run(["git", "diff", "--exit-code", "HEAD", "--"], cwd=sdk, check=True)
+    # NRD 4.18.0 tracks README.md with CRLF despite an eol=lf attribute.
+    # Check its actual Git blob, since a clean checkout may report it modified.
+    subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", ".", ":(exclude)README.md"], cwd=sdk, check=True)
+    readme = subprocess.check_output(["git", "hash-object", "--no-filters", "README.md"], cwd=sdk)
+    if readme != subprocess.check_output(["git", "rev-parse", "HEAD:README.md"], cwd=sdk):
+        raise RuntimeError(f"Modified NRD readme at {sdk}")
     # SPIR-V only, compiled into the /MT bridge. No NRI, vendor driver API or
     # VK_KHR_compute_shader_derivatives dependency on the player's machine.
     subprocess.run([
@@ -76,13 +80,10 @@ def main() -> int:
     sparse_fetch(
         DLSS_REPO,
         DLSS_COMMIT,
-        ["/include/*", "/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib", "/lib/Windows_x86_64/rel/nvngx_dlss.dll", "/LICENSE.txt"],
+        ["/include/*", "/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib", "/LICENSE.txt"],
         dlss,
         "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib",
     )
-    dll_path = dlss / "lib/Windows_x86_64/rel/nvngx_dlss.dll"
-    if hashlib.sha256(dll_path.read_bytes()).hexdigest() != DLSS_DLL_SHA256:
-        raise RuntimeError("Unexpected nvngx_dlss.dll SHA-256. Check Git LFS.")
     lib_path = dlss / "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib"
     actual = hashlib.sha256(lib_path.read_bytes()).hexdigest()
     if actual != DLSS_LIB_SHA256:

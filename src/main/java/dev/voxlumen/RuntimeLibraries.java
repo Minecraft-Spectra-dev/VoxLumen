@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * In-game online downloader for vendor runtime libraries (NVIDIA NGX & AMD FidelityFX).
- * Windows builds include the pinned SR runtime. Additional libraries live in .fabric/voxlumen/libs.
+ * Downloaded, imported and previously extracted libraries share .fabric/voxlumen/libs.
  */
 public final class RuntimeLibraries {
     private RuntimeLibraries() {}
@@ -26,7 +26,11 @@ public final class RuntimeLibraries {
         String resolve() throws IOException;
     }
 
-    record Source(String name, UrlProvider url) {}
+    record Source(String name, UrlProvider url, String expectedHash) {
+        Source(String name, UrlProvider url) {
+            this(name, url, null);
+        }
+    }
 
     record Resource(String fileName, List<Source> sources) {
         boolean isInstalled(Path dir) {
@@ -40,7 +44,9 @@ public final class RuntimeLibraries {
         DLSS(Vendor.NVIDIA, List.of(
                 new Resource("nvngx_dlss.dll", List.of(
                         new Source("NVIDIA NGX (Latest)", () -> NgxLatestProvider.of(NgxLatestProvider.Model.DLSS).resolveUrl()),
-                        new Source("GitHub", () -> "https://raw.githubusercontent.com/NVIDIA/DLSS/refs/heads/main/lib/Windows_x86_64/rel/nvngx_dlss.dll"),
+                        new Source("GitHub", () -> "https://raw.githubusercontent.com/NVIDIA/DLSS/"
+                                + "9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+                                "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"),
                         new Source("Mirror", () -> "https://api.fuukir.cn/dl/sr/nvngx_dlss.dll"),
                         new Source("Mirror (CNB)", () -> "https://cnb.cool/187J3X1-114514/mc-superresolution/-/releases/download/assets/nvngx_dlss.dll")
                 ))
@@ -146,7 +152,6 @@ public final class RuntimeLibraries {
     }
 
     static boolean isInstalled(Pack pack, Path dir) {
-        if (pack == Pack.DLSS && Ngx.hasBundledSr() && !Files.exists(dir.resolve("nvngx_dlss.dll"))) return true;
         for (Resource r : pack.resources) {
             if (!r.isInstalled(dir)) return false;
         }
@@ -585,6 +590,9 @@ public final class RuntimeLibraries {
             }
             if (total > 0 && downloaded != total) {
                 throw new IOException("Incomplete download for " + resource.fileName() + " (" + downloaded + "/" + total + ")");
+            }
+            if (source.expectedHash() != null && !source.expectedHash().equals(sha256(temp))) {
+                throw new IOException("SHA-256 mismatch for " + resource.fileName() + " from " + source.name());
             }
             try {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);

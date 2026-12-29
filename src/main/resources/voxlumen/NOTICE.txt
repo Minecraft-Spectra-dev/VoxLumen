@@ -1,9 +1,9 @@
-VoxLumen — NVIDIA DLSS (SR / RR / FG) & AMD FidelityFX FSR (3.1 / 4 / FG) integration
+VoxLumen — NVIDIA DLSS (SR / RR / FG), NRD & AMD FidelityFX FSR (SR / FG) integration
 This software contains source code provided by NVIDIA Corporation.
 NVIDIA DLSS, DLSS Ray Reconstruction, DLSS Frame Generation and NVIDIA NGX are provided by
 NVIDIA Corporation (SDK 310.9.16 headers and static loader linked into voxlumen_ngx.dll).
-NVIDIA components are subject to the NVIDIA RTX SDKs license included in Windows builds
-at voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt. Those terms apply to the NVIDIA portions only.
+The NVIDIA RTX SDKs license for DLSS and NGX is included in Windows builds
+at voxlumen/win64/NVIDIA-RTX-SDK-LICENSE.txt.
 
 Windows builds with voxlumen_nrd.dll include NVIDIA Real-Time Denoisers 4.18.0
 (commit 8f12a22fc90e6a3c7f5da4c9c3103633c842963a, Vulkan SPIR-V, static library)
@@ -14,8 +14,8 @@ in voxlumen/win64/. The NRD SDK is not distributed separately.
 AMD FidelityFX SDK v2.4.0 API headers (MIT License, Copyright © Advanced Micro Devices, Inc.)
 are used by the voxlumen_fsr.dll JNI bridge.
 
-The Windows build includes the SDK's nvngx_dlss.dll for DLSS SR and DLAA.
-Additional runtimes for RR, FG and FSR are downloaded or imported separately in-game.
+Windows builds include the NGX and FSR JNI bridges. Vendor runtimes for DLSS SR,
+DLAA, Ray Reconstruction, frame generation and FSR are downloaded or imported in-game.
 
 This file is part of the FidelityFX SDK.
 
