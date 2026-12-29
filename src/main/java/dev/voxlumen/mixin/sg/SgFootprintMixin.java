@@ -1,6 +1,7 @@
 package dev.voxlumen.mixin.sg;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.voxlumen.SgHeightApi;
 import dev.voxlumen.SgMaterials;
@@ -25,6 +26,20 @@ abstract class SgFootprintMixin {
             target = "Lorg/joml/Matrix4f;set(Lorg/joml/Matrix4fc;)Lorg/joml/Matrix4f;"), require = 0)
     private void vl$beginWalk(CallbackInfo ci) {
         vl$materialWalk = SgMaterials.materialPass();
+    }
+
+    // The material pass already selects the incoming surface. Keep the
+    // parent coverage mask for missing children, but skip the duplicate
+    // draws and mask updates for the discarded side of the fade.
+    @ModifyReturnValue(method = "mbyYlZVsCh(J)Z", at = @At("RETURN"), require = 0)
+    private boolean vl$fadeActive(boolean active) {
+        return active && !vl$materialWalk;
+    }
+
+    @ModifyExpressionValue(method = "mnSnLffRMr(J)V", require = 0, at = @At(value = "FIELD",
+            target = "Lmobius/sgvulkanite/p450d8cfc/CQMcOxGiDU;fERcdLeGrD:Z"))
+    private boolean vl$keepOldMesh(boolean enabled) {
+        return enabled && !vl$materialWalk;
     }
 
     // SGVK tests visibility with a 0.8x projection. Use that same margin
