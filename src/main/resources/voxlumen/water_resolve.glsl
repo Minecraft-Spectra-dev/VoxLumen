@@ -1,6 +1,6 @@
 // Reconstruct only the single-scattering term. Keep it out of diffuse history.
 uvec4 resolveWater(ivec2 p,uvec4 g){
-    float len=float(g.w&16383u)/512.;
+    float len=float(min(g.w&16383u,WET_SCATTER_LIMIT))/512.;
     float throughput=float((g.w>>14)&255u)/255.;
     if(len<.01 || throughput<=0.)return g;
     vec2 q=(vec2(p)-float(REDUCTION/2))/float(REDUCTION);

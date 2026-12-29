@@ -13,25 +13,80 @@ layout(set=1,binding=5,rgba16f) uniform writeonly image2D specularAlbedo;
 layout(set=1,binding=6,rgba16f) uniform writeonly image2D normalRoughness;
 layout(set=1,binding=7,r16f) uniform writeonly image2D specHitDist;
 
+float waterReflectance(float ci) {
+    float eta=scene.mode.w==IN_WATER ? 1./ETA : ETA;
+    float ct2=1.-eta*eta*(1.-ci*ci);
+    if(ct2<=0.)return 1.;
+    vec2 a=vec2(eta*ci,ci),b=vec2(1.,eta)*sqrt(ct2);
+    vec2 f=(a-b)/(a+b);
+    return .5*dot(f,f);
+}
+
+// Keep the first interface as the depth test. For transmitted diffuse detail
+// adjust only its apparent motion. Pure camera rotation needs no correction.
+vec3 transmissionShift(Sample s,uint tag,vec3 dir,vec3 n,float dy,vec3 response) {
+    vec3 delta=scene.eyeDeltaValid.xyz;
+    float albedo=max(response.r,max(response.g,response.b));
+    if(scene.mode.w!=IN_AIR || albedo<=0. || s.depth<=0. ||
+       (dy==0. && all(equal(delta,vec3(0)))))return vec3(0);
+    float ci=clamp(-dot(dir,n),0.,1.);
+    if((tag&WET_GUIDE)==0u) {
+        // Parallel panes transmit nearly straight through. A positive dry
+        // guide is the traced depth behind glass, also used by precipitation.
+        if(s.age<=s.depth)return vec3(0);
+        float f=.04+.96*pow(1.-ci,5.);
+        return delta*((s.depth/s.age-1.)*albedo/(albedo+f));
+    }
+    // Misses, multi-interface paths and total internal reflection have no
+    // stationary bed. A wet negative sign (including -0) marks a real hit.
+    if((tag&WATER_SURFACE)==0u || (floatBitsToUint(s.age)>>31)==0u || ci<=0.)return vec3(0);
+    float len=transmittedLength(tag);
+    float spec=waterReflectance(ci);
+    // Distant sky reflections have no translation parallax. Fade out the
+    // bed correction as they dominate the refracted response at grazing angles.
+    float confidence=abs(s.age)>=64992. ? max(0.,1.-spec/albedo) : albedo/(albedo+spec);
+    if(len<=0. || confidence<=0.)return vec3(0);
+
+    // Linearize Snell's law on the local wave tangent plane. Solve for the
+    // surface point that saw the same stationary bed from the previous eye.
+    // At normal incidence the apparent depth is front + ETA * wet distance.
+    vec3 up=vec3(0,dy,0),q=delta-up,t=dir+ci*n;
+    vec3 r=refract(dir,n,ETA);
+    float a=ETA*len,b=s.depth,k=a+ETA*ETA*b;
+    vec3 g=a*(q-dir*dot(q,dir))-b*(up-r*dot(up,r));
+    g-=n*dot(g,n);
+    float denom=max(1e-6,a+b-k*dot(t,t));
+    vec3 shift=-(g+t*(k*dot(t,g)/denom))/(a+b);
+    return shift*confidence;
+}
+
 void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
     uint idx=addressOf(p);
-    // Wet rays keep their primary reflection distance in the raw FP16 age lane.
-    Sample s=decodeSample(noisy.data[idx]);
+    uvec4 raw=noisy.data[idx];
+    Sample s=decodeSample(raw);
     uvec4 guide=guides.data[idx];
     if ((scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
         (scene.mode.w==IN_WATER || (s.packed&SPEC_BIT)!=0u))
         guide=resolveWater(p,guide);
-    #include "motion.glsl"
     vec2 pgb=unpackHalf2x16(guide.y);
     vec3 direct=vec3(unpackHalf2x16(guide.x),pgb.x);
     vec3 response=vec3(pgb.y,unpackHalf2x16(guide.z));
+    vec3 nrm=normalOf(geometryOf(s.packed));
+    float nlen=length(nrm);
+    if(nlen>1e-4)nrm/=nlen;
+    #define RR_PREPARE
+    #include "motion.glsl"
     float hitDist=0.0;
     float rough=0.90;
-    if ((guide.w&WET_GUIDE)!=0u) {
-        rough=(guide.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
-        hitDist=max(0.,s.age);
+    bool wet=(guide.w&WET_GUIDE)!=0u;
+    bool waterSurface=wet && (guide.w&WATER_SURFACE)!=0u;
+    if (wet) {
+        rough=waterSurface ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
+        // Water owns guide.w, so trace puts reflection distance
+        // in the free FP16 lane, separate from the refracted segment length.
+        hitDist=abs(s.age);
     } else if(!fireMotion) {
         vec2 aux=unpackHalf2x16(guide.w);
         hitDist=aux.x;
@@ -40,28 +95,25 @@ void main() {
 
     vec3 diffAlb=vec3(0);
     vec3 specAlb=vec3(0);
-    vec3 nrm=vec3(0);
     if (!sky) {
-        nrm=normalOf(geometryOf(s.packed));
-        float nlen=length(nrm);
-        nrm=nlen>1e-4 ? nrm/nlen : -dir;
+        if(nlen<=1e-4)nrm=-dir;
         diffAlb=response;
-        if (rough<.07) {
-            // Water / ice / glass dielectric Fresnel reflectance
-            float f0=rough<.045 ? .02 : .04;
-            float ndv=clamp(dot(-dir,nrm),0.0,1.0);
-            float f=f0+(1.0-f0)*pow(1.0-ndv,5.0);
-            specAlb=vec3(f);
-        } else if (rough<.30) {
-            // Reflective metal block (metal=0.74, response=weight*base*0.26)
-            vec3 base=clamp(response*(1.0/0.26),vec3(0),vec3(1));
-            specAlb=mix(vec3(1.0),base,.68)*.74;
+        float ndv=clamp(dot(-dir,nrm),0.,1.);
+        if(waterSurface) {
+            specAlb=vec3(waterReflectance(ndv));
+        } else if(!wet && !fireMotion && s.age<0.) {
+            // Opaque reflector, independent of roughness. Reverse the base-31
+            // packing in trace. Positive dry values belong to clear panes.
+            uint code=(raw.y>>16)-0x8400u;
+            vec3 q=vec3(code%31u,(code/31u)%31u,code/961u)/30.;
+            specAlb=q*q;
+        } else if(rough<.07 || (!wet && s.age>0.)) {
+            specAlb=vec3(.04+.96*pow(1.-ndv,5.));
         } else {
-            // Diffuse Minecraft surface
             specAlb=vec3(.04);
-            hitDist=0.0;
         }
     } else {
+        nrm=vec3(0);
         rough=1.0;
         hitDist=0.0;
     }

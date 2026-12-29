@@ -98,7 +98,9 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     vec3 accum=vec3(0),atten=vec3(1);
     nearWater=nearWater || medium==IN_WATER || top!=DRY;
     float distAccum=0.;
-    hitDist=scene.forwardFar.w;
+    // A reflected sky is at infinity, independent of the vanilla draw distance.
+    // Reserve zero for rays without a specular target (e.g. absorbed in water).
+    hitDist=0.;
     for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
@@ -108,8 +110,10 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
         if(scene.strikeCount!=0u && medium==IN_AIR)
             accum+=atten*discharge(p,d,found?s.distance:1e5,travel);
         if (!found) {
+            bool sky=!wet && reachesSky(p,d,max(.01,scene.forwardFar.w-travel));
+            if(sky)hitDist=65000.;
             vec3 bg=wet?waterAmbient(p,top,waterSky):
-                    reachesSky(p,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,waterReflection && hop==0):vec3(0);
+                    sky?skyLight(d,true,waterReflection && hop==0):vec3(0);
             return accum+atten*bg;
         }
         vec3 hitPos=p+d*s.distance;
@@ -220,7 +224,7 @@ void main() {
     vec3 iceFill=medium==IN_ICE ? iceLight(origin,WORLD_MASK) : vec3(0);
     vec3 frost=vec3(.4,.62,1);
     float top=scene.tide.w,surfaceSpeed=0.,waterSky=0.;
-    bool waterSurface=false,reactive=false;
+    bool waterSurface=false,reactive=false,rrBed=false;
     vec2 wetGuide=vec2(0);
     uvec4 waterPath=uvec4(0);
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
@@ -232,7 +236,7 @@ void main() {
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
-    float specHitDist=0.,roughness=1.;
+    float specHitDist=0.,roughness=1.,rrReflectance=0.;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
     // a low-probability sky reflection from flashing on and off across an entire water plane.
     for (int segment=0;segment<10;segment++) {
@@ -351,6 +355,8 @@ void main() {
             weight*=visibility;
             if(medium==IN_AIR)distantHaze(direction,travel,hit.distance,direct,weight);
             travel+=hit.distance;
+            // On total internal reflection the main path itself is the mirror ray.
+            if(specHitDist<0. && (hit.flags&GLASS)==0u)specHitDist=travel-depth;
             if(throughPane>0. && medium==IN_AIR)throughPane=travel;
             if(visibility<=0) { finished=true; break; }
         }
@@ -361,7 +367,7 @@ void main() {
             if ((hit.flags&DYNAMIC)!=0u) packed|=MOVING_BIT;
             if ((hit.flags&HAND)!=0u) packed|=HAND_BIT;
             if ((hit.flags&(GLASS|METAL))!=0u || labMirror(hit)) packed|=SPEC_BIT;
-            if(scene.weather.w>0. && !foreground && (hit.flags&(GLASS|WATER|ICE))==GLASS)
+            if((rrMode || scene.weather.w>0.) && !foreground && (hit.flags&(GLASS|WATER|ICE))==GLASS)
                 throughPane=depth;
             if ((hit.flags&(ICE|DYNAMIC))==ICE) comparison=ICE_SAMPLE;
             // The front of a water curtain has no wave displacement. Record
@@ -422,7 +428,9 @@ void main() {
             }
             float eps=foreground?BIAS:interfaceOffset(p,n,travel,water);
             vec3 r=transmittedRay(direction,n,optical,before/after);
+            if(rrMode && segment==0)packed=(packed&0xff000000u)|encodeNormal(optical);
             if (dot(r,r)<.01) {
+                if(rrMode && segment==0)specHitDist=-1.;
                 direction=water?reflect(direction,optical):labReflection(hit,direction);
                 origin=p+n*eps;
                 minT=foreground?BIAS:eps*.25;
@@ -486,6 +494,12 @@ void main() {
             if(wet>0.)film=wet*(1.-labPorosity(hit))*puddleFilm(p.xz,clamp(-dot(direction,hit.face),0.,1.),travel);
         }
         if(segment==0) roughness=mapped?labRoughness(hit):(metal>0?.12:.90);
+        // Only a real, single-interface bed hit can drive refraction parallax.
+        // Keep its full distance even if scattering is disabled or clipped.
+        if(rrMode && segment==1 && waterSurface && underwater && scene.mode.w==IN_AIR) {
+            rrBed=true;
+            wetGuide.x=hit.distance;
+        }
         vec3 specular;
         float absorb=mapped?(.08+.46*labPorosity(hit)):.24;
         bool glossy=segment==0 && labFilteredReflection(hit);
@@ -531,6 +545,13 @@ void main() {
             float mDist=0.;
             direct+=weight*specular*reflectedLight(offset,labReflection(hit,direction),travel,index,medium,top,waterSky,false,rayMask,BIAS,false,mDist);
             if(segment==0) specHitDist=mDist;
+            if(rrMode && segment==0) {
+                // Opaque reflectors have no transmitted rain depth. Store the actual
+                // RGB weight as three base-31 digits in a negative, normal FP16.
+                // 0x8400..0xf85e avoids subnormals, infinities and NaNs.
+                uvec3 q=uvec3(round(30.*sqrt(clamp(specular,vec3(0),vec3(1)))));
+                rrReflectance=unpackHalf2x16(0x8400u+q.r+31u*q.g+961u*q.b).x;
+            }
         }
         if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
                 max(response.r,max(response.g,response.b))>=.0025)) {
@@ -565,9 +586,14 @@ void main() {
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     uvec4 guide=primaryGuide(direct,response,packed);
-    // Wet guides carry the water path instead of the reflection distance.
-    // Rain never passes a wet guide, so only dry panes need throughPane here.
-    if(rrMode) comparison=waterSurface || wetGuide.x>0. ? clamp(specHitDist,0.,65000.) : throughPane;
+    // RR has no temporal age. A wet guide already uses all of guide.w for
+    // transmission and waves. Rain ignores it. Its auxiliary sign marks a
+    // direct bed hit, while the magnitude holds the separate reflected path.
+    if(rrMode) {
+        float dist=clamp(specHitDist,0.,65000.);
+        comparison=waterSurface || wetGuide.x>0. ? (rrBed ? -dist : dist) :
+                throughPane>0. ? min(throughPane,65000.) : rrReflectance;
+    }
     guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed)
             : (rrMode ? packHalf2x16(vec2(clamp(specHitDist,0.,65000.),roughness)) : floatBitsToUint(max(irradiance,throughPane)));
     // Keep water and reflective surface guides intact. A diffuse RR

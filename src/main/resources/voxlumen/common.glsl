@@ -267,11 +267,24 @@ const uint WET_GUIDE=1u<<31, WATER_SURFACE=1u<<30;
 // Far above any scene irradiance or pane distance. The low 22 bits carry
 // flame depth (fp16) and rise speed in 1/32 blocks per second for NGX only.
 const uint FIRE_GUIDE=0x7f000000u;
+// The first 24 blocks retain the scattering pass's 1/512-block resolution.
+// Longer transmitted rays use spare codes above 24 * 512, starting at half
+// 0x4e00 (24.0) and keeping eight mantissa bits. Never spill into throughput.
+const uint WET_SCATTER_LIMIT=24u*512u;
 uint waterGuide(vec2 segment,bool surface,float velocity) {
     uint len=uint(round(clamp(segment.x,0.,24.)*512.));
+    if(segment.x>24.) {
+        uint bits=packHalf2x16(vec2(min(segment.x,65000.),0.));
+        len=WET_SCATTER_LIMIT+((bits-0x4e00u+2u)>>2);
+    }
     uint weight=uint(round(clamp(segment.y,0.,1.)*255.));
     uint speed=packSnorm4x8(vec4(velocity*.4,0,0,0))&255u;
     return WET_GUIDE|(surface?WATER_SURFACE:0u)|(speed<<22)|(weight<<14)|len;
+}
+float transmittedLength(uint tag) {
+    uint code=tag&16383u;
+    return code<=WET_SCATTER_LIMIT ? float(code)/512. :
+            unpackHalf2x16(0x4e00u+((code-WET_SCATTER_LIMIT)<<2)).x;
 }
 float verticalSpeed(uint tag){
     return (tag&(WET_GUIDE|WATER_SURFACE))==(WET_GUIDE|WATER_SURFACE)
