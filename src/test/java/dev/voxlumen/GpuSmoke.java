@@ -41,7 +41,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
-        if (tiles || progressive || glare || dof || shore || vanillaWater || lod || ao || stages) return 0;
+        if (tiles || progressive || glare || dof || shore || vanillaWater || lod || pipelines || ao || stages) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -91,7 +91,6 @@ public final class GpuSmoke {
                                VkCommandBuffer cmd, int w, int h, boolean sr, int frames) throws Exception {
         // Always exercise the single-queue fallback. Test the real async path separately below.
         var gpu = new Gpu(d, family, null, retired::add);
-        if (pipelines) PipelineProbe.run(d);
         var stats = new FrameStats();
         var noiseProbe = nrd ? new NrdProbe() : null;
         var directProbe = restir ? new DirectProbe() : null;
@@ -113,7 +112,7 @@ public final class GpuSmoke {
              var probe = water ? new WaterProbe(gpu, w, h) : null;
              var portals = portal ? new PortalProbe() : null;
              var materialProbe = labPbr ? new LabPbrProbe() : null;
-             var terrainLayer = lod ? new LodProbe(gpu) : null;
+             var terrainLayer = lod || pipelines ? new LodProbe(gpu) : null;
              var relief = labPbr ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var lakeSamples = storm && image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var irradiance = (nrd || gi) && !image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
@@ -123,7 +122,7 @@ public final class GpuSmoke {
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
              var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-             var readback = gpu.upload(fullImage() ? w * h * 4 : exposure ? 16 : 12, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+             var readback = gpu.upload(pipelines ? PipelineProbe.READ_BYTES : fullImage() ? w * h * 4 : exposure ? 16 : 12, Gpu.COPY);
              var original = stages ? gpu.upload(w * h * 4, Gpu.COPY) : null;
              var motion = useFg ? new FrameGenerationProbe(gpu, w, h, fgMultiplier) : null;
              var fg = useFg ? new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
@@ -152,7 +151,7 @@ public final class GpuSmoke {
                     var ranges = VkImageSubresourceRange.calloc(1, s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
                     vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
-                if (f == 0 && lod) terrainLayer.upload(gpu, cmd, textures);
+                if (f == 0 && terrainLayer != null) terrainLayer.upload(gpu, cmd, textures);
                 Gpu.sync(cmd);
                 frame.start(cmd, stats, nrd || restir || gi || ao);
                 View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
@@ -235,6 +234,9 @@ public final class GpuSmoke {
                 } else if (weather) {
                     quads = WeatherProbe.mesh(frame, f, liquid, size);
                     x = 0;
+                } else if (pipelines) {
+                    PipelineProbe.mesh(frame, f);
+                    quads = 4; opaque = 2; hands = 1;
                 } else if (lod) {
                     quads = opaque = terrainLayer.mesh(frame, cmd, f);
                 } else if (lighting) {
@@ -262,7 +264,7 @@ public final class GpuSmoke {
                     x = -.5f; y = -.5f; z = -3.5f;
                 } else if (quality) quads = QualityScene.mesh(frame.dynamicUpload.mapped);
                 else { quads = 1; fillMesh(frame.dynamicUpload.mapped); }
-                int distant = lod ? frame.distant.plan(frame.sceneUpload.mapped) : 0;
+                int distant = terrainLayer != null ? frame.distant.plan(frame.sceneUpload.mapped) : 0;
                 accel.ensureIndices(cmd, Math.max(Math.max(distant, quads), Math.max(self, hands)));
                 Gpu.copy(cmd, frame.dynamicUpload, 0, frame.dynamic, 0, frame.dynamicUpload.mapped.position());
                 Accel.uploadsReady(cmd);
@@ -309,12 +311,13 @@ public final class GpuSmoke {
                 if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
                 if (shore) shoreProbe.schedule(frame, f);
                 if (lighting) LightingProbe.rangeLights(frame, currentView, f);
-                var lodBuild = lod ? frame.distant.attach(frame, s) : null;
+                var lodBuild = terrainLayer != null ? frame.distant.attach(frame, s) : null;
                 if (lod && ((lodBuild.blocks() != null && lodBuild.exact() == null) != (f == 4)))
                     throw new AssertionError("Unexpected LOD face reuse at frame " + f);
+                if (restir) directProbe.append(frame, f);
                 frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : tileCache);
                 Accel.uploadsReady(cmd);
-                if (lod) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
+                if (lodBuild != null) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
@@ -339,6 +342,7 @@ public final class GpuSmoke {
                 if (water) probe.copy(cmd);
                 if (caustics && liquid.scatter())
                     Gpu.copy(cmd, liquid.field(), WaterPass.PATH_OFFSET, shafts, 0, shafts.bytes);
+                if (pipelines) PipelineProbe.copy(cmd, image, readback, f);
                 if (labPbr) Gpu.copy(cmd, image.samples, 0, relief, 0, relief.bytes);
                 if (shore && f >= 3) Gpu.copy(cmd, image.samples, image.exposureOffset + 16, marks, 0, marks.bytes);
                 if (progressive) accumulation.copy(cmd, image);
@@ -422,6 +426,7 @@ public final class GpuSmoke {
                     continue;
                 }
                 if (lighting) { LightingProbe.pixels(readback.mapped, f); continue; }
+                if (pipelines) { PipelineProbe.verify(readback.mapped, f); continue; }
                 if (lod) { LodProbe.pixels(readback.mapped, f); continue; }
                 if (water) { probe.verify(f, readback.mapped); continue; }
                 if (weather) { WeatherProbe.pixels(readback.mapped, f); continue; }
@@ -943,7 +948,7 @@ public final class GpuSmoke {
             var names = new LinkedHashSet<String>();
             List<FeatureSet> requested = new ArrayList<>();
             requested.add(Features.rayQueries());
-            if (nrd || (restir || gi) && DirectProbe.testNrd()) requested.add(Features.nrd());
+            if (nrd || (restir || gi || ao || stages) && DirectProbe.testNrd()) requested.add(Features.nrd());
             if (pipelines && deviceSupportsExtension(physical, "VK_EXT_pipeline_creation_cache_control")) {
                 var control = VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT.calloc(s).sType$Default();
                 vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(control));
@@ -1018,7 +1023,11 @@ public final class GpuSmoke {
                 check(vkAllocateCommandBuffers(d, VkCommandBufferAllocateInfo.calloc(s).sType$Default()
                         .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandPool(pool).commandBufferCount(1), handle), "cmd");
                 var cmd = new VkCommandBuffer(handle.get(0), d);
-                if (allPresets) {
+                if (pipelines) {
+                    int graphicsFamily = family;
+                    PipelineProbe.run(d, () -> render(d, graphicsFamily, queue, -1, null, cmd,
+                            LodProbe.W, LodProbe.H, false, PipelineProbe.FRAMES));
+                } else if (allPresets) {
                     for (var preset : Reconstruction.values()) {
                         mode = preset;
                         upscalerBackend = preset == Reconstruction.NATIVE ? Upscaler.Backend.NATIVE : Upscaler.Backend.DLSS;
