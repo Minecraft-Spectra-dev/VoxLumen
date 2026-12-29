@@ -51,7 +51,7 @@ final class Dlss implements Upscaler {
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 4: diffuse albedo
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 5: specular albedo
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 6: normals + packed roughness
-                        VK_FORMAT_R16_SFLOAT           // 7: specular hit distance
+                        VK_FORMAT_R16G16_SFLOAT        // 7: motion of reflected geometry
                     }
                     : new int[]{
                         VK_FORMAT_R16G16B16A16_SFLOAT,

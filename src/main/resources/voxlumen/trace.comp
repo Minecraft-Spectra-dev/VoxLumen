@@ -436,7 +436,8 @@ void main() {
             }
             eps=foreground?BIAS:interfaceOffset(p,n,travel,water);
             r=transmittedRay(direction,n,optical,before/after);
-            if(rrMode && segment==0)packed=(packed&0xff000000u)|encodeNormal(optical);
+            if(rrMode && segment==0)
+                packed=(packed&0xff000000u)|(waterSurface?encodeWaterNormal(optical):encodeNormal(optical));
             if (dot(r,r)<.01) {
                 if(rrMode && segment==0)specHitDist=-1.;
                 direction=water?reflect(direction,optical):labReflection(hit,direction);

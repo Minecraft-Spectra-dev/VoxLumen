@@ -11,7 +11,7 @@ layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
 layout(set=1,binding=4,rgba16f) uniform writeonly image2D diffuseAlbedo;
 layout(set=1,binding=5,rgba16f) uniform writeonly image2D specularAlbedo;
 layout(set=1,binding=6,rgba16f) uniform writeonly image2D normalRoughness;
-layout(set=1,binding=7,r16f) uniform writeonly image2D specHitDist;
+layout(set=1,binding=7,rg16f) uniform writeonly image2D reflectedMotion;
 
 float waterReflectance(float ci) {
     float eta=scene.mode.w==IN_WATER ? 1./ETA : ETA;
@@ -73,15 +73,15 @@ void main() {
     vec2 pgb=unpackHalf2x16(guide.y);
     vec3 direct=vec3(unpackHalf2x16(guide.x),pgb.x);
     vec3 response=vec3(pgb.y,unpackHalf2x16(guide.z));
-    vec3 nrm=normalOf(geometryOf(s.packed));
+    bool wet=(guide.w&WET_GUIDE)!=0u;
+    bool waterSurface=wet && (guide.w&WATER_SURFACE)!=0u;
+    vec3 nrm=waterSurface?waterNormalOf(s.packed):normalOf(geometryOf(s.packed));
     float nlen=length(nrm);
     if(nlen>1e-4)nrm/=nlen;
     #define RR_PREPARE
     #include "motion.glsl"
     float hitDist=0.0;
     float rough=0.90;
-    bool wet=(guide.w&WET_GUIDE)!=0u;
-    bool waterSurface=wet && (guide.w&WATER_SURFACE)!=0u;
     if (wet) {
         rough=waterSurface ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
         // Water owns guide.w, so trace puts reflection distance
@@ -124,5 +124,24 @@ void main() {
     imageStore(diffuseAlbedo,p,vec4(diffAlb,1));
     imageStore(specularAlbedo,p,vec4(specAlb,1));
     imageStore(normalRoughness,p,vec4(nrm,rough));
-    imageStore(specHitDist,p,vec4(hitDist,0,0,0));
+    // Reproject the virtual image behind the reflecting plane. Its parallax
+    // depends on the entire reflected path, not the transmitted bed or the
+    // primary depth. Our camera-relative view matrix carries no translation.
+    vec2 specMotion=motionPx;
+    if(hitDist>0. && !hand && scene.eyeDeltaValid.w>0. && (dy!=0. || !stationaryCamera())) {
+        vec3 virtualHit=dir;
+        if(hitDist<64992.) {
+            virtualHit*=s.depth+hitDist;
+            virtualHit+=scene.eyeDeltaValid.xyz;
+            if(waterSurface)virtualHit-=2.*dy*nrm.y*nrm;
+        }
+        float oldZ=dot(virtualHit,scene.oldForward.xyz);
+        vec2 extent=vec2(scene.dims.xy);
+        if(oldZ>.001) {
+            vec2 ndc=vec2(dot(virtualHit,scene.oldRightX.xyz)/scene.oldRightX.w,
+                          dot(virtualHit,scene.oldUpY.xyz)/scene.oldUpY.w)/oldZ;
+            specMotion=clamp((ndc*.5+.5)*extent-(vec2(p)+.5+scene.jitter.xy),-extent,extent);
+        } else specMotion=extent;
+    }
+    imageStore(reflectedMotion,p,vec4(specMotion,0,0));
 }

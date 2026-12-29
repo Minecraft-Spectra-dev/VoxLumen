@@ -427,7 +427,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_voxlumen_Ngx_evaluateRr(
             VK_FORMAT_R16G16B16A16_SFLOAT, // 4: diffuse albedo
             VK_FORMAT_R16G16B16A16_SFLOAT, // 5: specular albedo
             VK_FORMAT_R16G16B16A16_SFLOAT, // 6: normals + packed roughness
-            VK_FORMAT_R16_SFLOAT           // 7: specular hit distance
+            VK_FORMAT_R16G16_SFLOAT        // 7: motion of reflected geometry
         };
         for (int i = 0; i < 8; i++) {
             s->resources[i] = makeImageResource(ids[2 * i], ids[2 * i + 1], formats[i],
@@ -448,7 +448,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_voxlumen_Ngx_evaluateRr(
     p.pInDiffuseAlbedo = &s->resources[4];
     p.pInSpecularAlbedo = &s->resources[5];
     p.pInNormals = &s->resources[6];
-    p.pInSpecularHitDistance = &s->resources[7];
+    p.pInMotionVectorsReflections = &s->resources[7];
     p.pInWorldToViewMatrix = worldToView;
     p.pInViewToClipMatrix = viewToClip;
     p.InJitterOffsetX = jx;

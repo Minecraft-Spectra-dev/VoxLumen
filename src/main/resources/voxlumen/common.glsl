@@ -254,6 +254,25 @@ uint geometryOf(uint flags) {
 }
 uint encodeNormal(vec3 n) { return packSnorm4x8(vec4(n,0)) & 0xffffffu; }
 vec3 normalOf(uint packed) { return unpackSnorm4x8(packed).xyz; }
+
+// Only the RR water guide uses this layout. A small change in slope can
+// move a reflection several output pixels at 8 bits per normal component.
+// Octahedral encoding uses the same 24 bits and represents flat water exactly.
+vec2 foldWaterNormal(vec2 v) {
+    return (1.-abs(v.yx))*mix(vec2(-1),vec2(1),greaterThanEqual(v,vec2(0)));
+}
+uint encodeWaterNormal(vec3 n) {
+    vec2 uv=n.xz/dot(abs(n),vec3(1));
+    if(n.y<0.)uv=foldWaterNormal(uv);
+    uvec2 q=uvec2(round(uv*2047.)+2047.);
+    return q.x|(q.y<<12);
+}
+vec3 waterNormalOf(uint code) {
+    vec2 uv=vec2(code&4095u,(code>>12)&4095u)/2047.-1.;
+    vec3 n=vec3(uv.x,1.-abs(uv.x)-abs(uv.y),uv.y);
+    if(n.y<0.)n.xz=foldWaterNormal(uv);
+    return n;
+}
 uvec4 encodeSample(Sample a) {
     return uvec4(packHalf2x16(a.rgb.rg),packHalf2x16(vec2(a.rgb.b,a.age)),floatBitsToUint(a.depth),a.packed);
 }

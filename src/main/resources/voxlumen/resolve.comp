@@ -161,7 +161,7 @@ void main() {
     uvec4 centerRaw=inBounds ? noisy.data[idx] : uvec4(0);
     float waveSpeed=0.;
     bool waterSurface=false;
-    if((scene.water.x!=0u || scene.environmentGain.w>0.) && inBounds){
+    if((scene.water.x!=0u || scene.environmentGain.w>0. || (scene.mode.z&RR_MODE_BIT)!=0u) && inBounds){
         if(scene.mode.w==IN_WATER || (centerRaw.w&SPEC_BIT)!=0u) {
             uvec4 g=guides.data[idx];
             waveSpeed=verticalSpeed(g.w);
@@ -178,6 +178,9 @@ void main() {
     if((scene.mode.z&RR_MODE_BIT)!=0u || (!usePcf() && (quality==0u || !stochastic))) {
         if(inBounds) {
             uvec4 raw=centerRaw;
+            // If RR fails, the spatial upscaler expects ordinary normals.
+            if(waterSurface && (scene.mode.z&RR_MODE_BIT)!=0u)
+                raw.w=(raw.w&0xff000000u)|encodeNormal(normalize(waterNormalOf(raw.w)));
             raw.y&=65535u;
             filtered.data[idx]=raw;
         }
