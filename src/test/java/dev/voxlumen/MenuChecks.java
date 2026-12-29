@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 104 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 107 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 104 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 107 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 11, 9, 10, 7, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {5, 11, 12, 10, 7, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -609,6 +609,8 @@ public final class MenuChecks {
                         && saved.stainedGlassTexture() != original.stainedGlassTexture(), "toggles");
                 require(saved.shadowWidth() == 20 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadows");
                 require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
+                require(saved.effects().rtao()!=original.effects().rtao() && saved.effects().aoStrength()==20*i
+                        && saved.effects().aoRadius()==25+45*i, "Ambient occlusion controls");
                 require(saved.labPbr()!=original.labPbr(), "LabPBR toggle");
                 require(saved.parallaxMode()==1-original.parallaxMode() && saved.parallaxDepth()==10*i,
                         "Parallax style and depth");
@@ -667,6 +669,9 @@ public final class MenuChecks {
                         && materials.get(2).text.endsWith(saved.parallaxDepth()+"%"), "reopen relief settings");
                 require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth() + "%"), "reopen width");
                 require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing() + "%"), "reopen PCF");
+                require(((CycleButton)lighting.get(3)).value.equals(saved.effects().rtao())
+                        && lighting.get(4).text.endsWith(saved.effects().aoStrength()+"%")
+                        && lighting.get(5).text.endsWith(saved.effects().aoRadius()+" cm"), "Reopen RTAO");
                 require(sky.get(3).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
                 require(sky.get(7) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
                         sky.get(8) instanceof AbstractSliderButton range &&
@@ -742,7 +747,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 104 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 107 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -943,6 +948,10 @@ public final class MenuChecks {
         require(!loaded.effects().restirGI() && gi.effects().restirGI()
                 && PresetFormat.decode(sample, gi).effects().restirGI()
                 && PresetFormat.decode(PresetFormat.encode(gi), loaded).equals(gi), "Spatial GI preset compatibility");
+        var ao=PresetFormat.decode("voxlumen.presetVersion=1\nrtao=false\naoStrength=32\naoRadius=155\n", loaded);
+        require(!ao.effects().rtao() && ao.effects().aoStrength()==32 && ao.effects().aoRadius()==155
+                && PresetFormat.decode(sample,ao).equals(ao)
+                && PresetFormat.decode(PresetFormat.encode(ao),loaded).equals(ao), "RTAO preset compatibility");
         var customLens = PresetFormat.decode("voxlumen.presetVersion=1\ndepthOfField=true\ncatEye=true\n"
                 + "dofStrength=132\ncatEyeStrength=75\nautoFocus=false\nfocusDistance=23\n", loaded);
         require(customLens.lens().equals(new Config.Lens(true,false,23,132,true,75))

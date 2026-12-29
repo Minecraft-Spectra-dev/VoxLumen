@@ -95,8 +95,9 @@ vec3 glossyDirection(vec3 n,vec3 face,vec3 view,float alpha,uint ordinal,vec2 u)
 #endif
 
 vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill,bool glossy,
-                  out float hitDistance) {
+                  out float hitDistance,out float blocker) {
     hitDistance=scene.forwardFar.w;
+    blocker=hitDistance;
     vec3 light=vec3(0),weight=vec3(1);
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
@@ -121,7 +122,14 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
             break;
         }
-        if(segment==0)hitDistance=hit.distance;
+        if(segment==0) {
+            hitDistance=hit.distance;
+            // NRD needs the actual hit distance even at a clear interface.
+            // Avoid treating transparent sheets and overlays as solid contacts.
+            if((hit.flags&GLASS)==0u && !beaconBeam(hit.flags) && !signInk(hit.flags) &&
+                    (hit.flags&PORTAL_KIND)!=NETHER_PORTAL && (hit.flags&PORTAL_KIND)!=END_PORTAL)
+                blocker=hit.distance;
+        }
         if (medium==IN_ICE)weight*=exp(-iceExtinction*hit.distance);
         else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
         if (trimWater && max(weight.r,max(weight.g,weight.b))<.004) break;
@@ -275,6 +283,16 @@ bool hasPartner(uvec2 pos,uvec2 at,vec3 point,vec4 receiver,uint flags) {
     return true;
 }
 
+// This replaces baked corner shading only on the local ambient estimate.
+// Preserve directional face contrast and the low-skylight cutoff. LabPBR
+// material occlusion is already included once in the primary response.
+vec3 ambientIrradiance(vec3 point,vec3 face,float access) {
+    float shade=dot(face*face,vec3(.6,face.y>0.?1.:.5,.8))*max(0.,1.-access*(240./64.));
+    float diffuse=shade*(.35+.65*shade)*(.92+.13*face.y);
+    vec3 cave=vec3(.058,.066,.079)*(diffuse*fillLightStrength()/(1.+.00042*dot(point,point)));
+    return cave+.13*diffuseDaylight(access,face.y);
+}
+
 void traceIndirect() {
     // Submerged paths often traverse several cutouts before reaching the
     // surface. Group the same stratum of adjacent 4x4 footprints so their
@@ -320,7 +338,7 @@ void traceIndirect() {
     vec4 receiver=normals.data[index];
     vec3 offset=uintBitsToFloat(origin.xyz), n=receiver.xyz;
     if((submerged && (flags&~PATH_PLANAR)==(PATH_ACTIVE|IN_WATER)) ||
-            (motion && flags==(PATH_ACTIVE|PATH_PLANAR))) {
+            (motion && (flags&~PATH_RTAO)==(PATH_ACTIVE|PATH_PLANAR))) {
         // The swizzle gives a complete workgroup the same low two bits.
         // Each 4x4 picks four anchors in distinct rows, columns and quads.
         uvec2 cell=(pos>>1u)&1u;
@@ -355,6 +373,7 @@ void traceIndirect() {
                    && dot(offset.xz,offset.xz)<1.;
     uint diffuseMask=underfoot ? WORLD_MASK : rayMask;
     bool glossy=(flags&PATH_GLOSSY)!=0u;
+    bool ambient=!glossy && (flags&PATH_RTAO)!=0u;
     float access=glossy?-1.:receiver.w;
     vec3 face=vec3(0),view=vec3(0);
     float alpha=0.;
@@ -380,9 +399,9 @@ void traceIndirect() {
     seed=(index*9781u)^0xa3c59ac3u;
     vec2 startSample=bounceSample(quality!=0u,pos);
     uint secondarySeed=seed;
-    float distanceSum=0.;
+    float distanceSum=0.,occlusion=0.;
 #ifdef RESTIR_GI
-    bool eligible=(flags&~PATH_DEFERRED)==(PATH_ACTIVE|PATH_PLANAR) && access>=0. && !underfoot;
+    bool eligible=(flags&~(PATH_DEFERRED|PATH_RTAO))==(PATH_ACTIVE|PATH_PLANAR) && access>=0. && !underfoot;
     GIReservoir reservoir=GIReservoir(vec3(0),vec3(0),vec3(0),0.,0.,float(paths),gl_LocalInvocationIndex);
     uint rng=giHash(index^((scene.mode.x+113u)*0x9e3779b9u));
 #endif
@@ -395,12 +414,13 @@ void traceIndirect() {
         // Preserve the per-pixel rotation of the first bounce, then vary
         // secondary visibility samples independently of the primary direction.
         if(progressiveRendering())seed^=ordinal*0x9e3779b9u;
-        float firstHit;
+        float firstHit,blocker;
 #ifdef RESTIR_GI
         giFace=vec3(0);
 #endif
-        vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy,firstHit);
+        vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy,firstHit,blocker);
         distanceSum+=firstHit;
+        if(ambient)occlusion+=1.-smoothstep(0.,aoRadius(),blocker);
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;
@@ -416,6 +436,12 @@ void traceIndirect() {
 #ifdef RESTIR_GI
     if(eligible) storeGI(reservoir,offset,n,access,index,rng);
 #endif
+    // Use every original cosine sample, never a resampled GI winner. Filter
+    // the positive fill alongside indirect light, leaving actual paths intact.
+    if(ambient) {
+        vec3 geometric=(flags&PATH_MAPPED)!=0u?face:n;
+        indirect+=ambientIrradiance(offset,geometric,access)*(1.-aoStrength()*occlusion/float(paths));
+    }
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
     if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));

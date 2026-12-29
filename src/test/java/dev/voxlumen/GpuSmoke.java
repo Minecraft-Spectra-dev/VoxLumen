@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean progressive, tiles, shore, vanillaWater, quality, denoise, nrd, ice, lightning, storm, exposure, glare, dof;
-    private static boolean restir, gi, giEdge;
+    private static boolean restir, gi, giEdge, ao;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, blockClouds, orbit, water, caustics, volumetric, heat, emission, portal, labPbr;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -41,7 +41,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
-        if (tiles || progressive || glare || dof || shore || vanillaWater) return 0;
+        if (tiles || progressive || glare || dof || shore || vanillaWater || ao) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -96,9 +96,10 @@ public final class GpuSmoke {
         var noiseProbe = nrd ? new NrdProbe() : null;
         var directProbe = restir ? new DirectProbe() : null;
         var indirectProbe = gi ? new IndirectProbe() : null;
+        var aoProbe = ao ? new AoProbe() : null;
         var tileProbe = tiles ? new TileProbe() : null;
         var shoreProbe = shore ? new ShoreProbe() : null;
-        var tileCache = tiles ? tileProbe.tiles : (gi || glare || dof) && !sr ? new NativeTiles() : null;
+        var tileCache = tiles ? tileProbe.tiles : (gi || ao || glare || dof) && !sr ? new NativeTiles() : null;
         var lens = dof ? new DofProbe() : null;
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
@@ -150,7 +151,7 @@ public final class GpuSmoke {
                     vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
                 Gpu.sync(cmd);
-                frame.start(cmd, stats, nrd || restir || gi);
+                frame.start(cmd, stats, nrd || restir || gi || ao);
                 View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
                 accel.begin();
                 int quads, opaque = 0;
@@ -191,6 +192,9 @@ public final class GpuSmoke {
                 } else if (ice) {
                     quads = IceProbe.mesh(frame, f, liquid, size);
                     x = 0;
+                } else if (ao) {
+                    quads = aoProbe.mesh(frame, f);
+                    self = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads;
                 } else if (gi) {
                     quads = giEdge ? indirectProbe.edge(frame, f) : indirectProbe.mesh(frame, f);
                     x = 0;
@@ -301,9 +305,9 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ao || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
-                        exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi ? (f+1)*16_666_667L : System.nanoTime());
+                        exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
                 int genCount = 0;
                 if (fg != null) {
                     fg.captureWorld(cmd, output.image, image.depthImage(), image.motionImage(), currentView, prevView, reset);
@@ -358,6 +362,10 @@ public final class GpuSmoke {
                 } finally { vkDestroyFence(d, fence.get(0), null); }
                 retired.forEach(Runnable::run); retired.clear();
                 prevView = currentView;
+                if (ao) {
+                    aoProbe.verify(frame, image, readback.mapped, f, mode);
+                    continue;
+                }
                 if (gi) {
                     if (giEdge) indirectProbe.verifyEdge(image, giRaw.mapped, f);
                     else indirectProbe.verify(frame, image, readback.mapped, giRaw.mapped, irradiance.mapped, f);
@@ -888,7 +896,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return gi || restir || tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
+        return ao || gi || restir || tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -1037,7 +1045,7 @@ public final class GpuSmoke {
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "nrd", "dlss-nrd", "fsr-nrd", "rr-nrd",
-                "restir-di", "restir-gi", "restir-gi-edge",
+                "restir-di", "restir-gi", "restir-gi-edge", "rtao", "dlss-rtao",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
                 "glare", "dlss-glare", "rr-glare", "fsr-glare",
                 "dof", "native-hd-dof", "dlss-dof", "rr-dof", "fsr-dof",
@@ -1075,6 +1083,7 @@ public final class GpuSmoke {
         denoise = c.endsWith("denoise");
         nrd = c.endsWith("nrd");
         restir = c.equals("restir-di");
+        ao = c.endsWith("rtao");
         giEdge = c.equals("restir-gi-edge");
         gi = giEdge || c.equals("restir-gi");
         blockClouds = c.equals("block-clouds");
@@ -1095,11 +1104,11 @@ public final class GpuSmoke {
         boolean sr = !progressive && !shore && !c.equals("glare") && !weather && !lighting && !grass && !lamp && !water && !emission && !portal && !labPbr
                 && !c.equals("small") && !c.equals("dof") && !vanillaWater && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
-                && !c.equals("orbit") && !blockClouds && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("nrd") && !restir && !gi && !c.equals("ice");
+                && !c.equals("orbit") && !blockClouds && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("nrd") && !restir && !gi && !c.equals("ice") && !c.equals("rtao");
         boolean full = c.equals("4k");
 
         switch (c) {
-            case "dlss-nrd" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
+            case "dlss-nrd", "dlss-rtao" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
             case "fsr-nrd" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
             case "rr-nrd" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
             case "dlss-rr", "rr-orbit", "rr-heat", "rr-storm", "rr-lightning", "rr-exposure", "rr-glare", "rr-dof" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
@@ -1187,6 +1196,7 @@ public final class GpuSmoke {
                 else if (denoise) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, DenoiseProbe.FRAMES);
                 else if (nrd) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, NrdProbe.FRAMES);
                 else if (restir) device(instance, selected, false, DirectProbe.W, DirectProbe.H, DirectProbe.FRAMES);
+                else if (ao) device(instance, selected, sr, StormProbe.W, StormProbe.H, AoProbe.FRAMES);
                 else if (giEdge) device(instance, selected, false, IndirectProbe.W+2, IndirectProbe.H+2, IndirectProbe.EDGE_FRAMES);
                 else if (gi) device(instance, selected, false, IndirectProbe.W, IndirectProbe.H, IndirectProbe.FRAMES);
                 else if (orbit) device(instance, selected, sr, OrbitProbe.W, OrbitProbe.H, OrbitProbe.FRAMES);

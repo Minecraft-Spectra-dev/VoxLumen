@@ -21,6 +21,8 @@ final class IndirectProbe {
         for(int i=0;i<RUNS;i++) {
             var p=new Properties();
             p.setProperty("restirGI",Boolean.toString(reuse[i]));
+            // Measure only transported light. The blocked half must have zero energy.
+            p.setProperty("fillLightStrength","0");
             p.setProperty("autoExposure","OFF");
             p.setProperty("enhancedLava","true");
             // Equal full-rate reference. GI itself must suppress default tile reuse.

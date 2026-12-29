@@ -23,7 +23,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
     public record Effects(boolean adaptiveRendering, boolean restirGI, boolean precipitation, boolean lightning,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
-                          int nightBrightness, int fillLightStrength, int glassTintStrength,
+                          int nightBrightness, int fillLightStrength, boolean rtao, int aoStrength, int aoRadius,
+                          int glassTintStrength,
                           int oreGlow, int particleGlow, int portalGlow, boolean progressive,
                           int lensFlare, int bloomStrength) {}
     public enum ToneMap {
@@ -187,6 +188,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                         enabled(p,"atmosphere"),number(p,"fogDensity",0,200),
                         number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
                         number(p,"nightBrightness",0,200),number(p,"fillLightStrength",0,200),
+                        enabled(p,"rtao"),number(p,"aoStrength",0,100),number(p,"aoRadius",25,250),
                         number(p,"glassTintStrength",0,200),number(p,"oreGlow",0,300),
                         number(p,"particleGlow",0,300),number(p,"portalGlow",0,300),
                         enabled(p,"progressive"),number(p,"lensFlare",0,200),
@@ -304,6 +306,10 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     sunHalo=%d
                     nightBrightness=%d
                     fillLightStrength=%d
+                    # Ray-traced ambient occlusion strength in percent and radius in cm (100 per block).
+                    rtao=%s
+                    aoStrength=%d
+                    aoRadius=%d
                     glassTintStrength=%d
                     oreGlow=%d
                     particleGlow=%d
@@ -351,6 +357,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             effects.cloudResolution,effects.endSkyDetail,effects.endDragonDarkening,
                             effects.atmosphere,effects.fogDensity,effects.skySaturation,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
+                            effects.rtao,effects.aoStrength,effects.aoRadius,
                             effects.glassTintStrength,effects.oreGlow,effects.particleGlow,
                             effects.portalGlow,effects.progressive,effects.lensFlare,effects.bloomStrength,
                             lens.depthOfField,lens.autoFocus,lens.focusDistance,lens.dofStrength,lens.catEye,lens.catEyeStrength,

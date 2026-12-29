@@ -364,6 +364,9 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("sunShadowSmoothing", 0, 100, 1, "%");
                 list.addHeader(text("section.ambient"));
                 slider("fillLightStrength", 0, 200, 1, "%");
+                toggle("rtao");
+                slider("aoStrength", 0, 100, 1, "%");
+                slider("aoRadius", 25, 250, 1, " cm");
                 slider("nightBrightness", 0, 200, 1, "%");
                 list.addHeader(text("section.player"));
                 toggle("handLighting");

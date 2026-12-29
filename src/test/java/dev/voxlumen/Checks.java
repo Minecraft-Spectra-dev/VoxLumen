@@ -806,6 +806,22 @@ public final class Checks {
         check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
         check(!cfg.leafCulling(),"Leaf culling must be opt-in for existing worlds");
+        var aoView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
+        View.writeEffects(aoView,cfg);
+        int base=aoView.getInt(0)&0xffff;
+        check(cfg.effects().rtao() && cfg.effects().aoStrength()==70 && cfg.effects().aoRadius()==100 &&
+                aoView.getInt(0)==(base|(70<<16)|(100<<23)), "RTAO defaults and GPU layout");
+        var ao=cfg.properties();
+        ao.setProperty("aoStrength","108");
+        ao.setProperty("aoRadius","300");
+        View.writeEffects(aoView.clear(),Config.parse(ao));
+        check(aoView.getInt(0)==(base|(100<<16)|(250<<23)),"RTAO range overlaps material flags");
+        for(String key:List.of("rtao","aoStrength","fillLightStrength","bounces")) {
+            var disabled=cfg.properties();
+            disabled.setProperty(key,key.equals("rtao")?"false":key.equals("bounces")?"1":"0");
+            View.writeEffects(aoView.clear(),Config.parse(disabled));
+            check(aoView.getInt(0)==base,"Unexpected RTAO with "+key+" disabled");
+        }
         var legacy = new Properties();
         for (int i = 0; i <= 3; i++) for (boolean enabled : List.of(false, true)) {
             legacy.setProperty("shadowBlur", Integer.toString(i));
@@ -862,7 +878,7 @@ public final class Checks {
         relief.setProperty("parallaxDepth","75");
         var reliefView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
         View.writeEffects(reliefView,Config.parse(relief));
-        check((reliefView.getInt(0)>>>6)==(1|(50<<1)),"Clamped smooth relief and depth in the GPU view");
+        check(((reliefView.getInt(0)>>>6)&127)==(1|(50<<1)),"Clamped smooth relief and depth in the GPU view");
         check(cfg.frameGen()==FrameGen.Backend.OFF && cfg.frameGenMultiplier()==2
                 && cfg.reflex()==Reflex.Mode.OFF && cfg.samples()==2 && RuntimeLibraries.requiredFor(cfg).isEmpty()
                 && cfg.upscaler()==Upscaler.Backend.NATIVE && cfg.reconstruction()==Reconstruction.NATIVE,

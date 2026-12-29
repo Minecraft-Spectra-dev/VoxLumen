@@ -491,8 +491,9 @@ void main() {
         response=weight*labResponse(hit,direction,glossy,specular)*(1.-metal-film)*(1.-absorb*wet);
         bool dryReceiver=medium==IN_AIR && segment==0;
         bool conductor=hit.lab.g>=230.;
-        vec3 fill=shadowFill(hit,travel);
-        if(dryReceiver && !glossy && (scene.mode.y>1u || conductor))
+        uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
+        vec3 fill=ambient==0u?shadowFill(hit,travel):vec3(0);
+        if(ambient==0u && dryReceiver && !glossy && (scene.mode.y>1u || conductor))
             fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
         if(conductor && !glossy && dryReceiver && scene.mode.y==1u && scene.sky.w>.5)
             fill+=skyLight(n,false)*skyReach(hit.skyAccess);
@@ -532,7 +533,7 @@ void main() {
         }
         if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
                 max(response.r,max(response.g,response.b))>=.0025)) {
-            uint flags=PATH_ACTIVE|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
+            uint flags=PATH_ACTIVE|ambient|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
                     |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
             // A kelp quad and a receiver reached through an optical interface

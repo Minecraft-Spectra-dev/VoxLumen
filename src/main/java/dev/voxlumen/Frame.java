@@ -15,6 +15,7 @@ final class Frame implements AutoCloseable {
     static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, EFFECT_BYTES=80;
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
     static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<15;
+    static final int AO_STRENGTH_SHIFT=16, AO_RADIUS_SHIFT=23;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;

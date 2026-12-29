@@ -208,6 +208,7 @@ public final class ArchiveVerifier {
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("leafCulling=false"), "Leaf culling must default to off");
             require(defaultSet.contains("restirGI=false"), "Spatial ReSTIR GI must be opt-in");
+            require(defaultSet.containsAll(Set.of("rtao=true","aoStrength=70","aoRadius=100")), "Missing RTAO defaults");
             require(defaultSet.containsAll(Set.of("depthOfField=false", "autoFocus=true", "focusDistance=6",
                     "dofStrength=100", "catEye=false", "catEyeStrength=70")), "Missing depth of field defaults");
             require(defaultSet.contains("vanillaWater=false") && defaultSet.contains("waveStrength=107") && defaultSet.contains("interactionStrength=209")
@@ -266,7 +267,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 104 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 107 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",

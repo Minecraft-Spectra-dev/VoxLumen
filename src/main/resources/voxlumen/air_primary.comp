@@ -66,11 +66,12 @@ uint shadeAir(ivec2 pixel,uint index) {
             weight*=visibility;
             direct+=weight*emitted(hit);
             response=weight*labResponse(hit,ray);
-            direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
+            uint ambient=ambientPath(hit);
+            if(ambient==0u)direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
             vec3 offset=p+hit.face*BIAS;
             comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
             irradiance*=hit.reliefSun;
-            uint flags=PATH_ACTIVE|(hit.relief==0. && axisAligned(packed)?PATH_PLANAR:0u)
+            uint flags=PATH_ACTIVE|ambient|(hit.relief==0. && axisAligned(packed)?PATH_PLANAR:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
             origin=uvec4(floatBitsToUint(offset),flags|diffuseFace(hit.face,n));
             normals.data[index]=vec4(n,hit.skyAccess);

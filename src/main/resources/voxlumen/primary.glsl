@@ -12,9 +12,15 @@ float cameraMinT(vec3 ray) {
     float delta=sea.columns[columnIndex(cell)][layer]-scene.tide.z;
     return abs(delta)<=BIAS && delta*ray.y>=0.?0.:BIAS;
 }
-// Local, non-directional fill uses the baked corner occlusion of the
-// visible receiver. Optical paths attenuate the receiver's contribution
-// with the same Fresnel, absorption and tint as any other surface light.
+// A zero corner weight is valid terrain. Select receivers by material only.
+// Emissive fixtures do not carry ordinary terrain sky or shade data.
+uint ambientPath(Surface hit) {
+    if(aoStrength()==0. || scene.mode.y<2u || scene.mode.w!=IN_AIR || scene.sky.w<.5 ||
+       (hit.flags&(DYNAMIC|HAND|GLASS|METAL|PARTICLE|LAVA|(15u<<8)))!=0u ||
+       hit.lab.g>=230. || (hit.flags&PORTAL_KIND)==NETHER_PORTAL)return 0u;
+    return PATH_RTAO;
+}
+// Keep baked fill for single-segment, reflected and refracted views.
 vec3 shadowFill(Surface hit,float travel) {
     bool submergedCave=scene.mode.w==IN_WATER && scene.environmentGain.w>0.;
     if(scene.sky.w<.5 || (scene.mode.w!=IN_AIR && !submergedCave) || fillLightStrength()<=0.)return vec3(0);
