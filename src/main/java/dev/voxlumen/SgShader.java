@@ -2,6 +2,11 @@ package dev.voxlumen;
 
 import com.mojang.renderpearl.api.pipeline.ShaderType;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
 /** Material outputs for the SGVK pipelines selected by SgMaterials. Keep the
  * provider's mesh decoding, visibility, atlas sampling and biome blending. */
 enum SgShader {
@@ -68,11 +73,38 @@ enum SgShader {
         if (type != ShaderType.FRAGMENT || this == POST) return text;
         if (this == COMPOSITE) return composite(text);
         if (this == MODEL) return before(text, "fragColor = apply_fog(", MODEL_FACE + OUTPUT);
+        if (this == SHADE && matches(text, "cf285006223b948f675f9ff475fd8a8bde2210ab22a9c17c09cc00552496a614"))
+            return terrainFilter(visibleTerrain(text));
         if (this == SHADE) text = terrainFilter(text);
         // Both paths have finished applying their biome tint at this point.
         // Returning here lets the compiler eliminate lightmap and fog work.
         return before(text, this == SHADE ? "color.rgb *= vertexColor" : "vec3 lit = vertexColor",
                 (this == SHADE ? VISIBILITY : DIRECT) + OUTPUT);
+    }
+
+    // A resource pack may read a value SGVK 0.1.0 would overwrite, or
+    // introduce implicit derivatives. Only specialize the inspected source.
+    private static boolean matches(String text, String expected) {
+        try {
+            byte[] source = text.replace("\r\n", "\n").strip().getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source)).equals(expected);
+        } catch (NoSuchAlgorithmException ignored) {
+            return false;
+        }
+    }
+
+    // Keep raw light, the world coordinates for variants, and biome tint.
+    // The ID pass already resolved coverage. The leaf filter replaces both
+    // RGB and tint, and material tags replace the shaded surface's alpha.
+    private static String visibleTerrain(String text) {
+        int light = unique(text, "float shade ="), world = unique(text, "ivec3 world =");
+        int runs = unique(text, "fragChunk ="), uv = unique(text, "float vTex = cellUV.y;");
+        int sample = unique(text, "if (LodTexture.x > 1.5) {"), leaves = unique(text, "if (((meta >> 24)");
+        int alpha = unique(text, "color.a = aoMode"), tint = unique(text, "vec3 tintColor =");
+        int twin = unique(text, "float twin =");
+        return text.substring(0, light) + text.substring(world, runs) + text.substring(uv, sample)
+                + text.substring(leaves, alpha) + "else {\n" + text.substring(sample, leaves) + "}\n"
+                + text.substring(tint, twin) + VISIBILITY + OUTPUT + "}\n";
     }
 
     // SGVK's ID pass chooses one mip for both axes. Reuse its directional

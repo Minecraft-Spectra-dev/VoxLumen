@@ -28,6 +28,7 @@ final class SgMaterialsChecks {
 
     static void run() {
         terrainFilter();
+        customFragments();
         if (SgMaterials.transitionClock(232) != 232) throw new AssertionError("Ordinary SGVK transition");
         try (var ignored = SgMaterials.begin(null, null, new DistantOpaque(), true)) {
             for (int start : new int[]{0, 206, 235, 255}) for (int elapsed = 0; elapsed < 50; elapsed++) {
@@ -119,6 +120,33 @@ final class SgMaterialsChecks {
                     throw new AssertionError("SGVK depth or alpha marker");
             }
             if (SgMaterials.select(original) != original) throw new AssertionError("SGVK scope leaked");
+        }
+    }
+
+    private static void customFragments() {
+        // The usual anchors alone do not prove that the light, alpha,
+        // original atlas color and twin are unused by this resource pack.
+        String terrain = """
+                void main() {
+                    float shade = customShade();
+                    ivec3 world = origin;
+                    fragChunk = world.xz;
+                    if (shade == 0.0) discard;
+                    float vTex = cellUV.y;
+                    if (LodTexture.x > 1.5) { color = atlas(vTex); }
+                    if (((meta >> 24) & 1u) != 0u && level != 0) { color *= leaf(); }
+                    color.a = aoMode;
+                    vec3 tintColor = tint(color.a);
+                    float twin = neighbor();
+                    color.rgb += tintColor * shade * twin;
+                    color.rgb *= vertexColor;
+                }
+                """;
+        String original = terrain.substring(0, terrain.indexOf("color.rgb *= vertexColor"));
+        for (String path : List.of("lod_shade", "lod_shade_arena")) {
+            String output = SgShader.pass("pipeline/" + path).adapt(terrain, ShaderType.FRAGMENT);
+            if (!output.startsWith(original + "uint vlFace = face;"))
+                throw new AssertionError("SGVK resource pack lost its color, coverage or tag in " + path);
         }
     }
 
