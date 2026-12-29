@@ -232,7 +232,7 @@ public final class PathRenderer implements AutoCloseable {
         // frame during presentation. The surface limits native overlap to one
         // outstanding image and checks queue, backend and swapchain support.
         FrameGen.nativeWorld(!direct && !reset && config.denoise() == 2 &&
-                config.effects().adaptiveRendering() && !config.effects().progressive());
+                config.effects().adaptiveRendering() && !config.effects().progressive(), images.isUpscaling());
         gpu.later(() -> { if (!closed) available.addLast(frame); });
         previous = view;
         number++;

@@ -105,6 +105,37 @@ final class FrameGenPacer implements AutoCloseable {
     // Render-thread fallback interval estimate
     private long lastEnqueueNs;
     private long emaSubmitIntervalNs = 11_000_000L;
+    private volatile long singlePresentNs;
+    private volatile boolean observeReconstructed;
+    private boolean orderPresentFirst;
+    private int longPresents;
+
+    // The render thread samples the previous present only after its image
+    // has been returned. A slow present can otherwise run behind the next
+    // graphics submit, alternating late images with already-complete ones.
+    void observePresent(boolean reconstructed) {
+        if (!observeReconstructed || !reconstructed) {
+            longPresents = 0;
+            orderPresentFirst = false;
+        } else {
+            updatePresentOrder(singlePresentNs, emaSubmitIntervalNs);
+        }
+        observeReconstructed = reconstructed;
+    }
+
+    void updatePresentOrder(long elapsed, long interval) {
+        // Count repeated stalls, then require sustained low cost to resume overlap.
+        if (elapsed >= interval / 3) {
+            longPresents = Math.min(4, longPresents + 2);
+            if (longPresents == 4) orderPresentFirst = true;
+        } else if (elapsed <= interval / 10 && longPresents > 0) {
+            if (--longPresents == 0) orderPresentFirst = false;
+        }
+    }
+
+    boolean orderPresentFirst() {
+        return orderPresentFirst;
+    }
 
     FrameGenPacer(VkDevice device, Presenter presenter) {
         this(TimelineSync.forDevice(device), presenter);
@@ -332,8 +363,11 @@ final class FrameGenPacer implements AutoCloseable {
     }
 
     private boolean present(Batch b, int i) {
+        boolean measured = b.count == 1 && observeReconstructed;
+        long start = measured ? System.nanoTime() : 0L;
         boolean ok = presenter.present(b.swapchain, b.images[i], b.presentSems[i],
                 Reflex.presentationId(b.frameId, i), b.frameId);
+        if (measured) singlePresentNs = ok ? System.nanoTime() - start : 0L;
         // After an evaluation error the remaining acquired images still have to be returned.
         // They contain copies of the real frame and must not inflate the FPS counters.
         if (ok && (i < b.generated || i == b.count - 1)) {

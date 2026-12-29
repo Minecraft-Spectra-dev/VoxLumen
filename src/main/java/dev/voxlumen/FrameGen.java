@@ -867,12 +867,16 @@ public final class FrameGen {
     // Bridge between PathRenderer (world pass), FrameGenSurface/FrameGenPacer (presentation), and Minecraft FPS counter.
     private static volatile Session activeSession;
     // Handed from world recording to the surface on the render thread.
-    private static boolean nativeOverlap;
-    static void nativeWorld(boolean canOverlap) { nativeOverlap=canOverlap; }
-    static boolean consumeNativeWorld() {
-        boolean allow=nativeOverlap;
-        nativeOverlap=false;
-        return allow;
+    enum NativeFrame { NONE, NATIVE, RECONSTRUCTED }
+    private static NativeFrame nativeFrame = NativeFrame.NONE;
+    static void nativeWorld(boolean canOverlap, boolean reconstructed) {
+        nativeFrame = !canOverlap ? NativeFrame.NONE
+                : reconstructed ? NativeFrame.RECONSTRUCTED : NativeFrame.NATIVE;
+    }
+    static NativeFrame consumeNativeWorld() {
+        var frame = nativeFrame;
+        nativeFrame = NativeFrame.NONE;
+        return frame;
     }
     private static volatile int activeMultiplier = 2;
     private static volatile Runnable pacerFlusher;

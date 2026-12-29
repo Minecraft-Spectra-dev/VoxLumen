@@ -63,7 +63,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
     private int pendingAsyncSlot, pendingOutputCount;
     private long pendingReadyTimeline;
     private long nativeReady, nativeValue;
-    private boolean nativeAsync, nativeUnavailable, reconstructed;
+    private boolean nativeAsync, nativeUnavailable, reconstructed, canOrder;
 
     private volatile SurfaceException eatenException;
     private volatile boolean swapchainSuboptimal, swapchainOutOfDate;
@@ -168,6 +168,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
     private void destroySwapchain() {
         if (swapchain == VK_NULL_HANDLE) return;
         pacer.flushAndWait();
+        pacer.observePresent(false);
         var session = FrameGen.currentSession();
         if (session != null) session.drainAsyncCompute();
         drainQueueWithFence();
@@ -501,7 +502,8 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         var config = Config.current();
         // Reconstruction precedes the same final blit and semaphore signal
         // as native resolution. Both can overlap presentation with recording.
-        if (FrameGen.consumeNativeWorld() && session == null && config.frameGen() == FrameGen.Backend.OFF && !fifoMode
+        var worldFrame = FrameGen.consumeNativeWorld();
+        if (worldFrame != FrameGen.NativeFrame.NONE && session == null && config.frameGen() == FrameGen.Backend.OFF && !fifoMode
                 && maxSimultaneousAcquire > 1 && presentQueue.address() != device.graphicsQueue().vkQueue().address()) {
             if (nativeReady == 0L && !nativeUnavailable) {
                 try {
@@ -520,6 +522,13 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         }
         recordBlit(encoder, srcImage, srcW, srcH, pendingImages[0], pendingAcquireSems[0],
                 pendingReadyTimeline, pendingStageSeqs[0]);
+        // Keep scene recording parallel. Only order the next submit behind
+        // the previous image on drivers where the two repeatedly interfere.
+        canOrder = nativeAsync && reconstructed && worldFrame == FrameGen.NativeFrame.RECONSTRUCTED
+                && config.reflex() == Reflex.Mode.OFF;
+        if (canOrder && pacer.orderPresentFirst()) {
+            pacer.awaitCapacity(0);
+        }
         pendingCount = 1;
     }
 
@@ -540,10 +549,10 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             asyncSession.graphicsSubmitted();
             count = acquireBatch(pendingOutputCount);
         }
-        // Submit graphics on its own queue while the worker waits for the
-        // previous blit. Only the handoff to that worker needs to wait for
-        // the previous present to return, keeping one image in its care.
-        if (nativeAsync && reconstructed) pacer.awaitCapacity(0);
+        // Keep at most one reconstructed image in the worker, including
+        // transitions between overlapping and ordered queue submissions.
+        boolean returned = nativeAsync && reconstructed && pacer.awaitCapacity(0);
+        pacer.observePresent(returned && canOrder);
         if (count == 1 && !nativeAsync && pacer.hasPending()) pacer.flushAndWait();
         long frameId = Reflex.claimFrameId();
         // The game's present ends when work is handed off. VK_NV_low_latency2 attributes every

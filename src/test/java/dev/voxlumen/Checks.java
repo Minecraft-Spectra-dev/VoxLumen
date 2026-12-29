@@ -1254,6 +1254,13 @@ public final class Checks {
         }
     }
     static void testFrameGenPacer() throws Exception {
+        FrameGen.nativeWorld(false, true);
+        check(FrameGen.consumeNativeWorld() == FrameGen.NativeFrame.NONE, "Direct frames bypass the native pacer");
+        FrameGen.nativeWorld(true, false);
+        check(FrameGen.consumeNativeWorld() == FrameGen.NativeFrame.NATIVE, "Spatial fallback keeps native ordering");
+        FrameGen.nativeWorld(true, true);
+        check(FrameGen.consumeNativeWorld() == FrameGen.NativeFrame.RECONSTRUCTED &&
+                FrameGen.consumeNativeWorld() == FrameGen.NativeFrame.NONE, "Consume real reconstruction once");
         long presentedBefore = FrameGen.presentedCount();
         FrameGen.consumeDisplayedGeneratedFrames();
         var timelineVal = new java.util.concurrent.atomic.AtomicLong(0L);
@@ -1272,6 +1279,24 @@ public final class Checks {
                 return timelineVal.get() >= value;
             }
         };
+        try (var order = new FrameGenPacer(fakeTimeline, (sc, image, sem, id, frame) -> true)) {
+            for (long period : new long[]{4_000_000L, 17_000_000L}) {
+                order.observePresent(true);
+                order.updatePresentOrder(period / 2, period);
+                check(!order.orderPresentFirst(), "A single stall must not serialize submissions");
+                order.updatePresentOrder(period / 5, period);
+                order.updatePresentOrder(period / 2, period);
+                check(order.orderPresentFirst(), "Repeated stalls require presentation before submission");
+                for (int i = 0; i < 3; i++) order.updatePresentOrder(period / 20, period);
+                check(order.orderPresentFirst(), "Keep ordering across brief low-cost presents");
+                order.updatePresentOrder(period / 20, period);
+                check(!order.orderPresentFirst(), "Resume overlapping submits after recovery");
+                order.updatePresentOrder(period, period);
+                order.updatePresentOrder(period, period);
+                order.observePresent(false);
+                check(!order.orderPresentFirst(), "Changing presentation paths clears the backlog");
+            }
+        }
         // Verify monotonic WSI IDs and the per-present interval used by Reflex
         check(Reflex.presentationId(0L, 3) == 0L, "No WSI id without a claimed Reflex frame");
         check(Reflex.presentationId(2L, 0) > Reflex.presentationId(1L, 3), "4x to 1x WSI ID order");
