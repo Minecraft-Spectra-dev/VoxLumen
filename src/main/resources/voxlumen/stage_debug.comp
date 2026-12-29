@@ -54,7 +54,12 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
     uint flags=geometryOf(raw.packed);
     bool sky=(flags&SKY_BIT)!=0u;
     if(stage==DEPTH) return vec3(sky?0.:1.-log2(1.+max(0.,raw.depth))/log2(1.+max(1.,scene.forwardFar.w)));
-    if(stage==NORMAL) return sky?NO_SAMPLE:.5+.5*normalOf(flags);
+    if(stage==NORMAL) {
+        if(sky) return NO_SAMPLE;
+        // RR stores the first water interface as a 12+12 bit octahedral normal.
+        bool water=rr && (guides.data[i].w&(WET_GUIDE|WATER_SURFACE))==(WET_GUIDE|WATER_SURFACE);
+        return .5+.5*(water?normalize(waterNormalOf(flags)):normalOf(flags));
+    }
     if(stage==FLAGS) {
         if(sky) return vec3(.24,.55,.95);
         if((flags&HAND_BIT)!=0u) return vec3(1.,.82,.24);

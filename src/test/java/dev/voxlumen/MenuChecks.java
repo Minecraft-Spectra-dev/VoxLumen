@@ -464,7 +464,7 @@ public final class MenuChecks {
             }
             pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
-        require(widgets.size() == 111 && new HashSet<>(widgets.values()).size() == 109
+        require(widgets.size() == 112 && new HashSet<>(widgets.values()).size() == 110
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
@@ -502,7 +502,7 @@ public final class MenuChecks {
             require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
             checkSchemaPage(menu, widgets, bound);
         }
-        require(bound.size() == 111 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 112 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -640,7 +640,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 12, 11, 10, 8, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {6, 13, 11, 10, 8, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -712,6 +712,8 @@ public final class MenuChecks {
                         && grading.vibrance() == 40 * i - 100, "color adjustments");
                 require(grading.redGain() == 40 * i && grading.greenGain() == 40 * i && grading.blueGain() == 40 * i, "RGB sliders");
                 require(saved.samples() != original.samples() && saved.denoise() != original.denoise(), "quality");
+                require(saved.bounces()==1+Math.round(4*i/5.) && saved.specularBounces()==1+Math.round(7*i/5.),
+                        "Diffuse and specular depth sliders");
                 require(saved.memoryMiB()==128+128*Math.round(31*i/5.) && saved.dynamicQuads()==1024+1024*Math.round(127*i/5.),
                         "GPU budget sliders");
                 require(saved.effects().cloudResolution()==50+20*i, "Cloud resolution slider");
@@ -826,7 +828,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 109 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 110 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -1073,6 +1075,10 @@ public final class MenuChecks {
         require(!ao.effects().rtao() && ao.effects().aoStrength()==32 && ao.effects().aoRadius()==155
                 && PresetFormat.decode(sample,ao).equals(ao)
                 && PresetFormat.decode(PresetFormat.encode(ao),loaded).equals(ao), "RTAO preset compatibility");
+        var mirrors = PresetFormat.decode("specularBounces=6", loaded);
+        require(loaded.specularBounces()==3 && mirrors.specularBounces()==6 && mirrors.bounces()==loaded.bounces()
+                && PresetFormat.decode(sample, mirrors).equals(mirrors)
+                && PresetFormat.decode(PresetFormat.encode(mirrors), loaded).equals(mirrors), "Reflection preset compatibility");
         var customLens = PresetFormat.decode("voxlumen.presetVersion=1\ndepthOfField=true\ncatEye=true\n"
                 + "dofStrength=132\ncatEyeStrength=75\nautoFocus=false\nfocusDistance=23\n", loaded);
         require(customLens.lens().equals(new Config.Lens(true,false,23,132,true,75))
@@ -1164,7 +1170,7 @@ public final class MenuChecks {
                 var loaded = Config.parse(draft);
                 require(loaded.equals(preset.load()) && loaded.samples() == (preset == BuiltinPreset.HIGH ? 2 : 1)
                         && !loaded.effects().restirGI()
-                        && loaded.materialMode() == Config.MaterialMode.INTEGRATED
+                        && loaded.specularBounces() == 3 && loaded.materialMode() == Config.MaterialMode.INTEGRATED
                         && loaded.effects().cloudResolution() == (preset == BuiltinPreset.HIGH ? 150 : 90)
                         && saved == original, "Read-only presets load from the JAR into the draft");
             }
@@ -1229,7 +1235,7 @@ public final class MenuChecks {
         root.onFilesDrop(List.of(input));
         awaitPreset(root, files, "unsupported");
         require(Config.parse(draft).equals(edited) && saved == original, "A newer format must leave the draft intact");
-        for (String contents : List.of(headerV1, headerV1 + "unknownOption=1",
+        for (String contents : List.of(headerV1, headerV1 + "unknownOption=1", headerV1 + "specularBounces=9",
                 headerV1 + "exposureTenths=20\nsamples=3", headerV1 + "cloudNoiseDensity=101",
                 headerV1 + "samples=2\nsamples=4", headerV1 + headerV1 + "samples=2",
                 "voxlumen.presetVersion=bad\nsamples=4", "", "unrelated=true", "radius=8\ncloudQuality=no", "handLighting=yes",

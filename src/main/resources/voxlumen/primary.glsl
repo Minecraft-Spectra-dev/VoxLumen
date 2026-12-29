@@ -44,14 +44,17 @@ bool openSurface(Surface hit) {
     return (hit.flags&(GLASS|WATER|DYNAMIC|METAL|ICE|SEALED|GLASS_JOIN|(15u<<8)))==(GLASS|WATER)
         && hit.normal.y>.72 && !hit.animated;
 }
-vec3 reflectedDiffuse(Surface hit,vec3 lit,float travel,vec3 ray) {
+vec3 reflectionLighting(Surface hit,vec3 lit,float travel) {
     // A reflected cave ceiling cannot illuminate a dark pool merely
     // because its normal points into the sky environment.
     float access=scene.sky.w>.5 ? skyReach(hit.skyAccess) : 1.;
     if(access>0.)lit+=skyLight(hit.normal,false)*(access*(.06+.18*max(hit.normal.y,0)));
+    return lit+shadowFill(hit,travel);
+}
+vec3 reflectedDiffuse(Surface hit,vec3 lit,float travel,vec3 ray) {
     // A terminal conductor has no further specular ray.
     vec3 response=hit.lab.g>=230.?labFresnel(hit,ray)*hit.ao:labResponse(hit,ray);
-    return emitted(hit)+response*(lit+shadowFill(hit,travel));
+    return emitted(hit)+response*reflectionLighting(hit,lit,travel);
 }
 vec3 transmittedRay(vec3 d,vec3 n,inout vec3 optical,float eta) {
     vec3 r=refract(d,optical,eta);

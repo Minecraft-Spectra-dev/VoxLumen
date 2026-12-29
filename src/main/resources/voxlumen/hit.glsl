@@ -401,7 +401,7 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
             ? limit : rayQueryGetIntersectionTEXT(q,true);
 }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,bool waterSun,float travel,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,bool waterSun,float travel,float eyeCos,out Surface hit) {
     rayQueryEXT q;
     Flame front,back;
     front.entry=back.entry=maxT;
@@ -603,8 +603,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // Carry the cone through the interface instead of restarting at the bed.
     // Negative travel denotes an independent diffuse bounce.
     if(travel>=0. && (hit.flags&(DYNAMIC|GLASS|WATER|CUTOUT|ICE))==0u) {
-        float cosine=travel>0. ? dot(p,scene.forwardFar.xyz)/travel : dot(d,scene.forwardFar.xyz);
-        cosine=clamp(cosine,.125,1.);
+        // The cone originates at the pixel even after a ray turns back
+        // behind the camera. Its current position no longer gives that angle.
+        float cosine=clamp(eyeCos,.125,1.);
         float rows=scene.oldForward.w>0. ? float(scene.dims.w) : float(scene.dims.y);
         pixelWidth=2.*scene.upY.w*(travel+hit.distance)*cosine*sqrt(cosine)/rows;
         footprint=16.*pixelWidth*inversesqrt(max(.05,-dot(d,hit.face)));
@@ -669,11 +670,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     return true;
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,out Surface hit) {
-    return traceSurface(p,d,mask,minT,maxT,primary,volumes,false,0.,hit);
+    return traceSurface(p,d,mask,minT,maxT,primary,volumes,false,0.,dot(d,scene.forwardFar.xyz),hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
-    return traceSurface(p,d,mask,minT,maxT,primary,true,false,0.,hit);
+    return traceSurface(p,d,mask,minT,maxT,primary,true,false,0.,dot(d,scene.forwardFar.xyz),hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
-    return traceSurface(p,d,mask,BIAS,maxT,false,false,false,-1.,hit);
+    return traceSurface(p,d,mask,BIAS,maxT,false,false,false,-1.,1.,hit);
 }

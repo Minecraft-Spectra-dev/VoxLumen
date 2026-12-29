@@ -9,10 +9,9 @@ const uint PATH_GLOSSY=1024u, PATH_RIDDEN_BOAT=1u<<15;
 // Diffuse continuations can borrow the unused roughness lane for the
 // geometric hemisphere. This is independent of the shading normal.
 const uint PATH_MAPPED=2048u;
-// Diffuse only. Bits 12..14 are reserved for the geometric normal.
-const uint PATH_NO_REUSE=1u<<15;
-// Bit 16 is otherwise only used by glossy paths for roughness.
-const uint PATH_RTAO=1u<<16;
+// Diffuse only. Bits 12..14 encode the face, bit 15 tags the boat.
+// Glossy paths own the entire high half for roughness.
+const uint PATH_RTAO=1u<<16, PATH_NO_REUSE=1u<<17;
 float aoStrength() { return scene.ao.x; }
 float aoRadius() { return scene.ao.y; }
 uint diffuseFace(vec3 face,vec3 n) {

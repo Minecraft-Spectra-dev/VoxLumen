@@ -65,6 +65,7 @@
           {"value": 4, "label": "voxlumen.strength.4"}
         ]},
         {"id": "bounces", "property": "bounces", "type": "slider", "label": "voxlumen.bounces", "preview": true, "min": 1, "max": 5, "step": 1, "unit": ""},
+        {"id": "specularBounces", "property": "specularBounces", "type": "slider", "label": "voxlumen.specularBounces", "preview": true, "min": 1, "max": 8, "step": 1, "unit": ""},
         {"id": "effects.restirGI", "property": "restirGI", "type": "toggle", "label": "voxlumen.restirGI", "preview": true},
         {"id": "effects.adaptiveRendering", "property": "adaptiveRendering", "type": "toggle", "label": "voxlumen.adaptiveRendering", "preview": true},
         {"id": "effects.progressive", "property": "progressive", "type": "toggle", "label": "voxlumen.progressive", "preview": true},

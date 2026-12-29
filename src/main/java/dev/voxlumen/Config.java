@@ -12,7 +12,7 @@ import java.util.*;
 public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      DlssPreset dlssPreset, DlssPreset rrPreset, FsrVersion fsrVersion,
                      FrameGen.Backend frameGen, int frameGenMultiplier, Reflex.Mode reflex,
-                     int denoise, int samples, int bounces,
+                     int denoise, int samples, int bounces, int specularBounces,
                      int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean stageDebug, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
@@ -175,7 +175,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             smoothing = number(p,"sunShadowSmoothing",oldPcf?100:0,0,100);
         }
         return new Config(upscaler,mode,dlss,rr,fsr,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
-            number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
+            number(p,"bounces",1,5),number(p,"specularBounces",1,8),number(p,"sectionsPerFrame",1,32),
             number(p,"terrainMiB",128,4096),
             number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"), enabled(p,"stageDebug"),
             enabled(p,"leafCulling"),
@@ -273,6 +273,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     denoise=%d
                     samples=%d
                     bounces=%d
+                    specularBounces=%d
                     sectionsPerFrame=%d
                     terrainMiB=%d
                     dynamicQuads=%d
@@ -383,7 +384,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     greenGain=%d
                     blueGain=%d
                     """, upscaler,reconstruction,dlssPreset,rrPreset,fsrVersion,frameGen,frameGenMultiplier,reflex,
-                            denoise,samples,bounces,sectionsPerFrame,memoryMiB,dynamicQuads,
+                            denoise,samples,bounces,specularBounces,sectionsPerFrame,memoryMiB,dynamicQuads,
                             diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,materialMode,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,

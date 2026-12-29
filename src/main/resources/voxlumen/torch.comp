@@ -44,7 +44,7 @@ vec4 torchSample(ivec2 pixel,vec2 offset,float distance) {
     // visibility in the gap, including frames where they fill the viewport.
     if(handPixel(pixel) && (traceSurface(vec3(0),ray,HAND_MASK,BIAS,scene.forwardFar.w,true,hit)
             || hit.glow.a>0.))return vec4(0);
-    bool found=traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,hit);
+    bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),scene.forwardFar.w,true,hit);
     bool tip=found && hit.owner==torchOwner;
     // If the centre hit the shaft, some neighbouring rays may instead
     // see a luminous wall behind it. Resolve that radiance in the same pass.

@@ -9,8 +9,13 @@ uint lodSegmentMask(uint mask,vec3 p,vec3 d,float limit) {
     vec3 q=p+d*limit;
     return max(dot(p,p),dot(q,q))<scene.lodShift.w ? mask : mask|LOD_MASK;
 }
-float lodReflectionRange(float travel) {
-    return lodMesh() ? 8.e7 : max(.01,scene.forwardFar.w-travel);
+// Clip each reflected segment against the camera's loaded region. A ray
+// crossing between opposite sides can travel nearly two view radii.
+float lodReflectionRange(vec3 p,vec3 d) {
+    if(lodMesh())return 8.e7;
+    float b=dot(p,d),r=scene.forwardFar.w;
+    float discriminant=b*b+r*r-dot(p,p);
+    return discriminant<0. ? .01 : max(.01,sqrt(discriminant)-b);
 }
 
 // Keep a distant origin on the right side of its supporting plane even

@@ -858,6 +858,9 @@ public final class Checks {
         p.setProperty("bounces", "99");
         var bad = Config.parse(p);
         check(bad.reconstruction() == Reconstruction.NATIVE && bad.bounces() == 5, "Config clamping");
+        check(bad.specularBounces() == 3, "Legacy diffuse depth must not set the reflection limit");
+        p.setProperty("specularBounces", "0");
+        check(Config.parse(p).specularBounces() == 1, "Single reflection lower bound");
         var cfg = Config.parse(new Properties());
         check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
@@ -924,6 +927,7 @@ public final class Checks {
         lensSettings.setProperty("dofStrength","250");
         lensSettings.setProperty("catEye","true");
         lensSettings.setProperty("catEyeStrength","150");
+        lensSettings.setProperty("specularBounces","99");
         var lensConfig=Config.parse(lensSettings);
         check(lensConfig.lens().equals(new Config.Lens(true,false,128,200,true,100)),"Lens input ranges");
         var lensView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
@@ -931,8 +935,10 @@ public final class Checks {
         int lens=Frame.LENS-Frame.EFFECTS;
         check(lensView.position()==Frame.EFFECT_BYTES && lensView.getFloat(lens)==2f
                 && lensView.getFloat(lens+4)==1f/128 && lensView.getFloat(lens+8)==1f,"Manual focus GPU layout");
+        check(lensConfig.specularBounces()==8 && lensView.getFloat(lens+12)==8f, "Reflection depth with manual focus");
         View.writeEffects(lensView.clear(),cfg);
-        check(lensView.getLong(lens)==0 && lensView.getLong(lens+8)==0,"Disabled focus GPU layout");
+        check(lensView.getLong(lens)==0 && lensView.getFloat(lens+8)==0 && lensView.getFloat(lens+12)==3f,
+                "Reflection depth with focus disabled");
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
@@ -1099,7 +1105,7 @@ public final class Checks {
                 int mult = 2 + (type.ordinal() % 3);
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
                 var setting = new Config(upscaler, type, DlssPreset.K, DlssPreset.E, FsrVersion.FSR_2_3,
-                        fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true, true,
+                        fg, mult, reflex, 1, 4, 3, 7, 5, 512, 4096, true, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, Config.MaterialMode.values()[type.ordinal() & 1],

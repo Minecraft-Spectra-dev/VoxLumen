@@ -213,7 +213,7 @@ public final class ArchiveVerifier {
             require(defaultSet.containsAll(Set.of("upscaler=NATIVE","reconstruction=NATIVE","frameGen=OFF",
                     "dlssPreset=AUTO","rrPreset=AUTO","fsrVersion=AUTO",
                     "frameGenMultiplier=2","reflex=OFF",
-                    "samples=2","diagnostics=false","stageDebug=false","shadowWidth=4","celestialTilt=9",
+                    "samples=2","bounces=2","specularBounces=3","diagnostics=false","stageDebug=false","shadowWidth=4","celestialTilt=9",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
@@ -270,7 +270,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 111 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 112 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",

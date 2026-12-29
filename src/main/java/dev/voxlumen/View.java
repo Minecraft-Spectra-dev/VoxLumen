@@ -207,7 +207,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         var lens=cfg.lens();
         out.putFloat(lens.depthOfField()?lens.dofStrength()*.01f:0)
            .putFloat(lens.autoFocus()?0:1f/lens.focusDistance())
-           .putFloat(lens.catEye()?lens.catEyeStrength()*.01f:0).putFloat(0);
+           .putFloat(lens.catEye()?lens.catEyeStrength()*.01f:0).putFloat(cfg.specularBounces());
         // Keep AO independent of both distant terrain flags and the reflection limit.
         if (e.rtao() && e.aoStrength()>0 && e.fillLightStrength()>0 && cfg.bounces()>=2)
             out.putFloat(e.aoStrength()*.01f).putFloat(e.aoRadius()*.01f);
@@ -246,6 +246,8 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         }
         out.putInt(size.width()).putInt(size.height()).putInt(w).putInt(h);
         int flags = flags(cfg) | (rayReconstruction ? RR_MODE_BIT : 0);
+        // RR owns denoising. Resolve that choice before LightSet and NativeTiles route the frame.
+        if (rayReconstruction && (flags & 255) >= Nrd.REBLUR) flags = (flags & ~255) | 2;
         out.putInt(frame).putInt(cfg.bounces()).putInt(flags).putInt(medium.ordinal());
         out.putFloat(jx).putFloat(jy).putFloat(old.jx).putFloat(old.jy);
         if (showOutline && state.blockOutlineRenderState != null) {

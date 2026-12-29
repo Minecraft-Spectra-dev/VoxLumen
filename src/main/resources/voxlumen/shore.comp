@@ -43,13 +43,14 @@ bool ordinary(Surface s) {
     return !s.animated && !labMirror(s) && labScatter(s)==0. && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
 }
 
-bool reflection(vec3 origin,vec3 d,float travel,float minT,uint index,out vec3 color,out float distanceToHit) {
+bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint index,out vec3 color,out float distanceToHit) {
     Surface s;
-    bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,false,travel,s);
+    float limit=lodReflectionRange(origin,d);
+    bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,limit,false,false,false,travel,eyeCos,s);
     if(needsFullTrace)return false;
     found=lodReflection(origin,d,minT,found,s);
     if(!found) {
-        bool sky=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel));
+        bool sky=reachesSky(origin,d,min(limit,2.*scene.forwardFar.w));
         distanceToHit=sky?65000.:0.;
         color=sky?skyLight(d,true,true):vec3(0);
         return true;
@@ -109,7 +110,8 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     if(rr)packed|=encodeWaterNormal(optical);
     vec3 reflected;
     float specDistance;
-    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,index,reflected,specDistance))return false;
+    float eyeCos=dot(ray,scene.forwardFar.xyz);
+    if(!reflection(p+eps*n,reflect(ray,optical),depth,eyeCos,eps*.25,index,reflected,specDistance))return false;
     float f=fresnel(ray,transmitted,optical,ETA);
     direct+=weight*f*reflected;
     weight*=1.-f;
@@ -120,7 +122,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     float maxBed=waterHorizon(weight*(d.y>0.?4.:1.));
     Surface bed;
     uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
-    bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,bed);
+    bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,eyeCos,bed);
     found=lodBed(origin,d,eps*.25,maxBed,found,bed);
     if(needsFullTrace || (found && (!ordinary(bed) || bed.lab.g>=230.)))return false;
     float top=scene.tide.z+p.y;
