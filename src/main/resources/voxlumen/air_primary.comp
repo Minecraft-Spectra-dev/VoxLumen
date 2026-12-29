@@ -37,8 +37,22 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 // Match trace.comp's hand-off to indirect.comp and the dense local pass.
 // Keep the optical stack out of this shader to save registers.
 uint shadeAir(ivec2 pixel,uint index) {
-    if(handPixel(pixel))return RETRY_PRIMARY;
     vec3 ray=rayDirection(pixel);
+    if(handPixel(pixel)) {
+        // Native vanilla water packs two FP16 fields for the shore queue.
+        // Keep the original FP32 material path inside the hand bounds.
+        if(scene.oldForward.w==0. && vanillaWater())return RETRY_PRIMARY;
+        // The projected hand rectangle also covers empty pixels and the
+        // gap between both hands. Test all triangles as opaque, including
+        // cutout texels, transparent items and fire bounds. Only a definite
+        // miss can take the same air or water path as the rest of the tile.
+        rayQueryEXT hand;
+        rayQueryInitializeEXT(hand,world,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,
+                HAND_MASK,vec3(0),BIAS,ray,scene.forwardFar.w);
+        while(rayQueryProceedEXT(hand)) {}
+        if(rayQueryGetIntersectionTypeEXT(hand,true)!=gl_RayQueryCommittedIntersectionNoneEXT)
+            return RETRY_PRIMARY;
+    }
     Surface hit;
     bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),cameraRange(),true,false,hit);
     if(needsFullTrace)return RETRY_PRIMARY;
@@ -103,6 +117,7 @@ uint shadeAir(ivec2 pixel,uint index) {
             if(defer)packed|=LOCAL_MASK;
             uint flags=PATH_ACTIVE|ambient|(planar?PATH_PLANAR:0u)|(defer?PATH_DEFERRED:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
+            if(spatialGI() && (hit.flags&CUTOUT)!=0u)flags|=PATH_NO_REUSE;
             origin=uvec4(floatBitsToUint(offset),flags|diffuseFace(hit.face,n));
             normals.data[index]=vec4(n,hit.skyAccess);
         }

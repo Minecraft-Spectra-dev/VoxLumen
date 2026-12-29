@@ -11,14 +11,14 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,RR=13,FRAMES=RR+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,RR=13,BOUNDS=RR+4,FRAMES=BOUNDS+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
     private final int[] referenceInput=new int[W*H*8];
     private int completed;
 
-    static boolean holding(int f) {return f==7 || f==8 || f>=RR+2;}
+    static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || f>=BOUNDS+2;}
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
     int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
@@ -87,7 +87,11 @@ final class ShoreProbe {
         if(f>=RR)require((flags&View.RR_MODE_BIT)!=0 && (flags&NativeTiles.TRACK)==0,"RR routing "+f);
         // Compare the same resolve and indirect work in both paths, with
         // fresh temporal samples and the same cached tile selection.
-        if(!optimized(f))view.putInt(Frame.FLAGS_OFFSET,flags&~(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE));
+        if(f>=BOUNDS) {
+            // Keep the split active on both frames. Enlarge the hand bounds
+            // over the whole shore, first with no hand BLAS, then with the item.
+            if(optimized(f))view.putInt(Frame.VIEW_BYTES-16,W<<16).putInt(Frame.VIEW_BYTES-12,H<<16);
+        } else if(!optimized(f))view.putInt(Frame.FLAGS_OFFSET,flags&~(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE));
         view.putFloat(108,0);
         frame.skyPeriod=tiles.skyPeriod();
     }
@@ -98,6 +102,12 @@ final class ShoreProbe {
             pixels.asIntBuffer().get(reference);
             if(f>=RR)inputs.asIntBuffer().get(referenceInput);
             return;
+        }
+        if(f>=BOUNDS) {
+            require(pixels.asIntBuffer().equals(java.nio.IntBuffer.wrap(reference)),"Hand bounds changed the shore image "+f);
+            require(inputs.asIntBuffer().equals(java.nio.IntBuffer.wrap(referenceInput)),"Hand bounds changed RR inputs "+f);
+            int flags=inputs.getInt(16*((H/4)*W+W*7/10)+12);
+            require(((flags&(1<<27))!=0)==holding(f),"Expected actual hand coverage at the waterline "+f);
         }
         if(f>=RR)verifyInput(f,inputs,marks);
         if(f>=4 && f<11) {
@@ -121,7 +131,7 @@ final class ShoreProbe {
             int color=pixels.getInt(4*((H/4)*W+W*7/10));
             require((color&255)>((color>>>8)&255)+50,"Held item disappeared over water");
         }
-        if(f==FRAMES-1)System.out.println("Shore PASS: "+8*W*H+" reference pixels, "+completed+" fully accelerated water tiles");
+        if(f==FRAMES-1)System.out.println("Shore PASS: "+(FRAMES/2)*W*H+" reference pixels, "+completed+" fully accelerated water tiles");
     }
 
     // Capture the two buffer inputs at the actual reconstruction boundary.
