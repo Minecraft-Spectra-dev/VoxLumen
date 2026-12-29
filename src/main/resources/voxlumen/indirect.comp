@@ -387,7 +387,9 @@ void traceIndirect() {
     // Keep the self mask for sun, local shadows, reflections and later bounces.
     bool underfoot=!dynamicHit && n.y>.5 && offset.y<0. && offset.y>-2.25
                    && dot(offset.xz,offset.xz)<1.;
-    uint diffuseMask=underfoot ? WORLD_MASK : rayMask;
+    // Both sides of the hidden legs touch the deck. Treat the whole
+    // ridden model consistently, not just rays that start inside a leg.
+    uint diffuseMask=underfoot || (flags&PATH_RIDDEN_BOAT)!=0u ? WORLD_MASK : rayMask;
     bool glossy=(flags&PATH_GLOSSY)!=0u;
     bool ambient=!glossy && (flags&PATH_RTAO)!=0u;
     float access=glossy?-1.:receiver.w;

@@ -28,6 +28,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.level.GameType;
 import org.joml.Matrix4f;
 import java.nio.ByteBuffer;
@@ -57,6 +59,7 @@ public final class Dynamic implements VertexConsumer {
     private boolean warned, hands, useOverlay;
     private int worldQuads, selfQuads, handStart;
     final BoatMasks boats=new BoatMasks();
+    private BoatRenderState riddenBoat;
     private final HeldLights held=new HeldLights();
     private HeldLights.Hand heldItem;
     void addLights(LightSet lights) { held.addTo(lights); }
@@ -108,8 +111,15 @@ public final class Dynamic implements VertexConsumer {
             self = new SubmitNodeStorage();
             self.setUseImprovedTransparency(true);
         }
-        ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage,self);
-        consume(storage,client.font);
+        // Collection consumes and clears the frame's entity list.
+        if (includeSelf && avatar.isPassenger && client.player.getVehicle() instanceof AbstractBoat boat)
+            riddenBoat = findRiddenBoat(level.entityRenderStates, avatar, boat.getType());
+        try {
+            ((LevelBridge)client.levelRenderer).vl$updateAndCollect(storage,self);
+            consume(storage,client.font);
+        } finally {
+            riddenBoat = null;
+        }
         worldQuads = data.position()/QUAD;
         if (self != null) consume(self);
         handStart = data.position()/QUAD;
@@ -131,6 +141,24 @@ public final class Dynamic implements VertexConsumer {
         }
         hands=false;
     }
+    // BoatRenderState has no entity id. Use the passenger and hull positions
+    // from the same render snapshot, including the offset of a second seat.
+    static BoatRenderState findRiddenBoat(List<EntityRenderState> states, EntityRenderState rider,
+                                         EntityType<?> type) {
+        BoatRenderState result = null;
+        double best = .8 * .8;
+        for (var state : states) {
+            if (!(state instanceof BoatRenderState boat) || boat.entityType != type || Math.abs(boat.y - rider.y) > 1) continue;
+            double x = boat.x - rider.x, z = boat.z - rider.z;
+            double distance = x*x + z*z;
+            if (distance < best) {
+                best = distance;
+                result = boat;
+            }
+        }
+        return result;
+    }
+
     void consume(SubmitNodeStorage storage) {
         consume(storage,null);
     }
@@ -425,6 +453,7 @@ public final class Dynamic implements VertexConsumer {
         int start=data.position();
         boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
         int flags=CUTOUT | (body?WATER_BODY:0);
+        if(!patch && riddenBoat!=null && s.state()==riddenBoat)flags|=RIDDEN_BOAT;
         // Vanilla supplies full block light while burning. We skip that lightmap,
         // so give the model a diffuse floor (0.22 in linear space) below the flames.
         if (!hands && !patch && s.state() instanceof EntityRenderState entity && entity.displayFireAnimation)

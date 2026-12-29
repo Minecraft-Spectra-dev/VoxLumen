@@ -6,7 +6,8 @@ import static dev.voxlumen.Geometry.*;
 /** Synthetic white atlas and independent world/hand instances. Compare actual Vulkan output. */
 final class LightingProbe {
     private static final int SOLID_WALL=56, SPECTATOR=57, SPECTATOR_SHADOW=58;
-    private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
+    private static final int DECK=SPECTATOR_SHADOW+1, OTHER_BOAT=DECK+1;
+    private static final int FILL_FIRST=OTHER_BOAT+1;
     static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, OWNER_FIRST=GLASS_FIRST+GlassProbe.FRAMES;
     private static final int CAVE_FIRST=OWNER_FIRST+4;
     private enum Range {
@@ -116,20 +117,24 @@ final class LightingProbe {
             quad(dst,-3,3,-2,0xff909090,index==54?DYNAMIC:0);
             if(index<53) for(int i=1;i<=2;i++)dst.putInt(i*STRIDE+24,240<<12);
             selfBox(dst,6,index==55?0xff999999:0xff000000,index==55?210<<12:0);
-        } else if(index>=46 && index<49) {
+        } else if((index>=46 && index<49) || index==DECK || index==OTHER_BOAT) {
             // Look straight down. A black shoe surrounds the diffuse origin on the
             // floor. The same geometry as world geometry must still be opaque.
             scene.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
             scene.putFloat(112,0).putFloat(116,1).putFloat(120,0).putFloat(124,1).putFloat(140,1);
             scene.putInt(164,2).putInt(168,4<<8);
             shadows(scene,0,0);
-            horizontal(dst,-1.62f,-1,0);
+            boolean deck=index==DECK || index==OTHER_BOAT;
+            int board=DYNAMIC|CUTOUT|WATER_BODY|(index==DECK?RIDDEN_BOAT:0);
+            horizontal(dst,-1.62f,-1,deck?board:0);
             for(int i=0;i<4;i++) dst.putFloat(i*STRIDE+8,i<2?8:-8);
             if(index==47) selfBox(dst,4,0xff000000,0);
             int floor=dst.position()/QUAD;
-            selfBox(dst,.22f,0xff000000,DYNAMIC);
+            // The hidden shoe ends just above the board. The light ray
+            // starts outside the leg, so back-face rejection alone cannot help.
+            selfBox(dst,.22f,0xff000000,deck?DYNAMIC|CUTOUT|WATER_BODY:DYNAMIC);
             for(int v=floor*QUAD;v<dst.position();v+=STRIDE)
-                dst.putFloat(v+4,dst.getFloat(v+4)-1.4f);
+                dst.putFloat(v+4,dst.getFloat(v+4)-(deck?1.39f:1.4f));
             selfCount=index==48?0:6;
             lights.write(scene);
             return dst.position()/QUAD-selfCount;
@@ -349,12 +354,14 @@ final class LightingProbe {
             }
             case 50,51,52,53,54 -> check(r<3 && g<3 && blue<3,"Unexpected daylight in control "+f);
             case 55 -> check(r>20 && r<240 && r>blue,"Missing or excessive daylight reflected from nearby surfaces");
-            case 46,47,48 -> {
+            case 46,47,48,DECK,OTHER_BOAT -> {
                 int outside=b.getInt(4*(108*384+60))&255;
                 System.out.printf("  Foot contact | center=%d outside=%d%n",r,outside);
                 if(f==46) check(r>40 && r+25<outside,"Missing indirect light or direct shadow under feet");
                 if(f==47) check(r<3 && outside<3,"Brightened a sealed room under the player");
                 if(f==48) check(r<3 && outside>120,"Ignored a visible world entity");
+                if(f==DECK) check(r>40 && r+25<outside,"Rider occluded the deck bounce or lost its sun shadow");
+                if(f==OTHER_BOAT) check(r<15 && outside>120,"Rider mask leaked to another boat");
             }
             case SOLID_WALL -> check(r>150 && g<15,"Ordinary camera saw through stone");
             case SPECTATOR -> {

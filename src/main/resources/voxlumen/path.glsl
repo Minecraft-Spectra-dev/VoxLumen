@@ -5,7 +5,7 @@ const uint PATH_MEDIUM=7u, PATH_HAND=8u, PATH_DYNAMIC=16u, PATH_PARTICLE=32u;
 const uint PATH_DEFERRED=64u, PATH_PLANAR=128u, PATH_ACTIVE=256u, PATH_OPTICAL=512u;
 // A conductor uses the spare high half for roughness and the sky-access
 // slot for its geometric normal. Its reflected ray cannot use diffuse fill.
-const uint PATH_GLOSSY=1024u;
+const uint PATH_GLOSSY=1024u, PATH_RIDDEN_BOAT=1u<<15;
 // Diffuse continuations can borrow the unused roughness lane for the
 // geometric hemisphere. This is independent of the shading normal.
 const uint PATH_MAPPED=2048u;

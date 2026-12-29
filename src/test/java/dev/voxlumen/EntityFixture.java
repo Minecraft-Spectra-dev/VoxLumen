@@ -31,6 +31,8 @@ import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.client.resources.model.sprite.Material;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
+import net.minecraft.client.renderer.entity.state.BoatRenderState;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -67,6 +69,26 @@ public final class EntityFixture {
         var type=RenderTypes.entityCutout(texture);
         var state=new LivingEntityRenderState();
         int normal=CUTOUT|DYNAMIC|WATER_BODY|(63<<TEXTURE);
+        var firstBoat=new BoatRenderState();
+        var secondBoat=new BoatRenderState();
+        // These snapshots precede registry bootstrap, so both types are null.
+        firstBoat.x=.7;
+        secondBoat.x=-.4;
+        secondBoat.y=.42;
+        var hulls=List.<EntityRenderState>of(firstBoat,state,secondBoat);
+        check(Dynamic.findRiddenBoat(hulls,state,firstBoat.entityType)==secondBoat,"Wrong hull for seated passenger");
+        state.z=5;
+        check(Dynamic.findRiddenBoat(hulls,state,firstBoat.entityType)==null,"Distant boat selected");
+        state.z=0;
+        var mount=Dynamic.class.getDeclaredField("riddenBoat");
+        mount.setAccessible(true);
+        mount.set(capture,secondBoat);
+        for(var boat:List.of(firstBoat,secondBoat)) {
+            storage.submitModel(model,boat,pose,type,0,OverlayTexture.NO_OVERLAY,-1,null,0);
+            capture.consume(storage);
+            face(data,normal|(boat==secondBoat?RIDDEN_BOAT:0));
+        }
+        mount.set(capture,null);
         for(int i=0;i<=16;i++) {
             int overlay=OverlayTexture.pack(i==16?15:i,OverlayTexture.v(i==16));
             storage.submitModel(model,state,pose,type,0,overlay,0x80402010,null,0);

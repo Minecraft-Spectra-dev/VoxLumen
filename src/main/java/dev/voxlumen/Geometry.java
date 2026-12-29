@@ -19,6 +19,8 @@ public final class Geometry {
     // Dynamic faces reuse terrain's grass bits and light owner. Bits 12..16 store
     // the overlay (0 = none, 1..15 = white, 16 = red), 17..23 the texture slot.
     public static final int PARTICLE=1<<6, WATER_BODY=1<<7, OVERLAY=12, TEXTURE=17;
+    // Only on dynamic boat model vertices, never a particle, fire or portal.
+    static final int RIDDEN_BOAT=1<<28;
     static final int RED_OVERLAY=16<<OVERLAY;
     static final int BANNER_LAYERS=31<<OVERLAY; // Vanilla overlay codes end at 16.
     static final int SIGN_MASK=29<<OVERLAY, SIGN_COLOR=30<<OVERLAY;
