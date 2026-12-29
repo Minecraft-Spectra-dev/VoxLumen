@@ -2,7 +2,7 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 
-/** Binding 9 contains the sky view table, active cloud hemispheres and air grid, in RGBA16F. */
+/** Binding 9 stores the sky table, cloud hemispheres and air grid in eight bytes per texel. */
 final class Volumetrics {
     private Volumetrics() {}
     static final int AIR=Frame.VOLUME_OFFSET, LIGHT=AIR+16, GRID=LIGHT+16;

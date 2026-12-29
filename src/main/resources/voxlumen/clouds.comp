@@ -210,14 +210,6 @@ vec4 blockLayer(vec3 d) {
     return vec4(0);
 }
 
-vec4 integrate(vec3 d) {
-    vec4 low=lowerLayer(d);
-    if(scene.highCloud.w<=0. || (d.y>0. && low.a>.995)) return low;
-    vec4 high=upperLayer(d);
-    // Premultiplied radiance. The two slabs never overlap.
-    return d.y>0. ? low+high*(1.-low.a) : high+low*(1.-high.a);
-}
-
 vec3 cloudDirection(vec2 uv,bool down) {
     vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
     float y=1.-abs(xz.x)-abs(xz.y);
@@ -242,6 +234,19 @@ void main() {
             c+=.25*blockLayer(cloudDirection(uv+offset,down));
             offset=vec2(-offset.y,offset.x);
         }
-    } else c=integrate(cloudDirection(uv,down));
+    } else {
+        vec3 d=cloudDirection(uv,down);
+        c=lowerLayer(d);
+        if(scene.highCloud.w>0.) {
+            // The upper deck may cast a shadow through a different low-cloud
+            // texel. Its opacity is needed even behind an opaque foreground.
+            vec4 high=upperLayer(d);
+            vec3 rgb=down?high.rgb+c.rgb*(1.-high.a):c.rgb+high.rgb*(1.-c.a);
+            uint layers=packUnorm4x8(vec4(0.,0.,c.a,high.a));
+            clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(rgb.rg),
+                    packHalf2x16(vec2(rgb.b,0.))|layers);
+            return;
+        }
+    }
     clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
 }

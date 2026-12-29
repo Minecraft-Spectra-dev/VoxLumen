@@ -15,6 +15,7 @@ final class VolumeProbe {
         DISTANT, SHORT, SLIT, SLIT_STEP, GRAZING, SUN_5, SUN_10, SUN_15, GAP_25, GAP_50, GAP_80, GAP_100,
         OPEN_AIR, HIGH_AIR, SIDE_WALL, SUN_WALL,
         MOON, NO_MOON, RED_GLASS, WINDOW, CLOUD, NO_CLOUD_SHADOW,
+        SKY_CLEAR, LOW_START, LOW_LATER, HIGH_START, HIGH_LATER, BOTH_START, BOTH_STORM,
         LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS,
         WET_OFF, WET_SUN, WET_FILTER, WET_SUBMERGED, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
         WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL,
@@ -29,6 +30,7 @@ final class VolumeProbe {
     private static double sunlight,water,flash,night,muted,center,backlit,slit,openAir,sideWall,gap;
     private static double waterRed,sunRed,sunGreen;
     private static double poolRed,poolGreen,poolBlue;
+    private static double clearAir,clearGround,startAir;
     private static void check(boolean ok,String message) {
         if(!ok)throw new AssertionError("Volumetrics: "+message);
     }
@@ -59,8 +61,50 @@ final class VolumeProbe {
             return new Opening(Math.sqrt(1-.55*.55),z,3.6,4.4,gap);
         }
     }
+    // A flat receiver and the air in front of a black wall see nearly the
+    // same patch of cloud. A dimmer sun should dim both in the same frame.
+    private static int cloudScene(Frame frame,Shot shot) {
+        boolean upper=shot==Shot.HIGH_START || shot==Shot.HIGH_LATER;
+        boolean both=shot==Shot.BOTH_START || shot==Shot.BOTH_STORM;
+        var props=ProbeSettings.baseline();
+        props.setProperty("volumetricClouds",Boolean.toString(shot!=Shot.SKY_CLEAR));
+        props.setProperty("cloudShadows","100");
+        props.setProperty("volumeCloudShadows","100");
+        props.setProperty("cloudSpeed","100");
+        props.setProperty("highClouds",Boolean.toString(upper || both));
+        props.setProperty("cloudCoverage",upper?"1":"56");
+        props.setProperty("highCloudCoverage","64");
+        props.setProperty("highCloudDensity","180");
+        props.setProperty("cloudHeight","300");
+        props.setProperty("cloudThickness","120");
+        props.setProperty("highCloudGap","800");
+        props.setProperty("volumeQuality","0");
+        props.setProperty("denoise","0");
+        var cfg=Config.parse(props);
+        var v=frame.sceneUpload.mapped;
+        int time=switch(shot) {
+            case LOW_LATER -> 75;
+            case HIGH_LATER -> 87;
+            case BOTH_STORM -> 48;
+            default -> 0;
+        };
+        float rain=shot==Shot.BOTH_STORM?.44f:0;
+        v.putFloat(96,0).putFloat(108,time==0?0:1).putFloat(112,.55f).putFloat(116,.83516465f)
+            .putFloat(120,0).putFloat(124,1-rain).putFloat(Frame.WEATHER_OFFSET,rain)
+            .putFloat(Frame.WEATHER_OFFSET+4,rain*.6f).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg))
+            .putLong(176,0).putLong(184,0).position(13*16);
+        View.writeAtmosphere(v,new Vec3(0,64,0),time,cfg,true);
+        if(upper)v.putLong(Frame.VIEW_BYTES-64,0); // Hold the lower wind still.
+        v.position(Frame.HEADER);
+        var b=frame.dynamicUpload.mapped.clear();
+        wall(b,-9,0xff000000,0);
+        plane(b,-2.2f,-20,1,20,-12,0xffababab,0);
+        return 2;
+    }
     static int mesh(Frame frame,int index,WaterPass pass,RenderSize size) {
         Shot shot=Shot.values()[index];
+        if(shot.ordinal()>=Shot.SKY_CLEAR.ordinal() && shot.ordinal()<=Shot.BOTH_STORM.ordinal())
+            return cloudScene(frame,shot);
         Opening opening=Opening.at(shot);
         boolean wet=shot.name().startsWith("WET_");
         boolean pool=shot.name().endsWith("_POOL");
@@ -248,6 +292,16 @@ final class VolumeProbe {
         return mean;
     }
 
+    private static double greenPatch(ByteBuffer guides,int w,int h,int y0,int y1) {
+        double sum=0;
+        int count=0;
+        for(int y=h*y0/720;y<h*y1/720;y++)for(int x=w*530/1280;x<w*750/1280;x++) {
+            sum+=Float.float16ToFloat(guides.getShort((y*w+x)*16+2));
+            count++;
+        }
+        return sum/count;
+    }
+
     static void pixels(ByteBuffer image,ByteBuffer guides,RenderSize size,int index,Reconstruction mode) {
         Shot shot=Shot.values()[index];
         int[] data=new int[W*H];
@@ -311,6 +365,18 @@ final class VolumeProbe {
             case WINDOW -> check(green>sunlight*.6 && green<sunlight*1.2,"Glass did not preserve the air behind it");
             case CLOUD -> check(green<sunlight*.85,"Clouds did not shadow the medium");
             case NO_CLOUD_SHADOW -> check(Math.abs(green/sunlight-1)<.01,"Cloud shadow slider");
+            case SKY_CLEAR -> {
+                clearAir=greenPatch(guides,width,height,320,400);
+                clearGround=greenPatch(guides,width,height,60,148);
+                check(clearAir>.0001 && clearGround>.1,"Dark clear-sky reference");
+            }
+            case LOW_START, LOW_LATER, HIGH_START, HIGH_LATER, BOTH_START, BOTH_STORM -> {
+                double air=greenPatch(guides,width,height,320,400)/clearAir;
+                double ground=greenPatch(guides,width,height,60,148)/clearGround;
+                check(Math.abs(air-ground)<.035,"Cloud shadow out of sync "+shot+" "+air+" vs "+ground);
+                if(shot==Shot.LOW_START || shot==Shot.HIGH_START || shot==Shot.BOTH_START)startAir=air;
+                else check(air>0 && air<startAir-.06,"No moving shadow "+shot+" "+air+" vs "+startAir);
+            }
             case LAMP, HELD, SKYLESS -> check(red>blue*2 && green>.0002,"Missing warm local light "+shot);
             case WET_OFF -> {water=green;waterRed=red;}
             case WET_SUN -> {
