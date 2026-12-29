@@ -261,6 +261,7 @@ void main() {
             float maxDist=underwater ? waterHorizon(weight*(direction.y>0.?4.:1.)) : scene.forwardFar.w;
             bool cameraRay=segment==0 || (!reflected && medium==IN_AIR && dot(direction,rayDirection(pixel))>.999999);
             uint mask=reflected ? SCENE_MASK : WORLD_MASK;
+            if(cameraRay && medium==IN_AIR)maxDist=cameraRange();
             if(!cameraRay && lodMesh()) {
                 mask|=LOD_MASK;
                 if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
@@ -268,7 +269,7 @@ void main() {
             if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
                     true,true,underwater && top!=DRY,travel,hit);
             else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
-            if(!found && cameraRay && !underwater && !ice && lodCamera(pixel,origin,direction,hit)) {
+            if(cameraRay && !underwater && !ice && lodCamera(pixel,origin,direction,found,hit)) {
                 found=true;
                 reactive=true;
             } else if(underwater && top!=DRY && segment>0)

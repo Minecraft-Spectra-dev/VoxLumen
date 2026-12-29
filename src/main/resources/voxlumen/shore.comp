@@ -151,8 +151,10 @@ void main() {
         noisy.data[index].w=RETRY_PRIMARY;
         if(handPixel(pixel) || (guides.data[index].w&(WET_GUIDE|WATER_SURFACE))!=(WET_GUIDE|WATER_SURFACE))return;
         Surface hit;
-        bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),scene.forwardFar.w,true,false,hit);
-        if(needsFullTrace || (!found && !lodCamera(pixel,vec3(0),ray,hit)) || !openSurface(hit))return;
+        bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),cameraRange(),true,false,hit);
+        if(needsFullTrace)return;
+        found=lodCamera(pixel,vec3(0),ray,found,hit) || found;
+        if(!found || !openSurface(hit))return;
         face=vec4(hit.normal,hit.distance);
         material=waterMaterial(hit);
     }

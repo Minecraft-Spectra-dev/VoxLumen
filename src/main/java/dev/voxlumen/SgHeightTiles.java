@@ -1,28 +1,38 @@
 package dev.voxlumen;
 
+import net.minecraft.client.multiplayer.ClientLevel;
+
 /** Observe accepted SGVK meshes on the render thread, before frustum and Hi-Z culling. */
 public final class SgHeightTiles implements AutoCloseable {
     public interface Mesh {
         long key();
         int[] opaque();
+        int[] translucent();
         int[] faceCounts();
         int packY();
     }
 
     private static final ThreadLocal<SgHeightTiles> DRAW = new ThreadLocal<>();
     private final DistantHeights cache;
-    private Object level, renderer;
+    private Object level, renderer, models;
+    private int[] rows;
+    private int seaLevel;
     private Mesh pending;
     private boolean failed;
 
     SgHeightTiles(DistantHeights cache) { this.cache = cache; }
 
     void begin(Object world) {
+        begin(world, world instanceof ClientLevel game ? game.getSeaLevel() : Integer.MIN_VALUE);
+    }
+
+    void begin(Object world, int seaLevel) {
         if (level != world) {
             close();
             level = world;
             failed = false;
         }
+        this.seaLevel = seaLevel;
         if (world != null && !failed) DRAW.set(this);
     }
 
@@ -42,6 +52,25 @@ public final class SgHeightTiles implements AutoCloseable {
     public static void note(Mesh mesh, boolean empty) {
         var draw = DRAW.get();
         if (draw != null) draw.pending = empty ? null : mesh;
+    }
+
+    // syncTables precedes the mesh uploads. Its fixed-capacity model table is
+    // updated in place, so only resolve the field once per resource generation.
+    public static void models(Object source, Object models) {
+        var draw = DRAW.get();
+        if (draw == null || (draw.renderer == source && draw.models == models)) return;
+        if (draw.renderer != null && draw.renderer != source) draw.release(draw.renderer);
+        if (draw.rows != null) draw.cache.clearSea();
+        draw.renderer = source;
+        draw.models = models;
+        draw.rows = null;
+        if (models == null) return;
+        try {
+            var field = models.getClass().getDeclaredField("gpu");
+            if (field.trySetAccessible() && field.get(models) instanceof int[] data) draw.rows = data;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // A different model ABI only disables the water mask.
+        }
     }
 
     public static SgHeightTiles upload(Object source, long id, boolean packed) {
@@ -74,6 +103,8 @@ public final class SgHeightTiles implements AutoCloseable {
         if (renderer != source) return;
         cache.clear();
         renderer = null;
+        rows = null;
+        models = null;
         pending = null;
     }
 
@@ -129,5 +160,37 @@ public final class SgHeightTiles implements AutoCloseable {
                 for (int k = row; k < row + width; k++) if (top[k] < y) top[k] = (short) y;
         }
         if (!valid) cache.remove(key);
+        else if (rows != null) water(key, mesh.translucent(), level, bx, bz, top);
+    }
+
+    // SGVK always expands translucent quads, even beside packed solid ones.
+    // Only the actual flat source-water surface can bridge a missing raster tile.
+    private void water(long key, int[] data, int level, long bx, long bz, short[] top) {
+        if (data == null || (data.length & 3) != 0) return;
+        short[] mask = null;
+        for (int i = 0; i < data.length; i += 4) {
+            int p = data[i + 2];
+            if ((p >>> 14 & 7) != 1 || (p & 16383) - 4096 != seaLevel || p >>> 27 != level) continue;
+            int row = (data[i + 3] & 16383) * 12;
+            if (row + 11 >= rows.length || !sourceWater(row)) continue;
+            long dx = (data[i] << 1 >> 1) - bx, dz = data[i + 1] - bz;
+            if (((dx | dz) & ((1L << level) - 1)) != 0
+                    || dx < 0 || dz < 0 || (dx >> level) >= 32 || (dz >> level) >= 32) continue;
+            int x = (int) (dx >> level), z = (int) (dz >> level);
+            int endX = x + (p >>> 17 & 31) + 1, endZ = z + (p >>> 22 & 31) + 1;
+            if (endX > 32 || endZ > 32) continue;
+            if (mask == null) mask = cache.seaMask(key);
+            for (int v = z; v < endZ; v++)
+                for (int k = v * 32 + x; k < v * 32 + endX; k++)
+                    if (top[k] < seaLevel) mask[k >> 4] |= (short) (1 << (k & 15));
+        }
+    }
+
+    private boolean sourceWater(int row) {
+        int flags = rows[row + 9];
+        if ((flags & (4096 | 64)) != (4096 | 64)) return false; // fluid geometry and water tag
+        // The source is inset 1/9 block. Corner variants round 8/9 to 28/32.
+        if ((flags & 128) == 0) return (rows[row + 1] >>> 16 & 31) == 31;
+        return (rows[row + 11] >>> 8) == (28 | 28 << 6 | 28 << 12 | 28 << 18);
     }
 }

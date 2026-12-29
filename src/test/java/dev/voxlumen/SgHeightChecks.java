@@ -4,7 +4,10 @@ import java.util.Arrays;
 
 /** Synthetic SGVK records. The offline suite does not need the optional mod. */
 final class SgHeightChecks {
-    private record Mesh(long key, int[] opaque, int[] faceCounts, int packY) implements SgHeightTiles.Mesh {}
+    private record Mesh(long key, int[] opaque, int[] faceCounts, int packY, int[] translucent) implements SgHeightTiles.Mesh {
+        Mesh(long key, int[] opaque, int[] faceCounts, int packY) { this(key, opaque, faceCounts, packY, null); }
+    }
+    private record Models(int[] gpu) {}
 
     private static void upload(Object renderer, Mesh mesh, boolean packed) {
         SgHeightTiles.note(mesh, false);
@@ -12,6 +15,7 @@ final class SgHeightChecks {
     }
 
     static void run() {
+        seaSurface();
         var cache = new DistantHeights();
         Object world = new Object(), renderer = new Object();
         int tx = -19, tz = 7, level = 3;
@@ -71,5 +75,46 @@ final class SgHeightChecks {
         SgHeightTiles.note(packed, false);
         if (cache.get(key) != null || SgHeightTiles.upload(renderer, id, true) != null)
             throw new AssertionError("SGVK observer escaped draw scope");
+    }
+
+    private static void seaSurface() {
+        var cache = new DistantHeights();
+        var renderer = new Object();
+        int[] rows = new int[6 * 12];
+        rows[9] = 4096 | 64;
+        rows[1] = 31 << 16;
+        rows[12 + 9] = 4096; // lava
+        rows[24 + 9] = 64; // waterlogged block
+        rows[36 + 9] = rows[9];
+        rows[36 + 1] = 30 << 16; // flowing
+        rows[48 + 9] = rows[60 + 9] = rows[9] | 128;
+        rows[48 + 11] = (28 | 28 << 6 | 28 << 12 | 28 << 18) << 8;
+        rows[60 + 11] = rows[48 + 11] - (1 << 8);
+        int sea = 51, up = 1 << 27 | 1 << 14 | (4096 + sea);
+        long key = DistantHeights.key(-1, 0, 1);
+        int[] solid = {1 << 21 | 10 << 10, 1023, 1 << 21 | sea << 10 | 16 | 31 << 5, 0};
+        int[] quads = {
+                -34 ^ Integer.MIN_VALUE, 60, up | 16 << 17 | 1 << 22, 0xff00c000,
+                -64, 0, up, 1, -62, 0, up, 2, -60, 0, up, 3,
+                -58, 0, up, 4, -56, 0, up, 5, -54, 0, up, 99,
+                -52, 0, up - 1, 0, -50, 0, up | 2 << 14, 0, -47, 0, up, 0
+        };
+        Mesh mesh = new Mesh(key, solid, new int[]{0, 2}, 32768 << 16, quads);
+        try (var tiles = new SgHeightTiles(cache)) {
+            tiles.begin(new Object(), sea);
+            SgHeightTiles.models(renderer, new Models(rows));
+            upload(renderer, mesh, true);
+            short[] expected = new short[64];
+            expected[0] = 1 << 3;
+            expected[60] = expected[62] = Short.MIN_VALUE;
+            expected[61] = -1;
+            expected[63] = -2; // opaque top at X=16
+            if (!Arrays.equals(expected, cache.seaMask(key))) throw new AssertionError("SGVK water coverage");
+            upload(renderer, new Mesh(key, solid, mesh.faceCounts(), mesh.packY()), true);
+            if (!Arrays.equals(new short[64], cache.seaMask(key))) throw new AssertionError("Stale water on dry tile");
+            upload(renderer, mesh, true);
+            SgHeightTiles.models(renderer, new Object());
+            if (!Arrays.equals(new short[64], cache.seaMask(key))) throw new AssertionError("Stale model water flags");
+        }
     }
 }

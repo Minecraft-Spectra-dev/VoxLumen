@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class SgTileDataMixin implements SgHeightTiles.Mesh {
     @Shadow public abstract long key();
     @Shadow public abstract int[] opaque();
+    @Shadow public abstract int[] translucent();
     @Shadow public abstract int[] faceCounts();
     @Shadow public abstract int packY();
 

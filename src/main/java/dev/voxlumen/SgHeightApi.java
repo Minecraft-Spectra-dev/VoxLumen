@@ -33,7 +33,7 @@ public final class SgHeightApi {
     static boolean supports(ModContainer mod) {
         if (!"0.1.0+mc26.4".equals(mod.getMetadata().getVersion().getFriendlyString())) return false;
         try {
-            return matches(mod, MESH, "isEmpty()Z", "key()J", "opaque()[I", "faceCounts()[I", "packY()I")
+            return matches(mod, MESH, "isEmpty()Z", "key()J", "opaque()[I", "translucent()[I", "faceCounts()[I", "packY()I")
                     && matches(mod, RENDERER, "putBiomes(J[B)V", "removeBiomes(J)V", "close()V", "packedOpaque()Z");
         } catch (IOException | RuntimeException | LinkageError ignored) {
             return false;

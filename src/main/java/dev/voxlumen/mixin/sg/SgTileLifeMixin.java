@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -15,6 +16,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class SgTileLifeMixin {
     @Unique private SgHeightTiles vl$heights;
     @Shadow public abstract boolean packedOpaque();
+
+    @Inject(method = "syncTables(Lmobius/sgvulkanite/p2a783ffa/CvKDNxALvq;Lmobius/sgvulkanite/p450d8cfc/CjEChPMJyI;"
+            + "Lmobius/sgvulkanite/p2a783ffa/CoMrYhAuEr;)V", at = @At("HEAD"), require = 0)
+    private void vl$models(@Coerce Object models, @Coerce Object biomes, @Coerce Object atlas, CallbackInfo ci) {
+        SgHeightTiles.models(this, models);
+    }
 
     @Inject(method = "putBiomes(J[B)V", at = @At("HEAD"), require = 0)
     private void vl$upload(long key, byte[] biomes, CallbackInfo ci) {

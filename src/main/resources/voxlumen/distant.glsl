@@ -62,7 +62,7 @@ void lodContact(ivec2 c,ivec2 size,vec3 p,float z,float pixel,inout Surface hit)
     float amount=0.;
     // Integrate only the lighting normal where a primary sample spans
     // multiple blocks. Keep the actual face for offsets and intersections.
-    float coverage=smoothstep(.7,1.9,pixel*float(size.y)/float(scene.dims.y));
+    float coverage=smoothstep(.7,1.9,pixel*float(size.y)/float(scene.dims.w));
     vec3 sum=vec3(0);
     float count=0.;
     const ivec2 ring[4]=ivec2[](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
@@ -81,50 +81,105 @@ void lodContact(ivec2 c,ivec2 size,vec3 p,float z,float pixel,inout Surface hit)
             vec3 v=lodFace(face,p);
             if(dot(v,p)>0.)v=-v;
             if(dot(v,n)<-.05)continue;
-            sum+=v;
-            count+=1.;
+            float w=1.-smoothstep(.25,1.,r2/(radius*radius));
+            sum+=w*v;
+            count+=w;
         }
     }
     float fade=1.-smoothstep(2.,8.,pixel);
     hit.ao*=1.-.16*amount*fade;
-    if(count>=3.)hit.normal=normalize(mix(n,sum/count,.65*fade*coverage));
+    if(count>0.)hit.normal=normalize(mix(n,sum/count,.65*fade*coverage*smoothstep(0.,3.,count)));
 
     vec3 light=scene.sun.y>=0. ? scene.sun.xyz : -scene.sun.xyz;
     if(dot(n,light)<=0. || scene.sun.w<=0.)return;
     // Short sunward depth tests catch thin ledges between proxy samples.
     // A foreground bank crossing the screen ray is not a local blocker.
     float reach=max(1.,1.25*pixel);
+    // A transparent front surface can hide an opaque ledge. Shadow
+    // tests must use the opaque layer's own grid, even at half resolution.
+    size=lodSize(true);
     ivec2 q;
     for(int i=1;i<=3;i++) {
         vec3 samplePoint=p+light*(float(i)*reach);
         if(!lodProject(samplePoint,size,q))break;
-        float other=lodZ(q,false);
+        float other=lodZ(q,true);
         float gap=dot(samplePoint,scene.forwardFar.xyz)-other;
         if(other<=0. || gap<=bias || gap>=reach*1.5)continue;
         vec3 delta=distantPoint(q,size,other)-p;
         // A depth fetch lands at the texel centre. A slope can therefore
         // be in front of the ray without crossing it. Fade partial coverage.
         float above=dot(delta,n);
-        if(above<=bias || (lodData(lodTexel(q,false))&7u)==6u)continue;
+        if(above<=bias || (lodData(lodTexel(q,true))&7u)==6u)continue;
         float occlusion=smoothstep(bias,bias+.5*pixel,min(gap,above))*(1.-smoothstep(.8,1.5,gap/reach));
         hit.reliefSun=min(hit.reliefSun,1.-occlusion*fade);
     }
 }
 
-// A camera miss may still be a first surface. Feed it to the same path as
-// the block mesh, before accumulating air, reflection or diffuse lighting.
-bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,inout Surface hit) {
+// An incoming tile can briefly expose the sea bed while SGVK changes
+// visibility. Only recover water attested by the uploaded full-detail tile.
+// A low terrain height alone is not evidence for a lake or an ocean.
+bool seaSurface(vec3 origin,vec3 d,float limit,out float t) {
+    if(scene.distantMode!=SG_MATERIALS || (scene.heights.w&1u)==0u || d.y>=-.001)return false;
+    t=(scene.seaLevel-1./9.-scene.cloudOrigin.z-origin.y)/d.y;
+    if(t<=BIAS || t+.2>=limit || t>scene.forwardFar.w+64.)return false;
+    vec3 p=origin+t*d;
+    if(scene.curve.x!=0.) {
+        vec2 q=p.xz+scene.curve.zw;
+        vec2 edge=q-clamp(q,vec2(-scene.curve.y),vec2(scene.curve.y));
+        float sag=dot(edge,edge)/scene.curve.x*.5;
+        if(abs(sag)>.25)return false;
+        t-=sag/d.y;
+        if(t<=BIAS || t+.2>=limit)return false;
+        p=origin+t*d;
+    }
+    float inner=max(0.,scene.forwardFar.w-24.);
+    if(dot(p,p)<inner*inner)return false;
+    ivec2 block=scene.weatherOrigin+ivec2(floor(scene.weatherOffset+p.xz));
+    uvec4 page=terrainPage(block,0);
+    if(page.w==0u)return false;
+    // 512 words of opaque tops and 32 words of 4x4 maxima, then 32 rows.
+    uint row=TerrainColumns(scene.heights.xy).words[page.w+544u+uint(block.y&31)];
+    return (row&(1u<<uint(block.x&31)))!=0u;
+}
+
+// Compare the first visible layer before committing a bed hit in the
+// overlap. Real near geometry wins at equal depth and in the interior.
+bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,bool found,inout Surface hit) {
     if(!lodEnabled() || !lodMaterials())return false;
+    if(found && (hit.distance<=scene.forwardFar.w || (hit.flags&(GLASS|HAND|DYNAMIC))!=0u))return false;
     ivec2 size=lodSize(false);
     vec2 uv=lodCameraUV(pixel);
     ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
     float z=lodZ(c,false);
-    if(z<=0. || !reachesSky(origin,d,scene.forwardFar.w))return false;
     float forward=dot(scene.forwardFar.xyz,d);
     if(forward<=0.)return false;
-    float t=(z-dot(origin,scene.forwardFar.xyz))/forward;
+    float t=z>0.?(z-dot(origin,scene.forwardFar.xyz))/forward:1.e9;
     if(t<=BIAS)return false;
     vec4 texel=lodTexel(c,false);
+    bool water=z>0. && (lodData(texel)&7u)==6u;
+    if(found && !water && scene.distantMode!=SG_MATERIALS)return false;
+    if(!found && !reachesSky(origin,d,scene.forwardFar.w))return false;
+    float sea;
+    if(!water && seaSurface(origin,d,found?min(t,hit.distance):t,sea)) {
+        // Use a nearby surface's biome tint when available. The recovered
+        // surface continues through the normal wave, reflection and bed paths.
+        vec4 tint=vec4(.25,.46,.89,62./255.);
+        ivec2 q;
+        vec3 p=origin+sea*d;
+        vec2 side=normalize(vec2(d.z,-d.x)+vec2(1.e-6,0.));
+        for(int i=0;i<2;i++) {
+            vec2 delta=side*(i==0?17.:-17.);
+            if(!lodProject(p+vec3(delta.x,0.,delta.y),size,q))continue;
+            vec4 adjacent=lodTexel(q,false);
+            if((lodData(adjacent)&7u)==6u && lodZ(q,false)>0.) {
+                tint=adjacent;
+                break;
+            }
+        }
+        lodSurface(tint,p,d,sea,hit);
+        return true;
+    }
+    if(z<=0. || (found && (!water || t+.2>=hit.distance)))return false;
     vec3 surface=distantPoint(c,size,z);
     lodSurface(texel,surface,d,t,hit);
     // Fractional scaling can still leave the ray off centre. Re-intersect

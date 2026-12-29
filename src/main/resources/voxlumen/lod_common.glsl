@@ -6,6 +6,13 @@ bool lodEnabled() { return (scene.effects&(1u<<15))!=0u; }
 bool lodMaterials() { return scene.distantMode==DH_MATERIALS || scene.distantMode==SG_MATERIALS; }
 bool lodOpaqueLayer() { return (scene.effects&(1u<<17))!=0u; }
 bool lodMesh() { return (scene.effects&(1u<<18))!=0u; }
+
+// Scene.select admits sections by centre plus a half diagonal. A camera
+// ray can reach the far corner of the same resident section, one full
+// diagonal beyond the nominal sphere. Do not clip it halfway through.
+float cameraRange() {
+    return scene.forwardFar.w+(lodEnabled() && lodMaterials()?28.:0.);
+}
 ivec2 lodSize(bool opaque) {
     return opaque && lodOpaqueLayer() ? textureSize(images[61],0) : textureSize(images[63],0);
 }
