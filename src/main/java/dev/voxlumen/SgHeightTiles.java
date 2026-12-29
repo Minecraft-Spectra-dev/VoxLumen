@@ -25,6 +25,7 @@ public final class SgHeightTiles implements AutoCloseable {
 
     private static final ThreadLocal<SgHeightTiles> DRAW = new ThreadLocal<>();
     private final DistantHeights cache;
+    private final DistantHeights.Residency residency;
     private final DistantFaces faces = new DistantFaces();
     private final Long2IntOpenHashMap masks = new Long2IntOpenHashMap();
     private List<?> published;
@@ -37,7 +38,10 @@ public final class SgHeightTiles implements AutoCloseable {
     private Mesh pending;
     private boolean failed;
 
-    SgHeightTiles(DistantHeights cache) { this.cache = cache; }
+    SgHeightTiles(DistantHeights cache) {
+        this.cache = cache;
+        residency = cache.retainVisible();
+    }
 
     void begin(Object world) {
         begin(world, world instanceof ClientLevel game ? game.getSeaLevel() : Integer.MIN_VALUE);
@@ -136,9 +140,10 @@ public final class SgHeightTiles implements AutoCloseable {
 
     public static void visible(Object source, List<?> opaque, long version, Object ghost) {
         var draw = DRAW.get();
-        if (draw == null || draw.renderer != source || draw.colors == null) return;
+        if (draw == null || draw.renderer != source) return;
         if (draw.published != opaque || draw.version != version) {
             draw.faces.beginList();
+            draw.residency.beginList();
             Object previous = null;
             for (int i = 0; i < opaque.size(); i++) {
                 if (!(opaque.get(i) instanceof Run run)) return;
@@ -147,17 +152,20 @@ public final class SgHeightTiles implements AutoCloseable {
                 previous = owner;
                 int width = run.width();
                 int level = Integer.numberOfTrailingZeros(width) - 5;
-                if (level < 0 || level > DistantFaces.MAX_LEVEL || width != 32 << level) continue;
+                if (level < 0 || level > 25 || width != 32 << level) continue;
                 long key = DistantHeights.key(run.ox() >> (5 + level), run.oz() >> (5 + level), level);
                 // transitionClock advances to the end of the fade, so outgoing
                 // quadrants in bits 4..7 are already absent from the raster.
                 int bits = draw.masks.get(key);
-                draw.faces.show(key, (bits | bits >>> 4) & 15);
+                int mask = (bits | bits >>> 4) & 15;
+                if (mask != 15) draw.residency.show(key);
+                if (level <= DistantFaces.MAX_LEVEL) draw.faces.show(key, mask);
             }
             draw.published = opaque;
             draw.version = version;
         }
-        draw.drawn = true;
+        draw.residency.restore();
+        draw.drawn = draw.colors != null;
     }
 
     DistantFaces visibleFaces() { return drawn ? faces : null; }

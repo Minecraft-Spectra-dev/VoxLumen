@@ -67,16 +67,16 @@ final class LodProbe implements AutoCloseable {
             Arrays.fill(heights.edit(LEFT), (short) 100);
             Arrays.fill(heights.edit(RIGHT), (short) 100);
         } else if (f == 2) heights.remove(LEFT);
-        if (f < 3) heights.write(frame, cmd);
-        else {
-            // A 3x1 ledge at y=-4, x=[-4,-1], z=[-318,-317] projects to
-            // just 0.13 pixels at focal length 3200. Only its BLAS can cast
-            // this shadow. The camera texture and height tiles omit the ledge.
+        heights.write(frame, cmd);
+        if (f >= 3) {
+            // Two 3x1 ledges at y=-4, x=[-4,-1] project to 0.13 pixels
+            // each. Only the BLAS contains them. The unrelated height pages
+            // above enable the projected mesh's 0.4-block exclusion here.
             scene.putFloat(12, W / 6400f).putFloat(28, H / 6400f);
             scene.putFloat(Frame.SUN_OFFSET, 0).putFloat(Frame.SUN_OFFSET + 4, .6f);
             scene.putFloat(Frame.CURVE, 6_371_000).putFloat(Frame.CURVE + 4, 128);
-            if (f == 3) faces.put(-1, -10, 0, new int[]{
-                    1 << 24 | (4096 - 4) << 10 | 2 << 5 | 28, RGB | (1 | 7 << 3) << 24, 2});
+            int top = 1 << 24 | (4096 - 4) << 10 | 28, color = RGB | (1 | 7 << 3) << 24;
+            if (f == 3) faces.put(-1, -10, 0, new int[]{top | 2 << 5, color, 2, top, color, 2});
             else faces.clear();
             frame.distant.faces(faces);
         }
@@ -89,19 +89,23 @@ final class LodProbe implements AutoCloseable {
 
     static void pixels(ByteBuffer output, int f) {
         if (f >= 3) {
-            // At (-2.35,-5.85,-320) the ray (0,.6,.8) crosses y=-4 at
-            // z=-317.53. One block higher it misses the back of the ledge.
+            // Rays (0,.6,.8) from the wall cross y=-4 at z=-317.53,
+            // -318.87 (the gap), and -319.93 (only 0.08 blocks away).
             int wall = output.getInt(4 * (49 * W + 168));
             int above = output.getInt(4 * (59 * W + 168));
+            int contact = output.getInt(4 * (67 * W + 168));
             int beside = output.getInt(4 * (49 * W + 196));
-            System.out.printf("LOD ledge %s | ABGR wall=%08x above=%08x beside=%08x%n",
-                    f == 3 ? "loaded" : "removed", wall, above, beside);
+            System.out.printf("LOD ledge %s | ABGR wall=%08x above=%08x contact=%08x beside=%08x%n",
+                    f == 3 ? "loaded" : "removed", wall, above, contact, beside);
             for (int shift = 0; shift < 24; shift += 8) {
                 int lit = beside >>> shift & 255, target = wall >>> shift & 255;
                 if (lit < 60 || Math.abs(lit - (above >>> shift & 255)) > 4)
                     throw new AssertionError("LOD ledge shadow outside its projected bounds");
                 if (f == 3 ? target + 40 > lit : Math.abs(target - lit) > 4)
                     throw new AssertionError(f == 3 ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
+                int close = contact >>> shift & 255;
+                if (f == 3 ? close + 40 > lit : Math.abs(close - lit) > 4)
+                    throw new AssertionError(f == 3 ? "Skipped short LOD shadow" : "Stale short LOD shadow");
             }
             return;
         }

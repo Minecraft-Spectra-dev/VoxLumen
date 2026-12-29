@@ -1,5 +1,8 @@
 package dev.voxlumen;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+
+import java.util.ArrayList;
 import java.util.Arrays;
 
 /** Synthetic SGVK records. The offline suite does not need the optional mod. */
@@ -8,6 +11,7 @@ final class SgHeightChecks {
         Mesh(long key, int[] opaque, int[] faceCounts, int packY) { this(key, opaque, faceCounts, packY, null); }
     }
     private record Models(int[] gpu) {}
+    private record Run(int ox, int oz, int width, Object owner) implements SgHeightTiles.Run {}
 
     private static void upload(Object renderer, Mesh mesh, boolean packed) {
         SgHeightTiles.note(mesh, false);
@@ -16,6 +20,7 @@ final class SgHeightChecks {
 
     static void run() {
         seaSurface();
+        residency();
         var cache = new DistantHeights();
         Object world = new Object(), renderer = new Object();
         int tx = -19, tz = 7, level = 3;
@@ -75,6 +80,69 @@ final class SgHeightChecks {
         SgHeightTiles.note(packed, false);
         if (cache.get(key) != null || SgHeightTiles.upload(renderer, id, true) != null)
             throw new AssertionError("SGVK observer escaped draw scope");
+    }
+
+    private static void residency() {
+        var cache = new DistantHeights();
+        var renderer = new Object();
+        var ghost = new Object();
+        try (var tiles = new SgHeightTiles(cache)) {
+            tiles.begin(new Object());
+            SgHeightTiles.models(renderer, new Object());
+            var runs = new ArrayList<Run>();
+            // No face atlas is available, but the height pages are still usable.
+            long first = DistantHeights.key(-11, 30, 0);
+            long coarse = DistantHeights.key(-1, 0, 6);
+            short[] top = cache.edit(first);
+            top[0] = -150;
+            top[1] = 104; // 254 above the minimum, alongside empty columns
+            short[] expected = top.clone();
+            cache.seaMask(first)[7] = 33;
+            runs.add(new Run(-352, 960, 32, new Object()));
+            short[] cliff = cache.edit(coarse);
+            cliff[15] = -300;
+            cliff[16] = 300;
+            runs.add(new Run(-2048, 0, 2048, new Object()));
+            for (int i = 0; i < 80; i++) {
+                long key = DistantHeights.key(i, 1, 0);
+                cache.edit(key)[6] = (short) (70 + i);
+                cache.seaMask(key)[1] = 7;
+                runs.add(new Run(i * 32, 32, 32, i == 0 ? ghost : new Object()));
+            }
+            // Force the original pages out while keeping SGVK's meshes live.
+            for (int i = 0; i < DistantHeights.CAPACITY; i++)
+                cache.edit(DistantHeights.key(i, 2, 0))[0] = 42;
+            if (cache.get(first) != null) throw new AssertionError("SGVK eviction fixture");
+            var masks = new Long2IntOpenHashMap();
+            masks.put(DistantHeights.key(1, 1, 0), 15);
+            SgHeightTiles.masks(renderer, masks);
+            SgHeightTiles.visible(renderer, runs, 1, ghost);
+            if (!Arrays.equals(cache.get(first), expected) || cache.seaMask(first)[7] != 33
+                    || cache.get(coarse)[15] != -300 || cache.get(coarse)[16] != 300)
+                throw new AssertionError("Lost visible SGVK height or water");
+            long last = DistantHeights.key(79, 1, 0);
+            if (cache.get(last) != null) throw new AssertionError("Unbounded SGVK restore batch");
+            long gone = DistantHeights.key(77, 1, 0), fresh = DistantHeights.key(78, 1, 0);
+            tiles.remove(renderer, gone);
+            cache.edit(fresh)[6] = 9;
+            cache.clearSea();
+            SgHeightTiles.visible(renderer, runs, 1, ghost);
+            if (cache.get(last)[6] != 149 || cache.seaMask(last)[1] != 0
+                    || cache.get(gone) != null || cache.get(fresh)[6] != 9
+                    || cache.get(DistantHeights.key(0, 1, 0)) != null || cache.get(DistantHeights.key(1, 1, 0)) != null)
+                throw new AssertionError("SGVK page replayed stale data or hidden geometry");
+            // A long upload burst must not evict the published working set.
+            for (int i = 0; i < DistantHeights.CAPACITY; i++)
+                cache.edit(DistantHeights.key(i, 3, 0))[0] = 43;
+            if (!Arrays.equals(cache.get(first), expected) || cache.get(last)[6] != 149
+                    || cache.get(DistantHeights.key(DistantHeights.CAPACITY - 1, 3, 0))[0] != 43)
+                throw new AssertionError("Lost protected or off-screen SGVK caster");
+            tiles.begin(new Object());
+            SgHeightTiles.models(renderer, new Object());
+            SgHeightTiles.visible(renderer, runs, 1, ghost);
+            if (cache.get(first) != null || cache.get(last) != null)
+                throw new AssertionError("Restored SGVK page from a previous world");
+        }
     }
 
     private static void seaSurface() {

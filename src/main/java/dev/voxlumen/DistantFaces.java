@@ -15,15 +15,23 @@ import java.util.Comparator;
  * including their parts outside the image. All calls run on the render thread.
  */
 final class DistantFaces {
-    private static final int CACHE_BYTES = 48 << 20, MAX_TILES = 64, MAX_FACES = 49152;
+    private static final int MAX_TILES = 64, MAX_FACES = 49152;
     // Matches the open-addressed table in lod_mesh.comp. Each bucket points
     // to one tile's column offsets, followed by the face spans in each column.
     static final int BUCKETS = 128, HEADER = BUCKETS * 4, MAX_WORDS = (2 << 20) / Integer.BYTES;
     static final int MAX_LEVEL = 5;
     private final Long2ObjectLinkedOpenHashMap<Entry> tiles = new Long2ObjectLinkedOpenHashMap<>();
     private final ObjectArrayList<Entry> visible = new ObjectArrayList<>();
-    private int bytes;
+    // Upload churn and camera reuse have different lifetimes. Keep recently
+    // traced tiles until other *traced* geometry replaces them. Walking the
+    // whole LOD draw list must not evict the wall we just looked at.
+    private final Long2ObjectLinkedOpenHashMap<Entry> traced = new Long2ObjectLinkedOpenHashMap<>();
+    private final int capacity;
+    private int bytes, tracedBytes;
     private long list;
+
+    DistantFaces() { this(48 << 20); }
+    DistantFaces(int capacity) { this.capacity = capacity; }
 
     // Keep a dense draw list. At world-border distances the resident cache
     // can contain thousands of entries outside the current view.
@@ -48,6 +56,7 @@ final class DistantFaces {
 
     private void discard(Entry old) {
         bytes -= old.bytes();
+        if (traced.remove(old.key()) != null) tracedBytes -= old.bytes();
         if (old.list != list) return;
         var last = visible.pop();
         if (last != old) {
@@ -63,9 +72,10 @@ final class DistantFaces {
 
     void clear() {
         tiles.clear();
+        traced.clear();
         visible.clear();
         list = 0;
-        bytes = 0;
+        bytes = tracedBytes = 0;
     }
 
     void put(int x, int z, int level, int[] records) {
@@ -83,8 +93,28 @@ final class DistantFaces {
         trim();
     }
 
+    private void keep(Entry entry) {
+        if (traced.getAndMoveToLast(entry.key()) == null) {
+            traced.put(entry.key(), entry);
+            tracedBytes += entry.bytes();
+        }
+    }
+
     private void trim() {
-        while (bytes > CACHE_BYTES) discard(tiles.removeFirst());
+        // Return older selections to compact storage. Limit protection to
+        // one third of the same budget so new terrain can always enter.
+        while (tracedBytes > capacity / 3) {
+            Entry entry = traced.removeFirst();
+            tracedBytes -= entry.bytes();
+            bytes -= entry.mesh.words() * Integer.BYTES;
+            entry.mesh = null;
+            tiles.getAndMoveToLast(entry.key());
+        }
+        while (bytes > capacity) {
+            long key = tiles.firstLongKey();
+            if (traced.containsKey(key)) tiles.getAndMoveToLast(key);
+            else discard(tiles.removeFirst());
+        }
     }
 
     // Retain compact records for resident terrain. Expand the lookup table
@@ -212,10 +242,11 @@ final class DistantFaces {
             count = quads = levels = 0;
             words = HEADER;
             float tanX = scene.getFloat(12), tanY = scene.getFloat(28), near = scene.getFloat(44);
-            // Beyond this depth, a single ray-mesh cell already covers one
-            // or more blocks. Retain the projected mesh at those distances.
-            double range = rows / (2.0 * tanY);
-            if (source == null || source.visible.isEmpty() || tanY <= 0 || range <= near) return 0;
+            // A shadow can occupy multiple display pixels even if its caster
+            // fits between rows of the projection grid. Use the output footprint
+            // and the provider's actual horizontal cell size at each level.
+            if (source == null || source.visible.isEmpty() || tanY <= 0) return 0;
+            double range = Math.max(rows, scene.getInt(Frame.DIMENSIONS + 12)) / (2.0 * tanY);
             double eyeX = (double) scene.getInt(Frame.WEATHER_OFFSET + 16) + scene.getFloat(Frame.WEATHER_OFFSET + 24);
             double eyeZ = (double) scene.getInt(Frame.WEATHER_OFFSET + 20) + scene.getFloat(Frame.WEATHER_OFFSET + 28);
             double eyeY = scene.getFloat(Frame.VIEW_BYTES - 56);
@@ -240,7 +271,7 @@ final class DistantFaces {
                 }
                 double depth = forward.dot(x, y, z);
                 double padding = forward.extent(half, vertical) + 2;
-                if (depth - padding <= near || depth - padding > range) continue;
+                if (depth - padding <= near || depth - padding > range * (1 << tile.level)) continue;
                 double dx = Math.max(0, Math.abs(right.dot(x, y, z)) - right.extent(half, vertical));
                 double dy = Math.max(0, Math.abs(up.dot(x, y, z)) - up.extent(half, vertical));
                 if (dx > (depth + padding)*tanX + 8 || dy > (depth + padding)*tanY + 8) continue;
@@ -254,6 +285,7 @@ final class DistantFaces {
                 int mask = entry.mask;
                 if (mask == 0 && quads + entry.records.length / 3 > MAX_FACES) continue;
                 if (entry.mesh == null || entry.mesh.mask != mask) {
+                    if (source.traced.remove(entry.key()) != null) source.tracedBytes -= entry.bytes();
                     source.bytes -= entry.bytes();
                     entry.mesh = new Tile(entry.x, entry.z, entry.level, mask, entry.records);
                     source.bytes += entry.bytes();
@@ -261,7 +293,7 @@ final class DistantFaces {
                 Tile tile = entry.mesh;
                 int size = tile.faces.length / 4;
                 if (size == 0 || quads + size > MAX_FACES || words + tile.words() > MAX_WORDS) continue;
-                source.tiles.getAndMoveToLast(entry.key());
+                source.keep(entry);
                 chosen[count++] = tile;
                 levels |= 1 << tile.level;
                 quads += size;

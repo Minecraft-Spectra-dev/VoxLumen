@@ -327,8 +327,11 @@ uint shadowFlags(uint owner) {
 // One unordered shadow query, shared by surface lights and participating
 // media. Glass is not a committed hit: a wall or cutout behind it must still
 // be able to block the entire beam. Geometry-only probes skip the tint.
-vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags) {
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
     if(limit<2*BIAS)return vec3(1);
+    // The projected patches and exact block faces share one opaque BLAS.
+    // Inspect candidates only for sun rays that need a proxy exclusion.
+    if(proxyMin>BIAS)flags|=gl_RayFlagsNoOpaqueEXT;
     rayQueryEXT q;
     rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     vec3 tint=vec3(1);
@@ -336,6 +339,16 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        if(proxyMin>BIAS && group==0u) {
+            uvec4 entry=scene.objects[id];
+            if((entry.z&0x80000000u)!=0u) {
+                if(rayQueryGetIntersectionTEXT(q,false)<proxyMin &&
+                   Vertices(entry.xy).v[(prim>>1)*4u].u>=0.)continue;
+                return vec3(0);
+            }
+            // A nonempty opaque prefix still blocks the sun at any distance.
+            if(entry.z!=0u)return vec3(0);
+        }
         uint material=candidateMaterial(id,group,prim);
         if((owner>>12)==id && owner!=NO_OWNER && ownerOf(id,material)==owner)continue;
         if((material&GLASS)!=0u) {
@@ -354,6 +367,9 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
     if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT)return vec3(0);
     if(!color || all(equal(tint,vec3(1))))return tint;
     return glassTransmission(tint);
+}
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags) {
+    return beamFilter(p,d,limit,owner,mask,color,flags,0.);
 }
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask) {
     return beamFilter(p,d,limit,owner,mask,true,shadowFlags(owner));

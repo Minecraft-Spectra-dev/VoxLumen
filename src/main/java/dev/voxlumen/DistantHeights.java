@@ -1,6 +1,9 @@
 package dev.voxlumen;
 
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -25,6 +28,7 @@ final class DistantHeights implements AutoCloseable {
     private byte[] finest;
     private int levels, highest;
     private boolean changed;
+    private Residency residency;
     private Gpu device;
     private Gpu.Buffer mirror;
 
@@ -39,6 +43,100 @@ final class DistantHeights implements AutoCloseable {
         return slot < 0 ? null : pages[slot];
     }
 
+    // Most pages fit in a byte per column. Zero represents a missing top.
+    // Preserve the full signed heights for cliffs exceeding the local range.
+    private static final class Saved {
+        final short low;
+        final byte[] delta;
+        final short[] full;
+        short[] sea;
+
+        Saved(short[] page, short[] sea) {
+            this.sea = sea;
+            short min = Short.MAX_VALUE, max = Short.MIN_VALUE;
+            for (short y : page) {
+                if (y != Short.MIN_VALUE && y < min) min = y;
+                if (y > max) max = y;
+            }
+            low = min;
+            if (max - min > 254) {
+                full = page.clone();
+                delta = null;
+            } else {
+                full = null;
+                delta = new byte[SIZE];
+                for (int i = 0; i < SIZE; i++)
+                    if (page[i] != Short.MIN_VALUE) delta[i] = (byte) (page[i] - min + 1);
+            }
+        }
+
+        int bytes() { return (full == null ? SIZE : 2 * SIZE) + 2 * SEA; }
+
+        void restore(short[] page) {
+            if (full != null) System.arraycopy(full, 0, page, 0, SIZE);
+            else for (int i = 0; i < SIZE; i++)
+                page[i] = delta[i] == 0 ? Short.MIN_VALUE : (short) (low + (delta[i] & 255) - 1);
+        }
+    }
+
+    // SGVK can reuse a previously uploaded mesh without another upload callback.
+    // Keep its displaced pages on the CPU, separate from the GPU working set.
+    final class Residency {
+        private static final int LIMIT = 32 << 20, RESTORE_BATCH = 64;
+        private final Long2ObjectLinkedOpenHashMap<Saved> saved = new Long2ObjectLinkedOpenHashMap<>();
+        private final LongOpenHashSet visible = new LongOpenHashSet();
+        private final LongArrayList missing = new LongArrayList();
+        private int bytes, next;
+
+        void beginList() {
+            visible.clear();
+            missing.clear();
+            next = 0;
+        }
+
+        void show(long key) {
+            // Reserve space for hidden casters and incoming uploads even if
+            // the provider's draw list exceeds the entire GPU cache.
+            if (visible.size() >= CAPACITY * 3 / 4 || !visible.add(key)) return;
+            if (slots.getAndMoveToLast(key) < 0 && saved.getAndMoveToLast(key) != null) missing.add(key);
+        }
+
+        private Saved forget(long key) {
+            var page = saved.remove(key);
+            if (page != null) bytes -= page.bytes();
+            return page;
+        }
+
+        private int displace() {
+            while (visible.contains(slots.firstLongKey())) slots.getAndMoveToLast(slots.firstLongKey());
+            long key = slots.firstLongKey();
+            int slot = slots.removeFirstInt();
+            var page = new Saved(pages[slot], water[slot]);
+            water[slot] = null;
+            saved.put(key, page);
+            bytes += page.bytes();
+            while (bytes > LIMIT) bytes -= saved.removeFirst().bytes();
+            return slot;
+        }
+
+        void restore() {
+            int end = Math.min(next + RESTORE_BATCH, missing.size());
+            while (next < end) {
+                long key = missing.getLong(next++);
+                var page = forget(key);
+                if (page == null) continue; // unloaded or superseded by a fresh upload
+                short[] target = edit(key);
+                page.restore(target);
+                water[slots.get(key)] = page.sea;
+            }
+        }
+    }
+
+    Residency retainVisible() {
+        if (residency == null) residency = new Residency();
+        return residency;
+    }
+
     short[] edit(long key) {
         int slot = slots.getAndMoveToLast(key);
         if (slot < 0) {
@@ -46,7 +144,9 @@ final class DistantHeights implements AutoCloseable {
                 pages = new short[CAPACITY][];
                 water = new short[CAPACITY][];
             }
-            slot = slots.size() == CAPACITY ? slots.removeFirstInt() : used.nextClearBit(0);
+            if (residency != null) residency.forget(key);
+            if (slots.size() < CAPACITY) slot = used.nextClearBit(0);
+            else slot = residency == null ? slots.removeFirstInt() : residency.displace();
             slots.put(key, slot);
             used.set(slot);
             changed = true;
@@ -66,6 +166,7 @@ final class DistantHeights implements AutoCloseable {
     }
 
     void clearSea() {
+        if (residency != null) for (Saved page : residency.saved.values()) page.sea = null;
         for (int i = used.nextSetBit(0); i >= 0; i = used.nextSetBit(i + 1)) {
             if (water[i] == null) continue;
             water[i] = null;
@@ -74,6 +175,7 @@ final class DistantHeights implements AutoCloseable {
     }
 
     void remove(long key) {
+        if (residency != null) residency.forget(key);
         int slot = slots.remove(key);
         if (slot < 0) return;
         used.clear(slot);
@@ -82,6 +184,11 @@ final class DistantHeights implements AutoCloseable {
     }
 
     void clear() {
+        if (residency != null) {
+            residency.beginList();
+            residency.saved.clear();
+            residency.bytes = 0;
+        }
         slots.clear();
         dirty.clear();
         used.clear();

@@ -89,5 +89,26 @@ final class DistantFacesChecks {
         check(frame.plan(source, view, 192) == 3, "One draw per tile after parent eviction");
         source.remove(child);
         check(frame.plan(source, view, 192) == 0, "Eviction removes the relocated child");
+
+        // At a normal 90 degree vertical FOV, 192 projection rows alone
+        // would reject the entire domain outside an 8-chunk render distance.
+        view.putFloat(12, 16f/9f).putFloat(28, 1).putInt(Frame.DIMENSIONS + 12, 1080);
+        source.clear();
+        source.put(-1, -1, 0, records);
+        source.put(-1, 8, 1, parent);
+        check(frame.plan(source, view, 192) == 6 && frame.levels() == 3, "Resolved full and coarse shadow casters");
+
+        // A turn away and back is not a mesh upload. SGVK can keep drawing
+        // the same data after a full cache of unrelated offscreen uploads.
+        var churn = new DistantFaces(16384);
+        churn.put(-1, -1, 0, records);
+        check(frame.plan(churn, view, 192) == 3, "Initial wall under memory pressure");
+        churn.beginList();
+        for (int i = 0; i < 700; i++) churn.put(200 + i, 20, 0, records);
+        churn.beginList();
+        churn.show(child, 0);
+        check(frame.plan(churn, view, 192) == 3, "Revisited wall lost its secondary surfaces");
+        churn.remove(child);
+        check(frame.plan(churn, view, 192) == 0, "Retention must respect provider unload");
     }
 }

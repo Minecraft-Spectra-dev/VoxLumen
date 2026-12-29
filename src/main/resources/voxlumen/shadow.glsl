@@ -124,13 +124,12 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
     float limit=sunRayExtent(p,l);
     mask=sunRayMask(mask);
-    // Coarse LOD quads may extend through the true receiver near a step.
-    // The height test above starts at the true surface. Only move the mesh
-    // test, within the contact pass's reach and outside the vanilla sphere.
-    if(!indirect && scene.lodShift.z>0. && scene.heights.w!=0u && dot(p,p)>scene.forwardFar.w*scene.forwardFar.w) {
+    // The screen mesh can extend a step through its receiver. Keep the
+    // original ray origin for real faces, including on a diffuse bounce.
+    float proxyMin=0.;
+    if((mask&32u)!=0u && scene.lodShift.z>0. && scene.heights.w!=0u && dot(p,p)>scene.forwardFar.w*scene.forwardFar.w) {
         float cell=2.*scene.upY.w*dot(p,scene.forwardFar.xyz)*scene.lodShift.z;
-        float skip=max(0.,min(cell,min(3.,length(p)-scene.forwardFar.w)));
-        p+=skip*l;
+        proxyMin=min(cell,min(3.,length(p)-scene.forwardFar.w));
     }
     // Resolve averages indirect samples over pixels and frames. Draw one
     // point from its 16-point disk, or use the centre for a hard shadow.
@@ -146,7 +145,7 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
             int j=stochastic?int(random01()*16):(k<3?taps-3+k:k-3);
             d=normalize(l+diskOffset(l,j,stochastic?16:taps,radius));
         }
-        vec3 v=beamFilter(p,d,limit,mask);
+        vec3 v=beamFilter(p,d,limit,NO_OWNER,mask,true,gl_RayFlagsTerminateOnFirstHitEXT,proxyMin);
         if(taps==1)return v;
         if(k==0)first=v;
         else if(k<3)same=same && all(equal(v,first));
