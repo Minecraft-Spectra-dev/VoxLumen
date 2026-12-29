@@ -1560,6 +1560,22 @@ public final class Checks {
         ids=cellIds(lights,data,0);
         check(ids[0]==0 && ids[1]<=3 && ids[127]>253,"Held light or half the lava surface missing");
 
+        // Keep the light in one home section while it crosses the exact
+        // 15-block receiver boundary. Empty cells must lose their old ids.
+        for(float eye:new float[]{-15.25f,-15f,-14.75f,-14.5f,-15f,-14.5f}) {
+            lights.reset(1,eye,0,0);
+            lights.hand(new Geometry.Light(0,.5f,.5f,4,1,1,1,0));
+            for(int i=0;i<64;i++)lights.add(red,80-eye,0,i&15);
+            ids=cellIds(lights,data,0);
+            check(eye>-15 ? ids.length==1 && ids[0]==0 : ids.length==0,"Moving light crossed a receiver boundary");
+        }
+
+        // A single receiver may contain every source before compaction.
+        lights.reset();
+        lights.section(Collections.nCopies(LightGrid.LIMIT,red),0,0,0,0);
+        ids=cellIds(lights,data,0);
+        check(ids.length==128 && ids[0]==128 && ids[127]==32640,"Full receiver overflowed its light count");
+
         // A world above the global storage limit must still reach the last sparse section.
         lights.reset();
         var filled=new ArrayList<Geometry.Light>();
