@@ -10,6 +10,7 @@ final class Kernels implements AutoCloseable {
     final long descriptors, layout, sampler, trace, indirect, local, resolve, exposure, precipitation, upscale, clouds, noiseSampler;
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
+    private int weatherBytes;
     private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, torch, lodMesh, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
@@ -672,11 +673,16 @@ final class Kernels implements AutoCloseable {
         initializeNoise(cmd);
         images.output.transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
         int bytes = Volumetrics.bytes(view);
-        boolean replaced = weatherMap == null || weatherMap.bytes < bytes || (reset && weatherMap.bytes > bytes);
-        if (replaced) {
-            var old = weatherMap;
-            weatherMap = gpu.buffer(bytes, Gpu.STORAGE);
-            if (old != null) gpu.later(old::close);
+        // Keep the history invalidation boundary separate from spare space.
+        boolean refreshSky = reset || bytes > weatherBytes;
+        if (refreshSky) {
+            int capacity = Volumetrics.capacity(view, gpu.maxStorage);
+            if (weatherMap == null || weatherMap.bytes < capacity || (reset && weatherMap.bytes > capacity)) {
+                var old = weatherMap;
+                weatherMap = gpu.buffer(capacity, Gpu.STORAGE);
+                if (old != null) gpu.later(old::close);
+            }
+            weatherBytes = bytes;
         }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
         images.planDebug((view.getInt(Frame.EFFECTS) & Frame.STAGE_DEBUG) != 0);
@@ -687,7 +693,7 @@ final class Kernels implements AutoCloseable {
         // Sky view is parameterized relative to the sun. Camera rotation and
         // solar azimuth are free, and the table is independent of cloud cover.
         float sunY=view.getFloat(Frame.SUN_OFFSET+4), altitude=view.getFloat(Frame.VIEW_BYTES-56);
-        if (replaced) lastSunY=Float.NaN;
+        if (refreshSky) lastSunY=Float.NaN;
         if (view.getFloat(Frame.SKY_OFFSET+12) >= .5f &&
                 (reset || sunY!=lastSunY || Math.abs(altitude-lastAltitude)>1)) {
             dispatch(cmd, atmosphere, Volumetrics.SKY_WIDTH, Volumetrics.SKY_HEIGHT);
@@ -696,7 +702,7 @@ final class Kernels implements AutoCloseable {
             lastAltitude=altitude;
         }
         frame.mark(cmd, FrameStats.Stage.SKY);
-        int stride = cloudHistory.stride(view, reset || replaced);
+        int stride = cloudHistory.stride(view, refreshSky);
         int focusWidth = cloudHistory.focusUpdate(view, stride);
         if (stride > 0 || focusWidth > 0) {
             int side = (int) view.getFloat(CloudHistory.SIDE);

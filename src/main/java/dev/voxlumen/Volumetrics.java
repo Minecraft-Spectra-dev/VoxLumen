@@ -58,6 +58,15 @@ final class Volumetrics {
         view.putInt(GRID,w).putInt(GRID+4,h);
     }
 
+    // Reserve the zoom view with the sky, without changing shader offsets
+    // or displacing either the cloud hemispheres or the scattering grid.
+    static int capacity(ByteBuffer view,int maxStorage) {
+        int bytes=bytes(view);
+        if(CloudHistory.focusPixels(view)>0)return bytes; // Already planned, or out of space.
+        int extra=8*CloudHistory.focusCapacity(view);
+        return extra<=maxStorage-bytes ? bytes+extra : bytes;
+    }
+
     static int bytes(ByteBuffer view) {
         return 8*(view.getInt(GRID+12)+view.getInt(GRID)*view.getInt(GRID+4)*(1+view.getInt(GRID+8)));
     }

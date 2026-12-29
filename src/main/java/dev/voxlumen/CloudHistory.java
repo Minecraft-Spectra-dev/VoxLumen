@@ -46,9 +46,14 @@ final class CloudHistory {
     // Zoom magnifies only the camera cone. Leave both hemispheres and
     // the air grid intact and use spare storage for at most half a hemisphere.
     static int focusPixels(ByteBuffer scene) {
-        int side=(int)scene.getFloat(SIDE);
         float tanX=scene.getFloat(12),tanY=scene.getFloat(28);
-        if(side==0 || tanX<=0 || tanY<=0 || tanY>=.625f || tanX>=1.25f)return 0;
+        if(tanX<=0 || tanY<=0 || tanY>=.625f || tanX>=1.25f)return 0;
+        return focusCapacity(scene);
+    }
+
+    static int focusCapacity(ByteBuffer scene) {
+        int side=(int)scene.getFloat(SIDE);
+        if(side==0)return 0;
         int height=side/2;
         int w=scene.getInt(Frame.DIMENSIONS+8), h=scene.getInt(Frame.DIMENSIONS+12);
         if(w<=0 || h<=0)return 0;
