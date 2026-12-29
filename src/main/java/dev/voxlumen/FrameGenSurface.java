@@ -63,7 +63,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
     private int pendingAsyncSlot, pendingOutputCount;
     private long pendingReadyTimeline;
     private long nativeReady, nativeValue;
-    private boolean nativeAsync, nativeUnavailable;
+    private boolean nativeAsync, nativeUnavailable, reconstructed;
 
     private volatile SurfaceException eatenException;
     private volatile boolean swapchainSuboptimal, swapchainOutOfDate;
@@ -344,7 +344,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         pendingAsyncSession = null;
         pendingReadyTimeline = 0L;
         pendingStageSeqs[0] = 0L;
-        if (nativeAsync) pacer.nativeAcquired(nativeValue);
+        if (nativeAsync) pacer.nativeAcquired(nativeValue, reconstructed);
         nativeAsync = false;
     }
 
@@ -499,8 +499,9 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             }
         }
         var config = Config.current();
+        // Reconstruction precedes the same final blit and semaphore signal
+        // as native resolution. Both can overlap presentation with recording.
         if (FrameGen.consumeNativeWorld() && session == null && config.frameGen() == FrameGen.Backend.OFF && !fifoMode
-                && (config.upscaler() == Upscaler.Backend.NATIVE || config.reconstruction() == Reconstruction.NATIVE)
                 && maxSimultaneousAcquire > 1 && presentQueue.address() != device.graphicsQueue().vkQueue().address()) {
             if (nativeReady == 0L && !nativeUnavailable) {
                 try {
@@ -512,6 +513,7 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             }
             if (nativeReady != 0L) {
                 nativeAsync = true;
+                reconstructed = config.upscaler() != Upscaler.Backend.NATIVE && config.reconstruction() != Reconstruction.NATIVE;
                 pendingReadyTimeline = nativeReady;
                 pendingStageSeqs[0] = ++nativeValue;
             }
@@ -538,6 +540,10 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
             asyncSession.graphicsSubmitted();
             count = acquireBatch(pendingOutputCount);
         }
+        // Submit graphics on its own queue while the worker waits for the
+        // previous blit. Only the handoff to that worker needs to wait for
+        // the previous present to return, keeping one image in its care.
+        if (nativeAsync && reconstructed) pacer.awaitCapacity(0);
         if (count == 1 && !nativeAsync && pacer.hasPending()) pacer.flushAndWait();
         long frameId = Reflex.claimFrameId();
         // The game's present ends when work is handed off. VK_NV_low_latency2 attributes every

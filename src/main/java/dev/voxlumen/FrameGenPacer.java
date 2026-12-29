@@ -82,6 +82,7 @@ final class FrameGenPacer implements AutoCloseable {
     private Thread worker;
     private volatile boolean flushing, closed;
     private volatile long acquiredAfterNative;
+    private long waitForGraphics;
     private boolean busy, failed;
 
     boolean takeFailure() {
@@ -344,11 +345,11 @@ final class FrameGenPacer implements AutoCloseable {
         return ok;
     }
 
-    // The native worker and the next acquire share the WSI lock. Let the
-    // render thread claim its next image first, then submit the present while
-    // it prepares graphics. Waiting for GPU completion here on every frame
-    // can let a second graphics submit overtake us and bunch up two presents.
-    void nativeAcquired(long sequence) {
+    // Native frames can enter WSI after acquire. For reconstructed frames
+    // the render thread can also record the next frame while we wait for
+    // its predecessor's blit, outside the driver presentation lock.
+    void nativeAcquired(long sequence, boolean reconstructed) {
+        if (reconstructed) waitForGraphics = sequence;
         acquiredAfterNative = sequence;
         if (worker != null) LockSupport.unpark(worker);
     }
@@ -358,14 +359,13 @@ final class FrameGenPacer implements AutoCloseable {
         long deadline = System.nanoTime() + 4_000_000L;
         while (acquiredAfterNative < sequence && !shouldExpedite()) {
             long left = deadline - System.nanoTime();
-            if (left <= 0L) {
-                // Paused, capped or minimized: there may be no next acquire.
-                // The binary present semaphore always protects the image.
-                timelineSync.waitValue(b.readyTimeline, sequence, 500_000_000L);
-                return;
-            }
+            if (left <= 0L) break;
             LockSupport.parkNanos(left);
         }
+        // Paused or minimized clients may have no next acquisition. The
+        // binary semaphore protects the image even on timeout.
+        if (acquiredAfterNative < sequence || waitForGraphics == sequence)
+            timelineSync.waitValue(b.readyTimeline, sequence, 500_000_000L);
     }
 
     private void processBatch(Batch b, boolean waited) {
