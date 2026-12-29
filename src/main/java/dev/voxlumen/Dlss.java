@@ -12,6 +12,7 @@ final class Dlss implements Upscaler {
     final RenderSize input;
     final Reconstruction mode;
     private final Backend backend;
+    private final DlssPreset preset;
     private final boolean rayReconstruction;
     private final StorageImage[] resources;
     private final long[] ids;
@@ -21,8 +22,14 @@ final class Dlss implements Upscaler {
     private boolean first = true, failed;
 
     Dlss(Gpu gpu, long mainSetLayout, Backend backend, Reconstruction mode, int width, int height) throws IOException {
+        this(gpu, mainSetLayout, backend, mode, width, height, DlssPreset.AUTO);
+    }
+
+    Dlss(Gpu gpu, long mainSetLayout, Backend backend, Reconstruction mode, int width, int height,
+         DlssPreset preset) throws IOException {
         this.gpu = gpu;
         this.backend = backend;
+        this.preset = preset;
         this.rayReconstruction = backend == Backend.DLSS_RR;
         this.mode = mode;
         this.width = width;
@@ -32,7 +39,7 @@ final class Dlss implements Upscaler {
         this.ids = new long[count * 2];
         try (var s = MemoryStack.stackPush()) {
             int[] size = new int[2];
-            handle = Ngx.startUpscale(gpu, backend, mode, width, height, size);
+            handle = Ngx.startUpscale(gpu, backend, mode, width, height, preset, size);
             if (handle == 0) throw new IOException("NGX did not return a session");
             input = new RenderSize(size[0], size[1]);
             int[] formats = rayReconstruction
@@ -144,8 +151,8 @@ final class Dlss implements Upscaler {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, finish);
             vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
             if (first) {
-                Config.LOG.info("VoxLumen | {} | NGX evaluate OK | {}x{} -> {}x{}",
-                        label(), input.width(), input.height(), width, height);
+                Config.LOG.info("VoxLumen | {} | NGX evaluate OK | {}x{} -> {}x{} | preset hint={}",
+                        label(), input.width(), input.height(), width, height, preset);
             }
             first = false;
             return true;

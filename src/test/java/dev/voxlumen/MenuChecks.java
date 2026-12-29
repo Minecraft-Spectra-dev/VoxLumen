@@ -56,6 +56,22 @@ public final class MenuChecks {
     public static Config current() { return saved; }
     public static boolean isApplied(Config value) { return value.equals(saved); }
     public static void apply(Config config) { saved = config; }
+    // No native provider queries against the fake DLLs in this fixture.
+    private static FsrVersion[] availableVersions = FsrVersion.values();
+    public static FsrVersion[] choices() { return availableVersions.clone(); }
+    public static String providerName(FsrVersion version) {
+        return switch (version) {
+            case FSR_2_3 -> "2.3.4";
+            case FSR_3_1 -> "3.1.6";
+            case FSR_4_1 -> "4.1.2*";
+            default -> null;
+        };
+    }
+    public static class CommonComponents {
+        public static MutableComponent optionNameValue(Component name, Component value) {
+            return name.copy().append(Component.literal(": ")).append(value);
+        }
+    }
     public interface FormattedText {
         String getString();
     }
@@ -257,10 +273,20 @@ public final class MenuChecks {
     }
     public static class AbstractCycleButton extends AbstractWidget {
         public interface OnValueChange { void onValueChange(AbstractCycleButton widget, Object v); }
+        public interface ValueListSupplier {
+            List<?> getSelectedList();
+            List<?> getDefaultList();
+        }
         public static class Builder {
             Object[] values;
+            ValueListSupplier choices;
             OptionInstance.TooltipSupplier hint = value -> null;
             public Builder withValues(Object... values) { this.values = values; return this; }
+            public Builder withValues(ValueListSupplier choices) {
+                this.choices = choices;
+                values = choices.getDefaultList().toArray();
+                return this;
+            }
             public Builder withTooltip(OptionInstance.TooltipSupplier hint) { this.hint = hint; return this; }
         }
     }
@@ -268,13 +294,20 @@ public final class MenuChecks {
         Object value;
         Object[] values;
         OnValueChange action;
+        ValueListSupplier choices;
+        java.util.function.Function<Object, Component> format;
         OptionInstance.TooltipSupplier hint;
         Component name;
         public static class Builder extends AbstractCycleButton.Builder {
             Object initial;
+            boolean onlyValue;
+            java.util.function.Function<Object, Component> format;
+            public Builder displayOnlyValue() { onlyValue = true; return this; }
             public CycleButton create(int x, int y, int w, int h, Component label, OnValueChange action) {
                 var b = new CycleButton();
                 b.name = label; b.setMessage(label); b.value = initial; b.action = action; b.values = values; b.hint = hint;
+                b.choices = choices;
+                if (onlyValue) b.format = format;
                 require(Arrays.asList(values).contains(initial), "Initial cycle value");
                 b.setTooltip(hint.apply(initial));
                 return b;
@@ -283,19 +316,19 @@ public final class MenuChecks {
         public static Builder onOffBuilder(boolean initial) {
             var b = new Builder(); b.initial = initial; b.withValues(true, false); return b;
         }
-        public static Builder builder(java.util.function.Function<?, ?> fn, Object initial) {
-            var b = new Builder(); b.initial = initial; return b;
+        public static Builder builder(java.util.function.Function<Object, Component> fn, Object initial) {
+            var b = new Builder(); b.initial = initial; b.format = fn; return b;
         }
         public void setValue(Object v) {
+            if (choices != null) values = choices.getSelectedList().toArray();
             require(Arrays.asList(values).contains(v), "Unknown cycle value");
             value = v;
-            setMessage(name);
+            setMessage(format == null ? name : format.apply(value));
             setTooltip(hint.apply(v));
         }
         void next() {
             if (!active) return;
-            value = values[(Arrays.asList(values).indexOf(value) + 1) % values.length];
-            setTooltip(hint.apply(value));
+            setValue(values[(Arrays.asList(values).indexOf(value) + 1) % values.length]);
             action.onValueChange(this, value);
         }
     }
@@ -343,6 +376,8 @@ public final class MenuChecks {
         var names = new Remapper() {
             public String map(String name) {
                 if (name.equals("dev/voxlumen/SettingsScreen")) return "dev/voxlumen/WidgetTestScreen";
+                if (name.equals("dev/voxlumen/SettingsScreen$ModelChoices"))
+                    return "dev/voxlumen/WidgetTestScreen$ModelChoices";
                 if (name.equals("dev/voxlumen/SettingSlider")) return "dev/voxlumen/WidgetTestSlider";
                 if (name.equals("dev/voxlumen/LibraryPrompts")) return "dev/voxlumen/WidgetTestPrompts";
                 if (name.startsWith("dev/voxlumen/LibraryPrompts$"))
@@ -361,6 +396,7 @@ public final class MenuChecks {
         Class<?> downloadScreenClass = defineRemapped("/dev/voxlumen/LibraryDownloadScreen.class", names, false);
         defineRemapped("/dev/voxlumen/LibraryPrompts$IoRunnable.class", names, false);
         Class<?> promptsClass = defineRemapped("/dev/voxlumen/LibraryPrompts.class", names, false);
+        defineRemapped("/dev/voxlumen/SettingsScreen$ModelChoices.class", names, true);
         Class<?> settingsScreenClass = defineRemapped("/dev/voxlumen/SettingsScreen.class", names, true);
         var ctor = settingsScreenClass.getConstructor(Screen.class, Options.class);
         // Hyperion's VoxMenus.discover() requires this exact 4-argument declared constructor!
@@ -388,6 +424,9 @@ public final class MenuChecks {
                     require(messages.has("voxlumen."+key) && !messages.get("voxlumen."+key).getAsString().isBlank(),
                             language+" missing "+key);
                 }
+                require(messages.has("voxlumen.model"), language + " missing model label");
+                for (var preset : DlssPreset.values()) require(messages.has(preset.key()), language + " missing " + preset.key());
+                for (var version : FsrVersion.values()) require(messages.has(version.key()), language + " missing " + version.key());
             }
         }
 
@@ -411,12 +450,19 @@ public final class MenuChecks {
             require(sub.list.headers.isEmpty() && !sub.list.controls.isEmpty(), "Only settings on " + id);
             for (var w : sub.list.controls) {
                 String prop = property(w);
+                if (prop.equals("model")) {
+                    require(id.equals("upscaling") && !w.active && w instanceof CycleButton, "Native model control");
+                    for (String name : List.of("dlssPreset", "rrPreset", "fsrVersion")) {
+                        require(widgets.putIfAbsent(name, w) == null, "Duplicate model control " + name);
+                    }
+                    continue;
+                }
                 require(defaultProps.containsKey(prop) && widgets.putIfAbsent(prop, w) == null,
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 108 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
-                "Every editable setting appears once");
+        require(widgets.size() == 111 && new HashSet<>(widgets.values()).size() == 109
+                && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
         var glow = widgets.get("oreGlow");
@@ -440,7 +486,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 108 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 111 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +624,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 12, 11, 10, 8, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {6, 12, 11, 10, 8, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -663,8 +709,16 @@ public final class MenuChecks {
                 second.addOptions(); second.addFooter();
                 require(((CycleButton) page(second, "upscaling").list.controls.get(0)).value == saved.upscaler(), "reopen upscaler");
                 require(((CycleButton) page(second, "upscaling").list.controls.get(1)).value == saved.reconstruction(), "reopen");
-                require(((CycleButton) page(second, "upscaling").list.controls.get(2)).value == saved.frameGen(), "reopen frameGen");
-                require(((CycleButton) page(second, "upscaling").list.controls.get(4)).value == saved.reflex(), "reopen reflex");
+                var upscaling = page(second, "upscaling").list.controls;
+                var model = (CycleButton)upscaling.get(2);
+                require(switch (saved.upscaler()) {
+                    case NATIVE -> !model.active;
+                    case DLSS -> model.value == saved.dlssPreset();
+                    case DLSS_RR -> model.value == saved.rrPreset();
+                    case FSR -> model.value == saved.fsrVersion();
+                }, "reopen backend model");
+                require(((CycleButton) upscaling.get(3)).value == saved.frameGen(), "reopen frameGen");
+                require(((CycleButton) upscaling.get(5)).value == saved.reflex(), "reopen reflex");
                 var lighting = page(second, "shadows").list.controls;
                 var materials = page(second, "materials").list.controls;
                 var sky = page(second, "sky").list.controls;
@@ -710,8 +764,8 @@ public final class MenuChecks {
                 second.layout.footer.buttons.get(0).press();
                 require(((CycleButton) page(second, "upscaling").list.controls.get(0)).value == Upscaler.Backend.NATIVE, "reset upscaler");
                 require(((CycleButton) page(second, "upscaling").list.controls.get(1)).value == Reconstruction.NATIVE, "reset");
-                require(((CycleButton) page(second, "upscaling").list.controls.get(2)).value == FrameGen.Backend.OFF, "reset frameGen");
-                require(((CycleButton) page(second, "upscaling").list.controls.get(4)).value == Reflex.Mode.OFF, "reset reflex");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(3)).value == FrameGen.Backend.OFF, "reset frameGen");
+                require(((CycleButton) page(second, "upscaling").list.controls.get(5)).value == Reflex.Mode.OFF, "reset reflex");
                 require(page(second, "performance").list.controls.stream().anyMatch(w->w instanceof CycleButton c &&
                         c.name.translationKey().equals("voxlumen.leafCulling") && Boolean.FALSE.equals(c.value)), "Reset leaf culling");
                 var defaultLight = page(second, "shadows").list.controls;
@@ -756,7 +810,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 108 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 109 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -804,18 +858,29 @@ public final class MenuChecks {
                 var trials=new ArrayList<String>();
                 if (w instanceof CycleButton cycle) {
                     String key=cycle.name.translationKey().substring("voxlumen.".length());
-                    require(prop.equals(key.equals("mode") ? "reconstruction" : key),"Hyperion cycle binding " + prop);
+                    String binding = switch (prop) {
+                        case "dlssPreset", "rrPreset", "fsrVersion" -> "model";
+                        case "reconstruction" -> "mode";
+                        default -> prop;
+                    };
+                    require(key.equals(binding), "Hyperion cycle binding " + prop);
+                    Object[] values = switch (prop) {
+                        case "dlssPreset" -> DlssPreset.choices(Upscaler.Backend.DLSS);
+                        case "rrPreset" -> DlssPreset.choices(Upscaler.Backend.DLSS_RR);
+                        case "fsrVersion" -> FsrVersion.values();
+                        default -> cycle.values;
+                    };
                     if (cycle.value instanceof Boolean) {
                         require(kind.equals("toggle"),"Toggle " + prop);
                         trials.addAll(List.of("true","false"));
                     } else {
                         var choices=option.getAsJsonArray("values");
-                        require(kind.equals("choice") && choices.size()==cycle.values.length,"Choices " + prop);
+                        require(kind.equals("choice") && choices.size()==values.length,"Choices " + prop);
                         for (int i=0; i<choices.size(); i++) {
                             var item=choices.get(i);
                             require(!item.isJsonObject() || !item.getAsJsonObject().has("hint"), "Unexpected choice hint " + prop);
                             String value=(item.isJsonObject() ? item.getAsJsonObject().get("value") : item).getAsString();
-                            require(value.equals(cycle.values[i].toString()),"Choice mismatch " + prop + " " + value);
+                            require(value.equals(values[i].toString()),"Choice mismatch " + prop + " " + value);
                             trials.add(value);
                         }
                         if (prop.equals("denoise"))
@@ -889,11 +954,16 @@ public final class MenuChecks {
         var panel=page(root, "upscaling");
         var controls=panel.list.controls;
         CycleButton algorithm=(CycleButton)controls.get(0), preset=(CycleButton)controls.get(1),
-                fg=(CycleButton)controls.get(2), mult=(CycleButton)controls.get(3);
+                model=(CycleButton)controls.get(2), fg=(CycleButton)controls.get(3), mult=(CycleButton)controls.get(4);
         require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE, "Native defaults");
+        require(!model.active && model.text.endsWith("—"), "No model for native rendering");
         require(controls.stream().allMatch(w -> w.tooltip == null), "No descriptions for native settings");
         algorithm.next();
         require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.QUALITY, "First DLSS choice");
+        require(model.active && Arrays.equals(model.values, DlssPreset.choices(Upscaler.Backend.DLSS))
+                && model.value==DlssPreset.AUTO, "DLSS model choices");
+        model.next(); model.next();
+        require(model.value==DlssPreset.K, "DLSS model K");
         require(algorithm.tooltip == null && preset.tooltip == null
                 && !((StringWidget)field(panel, "estimate")).text.isBlank(), "Keep the render size without descriptions");
         require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
@@ -905,39 +975,63 @@ public final class MenuChecks {
         require(mult.active && mult.value.equals(4), "Restore DLSS multiplier");
         preset.next(); preset.next();
         require(preset.value==Reconstruction.PERFORMANCE, "Select performance");
-        algorithm.next(); algorithm.next(); algorithm.next();
+        algorithm.next();
+        require(model.active && Arrays.equals(model.values, DlssPreset.choices(Upscaler.Backend.DLSS_RR))
+                && model.value==DlssPreset.AUTO, "RR has separate models");
+        model.next();
+        availableVersions = new FsrVersion[]{FsrVersion.AUTO, FsrVersion.FSR_2_3, FsrVersion.FSR_4_1};
+        algorithm.next();
+        require(model.active && Arrays.equals(model.values, availableVersions)
+                && model.value==FsrVersion.AUTO, "Only installed FSR providers are selectable");
+        model.next();
+        require(model.text.endsWith("2.3.4"), "Provider patch number");
+        model.next();
+        require(model.text.endsWith("4.1.2*"), "Preserve driver override marker");
+        algorithm.next();
         require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE,"Native method turns off reconstruction");
         algorithm.next();
-        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.PERFORMANCE,"Restore preset");
+        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.PERFORMANCE
+                && model.value==DlssPreset.K,"Restore preset and model");
         preset.next(); preset.next();
         require(algorithm.value==Upscaler.Backend.NATIVE && preset.value==Reconstruction.NATIVE,"Native preset updates method");
         preset.next();
-        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.DLAA,"Restore algorithm");
+        require(algorithm.value==Upscaler.Backend.DLSS && preset.value==Reconstruction.DLAA
+                && model.value==DlssPreset.K, "DLAA shares the DLSS model");
         panel.onClose();
         var again=page(root, "upscaling");
-        require(((CycleButton)again.list.controls.get(3)).value.equals(4),"Reopen shared draft");
-        ((CycleButton)again.list.controls.get(2)).next(); // FSR FG hides the DLSS multiplier
+        require(((CycleButton)again.list.controls.get(4)).value.equals(4),"Reopen shared draft");
+        ((CycleButton)again.list.controls.get(3)).next(); // FSR FG hides the DLSS multiplier
         ((CycleButton)again.list.controls.get(0)).next(); // RR
+        require(((CycleButton)again.list.controls.get(2)).value==DlssPreset.D, "Restore RR model across pages");
         var mode=(CycleButton)again.list.controls.get(1);
         for (int i=0; i<5; i++) mode.next(); // Native hides the active algorithm
         require(mode.value==Reconstruction.NATIVE,"Switch to Native before leaving");
         again.onClose();
         page(root, "performance").onClose();
         var returned=page(root, "upscaling");
-        var gen=(CycleButton)returned.list.controls.get(2);
+        var gen=(CycleButton)returned.list.controls.get(3);
         gen.next(); gen.next();
-        require(((CycleButton)returned.list.controls.get(3)).value.equals(4),"Keep hidden DLSS multiplier across pages");
+        require(((CycleButton)returned.list.controls.get(4)).value.equals(4),"Keep hidden DLSS multiplier across pages");
         ((CycleButton)returned.list.controls.get(1)).next();
         require(((CycleButton)returned.list.controls.get(0)).value==Upscaler.Backend.DLSS_RR,"Keep hidden algorithm across pages");
+        availableVersions = new FsrVersion[]{FsrVersion.AUTO};
+        ((CycleButton)returned.list.controls.getFirst()).next();
+        var version=(CycleButton)returned.list.controls.get(2);
+        require(!version.active && version.value==FsrVersion.AUTO, "No installed FSR providers");
+        availableVersions = FsrVersion.values();
+        ((CycleButton)returned.list.controls.getFirst()).next();
+        for (int i=0; i<3; i++) ((CycleButton)returned.list.controls.getFirst()).next();
+        require(version.value==FsrVersion.FSR_4_1, "Keep the saved version while a provider is absent");
         gen.next();
         returned.onClose();
         root.layout.footer.buttons.getFirst().press();
         var reset=page(root, "upscaling");
-        require(((CycleButton)reset.list.controls.get(2)).value==FrameGen.Backend.OFF
-                && ((CycleButton)reset.list.controls.get(3)).value.equals(2),"Reset restores the default generation profile");
+        require(((CycleButton)reset.list.controls.get(3)).value==FrameGen.Backend.OFF
+                && ((CycleButton)reset.list.controls.get(4)).value.equals(2),"Reset restores the default generation profile");
         require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.NATIVE, "Reset returns to Native");
         ((CycleButton)reset.list.controls.get(1)).next();
         require(((CycleButton)reset.list.controls.get(0)).value==Upscaler.Backend.DLSS,"Reset clears hidden algorithm");
+        require(((CycleButton)reset.list.controls.get(2)).value==DlssPreset.AUTO, "Reset clears custom DLSS model");
         reset.onClose();
         root.onClose();
         require(saved==original,"Closing root discards all linked edits");
@@ -1322,6 +1416,13 @@ public final class MenuChecks {
                 @Override public MethodVisitor visitMethod(int acc, String n, String descriptor, String sig, String[] exceptions) {
                     return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, n, descriptor, sig, exceptions)) {
                         @Override public void visitMethodInsn(int op, String owner, String m, String desc, boolean itf) {
+                            if (owner.equals("dev/voxlumen/FsrVersion") && m.equals("choices"))
+                                owner = "dev/voxlumen/MenuChecks";
+                            if (owner.equals("dev/voxlumen/FsrVersion") && m.equals("providerName")) {
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/voxlumen/MenuChecks", m,
+                                        "(Ldev/voxlumen/FsrVersion;)Ljava/lang/String;", false);
+                                return;
+                            }
                             if (owner.equals("dev/voxlumen/RuntimeLibraries") &&
                                     (m.equals("startDownload") || m.equals("cancelDownload") || m.equals("snapshot")
                                             || m.equals("pickLocalDllFileAsync") || m.equals("openDirectory"))) {

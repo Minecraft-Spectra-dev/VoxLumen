@@ -16,6 +16,26 @@
           {"value": "BALANCED", "label": "voxlumen.mode.balanced"},
           {"value": "PERFORMANCE", "label": "voxlumen.mode.performance"},
           {"value": "ULTRA_PERFORMANCE", "label": "voxlumen.mode.ultra_performance"}
+        ]},
+        {"id": "dlssPreset", "property": "dlssPreset", "type": "choice", "label": "voxlumen.dlssPreset", "preview": true, "values": [
+          {"value": "AUTO", "label": "voxlumen.dlss_preset.auto"},
+          {"value": "J", "label": "voxlumen.dlss_preset.j"},
+          {"value": "K", "label": "voxlumen.dlss_preset.k"},
+          {"value": "L", "label": "voxlumen.dlss_preset.l"},
+          {"value": "M", "label": "voxlumen.dlss_preset.m"}
+        ]},
+        {"id": "rrPreset", "property": "rrPreset", "type": "choice", "label": "voxlumen.rrPreset", "preview": true, "values": [
+          {"value": "AUTO", "label": "voxlumen.dlss_preset.auto"},
+          {"value": "D", "label": "voxlumen.dlss_preset.d"},
+          {"value": "E", "label": "voxlumen.dlss_preset.e"},
+          {"value": "F", "label": "voxlumen.dlss_preset.f"}
+        ]},
+        {"id": "fsrVersion", "property": "fsrVersion", "type": "choice", "label": "voxlumen.fsrVersion", "preview": true, "values": [
+          {"value": "AUTO", "label": "voxlumen.fsr_version.auto"},
+          {"value": "FSR_2_3", "label": "voxlumen.fsr_version.fsr_2_3"},
+          {"value": "FSR_3_1", "label": "voxlumen.fsr_version.fsr_3_1"},
+          {"value": "FSR_4_0", "label": "voxlumen.fsr_version.fsr_4_0"},
+          {"value": "FSR_4_1", "label": "voxlumen.fsr_version.fsr_4_1"}
         ]}
       ]},
       {"id": "frames", "label": "voxlumen.section.frameGen", "options": [

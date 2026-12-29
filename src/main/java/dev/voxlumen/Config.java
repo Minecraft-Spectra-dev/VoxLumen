@@ -10,6 +10,7 @@ import java.util.*;
 
 /** Immutable settings. Save on the client thread, then adopt the snapshot at a frame boundary. */
 public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
+                     DlssPreset dlssPreset, DlssPreset rrPreset, FsrVersion fsrVersion,
                      FrameGen.Backend frameGen, int frameGenMultiplier, Reflex.Mode reflex,
                      int denoise, int samples, int bounces,
                      int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean stageDebug, boolean leafCulling,
@@ -155,6 +156,11 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                 (algorithm == null && Boolean.parseBoolean(p.getProperty("dlssUltraPerformance", "").strip()))))
             mode = Reconstruction.QUALITY;
         var upscaler = Upscaler.Backend.parse(algorithm, mode);
+        var dlss = choice(p, "dlssPreset", DlssPreset.AUTO);
+        var rr = choice(p, "rrPreset", DlssPreset.AUTO);
+        var fsr = choice(p, "fsrVersion", FsrVersion.AUTO);
+        if (!dlss.supports(Upscaler.Backend.DLSS)) dlss = DlssPreset.AUTO;
+        if (!rr.supports(Upscaler.Backend.DLSS_RR)) rr = DlssPreset.AUTO;
         var fg = FrameGen.Backend.parse(value(p,"frameGen"));
         int fgMult = number(p,"frameGenMultiplier",2,4);
         var reflex = Reflex.Mode.parse(value(p,"reflex"));
@@ -168,7 +174,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             if (p.getProperty("shadowBlur") != null) width = number(p,"shadowWidth",(oldWidth*100+1)/3,0,100);
             smoothing = number(p,"sunShadowSmoothing",oldPcf?100:0,0,100);
         }
-        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
+        return new Config(upscaler,mode,dlss,rr,fsr,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
             number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
             number(p,"terrainMiB",128,4096),
             number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"), enabled(p,"stageDebug"),
@@ -225,6 +231,14 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     number(p,"hue",-180,180),number(p,"vibrance",-100,100),
                     number(p,"redGain",0,200),number(p,"greenGain",0,200),number(p,"blueGain",0,200)));
     }
+    private static <E extends Enum<E>> E choice(Properties p, String key, E fallback) {
+        try {
+            return Enum.valueOf(fallback.getDeclaringClass(), value(p, key).strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            return fallback;
+        }
+    }
+
     private static String value(Properties p, String key) {
         return p.getProperty(key, BUNDLED.getProperty(key));
     }
@@ -247,6 +261,9 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     upscaler=%s
                     # NATIVE, DLAA, QUALITY, BALANCED, PERFORMANCE, ULTRA_PERFORMANCE
                     reconstruction=%s
+                    dlssPreset=%s
+                    rrPreset=%s
+                    fsrVersion=%s
                     # OFF, DLSS_FG, FSR_FG. Multiplier 2, 3 or 4 (3x/4x require RTX 50 DLSS-FG).
                     frameGen=%s
                     frameGenMultiplier=%d
@@ -365,7 +382,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     redGain=%d
                     greenGain=%d
                     blueGain=%d
-                    """, upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
+                    """, upscaler,reconstruction,dlssPreset,rrPreset,fsrVersion,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,memoryMiB,dynamicQuads,
                             diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,materialMode,parallaxMode,parallaxDepth,

@@ -3,6 +3,7 @@ package dev.voxlumen;
 import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.components.AbstractCycleButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.StringWidget;
@@ -11,6 +12,7 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
 import java.io.IOException;
@@ -40,6 +42,8 @@ public final class SettingsScreen extends OptionsSubScreen {
     private QualityDraft rememberedQuality;
     private CycleButton<Upscaler.Backend> algorithm;
     private CycleButton<Reconstruction> preset;
+    private ModelChoices models;
+    private CycleButton<Enum<?>> model;
     private CycleButton<FrameGen.Backend> generation;
     private CycleButton<Integer> multiplier;
     private StringWidget estimate;
@@ -62,14 +66,18 @@ public final class SettingsScreen extends OptionsSubScreen {
         return result;
     }
 
+    private static String translationKey(String key) {
+        return key.startsWith("voxlumen.") ? key : "voxlumen." + key;
+    }
+
     static String fallback(String key, boolean chinese) {
-        String full = "voxlumen." + key;
+        String full = translationKey(key);
         return (chinese ? ZH : EN).getOrDefault(full, EN.getOrDefault(full, key));
     }
 
     static Component text(String key, Object... args) {
         var lang = Minecraft.getInstance().getLanguageManager().getSelected();
-        return Component.translatableWithFallback("voxlumen." + key, fallback(key, lang.startsWith("zh_")), args);
+        return Component.translatableWithFallback(translationKey(key), fallback(key, lang.startsWith("zh_")), args);
     }
     public static Component titleText() { return text("title"); }
 
@@ -192,7 +200,13 @@ public final class SettingsScreen extends OptionsSubScreen {
     }
 
     private void updateLibraries() {
-        generationSeen = RuntimeLibraries.generation();
+        long currentGeneration = RuntimeLibraries.generation();
+        if (models.backend != quality.algorithm() || generationSeen != currentGeneration) {
+            models.select(quality.algorithm());
+            model.setValue(models.selected(draft));
+            model.active = models.values.size() > 1;
+        }
+        generationSeen = currentGeneration;
         var needed = quality.missing();
         boolean busy = needed.stream().anyMatch(RuntimeLibraries::downloading);
         if (needed.equals(missing) && busy == libraryBusy) return;
@@ -269,6 +283,53 @@ public final class SettingsScreen extends OptionsSubScreen {
         if (mode == Reconstruction.DLAA && quality.algorithm() == Upscaler.Backend.FSR) return text("mode.native_aa");
         return text("mode." + mode.name().toLowerCase(Locale.ROOT));
     }
+
+    // One native cycle button follows the active backend. Keep the other choices in the
+    // shared draft, including a saved FSR version while its provider is unavailable.
+    private static final class ModelChoices implements AbstractCycleButton.ValueListSupplier<Enum<?>> {
+        Upscaler.Backend backend;
+        String property;
+        List<Enum<?>> values = List.of(DlssPreset.AUTO);
+
+        void select(Upscaler.Backend backend) {
+            this.backend = backend;
+            property = switch (backend) {
+                case DLSS -> "dlssPreset";
+                case DLSS_RR -> "rrPreset";
+                case FSR -> "fsrVersion";
+                case NATIVE -> null;
+            };
+            values = switch (backend) {
+                case DLSS, DLSS_RR -> List.of(DlssPreset.choices(backend));
+                case FSR -> List.of(FsrVersion.choices());
+                case NATIVE -> List.of(DlssPreset.AUTO);
+            };
+        }
+
+        Enum<?> selected(Properties draft) {
+            if (property != null) {
+                String saved = draft.getProperty(property);
+                for (var option : values) if (option.name().equals(saved)) return option;
+            }
+            return values.getFirst();
+        }
+
+        @Override public List<Enum<?>> getDefaultList() { return values; }
+        @Override public List<Enum<?>> getSelectedList() { return values; }
+    }
+
+    private Component modelName(Enum<?> option) {
+        if (models.property == null) return CommonComponents.optionNameValue(text("model"), Component.literal("—"));
+        Component name;
+        if (option instanceof FsrVersion version) {
+            String provider = version.providerName();
+            name = provider == null ? text(version.key()) : Component.literal(provider);
+        } else {
+            name = text(((DlssPreset) option).key());
+        }
+        return CommonComponents.optionNameValue(text(models.property), name);
+    }
+
     private <E extends Enum<E>> void gradingChoice(String key,E initial,E[] values) {
         list.addBig(CycleButton.<E>builder(mode->text(key+"."+mode.name().toLowerCase(Locale.ROOT)),initial)
                 .withValues(values)
@@ -315,6 +376,13 @@ public final class SettingsScreen extends OptionsSubScreen {
                         .withValues(Reconstruction.values())
                         .create(0, 0, 150, 20, text("mode"), (button, v) -> { quality.preset(v); changed(); });
                 pair(algorithm, preset);
+                models = new ModelChoices();
+                model = CycleButton.<Enum<?>>builder(this::modelName, DlssPreset.AUTO)
+                        .withValues(models).displayOnlyValue()
+                        .create(0, 0, 310, 20, text("model"), (button, selected) -> {
+                            if (button.active) draft.setProperty(models.property, selected.name());
+                        });
+                list.addBig(model);
                 generation = CycleButton.<FrameGen.Backend>builder(b -> text("frameGen.short." +
                         b.name().toLowerCase(Locale.ROOT)), quality.generator())
                         .withValues(FrameGen.Backend.values())

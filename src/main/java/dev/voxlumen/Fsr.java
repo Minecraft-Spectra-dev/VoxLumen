@@ -5,30 +5,35 @@ import org.lwjgl.vulkan.*;
 import static org.lwjgl.vulkan.VK12.*;
 import java.io.IOException;
 
-/** AMD FidelityFX Super Resolution (FSR 3.1 / FSR 4 via FFX API Vulkan) upscaler session. */
+/** AMD FidelityFX Super Resolution upscaler session. */
 final class Fsr implements Upscaler {
     private final Gpu gpu;
     private final int width, height;
     final RenderSize input;
     final Reconstruction mode;
-    private final int phases, major, minor;
+    private final int phases;
+    private final String provider;
     private final StorageImage[] resources = new StorageImage[4];
     private long handle, descriptors, pool, set, layout, prepare, finish, lastTime;
     private boolean first = true, failed;
 
     Fsr(Gpu gpu, long mainSetLayout, Reconstruction mode, int width, int height) throws IOException {
+        this(gpu, mainSetLayout, mode, width, height, FsrVersion.AUTO);
+    }
+
+    Fsr(Gpu gpu, long mainSetLayout, Reconstruction mode, int width, int height, FsrVersion version) throws IOException {
         this.gpu = gpu;
         this.mode = mode;
         this.width = width;
         this.height = height;
         try (var s = MemoryStack.stackPush()) {
-            int[] info = new int[5];
-            handle = Ffx.startUpscale(gpu, mode, width, height, info);
+            int[] info = new int[3];
+            String[] actual = new String[1];
+            handle = Ffx.startUpscale(gpu, mode, width, height, version, info, actual);
             if (handle == 0) throw new IOException("AMD FidelityFX did not return an upscale session");
             input = new RenderSize(info[0], info[1]);
             phases = Math.max(8, info[2]);
-            major = info[3];
-            minor = info[4];
+            provider = actual[0];
             int[] formats = {
                 VK_FORMAT_R16G16B16A16_SFLOAT,
                 VK_FORMAT_R32_SFLOAT,
@@ -85,8 +90,7 @@ final class Fsr implements Upscaler {
 
     @Override
     public String label() {
-        String ver = major > 0 ? "FSR " + major + "." + minor : "FSR";
-        return "AMD " + ver + " " + mode.shortName;
+        return "AMD FSR " + (provider == null ? "" : provider + " ") + mode.shortName;
     }
 
     @Override

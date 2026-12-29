@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import org.lwjgl.vulkan.VkDevice;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -57,7 +58,16 @@ final class Ffx {
         bridgeLoaded = true;
     }
 
-    static long startUpscale(Gpu gpu, Reconstruction mode, int width, int height, int[] outInfo) throws IOException {
+    static String[] providers(VkDevice device, Gpu gpu) throws IOException {
+        Path libDir = RuntimeLibraries.directory(gpu);
+        if (!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR, libDir)) return new String[0];
+        ensureBridgeLoaded(gpu);
+        return queryUpscalers(device.getPhysicalDevice().address(), device.address(),
+                device.getCapabilities().vkGetDeviceProcAddr, libDir.resolve(LOADER_DLL).toString());
+    }
+
+    static long startUpscale(Gpu gpu, Reconstruction mode, int width, int height, FsrVersion version,
+                             int[] outInfo, String[] outProvider) throws IOException {
         Path libDir = RuntimeLibraries.directory(gpu);
         if (!RuntimeLibraries.isInstalled(RuntimeLibraries.Pack.FSR, libDir)) {
             throw new IOException("AMD FSR runtime libraries not downloaded in " + libDir);
@@ -65,8 +75,9 @@ final class Ffx {
         ensureBridgeLoaded(gpu);
         var d = gpu.d;
         var pd = d.getPhysicalDevice();
+        String requested = version.resolve(gpu);
         return openUpscale(pd.address(), d.address(), d.getCapabilities().vkGetDeviceProcAddr,
-                libDir.resolve(LOADER_DLL).toString(), mode.fsr, width, height, outInfo);
+                libDir.resolve(LOADER_DLL).toString(), requested, mode.fsr, width, height, outInfo, outProvider);
     }
 
     static long startFg(Gpu gpu, int width, int height, int renderW, int renderH, int vkFormat) throws IOException {
@@ -86,8 +97,9 @@ final class Ffx {
         return nativePickDllFile(title, filterLabel, initialDir);
     }
 
-    private static native long openUpscale(long physical, long device, long gdpa, String loaderPath,
-                                           int qualityMode, int outWidth, int outHeight, int[] outInfo);
+    private static native String[] queryUpscalers(long physical, long device, long gdpa, String loaderPath);
+    private static native long openUpscale(long physical, long device, long gdpa, String loaderPath, String requested,
+                                           int qualityMode, int outWidth, int outHeight, int[] outInfo, String[] outProvider);
     static native void dispatchUpscale(long session, long cmd, long colorImg, long depthImg, long mvImg,
                                        long outImg, float jx, float jy, boolean reset, float deltaMs,
                                        float cameraNear, float cameraFar, float fovY, float sharpness);

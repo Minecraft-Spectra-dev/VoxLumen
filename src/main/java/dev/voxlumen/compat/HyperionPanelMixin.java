@@ -1,5 +1,6 @@
 package dev.voxlumen.compat;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.voxlumen.HyperionPanel;
 import net.minecraft.client.gui.screens.Screen;
 import org.spongepowered.asm.mixin.Mixin;
@@ -25,7 +26,18 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
     @Inject(method = "init()V", at = @At("TAIL"), require = 0)
     private void vl$shown(CallbackInfo ci) {
         if (vl$ui == null) vl$ui = HyperionPanel.connect((Screen)(Object)this);
-        else vl$ui.shown();
+        if (vl$managesLibraries()) vl$ui.shown();
+    }
+
+    @Inject(method = "row", at = @At("HEAD"), cancellable = true, require = 0)
+    private void vl$modelRow(@Coerce Object field, int y, boolean compact, CallbackInfoReturnable<Integer> ci) {
+        if (vl$managesLibraries() && vl$ui.hiddenModel(field)) ci.setReturnValue(y);
+    }
+
+    @ModifyExpressionValue(method = {"row", "bump"}, at = @At(value = "INVOKE",
+            target = "Ldev/hyperion/client/VoxSchema$Field;choices()Ljava/util/List;"), require = 0)
+    private List<?> vl$availableVersions(List<?> choices) {
+        return vl$managesLibraries() ? vl$ui.choices(choices) : choices;
     }
 
     @Inject(method = "activate", at = @At("HEAD"), require = 0)
@@ -72,7 +84,7 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
 
     @Inject(method = "display", at = @At("HEAD"), cancellable = true, require = 0)
     private static void vl$label(@Coerce Object field, Object value, CallbackInfoReturnable<String> ci) {
-        String label = HyperionPanel.antialiasLabel(field, value);
+        String label = HyperionPanel.choiceLabel(field, value);
         if (label != null) ci.setReturnValue(label);
     }
 

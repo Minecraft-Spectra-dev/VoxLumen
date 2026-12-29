@@ -68,7 +68,10 @@ final class Ngx {
     }
 
     static long startUpscale(Gpu gpu, Upscaler.Backend backend, Reconstruction mode,
-                             int width, int height, int[] size) throws IOException {
+                             int width, int height, DlssPreset preset, int[] size) throws IOException {
+        if (!preset.supports(backend)) {
+            throw new IllegalArgumentException("Unsupported DLSS preset " + preset + " for " + backend);
+        }
         checkCommonExtensions(gpu);
         RuntimeLibraries.Pack pack = backend == Upscaler.Backend.DLSS_RR
                 ? RuntimeLibraries.Pack.DLSS_RR
@@ -83,10 +86,10 @@ final class Ngx {
         var instance = pd.getInstance();
         var provider = VK.getFunctionProvider();
         int kind = backend == Upscaler.Backend.DLSS_RR ? KIND_DLSS_RR : KIND_DLSS_SR;
-        return open(instance.address(), pd.address(), d.address(),
+        return openUpscale(instance.address(), pd.address(), d.address(),
                 provider.getFunctionAddress("vkGetInstanceProcAddr"),
                 d.getCapabilities().vkGetDeviceProcAddr,
-                libDir.toString(), kind, mode.ngx, width, height, size);
+                libDir.toString(), kind, mode.ngx, preset.ngx, width, height, size);
     }
 
     static long startFg(Gpu gpu, int width, int height, int renderW, int renderH,
@@ -111,8 +114,9 @@ final class Ngx {
                 libDir.toString(), width, height, renderW, renderH, vkFormat, outMaxMultiFrame);
     }
 
-    private static native long open(long instance, long physical, long device, long gipa, long gdpa,
-                                    String path, int kind, int preset, int outWidth, int outHeight, int[] size);
+    private static native long openUpscale(long instance, long physical, long device, long gipa, long gdpa,
+                                           String path, int kind, int quality, int preset,
+                                           int outWidth, int outHeight, int[] size);
     static native void evaluate(long session, long cmd, long[] images, float jx, float jy,
                                 boolean reset, float millis);
     static native void evaluateRr(long session, long cmd, long[] images, float[] worldToView,

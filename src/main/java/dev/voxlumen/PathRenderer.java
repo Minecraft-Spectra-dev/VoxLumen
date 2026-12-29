@@ -116,13 +116,21 @@ public final class PathRenderer implements AutoCloseable {
         if (materials.refresh(gpu, config.labPbr())) previous=null;
 
         long libGen = RuntimeLibraries.generation();
+        var dlssPreset = switch (config.upscaler()) {
+            case DLSS -> config.dlssPreset();
+            case DLSS_RR -> config.rrPreset();
+            default -> DlssPreset.AUTO;
+        };
+        var fsrVersion = config.upscaler() == Upscaler.Backend.FSR ? config.fsrVersion() : FsrVersion.AUTO;
         var previousImages = images;
         if (images == null || images.width != width || images.height != height
                 || images.requestedBackend != config.upscaler()
                 || images.request != config.reconstruction()
+                || images.dlssPreset != dlssPreset || images.fsrVersion != fsrVersion
                 || (images.upscaler == null && config.upscaler() != Upscaler.Backend.NATIVE
                     && config.reconstruction() != Reconstruction.NATIVE && images.libraryGeneration != libGen)) {
-            images = kernels.new Images(width, height, config.upscaler(), config.reconstruction(), false);
+            images = kernels.new Images(width, height, config.upscaler(), config.reconstruction(), false,
+                    dlssPreset, fsrVersion);
             previous = null;
         }
         var size = images.input;

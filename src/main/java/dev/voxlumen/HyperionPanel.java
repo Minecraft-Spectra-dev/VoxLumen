@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +29,11 @@ public final class HyperionPanel {
     private final Field rowField, part, tab;
     private final Object algorithmField, presetField, generatorField, multiplierField;
     private Object glowField, reliefStyleField, reliefDepthField;
+    private Object dlssField, rrField, fsrField;
+    private final Map<Object, FsrVersion> versions = new IdentityHashMap<>();
+    private List<?> allVersions = List.of(), installedVersions = List.of();
+    private Upscaler.Backend modelBackend;
+    private Method rebuild;
     private boolean resetting;
     private final Method preview, apply;
     private final Object aaChoice;
@@ -103,6 +109,9 @@ public final class HyperionPanel {
             switch ((String)key.invoke(entry)) {
                 case "upscaler" -> up = entry;
                 case "reconstruction" -> preset = entry;
+                case "dlssPreset" -> dlssField = entry;
+                case "rrPreset" -> rrField = entry;
+                case "fsrVersion" -> fsrField = entry;
                 case "frameGen" -> gen = entry;
                 case "frameGenMultiplier" -> mult = entry;
                 case "effects.oreGlow" -> glowField = entry;
@@ -120,15 +129,26 @@ public final class HyperionPanel {
             if (method(choice.getClass(), "value").invoke(choice) == Reconstruction.DLAA) aa = choice;
         }
         aaChoice = aa;
-        refresh();
+        if (fsrField != null) {
+            allVersions = (List<?>)method(fsrField.getClass(), "choices").invoke(fsrField);
+            for (var choice : allVersions) {
+                if (method(choice.getClass(), "value").invoke(choice) instanceof FsrVersion version)
+                    versions.put(choice, version);
+            }
+            rebuild = method(type, "rebuild");
+        }
     }
 
     /** The schema supplies a neutral fallback. Use the active method's name inside a live panel. */
-    public static String antialiasLabel(Object field, Object choice) {
+    public static String choiceLabel(Object field, Object choice) {
         var screen = Minecraft.getInstance().gui.screen();
         if (screen instanceof LibraryDownloadScreen dialog) screen = dialog.opener();
         if (screen instanceof Host host && host.vl$managesLibraries()) {
             var panel = host.vl$qualityPanel();
+            if (field == panel.fsrField) {
+                var version = panel.versions.get(choice);
+                if (version != null) return version.providerName();
+            }
             if (field == panel.presetField && choice != null && choice == panel.aaChoice) {
                 return SettingsScreen.text(panel.selection.algorithm() == Upscaler.Backend.FSR
                         ? "mode.native_aa" : "mode.dlaa").getString();
@@ -253,7 +273,19 @@ public final class HyperionPanel {
         nextCheck = 0;
     }
 
+    public boolean hiddenModel(Object field) {
+        if (field == null) return false;
+        return field == dlssField && selection.algorithm() != Upscaler.Backend.DLSS
+                || field == rrField && selection.algorithm() != Upscaler.Backend.DLSS_RR
+                || field == fsrField && selection.algorithm() != Upscaler.Backend.FSR;
+    }
+
+    public List<?> choices(List<?> choices) {
+        return choices == allVersions && !installedVersions.isEmpty() ? installedVersions : choices;
+    }
+
     public boolean locked(Object field) {
+        if (!resetting && field != null && (hiddenModel(field) || field == fsrField && installedVersions.size() < 2)) return true;
         // Keep inactive material values in the draft and let a full tab reset restore both modes.
         if (!resetting && field != null && draft.get("materialMode") instanceof Config.MaterialMode mode) {
             if (field == glowField) return mode != Config.MaterialMode.INTEGRATED;
@@ -262,7 +294,7 @@ public final class HyperionPanel {
         // While the host composes its preview, keep the applied settings for incomplete
         // feature pairs. The draft remains editable and is still used by Apply.
         if (previewing && !missing.isEmpty()) {
-            if (field == algorithmField || field == presetField) {
+            if (field == algorithmField || field == presetField || field == dlssField || field == rrField || field == fsrField) {
                 var pack = selection.algorithm().library;
                 return pack != null && missing.contains(pack);
             }
@@ -300,11 +332,24 @@ public final class HyperionPanel {
 
     private void refresh() {
         long now = System.nanoTime();
-        if (now < nextCheck && generation == RuntimeLibraries.generation()) return;
+        long currentGeneration = RuntimeLibraries.generation();
+        boolean librariesChanged = generation != currentGeneration;
+        if (now < nextCheck && !librariesChanged) return;
         nextCheck = now + 1_000_000_000L;
-        generation = RuntimeLibraries.generation();
+        generation = currentGeneration;
         missing = selection.missing();
         caption = SettingsScreen.libraryLabel(missing).getString();
+        // Hyperion materializes the controls once per tab. Rebuild only when the model
+        // row changes, and keep keyboard cycling on the same choices as the visible row.
+        if (rebuild != null && (modelBackend != selection.algorithm()
+                || librariesChanged && selection.algorithm() == Upscaler.Backend.FSR)) {
+            modelBackend = selection.algorithm();
+            if (modelBackend == Upscaler.Backend.FSR) {
+                var available = List.of(FsrVersion.choices());
+                installedVersions = allVersions.stream().filter(c -> available.contains(versions.get(c))).toList();
+            }
+            invoke(rebuild);
+        }
     }
 
     /** Expose the same algorithm-specific render size used by the native settings screen. */

@@ -821,6 +821,22 @@ public final class Checks {
         check(out.getFloat(2 * Geometry.QUAD) == 2 && out.getInt(2 * Geometry.QUAD + 20) == -1, "Duplicate model survives recycling");
         System.out.println("  Packed Indigo mesh: empty vanilla list, repeated indices, UVs, alpha, lights and recycled source passed");
     }
+    private static void testModelChoices() {
+        var options = new Properties();
+        var oldProfile = Config.parse(options);
+        check(oldProfile.dlssPreset() == DlssPreset.AUTO && oldProfile.rrPreset() == DlssPreset.AUTO
+                && oldProfile.fsrVersion() == FsrVersion.AUTO, "Old profiles use automatic models");
+        options.setProperty("dlssPreset", "D");
+        options.setProperty("rrPreset", "M");
+        options.setProperty("fsrVersion", "unknown");
+        var sanitized = Config.parse(options);
+        check(sanitized.dlssPreset() == DlssPreset.AUTO && sanitized.rrPreset() == DlssPreset.AUTO
+                && sanitized.fsrVersion() == FsrVersion.AUTO, "Reject incompatible model choices");
+        var providers = FsrVersion.providers("3.1.0", "2.3.4", "3.1.6*", "3.1.6", "9.0.0", "unknown");
+        check(providers.size() == 2 && "2.3.4".equals(providers.get(FsrVersion.FSR_2_3))
+                && "3.1.6*".equals(providers.get(FsrVersion.FSR_3_1)), "Use the newest supported FSR provider");
+    }
+
     private static void testFixedSizes() throws Exception {
         var p = new Properties();
         p.setProperty("bounces", "99");
@@ -1056,6 +1072,7 @@ public final class Checks {
         p.setProperty("causticDispersion","-1");
         check(Config.parse(p).water().causticStrength()==100 && Config.parse(p).water().causticDispersion()==0,
                 "Caustic maximum and dispersion minimum");
+        testModelChoices();
         Path directory = Files.createTempDirectory("vlcheck");
         Path path = directory.resolve("test.properties");
         try {
@@ -1065,7 +1082,8 @@ public final class Checks {
                 var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
                 int mult = 2 + (type.ordinal() % 3);
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
-                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true, true,
+                var setting = new Config(upscaler, type, DlssPreset.K, DlssPreset.E, FsrVersion.FSR_2_3,
+                        fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, Config.MaterialMode.values()[type.ordinal() & 1],

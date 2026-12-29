@@ -211,6 +211,7 @@ public final class ArchiveVerifier {
             require(defaultSet.contains("causticStrength=85") && defaultSet.contains("causticDispersion=100"),
                     "Missing caustic and dispersion defaults");
             require(defaultSet.containsAll(Set.of("upscaler=NATIVE","reconstruction=NATIVE","frameGen=OFF",
+                    "dlssPreset=AUTO","rrPreset=AUTO","fsrVersion=AUTO",
                     "frameGenMultiplier=2","reflex=OFF",
                     "samples=2","diagnostics=false","stageDebug=false","shadowWidth=4","celestialTilt=9",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
@@ -262,7 +263,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 108 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 111 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
@@ -322,6 +323,9 @@ public final class ArchiveVerifier {
                     require(messages.has("voxlumen.mode." + mode), "Missing mode " + mode);
                 }
                 for (String key : List.of("upscaler.native", "upscaler.dlss", "upscaler.dlss_rr", "upscaler.fsr",
+                        "model", "dlss_preset.auto", "dlss_preset.j", "dlss_preset.k", "dlss_preset.l", "dlss_preset.m",
+                        "dlss_preset.d", "dlss_preset.e", "dlss_preset.f", "fsr_version.auto", "fsr_version.fsr_2_3",
+                        "fsr_version.fsr_3_1", "fsr_version.fsr_4_0", "fsr_version.fsr_4_1",
                         "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
                         "section.frameGen", "section.rayTracing", "estimate.label", "multiplier.fixedValue", "page.quality.short",
                         "mode.native_aa", "multiplier.off", "multiplier.fixed",

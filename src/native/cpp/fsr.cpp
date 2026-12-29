@@ -1,4 +1,4 @@
-// Bridges AMD FidelityFX SDK 2.4.0 Vulkan APIs (FSR Super Resolution 3.1/4 & FSR Frame Generation).
+// Bridges AMD FidelityFX SDK 2.4.0 Vulkan APIs (FSR Super Resolution & FSR Frame Generation).
 // Loads the user-selected FidelityFX provider through amd_fidelityfx_loader_vk.dll.
 #define NOMINMAX
 #define VK_NO_PROTOTYPES
@@ -155,7 +155,6 @@ struct UpscaleSession {
     ffxContext context{};
     uint32_t w{}, h{}, ow{}, oh{};
     int32_t phases{18};
-    uint32_t major{}, minor{}, patch{};
 };
 
 struct FrameGenSession {
@@ -223,6 +222,27 @@ bool loadFfxModule(JNIEnv* env, jstring loaderPath, HMODULE& mod, ffxFunctions& 
     return true;
 }
 
+// Provider IDs are opaque and belong to this loader/device. Never persist them in settings.
+struct UpscaleProviders {
+    static constexpr uint64_t capacity = 64;
+    uint64_t count = capacity;
+    uint64_t ids[capacity]{};
+    const char* names[capacity]{};
+
+    ffxReturnCode_t query(ffxFunctions& fn, VkDeviceContext device) {
+        ffxQueryDescGetVersions versions{};
+        versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+        versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+        versions.device = &device;
+        versions.outputCount = &count;
+        versions.versionIds = ids;
+        versions.versionNames = names;
+        auto rc = fn.Query(nullptr, &versions.header);
+        if (rc != FFX_API_RETURN_OK || count > capacity) count = 0;
+        return rc;
+    }
+};
+
 void dropUpscale(UpscaleSession* s) {
     if (s->context) {
         ViewPool::Scope scope(s->views);
@@ -250,17 +270,75 @@ void dropFrameGen(FrameGenSession* s) {
 }
 } // namespace
 
+extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_voxlumen_Ffx_queryUpscalers(
+    JNIEnv* env, jclass, jlong physical, jlong device, jlong gdpa, jstring loaderPath) {
+    std::lock_guard<std::mutex> lock(ffxLock);
+    if (!physical || !device || !gdpa || !loaderPath) {
+        fail(env, "FSR provider query parameters", 0);
+        return nullptr;
+    }
+    HMODULE module{};
+    ffxFunctions fn{};
+    if (!loadFfxModule(env, loaderPath, module, fn)) return nullptr;
+    UpscaleProviders providers;
+    auto rc = providers.query(fn, {reinterpret_cast<VkDevice>(device), reinterpret_cast<VkPhysicalDevice>(physical),
+                                   reinterpret_cast<PFN_vkGetDeviceProcAddr>(gdpa)});
+    jobjectArray result = nullptr;
+    if (rc == FFX_API_RETURN_OK) {
+        auto strings = env->FindClass("java/lang/String");
+        if (strings) result = env->NewObjectArray(static_cast<jsize>(providers.count), strings, nullptr);
+        for (jsize i = 0; result && i < static_cast<jsize>(providers.count); ++i) {
+            if (!providers.ids[i] || !providers.names[i]) continue;
+            auto name = env->NewStringUTF(providers.names[i]);
+            if (!name) break;
+            env->SetObjectArrayElement(result, i, name);
+            env->DeleteLocalRef(name);
+            if (env->ExceptionCheck()) break;
+        }
+    } else {
+        fail(env, "query FSR providers", rc);
+    }
+    FreeLibrary(module);
+    return result;
+}
+
 extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ffx_openUpscale(
     JNIEnv* env, jclass, jlong physical, jlong device, jlong gdpa, jstring loaderPath,
-    jint qualityMode, jint ow, jint oh, jintArray outInfo) {
+    jstring requested, jint qualityMode, jint ow, jint oh, jintArray outInfo, jobjectArray outProvider) {
     std::lock_guard<std::mutex> lock(ffxLock);
-    if (!physical || !device || !gdpa || !loaderPath || !outInfo || env->GetArrayLength(outInfo) < 5 ||
+    if (!physical || !device || !gdpa || !loaderPath || !outInfo || env->GetArrayLength(outInfo) < 3 ||
+        !outProvider || env->GetArrayLength(outProvider) < 1 ||
         ow <= 0 || oh <= 0 || qualityMode < 0 || qualityMode > 4) {
         fail(env, "FSR upscale parameters", 0);
         return 0;
     }
     auto s = std::make_unique<UpscaleSession>();
     if (!loadFfxModule(env, loaderPath, s->module, s->fn)) return 0;
+
+    ffxOverrideVersion selected{};
+    if (requested) {
+        UpscaleProviders providers;
+        auto rc = providers.query(s->fn, {reinterpret_cast<VkDevice>(device), reinterpret_cast<VkPhysicalDevice>(physical),
+                                          reinterpret_cast<PFN_vkGetDeviceProcAddr>(gdpa)});
+        const char* name = env->GetStringUTFChars(requested, nullptr);
+        if (!name) {
+            dropUpscale(s.get());
+            return 0;
+        }
+        for (uint64_t i = 0; i < providers.count; ++i) {
+            if (providers.names[i] && !std::strcmp(providers.names[i], name)) {
+                selected.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+                selected.versionId = providers.ids[i];
+                break;
+            }
+        }
+        env->ReleaseStringUTFChars(requested, name);
+        if (!selected.versionId) {
+            dropUpscale(s.get());
+            fail(env, "resolve requested FSR provider", rc == FFX_API_RETURN_OK ? FFX_API_RETURN_NO_PROVIDER : rc);
+            return 0;
+        }
+    }
 
     uint32_t renderW = static_cast<uint32_t>(ow);
     uint32_t renderH = static_cast<uint32_t>(oh);
@@ -301,6 +379,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ffx_openUpscale(
     ffxCreateContextDescUpscaleVersion ver{};
     ver.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
     ver.version = FFX_UPSCALER_VERSION;
+    if (requested) ver.header.pNext = &selected.header;
 
     ffxCreateBackendVKDesc backend{};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
@@ -323,8 +402,8 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ffx_openUpscale(
 
     ffxReturnCode_t rc = s->fn.CreateContext(&s->context, &create.header, nullptr);
     if (rc != FFX_API_RETURN_OK) {
-        // Retry without explicit version struct in case an older provider DLL is installed
-        backend.header.pNext = nullptr;
+        // Older DLLs may reject the SDK ABI descriptor. Keep any requested provider pinned.
+        backend.header.pNext = ver.header.pNext;
         rc = s->fn.CreateContext(&s->context, &create.header, nullptr);
     }
     if (rc != FFX_API_RETURN_OK || !s->context) {
@@ -333,11 +412,13 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ffx_openUpscale(
         return 0;
     }
 
-    // Re-query render resolution / phase count with the active context if possible
     ffxQueryGetProviderVersion prov{};
     prov.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
-    if (s->fn.Query(&s->context, &prov.header) == FFX_API_RETURN_OK && prov.versionName) {
-        std::sscanf(prov.versionName, "%u.%u.%u", &s->major, &s->minor, &s->patch);
+    auto providerRc = s->fn.Query(&s->context, &prov.header);
+    if (requested && (providerRc != FFX_API_RETURN_OK || prov.versionId != selected.versionId)) {
+        dropUpscale(s.get());
+        fail(env, "verify selected FSR provider", providerRc == FFX_API_RETURN_OK ? FFX_API_RETURN_NO_PROVIDER : providerRc);
+        return 0;
     }
     s->w = renderW;
     s->h = renderH;
@@ -345,11 +426,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ffx_openUpscale(
     s->oh = static_cast<uint32_t>(oh);
     s->phases = phases;
 
-    jint info[5] = {
-        static_cast<jint>(s->w), static_cast<jint>(s->h), static_cast<jint>(s->phases),
-        static_cast<jint>(s->major), static_cast<jint>(s->minor)
+    jint info[3] = {
+        static_cast<jint>(s->w), static_cast<jint>(s->h), static_cast<jint>(s->phases)
     };
-    env->SetIntArrayRegion(outInfo, 0, 5, info);
+    env->SetIntArrayRegion(outInfo, 0, 3, info);
+    if (!env->ExceptionCheck() && providerRc == FFX_API_RETURN_OK && prov.versionName) {
+        auto name = env->NewStringUTF(prov.versionName);
+        if (name) env->SetObjectArrayElement(outProvider, 0, name);
+    }
     if (env->ExceptionCheck()) {
         dropUpscale(s.get());
         return 0;

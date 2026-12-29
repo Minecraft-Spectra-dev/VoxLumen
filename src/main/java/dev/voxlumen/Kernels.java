@@ -185,6 +185,8 @@ final class Kernels implements AutoCloseable {
         int strikeSignature;
         final RenderSize input;
         final Upscaler.Backend requestedBackend;
+        final DlssPreset dlssPreset;
+        final FsrVersion fsrVersion;
         final Reconstruction request;
         final long libraryGeneration;
         Upscaler upscaler;
@@ -264,6 +266,13 @@ final class Kernels implements AutoCloseable {
         }
 
         Images(int w, int h, Upscaler.Backend backend, Reconstruction requested, boolean needGuides) {
+            this(w, h, backend, requested, needGuides, DlssPreset.AUTO, FsrVersion.AUTO);
+        }
+
+        Images(int w, int h, Upscaler.Backend backend, Reconstruction requested, boolean needGuides,
+               DlssPreset dlssPreset, FsrVersion fsrVersion) {
+            this.dlssPreset = dlssPreset;
+            this.fsrVersion = fsrVersion;
             width = w;
             height = h;
             requestedBackend = backend;
@@ -272,8 +281,8 @@ final class Kernels implements AutoCloseable {
             if (backend != Upscaler.Backend.NATIVE && request != Reconstruction.NATIVE) {
                 try {
                     upscaler = switch (backend) {
-                        case DLSS, DLSS_RR -> new Dlss(gpu, descriptors, backend, request, width, height);
-                        case FSR -> new Fsr(gpu, descriptors, request, width, height);
+                        case DLSS, DLSS_RR -> new Dlss(gpu, descriptors, backend, request, width, height, dlssPreset);
+                        case FSR -> new Fsr(gpu, descriptors, request, width, height, fsrVersion);
                         case NATIVE -> null;
                     };
                 } catch (java.io.IOException | RuntimeException | LinkageError e) {

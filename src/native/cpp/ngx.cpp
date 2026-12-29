@@ -165,6 +165,50 @@ void dropFrameGen(FrameGenSession* s) {
     releaseNgxRef();
 }
 
+bool supportsPreset(jint kind, jint preset) {
+    if (kind == KIND_DLSS_SR) {
+        return preset == NVSDK_NGX_DLSS_Hint_Render_Preset_Default ||
+               preset == NVSDK_NGX_DLSS_Hint_Render_Preset_J ||
+               preset == NVSDK_NGX_DLSS_Hint_Render_Preset_K ||
+               preset == NVSDK_NGX_DLSS_Hint_Render_Preset_L ||
+               preset == NVSDK_NGX_DLSS_Hint_Render_Preset_M;
+    }
+    return kind == KIND_DLSS_RR && (
+        preset == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default ||
+        preset == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_D ||
+        preset == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E ||
+        preset == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F);
+}
+
+NVSDK_NGX_Result setRenderPreset(UpscaleSession* s, unsigned preset) {
+    // NGX has a separate model hint for each quality level, including native AA.
+    static constexpr const char* sr[] = {
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality
+    };
+    static constexpr const char* rr[] = {
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA,
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality,
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced,
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance,
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance,
+        NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality
+    };
+    const auto& hints = s->kind == KIND_DLSS_RR ? rr : sr;
+    for (const char* key : hints) {
+        NVSDK_NGX_Parameter_SetUI(s->params, key, preset);
+        unsigned value = 0;
+        auto result = NVSDK_NGX_Parameter_GetUI(s->params, key, &value);
+        if (NVSDK_NGX_FAILED(result)) return result;
+        if (value != preset) return NVSDK_NGX_Result_FAIL_InvalidParameter;
+    }
+    return NVSDK_NGX_Result_Success;
+}
+
 NVSDK_NGX_Result queryDlssdOptimalSettings(
     NVSDK_NGX_Parameter* params, unsigned ow, unsigned oh, NVSDK_NGX_PerfQuality_Value mode,
     unsigned* idealW, unsigned* idealH) {
@@ -209,13 +253,14 @@ NVSDK_NGX_Resource_VK makeImageResource(jlong image, jlong view, VkFormat fmt,
 }
 } // namespace
 
-extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ngx_open(
+extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ngx_openUpscale(
     JNIEnv* env, jclass, jlong instance, jlong physical, jlong device,
     jlong getInstanceProc, jlong getDeviceProc, jstring path,
-    jint kind, jint preset, jint ow, jint oh, jintArray size) {
+    jint kind, jint quality, jint preset, jint ow, jint oh, jintArray size) {
     std::lock_guard<std::mutex> lock(ngxLock);
-    if ((kind != KIND_DLSS_SR && kind != KIND_DLSS_RR) || !size || env->GetArrayLength(size) != 2 ||
-        ow <= 0 || oh <= 0 || preset < 0 || preset > 5 || preset == 4) {
+    if (!supportsPreset(kind, preset) || !size || env->GetArrayLength(size) != 2 ||
+        ow <= 0 || oh <= 0 || quality < 0 || quality > NVSDK_NGX_PerfQuality_Value_DLAA ||
+        quality == NVSDK_NGX_PerfQuality_Value_UltraQuality) {
         fail(env, "parameters", 0);
         return 0;
     }
@@ -249,7 +294,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ngx_open(
         }
     }
     unsigned idealW = 0, idealH = 0;
-    s->mode = static_cast<NVSDK_NGX_PerfQuality_Value>(preset);
+    s->mode = static_cast<NVSDK_NGX_PerfQuality_Value>(quality);
     if (kind == KIND_DLSS_SR) {
         unsigned maxW = 0, maxH = 0, minW = 0, minH = 0;
         float sharp = 0;
@@ -263,6 +308,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_voxlumen_Ngx_open(
         idealH > static_cast<unsigned>(oh)) {
         dropUpscale(s.get());
         fail(env, "requested DLSS mode settings", r);
+        return 0;
+    }
+    r = setRenderPreset(s.get(), static_cast<unsigned>(preset));
+    if (NVSDK_NGX_FAILED(r)) {
+        dropUpscale(s.get());
+        fail(env, "DLSS render preset hint", r);
         return 0;
     }
     s->w = idealW;
@@ -346,14 +397,6 @@ extern "C" JNIEXPORT void JNICALL Java_dev_voxlumen_Ngx_evaluateRr(
         return;
     }
     if (!s->feature) {
-        const unsigned rrPreset = NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default;
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, rrPreset);
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, rrPreset);
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, rrPreset);
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, rrPreset);
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, rrPreset);
-        NVSDK_NGX_Parameter_SetUI(s->params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality, rrPreset);
-
         NVSDK_NGX_DLSSD_Create_Params p{};
         p.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
         p.InRoughnessMode = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
