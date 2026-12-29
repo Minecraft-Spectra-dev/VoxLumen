@@ -37,6 +37,8 @@ public final class Checks {
         SeedGenVulkaniteChecks.run();
         SgMaterialsChecks.run();
         SgHeightChecks.run();
+        DistantFacesChecks.run();
+        SgFaceChecks.run();
         DhHeightChecks.run();
         testIndigoStream();
         TerrainProbe.checkCpu();
@@ -1716,7 +1718,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
@@ -1763,6 +1765,7 @@ public final class Checks {
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
+                case "lod_mesh" -> Set.of(1, 2, 4, 5);
                 case "sr_finish" -> Set.of(1, 3, 4, 7, 8, 13);
                 case "autofocus" -> Set.of(1, 4, 8);
                 case "dof_reduce", "dof_blur" -> Set.of(1, 13);

@@ -57,6 +57,11 @@ public final class RendererPlugin implements IMixinConfigPlugin {
                 mixins.add("sg.SgTileDataMixin");
                 mixins.add("sg.SgMeshMixin");
                 mixins.add("sg.SgTileLifeMixin");
+                if (SgHeightApi.hasFaceAtlas(mod)) {
+                    mixins.add("sg.SgAtlasMixin");
+                    mixins.add("sg.SgRunMixin");
+                    mixins.add("sg.SgDrawMixin");
+                }
                 if (System.getProperty("sgvulkanite.detailheight") == null
                         && System.getProperty("sgvulkanite.detailppd") == null
                         && mod.findPath(SgHeightApi.DETAIL.replace('.', '/') + ".class").isPresent()) {

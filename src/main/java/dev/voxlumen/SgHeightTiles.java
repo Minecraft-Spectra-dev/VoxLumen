@@ -1,6 +1,10 @@
 package dev.voxlumen;
 
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
+
+import java.util.List;
 
 /** Observe accepted SGVK meshes on the render thread, before frustum and Hi-Z culling. */
 public final class SgHeightTiles implements AutoCloseable {
@@ -12,9 +16,22 @@ public final class SgHeightTiles implements AutoCloseable {
         int packY();
     }
 
+    public interface Run {
+        int ox();
+        int oz();
+        int width();
+        Object owner();
+    }
+
     private static final ThreadLocal<SgHeightTiles> DRAW = new ThreadLocal<>();
     private final DistantHeights cache;
-    private Object level, renderer, models;
+    private final DistantFaces faces = new DistantFaces();
+    private final Long2IntOpenHashMap masks = new Long2IntOpenHashMap();
+    private List<?> published;
+    private long version;
+    private boolean drawn;
+    private Object level, renderer, models, biomes, atlas;
+    private SgFaceColors colors;
     private int[] rows;
     private int seaLevel;
     private Mesh pending;
@@ -32,6 +49,7 @@ public final class SgHeightTiles implements AutoCloseable {
             level = world;
             failed = false;
         }
+        drawn = false;
         this.seaLevel = seaLevel;
         if (world != null && !failed) DRAW.set(this);
     }
@@ -56,21 +74,32 @@ public final class SgHeightTiles implements AutoCloseable {
 
     // syncTables precedes the mesh uploads. Its fixed-capacity model table is
     // updated in place, so only resolve the field once per resource generation.
-    public static void models(Object source, Object models) {
+    static void models(Object source, Object models) {
+        models(source, models, null, null);
+    }
+
+    public static void models(Object source, Object models, Object biomes, Object atlas) {
         var draw = DRAW.get();
-        if (draw == null || (draw.renderer == source && draw.models == models)) return;
+        if (draw == null || (draw.renderer == source && draw.models == models
+                && draw.biomes == biomes && draw.atlas == atlas)) return;
         if (draw.renderer != null && draw.renderer != source) draw.release(draw.renderer);
-        if (draw.rows != null) draw.cache.clearSea();
+        if (draw.rows != null && draw.models != models) draw.cache.clearSea();
+        draw.faces.clear();
+        draw.published = null;
+        draw.colors = null;
         draw.renderer = source;
         draw.models = models;
+        draw.biomes = biomes;
+        draw.atlas = atlas;
         draw.rows = null;
         if (models == null) return;
         try {
             var field = models.getClass().getDeclaredField("gpu");
             if (field.trySetAccessible() && field.get(models) instanceof int[] data) draw.rows = data;
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // A different model ABI only disables the water mask.
+            // A different model ABI still allows the height data to be used.
         }
+        draw.colors = SgFaceColors.open(source, models, biomes, draw.rows);
     }
 
     public static SgHeightTiles upload(Object source, long id, boolean packed) {
@@ -95,13 +124,60 @@ public final class SgHeightTiles implements AutoCloseable {
         }
     }
 
+    // SGVK keeps parents resident beneath their children. Only the published
+    // list and its four-bit masks describe which surfaces the camera can see.
+    public static void masks(Object source, Long2IntMap masks) {
+        var draw = DRAW.get();
+        if (draw == null || draw.renderer != source) return;
+        draw.published = null;
+        draw.masks.clear();
+        draw.masks.putAll(masks);
+    }
+
+    public static void visible(Object source, List<?> opaque, long version, Object ghost) {
+        var draw = DRAW.get();
+        if (draw == null || draw.renderer != source || draw.colors == null) return;
+        if (draw.published != opaque || draw.version != version) {
+            draw.faces.beginList();
+            Object previous = null;
+            for (int i = 0; i < opaque.size(); i++) {
+                if (!(opaque.get(i) instanceof Run run)) return;
+                Object owner = run.owner();
+                if (owner == previous || owner == ghost) continue;
+                previous = owner;
+                int width = run.width();
+                int level = Integer.numberOfTrailingZeros(width) - 5;
+                if (level < 0 || level > DistantFaces.MAX_LEVEL || width != 32 << level) continue;
+                long key = DistantHeights.key(run.ox() >> (5 + level), run.oz() >> (5 + level), level);
+                // transitionClock advances to the end of the fade, so outgoing
+                // quadrants in bits 4..7 are already absent from the raster.
+                int bits = draw.masks.get(key);
+                draw.faces.show(key, (bits | bits >>> 4) & 15);
+            }
+            draw.published = opaque;
+            draw.version = version;
+        }
+        draw.drawn = true;
+    }
+
+    DistantFaces visibleFaces() { return drawn ? faces : null; }
+
     public void remove(Object source, long id) {
-        if (renderer == source) cache.remove(key(id));
+        if (renderer != source) return;
+        long key = key(id);
+        cache.remove(key);
+        faces.remove(key);
     }
 
     public void release(Object source) {
         if (renderer != source) return;
         cache.clear();
+        faces.clear();
+        masks.clear();
+        published = null;
+        drawn = false;
+        colors = null;
+        biomes = atlas = null;
         renderer = null;
         rows = null;
         models = null;
@@ -118,6 +194,12 @@ public final class SgHeightTiles implements AutoCloseable {
         int[] counts = mesh.faceCounts(), data = mesh.opaque();
         int level = (int) (id >>> 58), pack = mesh.packY();
         int shift = pack >>> 8 & 255, baseY = (pack >>> 16) - 32768;
+        if (level <= DistantFaces.MAX_LEVEL && colors != null) {
+            int x = tileX(id), z = tileZ(id);
+            int[] records = colors.collect(x, z, level, counts, data, pack, packed);
+            if (records == null) faces.remove(key);
+            else faces.put(x, z, level, records);
+        }
         // Opaque faces are grouped by direction. Culling metadata can follow the last quad.
         if (counts == null || counts.length < 2 || counts[0] < 0 || counts[1] <= 0 || data == null
                 || ((long) counts[0] + counts[1]) * (packed ? 2 : 4) > data.length

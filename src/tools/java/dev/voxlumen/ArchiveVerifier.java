@@ -358,10 +358,11 @@ public final class ArchiveVerifier {
             for (var shader : List.of("terrain.vsh", "terrain.fsh"))
                 require(names.contains("assets/voxlumen/shaders/dh/" + shader), "Missing DH terrain shader " + shader);
             for (var name : List.of("DistantTerrain", "DistantHorizons", "DhMaterials", "SeedGenVulkanite",
-                    "SgMaterials", "SgShader", "DistantMesh", "DistantOpaque", "DistantHeights", "SgHeightApi",
+                    "SgMaterials", "SgShader", "DistantMesh", "DistantFaces", "DistantOpaque", "DistantHeights", "SgHeightApi",
                     "SgHeightTiles", "DhHeightTiles", "mixin/VulkaniteDepthMixin", "mixin/sg/SgPipelineMixin",
                     "mixin/sg/SgPassMixin", "mixin/sg/SgMeshMixin", "mixin/sg/SgTileLifeMixin", "mixin/sg/SgTileDataMixin",
-                    "mixin/sg/SgDetailMixin", "mixin/sg/SgFootprintMixin",
+                    "mixin/sg/SgDetailMixin", "mixin/sg/SgFootprintMixin", "mixin/sg/SgAtlasMixin", "SgFaceColors",
+                    "mixin/sg/SgRunMixin", "mixin/sg/SgDrawMixin",
                     "mixin/dh/DhTerrainMixin", "mixin/dh/DhFogMixin", "mixin/dh/DhHeightMixin"))
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing LOD bridge " + name);
             for (JsonElement el : clientMixins) {

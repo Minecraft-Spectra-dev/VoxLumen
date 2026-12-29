@@ -11,11 +11,12 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Shadows from visible LOD geometry and off-camera terrain, including tile eviction. */
 final class LodProbe implements AutoCloseable {
-    static final int W = 384, H = 216, FRAMES = 3;
+    static final int W = 384, H = 216, FRAMES = 5;
     private static final int RGB = 0x7894b0, USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     private static final float M22 = .0001f, M32 = .05f;
     private static final long LEFT = DistantHeights.key(-11, -6, 0), RIGHT = DistantHeights.key(10, -6, 0);
     private final DistantHeights heights = new DistantHeights();
+    private final DistantFaces faces = new DistantFaces();
     private final StorageImage color, depth;
 
     LodProbe(Gpu gpu) {
@@ -66,7 +67,19 @@ final class LodProbe implements AutoCloseable {
             Arrays.fill(heights.edit(LEFT), (short) 100);
             Arrays.fill(heights.edit(RIGHT), (short) 100);
         } else if (f == 2) heights.remove(LEFT);
-        heights.write(frame, cmd);
+        if (f < 3) heights.write(frame, cmd);
+        else {
+            // A 3x1 ledge at y=-4, x=[-4,-1], z=[-318,-317] projects to
+            // just 0.13 pixels at focal length 3200. Only its BLAS can cast
+            // this shadow. The camera texture and height tiles omit the ledge.
+            scene.putFloat(12, W / 6400f).putFloat(28, H / 6400f);
+            scene.putFloat(Frame.SUN_OFFSET, 0).putFloat(Frame.SUN_OFFSET + 4, .6f);
+            scene.putFloat(Frame.CURVE, 6_371_000).putFloat(Frame.CURVE + 4, 128);
+            if (f == 3) faces.put(-1, -10, 0, new int[]{
+                    1 << 24 | (4096 - 4) << 10 | 2 << 5 | 28, RGB | (1 | 7 << 3) << 24, 2});
+            else faces.clear();
+            frame.distant.faces(faces);
+        }
         var dst = frame.dynamicUpload.mapped.clear();
         for (int i = 0; i < 4; i++)
             dst.putFloat(i == 0 || i == 3 ? -60 : -40).putFloat(i < 2 ? -10 : 10).putFloat(-80)
@@ -75,6 +88,23 @@ final class LodProbe implements AutoCloseable {
     }
 
     static void pixels(ByteBuffer output, int f) {
+        if (f >= 3) {
+            // At (-2.35,-5.85,-320) the ray (0,.6,.8) crosses y=-4 at
+            // z=-317.53. One block higher it misses the back of the ledge.
+            int wall = output.getInt(4 * (49 * W + 168));
+            int above = output.getInt(4 * (59 * W + 168));
+            int beside = output.getInt(4 * (49 * W + 196));
+            System.out.printf("LOD ledge %s | ABGR wall=%08x above=%08x beside=%08x%n",
+                    f == 3 ? "loaded" : "removed", wall, above, beside);
+            for (int shift = 0; shift < 24; shift += 8) {
+                int lit = beside >>> shift & 255, target = wall >>> shift & 255;
+                if (lit < 60 || Math.abs(lit - (above >>> shift & 255)) > 4)
+                    throw new AssertionError("LOD ledge shadow outside its projected bounds");
+                if (f == 3 ? target + 40 > lit : Math.abs(target - lit) > 4)
+                    throw new AssertionError(f == 3 ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
+            }
+            return;
+        }
         // The sun ray travels 100 blocks. Flipping its X component moves the
         // shadow centre by 72 blocks on the receiver, exactly 36 pixels.
         int row = W * (H / 2);

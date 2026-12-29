@@ -13,14 +13,20 @@ final class DistantMesh implements AutoCloseable {
     static final int MASK = 32;
     private static final int MAX_QUADS = 65536;
     private final Accel.Reusable slot;
-    private Gpu.Buffer vertices;
+    private final DistantFaces.Selection selection = new DistantFaces.Selection();
+    private DistantFaces source;
+    private Gpu.Buffer vertices, detail;
+    private int faces;
     private int columns, rows, sourceWidth, sourceHeight;
 
     DistantMesh(Accel accel) {
         slot = accel.new Reusable();
     }
 
+    void faces(DistantFaces faces) { source = faces; }
+
     void sourceExtent(DistantTerrain.Layer layer) {
+        source = null;
         var depth = layer.hasOpaque() ? layer.opaqueDepth() : layer.depth();
         sourceWidth = depth.getWidth(0);
         sourceHeight = depth.getHeight(0);
@@ -55,12 +61,23 @@ final class DistantMesh implements AutoCloseable {
         float inner = innerRadius(sourceWidth, sourceHeight, columns, rows,
                 scene.getFloat(12), scene.getFloat(28), scene.getFloat(44));
         scene.putFloat(Frame.LOD_SHIFT + 8, 1f / rows).putFloat(Frame.LOD_SHIFT + 12, inner * inner);
-        return columns * rows;
+        faces = selection.plan(source, scene, rows);
+        return columns * rows + faces;
     }
 
     Accel.Structure attach(Frame frame, Accel.Build build) {
-        int count = columns * rows;
-        int bytes = count * Geometry.QUAD;
+        int count = columns * rows + faces;
+        if (faces != 0) {
+            // This mapped buffer belongs to the current in-flight slot.
+            if (detail == null || detail.bytes < selection.bytes()) {
+                if (detail != null) detail.close();
+                int capacity = Math.ceilDiv(selection.bytes(), 65536) * 65536;
+                detail = frame.gpu.upload(capacity, Gpu.STORAGE);
+                selection.reset();
+            }
+            selection.upload(detail.mapped.asIntBuffer());
+        }
+        int bytes = Math.ceilDiv(count, 8192) * 8192 * Geometry.QUAD;
         if (vertices == null || vertices.bytes < bytes) {
             if (vertices != null) vertices.close();
             vertices = frame.gpu.buffer(bytes, Gpu.INPUT | Gpu.STORAGE);
@@ -74,7 +91,7 @@ final class DistantMesh implements AutoCloseable {
     }
 
     void record(VkCommandBuffer cmd, Frame frame, Kernels kernels, long[] views, Accel.Build build, Accel.Structure blas) {
-        kernels.distantMesh(cmd, frame, views, vertices, columns, rows);
+        kernels.distantMesh(cmd, frame, views, vertices, columns, rows, faces == 0 ? frame.scene : detail, faces, selection.levels());
         // The BLAS reads positions and the subsequent ray queries read material attributes.
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -83,6 +100,12 @@ final class DistantMesh implements AutoCloseable {
     }
 
     @Override public void close() {
+        source = null;
+        selection.clear();
+        if (detail != null) {
+            detail.close();
+            detail = null;
+        }
         slot.close();
         if (vertices != null) {
             vertices.close();

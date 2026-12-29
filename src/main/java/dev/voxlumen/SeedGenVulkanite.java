@@ -40,6 +40,7 @@ public final class SeedGenVulkanite implements AutoCloseable {
         var header = frame.sceneUpload.mapped;
         header.putFloat(Frame.CURVE, api.radius()).putFloat(Frame.CURVE + 4, 16f * chunks)
                 .putFloat(Frame.CURVE + 8, api.shiftX).putFloat(Frame.CURVE + 12, api.shiftZ);
+        frame.distant.faces(tiles.visibleFaces());
         heights.write(frame, cmd);
     }
 

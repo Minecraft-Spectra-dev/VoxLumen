@@ -556,18 +556,20 @@ final class Kernels implements AutoCloseable {
         }
     }
 
-    void distantMesh(VkCommandBuffer cmd, Frame frame, long[] views, Gpu.Buffer vertices, int columns, int rows) {
+    void distantMesh(VkCommandBuffer cmd, Frame frame, long[] views, Gpu.Buffer vertices, int columns, int rows,
+                     Gpu.Buffer detail, int faces, int levels) {
         try (var s = MemoryStack.stackPush()) {
-            var writes = VkWriteDescriptorSet.calloc(4, s);
-            for (int i = 0; i < 4; i++) writes.get(i).sType$Default().dstSet(frame.distantSet)
+            var writes = VkWriteDescriptorSet.calloc(5, s);
+            for (int i = 0; i < 5; i++) writes.get(i).sType$Default().dstSet(frame.distantSet)
                     .dstBinding(i + 1).descriptorType(RayLayout.type(i + 1));
             writeBuffer(s, writes.get(0), frame.scene);
             writeTextures(s, writes.get(1), writes.get(2), views);
             writeBuffer(s, writes.get(3), vertices);
+            writeBuffer(s, writes.get(4), detail);
             vkUpdateDescriptorSets(gpu.d, writes, null);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.distantSet), null);
-            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(columns, rows));
-            dispatch(cmd, lodMesh, columns, rows);
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(columns, rows, faces, levels));
+            dispatch(cmd, lodMesh, columns, rows + Math.ceilDiv(faces, columns));
         }
     }
 

@@ -465,9 +465,13 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         uint base=(prim>>1)*4u;
         vec4 material=unpackUnorm4x8(verts.v[base].color);
 #ifndef LOD_DIFFUSE
-        material=lodDetail(p+d*limit,material,verts.v[base].u);
+        float footprint=verts.v[base].u;
+        material=lodDetail(p+d*limit,material,max(0.,footprint));
 #endif
         lodSurface(material,p+d*limit,d,limit,hit);
+#ifndef LOD_DIFFUSE
+        hit.distant=footprint>=0.;
+#endif
         return true;
     }
 #endif

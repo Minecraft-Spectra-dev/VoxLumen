@@ -8,7 +8,98 @@ layout(set=0,binding=2) uniform texture2D images[64];
 // vertices carry the same packed material and world-space cell footprint.
 struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(set=0,binding=4,std430) writeonly buffer Mesh { Vertex vertices[]; } mesh;
-layout(push_constant) uniform Grid { ivec2 cells; } grid;
+layout(set=0,binding=5,std430) readonly buffer Faces { uint data[]; } detail;
+layout(push_constant) uniform Grid { ivec2 cells; uint faces,levels; } grid;
+
+// The original opaque quads and the camera raster must use the same
+// curvature. The CPU selection is confined to the near arc of the sphere.
+vec3 curveVertex(vec3 p) {
+    if(scene.curve.x==0.)return p;
+    vec2 q=p.xz+scene.curve.zw;
+    vec2 delta=q-clamp(q,vec2(-scene.curve.y),vec2(scene.curve.y));
+    float r=length(delta);
+    if(r<.001)return p;
+    // At Earth-scale radii the horizontal change can be a few parts
+    // per million. Evaluate sinc(a)-1 and 1-cos(a) directly before
+    // scaling by the world radius, in the same small arc as the raster.
+    float a=r/scene.curve.x;
+    float a2=a*a;
+    float stretch=a2*(-1./6.+a2*(1./120.-a2/5040.));
+    float drop=a2*(.5+a2*(-1./24.+a2/720.));
+    float k=(p.y+scene.cloudOrigin.z-scene.seaLevel)/scene.curve.x;
+    p.xz+=delta*(k+(1.+k)*stretch);
+    p.y-=scene.curve.x*(1.+k)*drop;
+    return p;
+}
+
+void blockFace(uint first,uint id) {
+    uint pos=512u+id*4u;
+    uint bits=detail.data[pos+2u];
+    uint face=(bits>>24)&7u;
+    float stride=float(1u<<(bits>>27));
+    vec2 origin=vec2(ivec2(detail.data[pos],detail.data[pos+1u])-scene.weatherOrigin)-scene.weatherOffset;
+    float y=float((bits>>10)&16383u)-4096.-scene.cloudOrigin.z;
+    vec2 span=vec2((bits&31u)+1u,((bits>>5)&31u)+1u);
+    span*=vec2(stride,face<2u?stride:1.);
+    for(uint i=0u;i<4u;i++) {
+        float u=(i>=2u)?span.x:0.;
+        float v=(i==1u || i==2u)?span.y:0.;
+        vec3 p=vec3(origin.x,y,origin.y);
+        if(face<2u)p+=vec3(u,0,v);
+        else if(face<4u)p+=vec3(u,v,float(face&1u)*stride);
+        else p+=vec3(float(face&1u)*stride,v,u);
+        p=curveVertex(p);
+        // A negative footprint marks a full block face for secondary hits.
+        mesh.vertices[first+i]=Vertex(p.x,p.y,p.z,-1.,0.,detail.data[pos+3u],0u);
+    }
+}
+
+// Suppress a screen patch only if its precise source face is present.
+// Foliage, models, partial blocks and other providers retain their patches.
+bool covered(vec3 p,uint face) {
+    if(face>=6u)return false;
+    if(scene.curve.x!=0.) {
+        vec4 basis=terrainFrame(p);
+        if(basis.z<.99)return false;
+        vec2 q=p.xz+scene.curve.zw;
+        vec2 inner=clamp(q,vec2(-scene.curve.y),vec2(scene.curve.y));
+        float r=length(q-inner);
+        p.xz=inner+basis.xy*(scene.curve.x*atan(basis.w,basis.z))-scene.curve.zw;
+        p.y+=r*basis.w/(1.+basis.z);
+    }
+    vec2 pos=p.xz+scene.weatherOffset;
+    float y=p.y+scene.cloudOrigin.z;
+    float plane=face<2u?y:face<4u?pos.y:pos.x;
+    if(abs(plane-round(plane))>.07)return false;
+    if(face>=2u)pos[face<4u?1:0]+=(face&1u)==0u?.25:-.25;
+    ivec2 b=scene.weatherOrigin+ivec2(floor(pos));
+    int height=int(floor(y+(face<2u?.5:0.)))+4096;
+    for(uint levels=grid.levels;levels!=0u;levels&=levels-1u) {
+        int level=findLSB(levels);
+        // Coarse walls are on stride-aligned planes. Avoid hiding a finer
+        // model or face in another column of the same coarse cell.
+        if(face>=2u && ((b[face<4u?1:0]+int(face&1u))&((1<<level)-1))!=0)continue;
+        ivec2 cell=b>>level,tile=cell>>5;
+        uint slot=(uint(tile.x)*73856093u ^ uint(tile.y)*19349663u ^ uint(level)*83492791u)&127u;
+        for(int i=0;i<=64;i++) {
+            uint at=slot*4u;
+            uint base=detail.data[at+2u];
+            if(base==0u)break;
+            if(detail.data[at+3u]==uint(level) && ivec2(detail.data[at],detail.data[at+1u])==tile) {
+                uint col=uint((cell.y&31)*32+(cell.x&31));
+                uint start=detail.data[base+col],end=detail.data[base+col+1u];
+                for(uint k=start;k<end;k++) {
+                    uint span=detail.data[base+k];
+                    int diff=height-int((span>>10)&16383u);
+                    if((span>>24)==face && uint(diff)<=(span&31u))return true;
+                }
+                break;
+            }
+            slot=(slot+1u)&127u;
+        }
+    }
+    return false;
+}
 
 // Adjacent cells share measured corner positions where their surfaces agree.
 // At silhouettes, continue the centre face only to this cell's boundary.
@@ -29,8 +120,13 @@ vec3 corner(ivec2 c,ivec2 size,vec3 p,vec3 n,uint tag,float z,float footprint) {
 
 void main() {
     ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
-    if(any(greaterThanEqual(cell,grid.cells)))return;
+    if(cell.x>=grid.cells.x)return;
     uint first=4u*uint(cell.y*grid.cells.x+cell.x);
+    if(cell.y>=grid.cells.y) {
+        uint id=uint((cell.y-grid.cells.y)*grid.cells.x+cell.x);
+        if(id<grid.faces)blockFace(first,id);
+        return;
+    }
     ivec2 size=lodSize(true);
     ivec2 lo=cell*size/grid.cells;
     ivec2 hi=min((cell+1)*size/grid.cells,size-1);
@@ -40,7 +136,8 @@ void main() {
     vec4 texel=lodTexel(center,true);
     uint tag=lodData(texel)&7u;
     float near=scene.forwardFar.w;
-    if(z<=0. || tag==6u || dot(p,p)<near*near || any(lessThanEqual(hi,lo))) {
+    if(z<=0. || tag==6u || dot(p,p)<near*near || any(lessThanEqual(hi,lo)) ||
+       (grid.faces!=0u && covered(p,tag))) {
         // Vulkan marks a triangle with a NaN X coordinate inactive. Empty
         // cells never contribute a bounding box or need CPU compaction.
         Vertex empty=Vertex(uintBitsToFloat(0x7fc00000u),0.,0.,0.,0.,0u,0u);

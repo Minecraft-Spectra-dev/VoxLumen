@@ -20,6 +20,18 @@ import static org.objectweb.asm.Opcodes.DMUL;
 public final class SgHeightApi {
     public static final String MESH = "mobius.sgvulkanite.p9fa5ddee.CfMlcocLai$NGEunKHWwz";
     public static final String RENDERER = "mobius.sgvulkanite.pecf44813.CjoUiwEvio";
+    public static final String ATLAS = "mobius.sgvulkanite.pecf44813.FaceAtlas";
+    public static final String RUN = RENDERER + "$NVcurQHKBi";
+    public static final String DRAW = "draw(Lmobius/sgvulkanite/pecf44813/CjoUiwEvio$NblnKZCGxc;"
+            + "Ljava/util/List;Ljava/util/List;Ljava/util/List;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;J)V";
+    public static final String MASKS = "setTileMasks(Lit/unimi/dsi/fastutil/longs/Long2IntMap;"
+            + "Lit/unimi/dsi/fastutil/longs/Long2IntMap;)V";
+    private static final String SOURCE = "Lmobius/sgvulkanite/p2a783ffa/CoMrYhAuEr";
+    public static final String UPLOAD = "upload(" + SOURCE + ";I)I";
+    private static final String TILE = SOURCE + "$NCekUKrcBH;";
+    public static final String STAGE = "stageTile(" + TILE + ")V";
+    public static final String SLOT = TILE + "slot()I";
+    public static final String MIPS = "mipChain(" + TILE + "[[[I)[[[I";
 
     public static final String DETAIL = "mobius.sgvulkanite.pecf44813.CeqVIzJzNk";
     public static final String TILES = "mobius.sgvulkanite.p450d8cfc.CQMcOxGiDU";
@@ -38,6 +50,31 @@ public final class SgHeightApi {
         } catch (IOException | RuntimeException | LinkageError ignored) {
             return false;
         }
+    }
+
+    // SGVK reads the slot before building the mip chain, even when local debug symbols are absent.
+    // Keep it optional so the terrain and water observers survive a different atlas layout.
+    static boolean hasFaceAtlas(ModContainer mod) {
+        var path = ATLAS.replace('.', '/');
+        var file = mod.findPath(path + ".class");
+        if (file.isEmpty()) return false;
+        try (var input = Files.newInputStream(file.get())) {
+            var node = new ClassNode();
+            new ClassReader(input).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            if (node.methods.stream().noneMatch(m -> UPLOAD.equals(m.name + m.desc))
+                    || !matches(mod, RUN, "ox()I", "oz()I", "width()I", "owner()Ljava/lang/Object;")
+                    || !matches(mod, RENDERER, DRAW, MASKS, "GHOST:Ljava/lang/Object;")) return false;
+            for (var method : node.methods) {
+                if (!STAGE.equals(method.name + method.desc)) continue;
+                boolean slot = false;
+                for (var op : method.instructions) {
+                    if (!(op instanceof MethodInsnNode call)) continue;
+                    if (SLOT.equals("L" + call.owner + ";" + call.name + call.desc)) slot = true;
+                    if (path.equals(call.owner) && MIPS.equals(call.name + call.desc)) return slot;
+                }
+            }
+        } catch (IOException | RuntimeException | LinkageError ignored) {}
+        return false;
     }
 
     // Only capture the local on builds where it actually feeds sqrt(width * height).
@@ -71,6 +108,9 @@ public final class SgHeightApi {
             var needed = new HashSet<>(List.of(signatures));
             for (var method : node.methods)
                 if ((method.access & (ACC_PUBLIC | ACC_STATIC)) == ACC_PUBLIC) needed.remove(method.name + method.desc);
+            for (var field : node.fields)
+                if ((field.access & (ACC_PUBLIC | ACC_STATIC)) == (ACC_PUBLIC | ACC_STATIC))
+                    needed.remove(field.name + ":" + field.desc);
             return needed.isEmpty();
         }
     }
