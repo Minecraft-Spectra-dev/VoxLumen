@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 final class NativeTiles {
     static final int TRACK=1<<11, REUSE=1<<12, SEED=1<<13, AIR_PRIMARY=1<<20, SHORE=1<<21;
     private static final int OLD_UPSCALING=92, EYE=96, VALID=108, DIMENSIONS=144;
-    private static final int MEDIUM=172;
+    private static final int MEDIUM=Frame.MEDIUM_OFFSET;
     private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
     private final int[] last=new int[Weather.WATER_CLOCK/4];
     private int age, revision, renderFlags, scatter, puddleRadius;
@@ -58,9 +58,9 @@ final class NativeTiles {
 
     void plan(ByteBuffer view,int maxStorage) {
         int flags=view.getInt(Frame.FLAGS_OFFSET)&~(TRACK|REUSE|SEED|AIR_PRIMARY|SHORE);
-        // Accumulation needs a fresh path at every pixel on every frame.
+        // Accumulation and spatial GI need fresh paths at every pixel.
         // Keep the revision set by Scene on mesh addition, eviction or replacement.
-        if ((view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0) {
+        if ((view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0 || IndirectReservoirs.requested(view)) {
             age=0;
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;

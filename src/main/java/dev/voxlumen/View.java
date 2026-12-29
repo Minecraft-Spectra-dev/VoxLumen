@@ -191,6 +191,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         int flags=e.adaptiveRendering() ? 0 : Frame.NO_ADAPTIVE;
         if (!e.atmosphere()) flags |= Frame.SIMPLE_SKY;
         if (e.progressive()) flags |= Frame.PROGRESSIVE;
+        if (e.restirGI()) flags |= Frame.RESTIR_GI;
         if (cfg.water().vanilla()) flags |= Frame.VANILLA_WATER;
         // Bits 4..5 carry the sky occlusion level. Keep these in the cached view.
         flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);

@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 103 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 104 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 103 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 104 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 10, 9, 10, 7, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {5, 11, 9, 10, 7, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -648,6 +648,7 @@ public final class MenuChecks {
                         "GPU budget sliders");
                 require(saved.effects().cloudResolution()==50+20*i, "Cloud resolution slider");
                 require(saved.effects().adaptiveRendering()!=original.effects().adaptiveRendering()
+                        && saved.effects().restirGI()!=original.effects().restirGI()
                         && saved.effects().lightning()!=original.effects().lightning()
                         && saved.effects().precipitation()!=original.effects().precipitation(), "Rendering and weather controls");
                 require(saved.leafCulling()!=original.leafCulling(), "Toggle adjacent leaf faces");
@@ -741,7 +742,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 103 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 104 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -938,6 +939,10 @@ public final class MenuChecks {
         expected.load(new java.io.StringReader(sample));
         require("1".equals(expected.remove("voxlumen.presetVersion")) && expected.size() == 95, "Frozen v1 settings");
         var loaded = PresetFormat.decode(sample, Config.defaults());
+        var gi = PresetFormat.decode("voxlumen.presetVersion=1\nrestirGI=true\n", loaded);
+        require(!loaded.effects().restirGI() && gi.effects().restirGI()
+                && PresetFormat.decode(sample, gi).effects().restirGI()
+                && PresetFormat.decode(PresetFormat.encode(gi), loaded).equals(gi), "Spatial GI preset compatibility");
         var customLens = PresetFormat.decode("voxlumen.presetVersion=1\ndepthOfField=true\ncatEye=true\n"
                 + "dofStrength=132\ncatEyeStrength=75\nautoFocus=false\nfocusDistance=23\n", loaded);
         require(customLens.lens().equals(new Config.Lens(true,false,23,132,true,75))
@@ -1016,6 +1021,7 @@ public final class MenuChecks {
                 awaitPreset(root, files, "imported");
                 var loaded = Config.parse(draft);
                 require(loaded.equals(preset.load()) && loaded.samples() == (preset == BuiltinPreset.HIGH ? 2 : 1)
+                        && !loaded.effects().restirGI()
                         && loaded.effects().cloudResolution() == (preset == BuiltinPreset.HIGH ? 150 : 90)
                         && saved == original, "Read-only presets load from the JAR into the draft");
             }

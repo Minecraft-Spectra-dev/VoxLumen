@@ -65,6 +65,8 @@
   "voxlumen.strength.4": "NRD RELAX",
   "voxlumen.samples": "Samples/pixel",
   "voxlumen.bounces": "Bounces",
+  "voxlumen.restirGI": "Indirect light reuse (ReSTIR GI)",
+  "voxlumen.hint.restirGI": "Reuse nearby diffuse samples to reduce indirect noise at exactly 2 bounces with Strong or NRD. Full-frame sampling may reduce frame rate. Skipped underwater, with DLSS-RR or during offline accumulation.",
   "voxlumen.reset": "Defaults",
   "voxlumen.cancel": "Cancel",
   "voxlumen.apply": "Apply and Return",

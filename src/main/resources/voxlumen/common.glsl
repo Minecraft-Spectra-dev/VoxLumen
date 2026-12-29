@@ -69,6 +69,7 @@ float nightBrightness() { return 1.+scene.opticsGain.y; }
 bool progressiveRendering() { return (scene.effects&8u)!=0u; }
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 bool vanillaWater() { return (scene.effects&(1u<<14))!=0u; }
+bool spatialGI() { return (scene.effects&(1u<<15))!=0u; }
 float lensFlare() { return 1.+scene.opticsGain.z; }
 float bloomStrength() { return 1.+scene.opticsGain.w; }
 float oreGlow() { return 1.+scene.materialGain.x; }

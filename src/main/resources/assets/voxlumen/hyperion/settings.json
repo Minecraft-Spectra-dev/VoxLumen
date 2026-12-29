@@ -45,6 +45,7 @@
         ]},
         {"id": "samples", "property": "samples", "type": "choice", "label": "voxlumen.samples", "hint": "voxlumen.hint.samples", "preview": true, "values": [1, 2, 4]},
         {"id": "bounces", "property": "bounces", "type": "slider", "label": "voxlumen.bounces", "hint": "voxlumen.hint.bounces", "preview": true, "min": 1, "max": 5, "step": 1, "unit": ""},
+        {"id": "effects.restirGI", "property": "restirGI", "type": "toggle", "label": "voxlumen.restirGI", "hint": "voxlumen.hint.restirGI", "preview": true},
         {"id": "sectionsPerFrame", "property": "sectionsPerFrame", "type": "slider", "label": "voxlumen.sectionsPerFrame", "hint": "voxlumen.hint.sectionsPerFrame", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
         {"id": "diagnostics", "property": "diagnostics", "type": "toggle", "label": "voxlumen.diagnostics", "hint": "voxlumen.hint.diagnostics", "preview": true},
         {"id": "leafCulling", "property": "leafCulling", "type": "toggle", "label": "voxlumen.leafCulling", "hint": "voxlumen.hint.leafCulling", "preview": true},

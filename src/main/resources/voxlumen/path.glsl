@@ -9,6 +9,8 @@ const uint PATH_GLOSSY=1024u;
 // Diffuse continuations can borrow the unused roughness lane for the
 // geometric hemisphere. This is independent of the shading normal.
 const uint PATH_MAPPED=2048u;
+// Diffuse only. Bits 12..14 are reserved for the geometric normal.
+const uint PATH_NO_REUSE=1u<<15;
 uint diffuseFace(vec3 face,vec3 n) {
     if(dot(face,n)>.9999)return 0u;
     vec3 a=abs(face);

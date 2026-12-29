@@ -537,6 +537,19 @@ void main() {
         float scatter=max(sigma,oldSigma*.8);
         float tolerance=.002+.052*mean;
         if(caveHistory) scatter=max(scatter,min(.14,oldSigma*1.5));
+        if(spatialGI() && strong && !moving && !specular && !ice) {
+            // Reused neighbours are correlated. A run of dark proposals in a
+            // cave can underestimate the variance of a sparse emitter.
+            float oldMean=luma(historyColor);
+            float dim=1.-smoothstep(.006,.018,max(mean,oldMean));
+            tolerance+=dim*.003;
+            // Once a bright, spatially supported bounce returns, shorten the
+            // dark history. Isolated high-variance samples retain the old age.
+            float darkHistory=1.-smoothstep(.005,.012,oldMean);
+            float rise=darkHistory*smoothstep(.02,.045,mean-2.*oldMean);
+            float support=smoothstep(.55,.98,mean/max(.0001,sigma));
+            retained=mix(retained,min(retained,.5),rise*support);
+        }
         vec3 delta=historyColor-average;
         float change=max(abs(luma(delta)),.45*max(abs(delta.r),max(abs(delta.g),abs(delta.b))));
         float trust=1-smoothstep(tolerance+scatter*.84,tolerance*2+scatter*1.85,change);

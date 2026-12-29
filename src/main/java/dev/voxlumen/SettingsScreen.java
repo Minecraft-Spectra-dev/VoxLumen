@@ -348,6 +348,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 list.addHeader(text("section.sampling"));
                 pair(choiceButton("samples", "", 1, 2, 4), choiceButton("denoise", "strength", 0, 1, 2, 3, 4));
                 slider("bounces", 1, 5, 1, "");
+                toggle("restirGI");
                 toggle("adaptiveRendering");
                 toggle("progressive");
                 list.addHeader(text("section.resources"));

@@ -543,6 +543,8 @@ void main() {
                 flags|=PATH_GLOSSY|(packHalf2x16(vec2(0.,roughness))&0xffff0000u);
                 access=uintBitsToFloat(0x3f000000u|encodeNormal(hit.face));
             } else flags|=diffuseFace(hit.face,n);
+            if(spatialGI() && (hit.animated || (hit.flags&CUTOUT)!=0u || conductor || film>.006))
+                flags|=PATH_NO_REUSE;
             pathOrigin=uvec4(floatBitsToUint(offset),flags);
             normals.data[index]=vec4(n,access);
         }

@@ -36,6 +36,14 @@ public final class Spirv {
                     return Matcher.quoteReplacement(header);
                 });
                 compile(compiler, options, shader, source, out);
+                if (shader.equals("indirect")) {
+                    long gi = shaderc_compile_options_clone(options);
+                    if (gi == 0) throw new IllegalStateException("Unable to clone shaderc options");
+                    try {
+                        shaderc_compile_options_add_macro_definition(gi, "RESTIR_GI", "1");
+                        compile(compiler, gi, "indirect_gi", source, out);
+                    } finally { shaderc_compile_options_release(gi); }
+                }
                 // Keep the larger procedural sky out of the everyday ground-level pipeline.
                 if (shader.equals("trace")) {
                     long orbit = shaderc_compile_options_clone(options);

@@ -178,6 +178,27 @@ public final class Checks {
         plan.reset();
         plan.plan(view.putInt(Frame.FLAGS_OFFSET,source).putFloat(Frame.VIEW_BYTES-4,7),Integer.MAX_VALUE);
         check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.AIR_PRIMARY)!=0,"Sparse illumination is handled by indirect");
+        var settings=new Properties();
+        settings.setProperty("restirGI","true");
+        View.writeEffects(view.duplicate().order(view.order()).position(Frame.EFFECTS),Config.parse(settings));
+        check(IndirectReservoirs.requested(view),"Strong + spatial GI");
+        for(int i=0;i<5;i++)plan.plan(view,Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==source,"Spatial GI needs complete workgroups");
+        int effects=view.getInt(Frame.EFFECTS);
+        check(!IndirectReservoirs.requested(view.putInt(Frame.EFFECTS,effects|Frame.PROGRESSIVE)), "Offline GI bypass");
+        view.putInt(Frame.EFFECTS,effects);
+        for(int depth:new int[]{1,3,4,5})
+            check(!IndirectReservoirs.requested(view.putInt(Frame.PATH_DEPTH_OFFSET,depth)), "GI depth "+depth);
+        view.putInt(Frame.PATH_DEPTH_OFFSET,2);
+        for(var medium:CameraMedium.values())
+            check(IndirectReservoirs.requested(view.putInt(Frame.MEDIUM_OFFSET,medium.ordinal()))==(medium==CameraMedium.AIR),
+                    "GI camera "+medium);
+        view.putInt(Frame.MEDIUM_OFFSET,0);
+        for(int quality:new int[]{0,1,2,3,4,source|View.RR_MODE_BIT})
+            check(IndirectReservoirs.requested(view.putInt(Frame.FLAGS_OFFSET,quality))==(quality>=2 && quality<=4),
+                    "GI filter "+quality);
+        view.putInt(Frame.EFFECTS,0).putInt(Frame.FLAGS_OFFSET,source);
+        check(!IndirectReservoirs.requested(view),"GI remains opt-in");
         view.putFloat(Frame.VIEW_BYTES-4,0);
         view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL|WaterPass.SUN|WaterPass.SCATTER);
         plan.reset();
@@ -1509,7 +1530,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
@@ -1534,7 +1555,7 @@ public final class Checks {
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
-            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "indirect", "indirect_gi", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
@@ -1543,7 +1564,7 @@ public final class Checks {
                 case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
                 case "shore" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
-                case "indirect" -> Set.of(0, 1, 2, 3, 4, 5, 6, 9, 12, 13);
+                case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);

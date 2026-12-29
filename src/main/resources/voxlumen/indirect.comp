@@ -90,6 +90,10 @@ vec3 glossyDirection(vec3 n,vec3 face,vec3 view,float alpha,uint ordinal,vec2 u)
     return dot(d,face)>.001?d:reflect(-view,face);
 }
 
+#ifdef RESTIR_GI
+#include "restir_gi.glsl"
+#endif
+
 vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill,bool glossy,
                   out float hitDistance) {
     hitDistance=scene.forwardFar.w;
@@ -122,6 +126,12 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
         if (trimWater && max(weight.r,max(weight.g,weight.b))<.004) break;
         vec3 p=origin+hit.distance*direction, n=hit.normal;
+#ifdef RESTIR_GI
+        if(segment==0 && giStatic(hit)) {
+            giEndpoint=p;
+            giFace=hit.face;
+        }
+#endif
         // A diffuse path integrates a broad patch, not individual hot seams.
         if ((hit.flags&LAVA)!=0u) {
             if(segment>0 || !directlySampled(hit.owner,origin))
@@ -265,7 +275,7 @@ bool hasPartner(uvec2 pos,uvec2 at,vec3 point,vec4 receiver,uint flags) {
     return true;
 }
 
-void main() {
+void traceIndirect() {
     // Submerged paths often traverse several cutouts before reaching the
     // surface. Group the same stratum of adjacent 4x4 footprints so their
     // directions stay coherent. The 8x8 lane and 4x4 group coordinates
@@ -371,6 +381,11 @@ void main() {
     vec2 startSample=bounceSample(quality!=0u,pos);
     uint secondarySeed=seed;
     float distanceSum=0.;
+#ifdef RESTIR_GI
+    bool eligible=(flags&~PATH_DEFERRED)==(PATH_ACTIVE|PATH_PLANAR) && access>=0. && !underfoot;
+    GIReservoir reservoir=GIReservoir(vec3(0),vec3(0),vec3(0),0.,0.,float(paths),gl_LocalInvocationIndex);
+    uint rng=giHash(index^((scene.mode.x+113u)*0x9e3779b9u));
+#endif
     for(uint i=0;i<paths;i++) {
         uint ordinal=scene.mode.x*paths+i;
         if(!progressiveRendering())ordinal&=65535u;
@@ -381,14 +396,26 @@ void main() {
         // secondary visibility samples independently of the primary direction.
         if(progressiveRendering())seed^=ordinal*0x9e3779b9u;
         float firstHit;
+#ifdef RESTIR_GI
+        giFace=vec3(0);
+#endif
         vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy,firstHit);
         distanceSum+=firstHit;
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;
+#ifdef RESTIR_GI
+        if(eligible && any(notEqual(giFace,vec3(0)))) {
+            giOffer(reservoir,giEndpoint,giFace,path,1.,gl_LocalInvocationIndex,giRand(rng+i));
+            continue;
+        }
+#endif
         indirect+=path;
     }
     indirect/=float(paths);
+#ifdef RESTIR_GI
+    if(eligible) storeGI(reservoir,offset,n,access,index,rng);
+#endif
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
     if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));
@@ -413,4 +440,15 @@ void main() {
         raw.y=(raw.y&0xffff0000u)|b;
         noisy.data[id]=raw;
     }
+}
+
+void main() {
+#ifdef RESTIR_GI
+    giCell[gl_LocalInvocationIndex].info.x=0u;
+#endif
+    traceIndirect();
+#ifdef RESTIR_GI
+    barrier();
+    resampleGI();
+#endif
 }

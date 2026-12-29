@@ -20,7 +20,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      Volumes volumes, Water water, Clouds clouds, Effects effects, Lens lens, Grading grading) {
     public record Lens(boolean depthOfField, boolean autoFocus, int focusDistance, int dofStrength,
                        boolean catEye, int catEyeStrength) {}
-    public record Effects(boolean adaptiveRendering, boolean precipitation, boolean lightning,
+    public record Effects(boolean adaptiveRendering, boolean restirGI, boolean precipitation, boolean lightning,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
                           int nightBrightness, int fillLightStrength, int glassTintStrength,
@@ -181,7 +181,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     enabled(p,"highClouds"),number(p,"highCloudType",0,1),
                     number(p,"highCloudCoverage",0,100),number(p,"highCloudDensity",0,200),
                     number(p,"highCloudGap",240,3600),number(p,"highCloudSpeed",0,400),enabled(p,"cartoonClouds")),
-            new Effects(enabled(p,"adaptiveRendering"),enabled(p,"precipitation"),
+            new Effects(enabled(p,"adaptiveRendering"),enabled(p,"restirGI"),enabled(p,"precipitation"),
                         enabled(p,"lightning"),number(p,"cloudResolution",50,150),
                         number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80),
                         enabled(p,"atmosphere"),number(p,"fogDensity",0,200),
@@ -292,6 +292,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     highCloudGap=%d
                     highCloudSpeed=%d
                     adaptiveRendering=%s
+                    restirGI=%s
                     precipitation=%s
                     lightning=%s
                     cloudResolution=%d
@@ -346,7 +347,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             clouds.enabled,clouds.cartoon,clouds.quality,clouds.coverage,clouds.density,clouds.noiseDensity,
                             clouds.height,clouds.thickness,clouds.speed,clouds.detail,clouds.shadows,
                             clouds.type,clouds.high,clouds.highType,clouds.highCoverage,clouds.highDensity,clouds.highGap,clouds.highSpeed,
-                            effects.adaptiveRendering,effects.precipitation,effects.lightning,
+                            effects.adaptiveRendering,effects.restirGI,effects.precipitation,effects.lightning,
                             effects.cloudResolution,effects.endSkyDetail,effects.endDragonDarkening,
                             effects.atmosphere,effects.fogDensity,effects.skySaturation,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,

@@ -188,6 +188,7 @@ final class Kernels implements AutoCloseable {
         private NativeGuides nativeGuides;
         private Nrd nrd;
         final DirectReservoirs direct;
+        final IndirectReservoirs gi;
         private int failedDenoiser, activeDenoiser = -1;
 
         int denoiser() { return activeDenoiser; }
@@ -259,6 +260,7 @@ final class Kernels implements AutoCloseable {
             }
             input = upscaler == null ? new RenderSize(w, h) : upscaler.input();
             direct = new DirectReservoirs(gpu, input);
+            gi = new IndirectReservoirs(gpu);
             if (needGuides) enableNativeGuides(true);
             long frameBytes = 16L * input.width() * input.height();
             long outBytes = 4L * w * h;
@@ -476,6 +478,7 @@ final class Kernels implements AutoCloseable {
             if (upscaler != null) upscaler.close();
             if (nrd != null) nrd.close();
             direct.close();
+            gi.close();
             if (nativeGuides != null) nativeGuides.close();
             samples.close();
             guides.close();
@@ -675,8 +678,9 @@ final class Kernels implements AutoCloseable {
         paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
         next(cmd);
         frame.mark(cmd, FrameStats.Stage.TRACE);
+        long indirectProgram = images.gi.program(layout, view, indirect);
         if (bounce) {
-            paths(cmd, indirect, images, reuse);
+            paths(cmd, indirectProgram, images, reuse);
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);

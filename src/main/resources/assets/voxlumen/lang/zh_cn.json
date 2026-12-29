@@ -65,6 +65,8 @@
   "voxlumen.strength.4": "NRD RELAX",
   "voxlumen.samples": "每像素采样",
   "voxlumen.bounces": "光路深度",
+  "voxlumen.restirGI": "间接光重采样 (ReSTIR GI)",
+  "voxlumen.hint.restirGI": "复用相邻像素的漫反射采样，减少间接光噪点。光路深度为 2、使用强降噪或 NRD 时生效。生效期间逐帧全图采样，可能降低帧率。水下、DLSS-RR 和离线累积会跳过此项。",
   "voxlumen.reset": "恢复默认",
   "voxlumen.cancel": "取消",
   "voxlumen.apply": "应用并返回",

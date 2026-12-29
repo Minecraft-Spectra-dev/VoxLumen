@@ -14,7 +14,7 @@ final class Frame implements AutoCloseable {
     // Effect offsets are fixed for all world programs. Zero denotes the default gain.
     static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, EFFECT_BYTES=80;
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
-    static final int VANILLA_WATER=1<<14;
+    static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<15;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
@@ -25,6 +25,7 @@ final class Frame implements AutoCloseable {
     SkyOcclusion skyOcclusion;
     final int[] readySections=new int[SkyOcclusion.AREA];
     static final int PATH_DEPTH_OFFSET = 10*16+4; // scene.mode.y
+    static final int MEDIUM_OFFSET = 10*16+12; // scene.mode.w
     WaterPass water; // Borrowed from the current scene for command recording.
     Lightning lightning;
     PuddleMap.Snapshot puddles;
@@ -118,6 +119,9 @@ final class Frame implements AutoCloseable {
     void uploadScene(VkCommandBuffer cmd) { uploadScene(cmd,null); }
     void uploadScene(VkCommandBuffer cmd, NativeTiles cache) {
         var data=sceneUpload.mapped;
+        // Keep the ordinary path flags identical when the camera or filter bypasses GI.
+        if((data.getInt(EFFECTS)&RESTIR_GI)!=0 && !IndirectReservoirs.requested(data))
+            data.putInt(EFFECTS,data.getInt(EFFECTS)&~RESTIR_GI);
         if(lightning==null)data.putLong(Lightning.COUNT,0);
         else lightning.write(data);
         Volumetrics.plan(data,gpu.maxStorage);
