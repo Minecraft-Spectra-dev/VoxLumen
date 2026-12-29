@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.nio.ByteBuffer;
@@ -10,7 +11,9 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Read back the shipped wave, caustic and scattering buffers. Runs only with gpuCase=water. */
 final class WaterProbe implements AutoCloseable {
     static final int ICE_FIRST=32, WALL_FIRST=ICE_FIRST+3, BODY_FIRST=WALL_FIRST+3;
-    static final int BOAT_FIRST=BODY_FIRST+10, RAFT_FIRST=BOAT_FIRST+3, FRAMES=RAFT_FIRST+2;
+    static final int BOAT_FIRST=BODY_FIRST+10, RAFT_FIRST=BOAT_FIRST+3;
+    private static final int FAR_FIRST=RAFT_FIRST+2;
+    static final int FRAMES=FAR_FIRST+3;
     private static final int CELL_COUNT=GRID*GRID;
     final WaterPass pass;
     private final Gpu.Buffer fields,lights;
@@ -24,6 +27,7 @@ final class WaterProbe implements AutoCloseable {
     private int[] iceReference;
     private float proxyHeight,wakeSlope,syncHeight,syncSlope;
     private int wetCenter,wetSide;
+    private int[] calm;
     WaterProbe(Gpu gpu,int w,int h){
         pass=new WaterPass(gpu);
         width=w;height=h;
@@ -38,6 +42,7 @@ final class WaterProbe implements AutoCloseable {
         var scene=frame.sceneUpload.mapped;
         Volumetrics.write(scene.position(Frame.VOLUME_OFFSET),Config.parse(ProbeSettings.baseline()).volumes());
         scene.position(Frame.HEADER);
+        if(index>=FAR_FIRST)return farWake(frame,size,index-FAR_FIRST);
         if(index>=RAFT_FIRST)return raftEdge(frame,size,index-RAFT_FIRST);
         if(index>=BOAT_FIRST)return boat(frame,size,index-BOAT_FIRST);
         if(index>=BODY_FIRST)return body(frame,size,index-BODY_FIRST);
@@ -294,12 +299,69 @@ final class WaterProbe implements AutoCloseable {
         System.out.printf("Raft edge GPU | min centerline luma %d, dark pixels %d%n",minLuma,dark);
         WaterChecks.require(dark==0 && minLuma>20,"Water parallax clipped into solid raft interior (dark="+dark+" min="+minLuma+")");
     }
+    // Look 36 blocks ahead. Two impulses straddle the centreline at equal
+    // distances. Only the right one belongs to the visible sheet at Y=0.
+    private int farWake(Frame frame,RenderSize size,int variant) {
+        eye=new Vec3(0,27,0);
+        var data=frame.sceneUpload.mapped;
+        data.putFloat(12,.15f).putFloat(20,.8f).putFloat(24,-.6f).putFloat(28,.086f)
+            .putFloat(36,-.6f).putFloat(40,-.8f).putFloat(108,0).putInt(160,17).putInt(164,1);
+        var b=frame.dynamicUpload.mapped.clear();
+        plane(b,-16,16,-3.2f,-64,-16,0);
+        // Narrow luminous stripes reveal refraction even with all wind disabled.
+        for(int i=-16;i<=16;i++)plane(b,i*.375f,i*.375f+.16f,-3,-64,-16,12<<Geometry.EMISSION);
+        plane(b,-16,16,0,-64,-16,Geometry.WATER|Geometry.GLASS);
+        if(variant==0) {
+            float[] tops=new float[16*16*3];
+            for(int i=0;i<256;i++) {
+                tops[3*i]=(i&15)+.5f;
+                tops[3*i+1]=16;
+                tops[3*i+2]=(i>>4)+.5f;
+            }
+            var tile=new WaterMap.Tile(tops);
+            for(int sx=-1;sx<=0;sx++)for(int sz=-4;sz<=-2;sz++)
+                pass.map.insertTile(SectionPos.asLong(sx,-1,sz),tile);
+        }
+        boolean changed=pass.map.begin(eye.x,eye.y,eye.z);
+        if(changed)pass.map.finish();
+        // Each frame spans two engine ticks and six simulation substeps.
+        int tick=480+2*variant;
+        if(variant==1) {
+            var hit=new WaterContacts.Kick(WaterContacts.Kind.ITEM,3,-36,0,.35f,3,0,0);
+            var other=new WaterContacts.Kick(WaterContacts.Kind.ITEM,-3,-36,2,.35f,3,0,0);
+            batch=new WaterContacts.Snapshot(tick,List.of(new WaterContacts.Batch(tick,List.of(hit,other))));
+        }
+        if(variant==2)batch=new WaterContacts.Snapshot(tick,batch.recent());
+        var cfg=new Config.Water(true,0,100,100,1,variant==0?0:100);
+        pass.prepare(frame,eye,size,tick/20.,cfg,changed,pass.map.present(),false,variant==0?null:batch);
+        int flags=data.getInt(Frame.WATER_OFFSET);
+        WaterChecks.require(pass.map.layers==0 && (flags&(WIND|RIPPLES|WAKES))==(variant==0?0:WAKES),
+                "Distant wake without a local water sheet");
+        return b.position()/Geometry.QUAD;
+    }
+    private void checkFarWake(ByteBuffer rgba,int variant) {
+        if(variant==0) {
+            calm=new int[width*height];
+            rgba.asIntBuffer().get(calm);
+            return;
+        }
+        if(variant==1)return; // Allow the initial impulse to propagate.
+        int hit=0,other=0;
+        for(int y=height/2-28;y<=height/2+28;y++)for(int x=30;x<=118;x++) {
+            int i=y*width+width/2;
+            if(Math.abs((rgba.getInt(4*(i+x))&255)-(calm[i+x]&255))>10)hit++;
+            if(Math.abs((rgba.getInt(4*(i-x))&255)-(calm[i-x]&255))>10)other++;
+        }
+        System.out.printf("Distant wake GPU | changed pixels on sheet %d, wrong height %d%n",hit,other);
+        WaterChecks.require(hit>=8 && other==0,"Invisible distant wake or leak between water heights");
+    }
     void copy(VkCommandBuffer cmd) {
         Gpu.copy(cmd,pass.field(),0,fields,0,fields.bytes);
         if(pass.scatter())Gpu.copy(cmd,pass.field(),PATH_OFFSET,lights,0,lights.bytes);
     }
     void verify(int index,ByteBuffer rgba) {
         for(int i=0;i<width*height;i++)WaterChecks.require((rgba.getInt(i*4)>>>24)==255,"Unwritten color");
+        if(index>=FAR_FIRST){checkFarWake(rgba,index-FAR_FIRST);return;}
         if(index>=RAFT_FIRST){checkRaftEdge(rgba,index-RAFT_FIRST);return;}
         if(index>=BOAT_FIRST){checkBoat(rgba,index-BOAT_FIRST);return;}
         if(index>=BODY_FIRST){checkBody(index-BODY_FIRST);return;}

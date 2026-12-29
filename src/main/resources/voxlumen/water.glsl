@@ -1,11 +1,12 @@
 // World anchored surface caches. Keep extents in sync with WaterMap, WaterPass and WindSpectrum.
 const int SIDE=32, AREA=1024, GRID=320, CELLS=102400, SUB=10;
+const int WAKE_GRID=80, WAKE_CELLS=6400, WAKE_COUNT=409600;
 const int WIND=192, LIGHT=192, LIGHT_CELLS=36864, LIGHT_SUB=6;
 const int FOCUS=3*WIND/2;
 const float DRY=-65536., STEP_HEIGHT=.43, ETA=1./1.333;
 const uint WIND_ENABLED=1u, RIPPLES=2u, WATER_SUN=4u, LOCAL_WATER=8u;
-const uint WATER_ENABLED=WIND_ENABLED|RIPPLES;
-const uint BOATS=16u, WATER_SCATTER=32u, NO_WORLD_ACTORS=64u;
+const uint BOATS=16u, WATER_SCATTER=32u, NO_WORLD_ACTORS=64u, WAKES=128u;
+const uint WATER_ENABLED=WIND_ENABLED|RIPPLES|WAKES;
 struct Contact {
     vec4 site;      // grid XZ, waterline Y, kernel radius (body search radius for a hull)
     vec4 impulse;   // signed strength, direction XZ, immersion (0 for a spot)
@@ -28,8 +29,23 @@ layout(set=0,binding=12,std430) buffer WaterField {
     vec2 shore[2048];       // depth and packed (wind exposure, sky visibility)
     uint photons[2*FOCUS*FOCUS*3]; // RGB counters at two depths, shared across sheets
     uint focus[2*FOCUS*FOCUS]; // filtered RGB irradiance
+    ivec4 wakeInfo;         // map XZ origin, final state index, active page count
+    ivec4 wakeBounds;       // inclusive minimum and maximum page XZ
+    uint wakeHash[128];     // zero or physical page slot + 1
+    uint wakeActive[64];
+    ivec4 wakePage[64];     // page XZ, rounded waterline, four packed neighbours
+    uint wakeReset[64];
+    float wakeTops[4096];
+    uvec4 wakeEvents[64];
+    Contact wakeKicks[128];
+    uvec2 wakeState[2*WAKE_COUNT];
+    uint wakeTilt[WAKE_COUNT];
     uvec4 paths[];          // one water segment / scattering result per 4x4 group
 } sea;
+
+int wakeNeighbor(int slot,int direction) {
+    return int((uint(sea.wakePage[slot].w)>>(8*direction))&255u)-1;
+}
 
 float causticStrength(){return float((scene.water.x>>8)&255u)*.01;}
 float causticDispersion(){return float((scene.water.x>>16)&255u)*.01;}
@@ -120,6 +136,60 @@ vec4 wake(vec2 local,int layer){
     return mix(mix(wakeTexel(a,layer),wakeTexel(a+ivec2(1,0),layer),f.x),
                mix(wakeTexel(a+ivec2(0,1),layer),wakeTexel(a+1,layer),f.x),f.y);
 }
+int wakeSlot(ivec2 tile,ivec2 cell,float y){
+    if(any(lessThan(tile,sea.wakeBounds.xy)) || any(greaterThan(tile,sea.wakeBounds.zw)))return -1;
+    uint h=(uint(tile.x)*73856093u ^ uint(tile.y)*19349663u)&127u;
+    for(int i=0;i<sea.wakeInfo.w;i++){
+        int slot=int(sea.wakeHash[h])-1;
+        if(slot<0)break;
+        // Different sheets can share XZ. Test the actual column height.
+        if(sea.wakePage[slot].xy==tile && abs(sea.wakeTops[slot*64+cell.y*8+cell.x]-y)<STEP_HEIGHT)
+            return slot;
+        h=(h+1u)&127u;
+    }
+    return -1;
+}
+// Follow the same links as the pressure solver. Extend the last valid
+// sample at a bank rather than interpolating across dry land or ice.
+int wakeTap(int slot,ivec2 p,ivec2 cell,float y){
+    int adjacent=slot;
+    ivec2 q=p;
+    if(uint(q.x)>=uint(WAKE_GRID)){
+        adjacent=wakeNeighbor(adjacent,int(q.x>=WAKE_GRID));
+        q.x+=q.x<0?WAKE_GRID:-WAKE_GRID;
+    }
+    if(adjacent>=0 && uint(q.y)>=uint(WAKE_GRID)){
+        adjacent=wakeNeighbor(adjacent,2+int(q.y>=WAKE_GRID));
+        q.y+=q.y<0?WAKE_GRID:-WAKE_GRID;
+    }
+    if(adjacent<0 || abs(sea.wakeTops[adjacent*64+(q.y/SUB)*8+q.x/SUB]-y)>=STEP_HEIGHT){
+        adjacent=slot;
+        q=clamp(p,cell*SUB,cell*SUB+SUB-1);
+    }
+    return adjacent*WAKE_CELLS+q.y*WAKE_GRID+q.x;
+}
+vec4 distantWake(vec2 local,float y,out float foam){
+    foam=0.;
+    // Keep world coordinates integral even when the camera is at the border.
+    ivec2 block=sea.wakeInfo.xy+ivec2(floor(local)),cell=block&7;
+    int slot=wakeSlot(block>>3,cell,y);
+    if(slot<0)return vec4(0);
+    vec2 q=(vec2(cell)+fract(local))*SUB-.5;
+    ivec2 a=ivec2(floor(q));
+    vec2 f=fract(q);
+    ivec4 taps=slot*WAKE_CELLS+a.y*WAKE_GRID+a.x+ivec4(0,1,WAKE_GRID,WAKE_GRID+1);
+    if(!inside(a-cell*SUB,SUB-1))
+        for(int i=0;i<4;i++)taps[i]=wakeTap(slot,a+ivec2(i&1,i>>1),cell,y);
+    vec4 weights=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y);
+    vec4 field=vec4(0);
+    for(int i=0;i<4;i++){
+        int index=taps[i];
+        uvec2 state=sea.wakeState[sea.wakeInfo.z*WAKE_COUNT+index];
+        field+=weights[i]*vec4(unpackHalf2x16(sea.wakeTilt[index]),unpackHalf2x16(state.x));
+        foam+=weights[i]*unpackHalf2x16(state.y).y;
+    }
+    return field*(1.32*scene.interactionStrength);
+}
 float exposureAt(ivec2 c,float y){
     int j=layerAt(c,y);
     return j<0?0.:unpackHalf2x16(floatBitsToUint(sea.shore[columnIndex(c)+AREA*j].y)).x;
@@ -164,13 +234,21 @@ vec4 swellAt(vec2 relative,float exposure,vec2 footprint) {
 }
 // Near-field slopes already contain the swell and the interaction wave. Only
 // the sub-cell detail has to be evaluated per hit.
-vec4 wavesAt(vec2 relative,float y,vec2 footprint) {
+vec4 wavesAt(vec2 relative,float y,vec2 footprint,out float farFoam) {
+    farFoam=0.;
     vec2 local=relative+scene.tide.xy;
     ivec2 cell=ivec2(floor(local));
     int layer=layerAt(cell,y);
     if(layer>=0 && frozen(cell,layer))return vec4(0);
-    float localWeight=layer>=0?apron(local):0.;
+    float localWeight=layer>=0 && (scene.water.x&(WIND_ENABLED|RIPPLES))!=0u?apron(local):0.;
     vec4 field=localWeight>0.?wake(local,layer)*localWeight:vec4(0);
+    // The local cache can contain wind alone. Crossfade only the two
+    // interaction fields, including their elevation, velocity and foam.
+    float remote=(scene.water.x&RIPPLES)!=0u?1.-localWeight:1.;
+    if(remote>0. && (scene.water.x&WAKES)!=0u){
+        field+=remote*distantWake(local,y,farFoam);
+        farFoam*=remote;
+    }
     if((scene.water.x&WIND_ENABLED)!=0u){
         if(localWeight<1.)field+=swellAt(relative,.92,footprint)*((1.-localWeight)*scene.waveStrength);
         vec4 fine=windBand(relative+field.xy*.36,2,footprint);

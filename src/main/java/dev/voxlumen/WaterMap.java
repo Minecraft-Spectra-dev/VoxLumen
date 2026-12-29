@@ -1,5 +1,6 @@
 package dev.voxlumen;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -19,9 +20,11 @@ final class WaterMap {
     private final int[] distance=new int[PLANE*LAYERS];
     private float[] current=new float[AREA*LAYERS], old=new float[AREA*LAYERS];
     private final float[] links=new float[AREA*LAYERS];
+    // Reference the same section tiles as Scene, without a second set of columns.
+    private final Long2ObjectOpenHashMap<Tile> tiles=new Long2ObjectOpenHashMap<>();
     private double eyeY;
     int x,z,moveX,moveZ,layers;
-    private int band,tiles;
+    private int band,revision;
     private boolean dirty=true;
 
     WaterMap(){Arrays.fill(current,DRY);}
@@ -64,16 +67,52 @@ final class WaterMap {
     }
 
     void invalidate(){dirty=true;}
-    boolean present(){return tiles>0;}
+    boolean present(){return !tiles.isEmpty();}
+    int revision(){return revision;}
     Tile insert(long node,Geometry.Layer layer) {
         Tile tile=Tile.read(layer);
-        if(tile!=null){tiles++;changed(node);}
+        insertTile(node,tile);
         return tile;
     }
-    void remove(long node){tiles--;changed(node);}
+    void insertTile(long node,Tile tile) {
+        if(tile==null)remove(node);
+        else if(tiles.put(node,tile)!=tile)changed(node);
+    }
+    void remove(long node){if(tiles.remove(node)!=null)changed(node);}
     private void changed(long node){
+        revision++;
         int sx=SectionPos.x(node)*16, sz=SectionPos.z(node)*16;
         if(sx+16>x-PAD && sx<x+SIDE+PAD && sz+16>z-PAD && sz<z+SIDE+PAD)dirty=true;
+    }
+
+    // World page (tx,tz) spans eight blocks per axis, wholly within a
+    // section in X/Z. A rounded waterline can straddle a section seam in Y.
+    boolean page(int tx,int tz,int y,float[] tops) {
+        Arrays.fill(tops,0,64,DRY);
+        int x0=(tx&1)*8,z0=(tz&1)*8;
+        long wet=0,sealed=0;
+        for(int sy=(y-1)>>4;sy<=y>>4;sy++) {
+            Tile tile=tiles.get(SectionPos.asLong(tx>>1,sy,tz>>1));
+            if(tile==null)continue;
+            float[] faces=tile.tops;
+            for(int i=0;i<faces.length;i+=3) {
+                float top=(sy<<4)+faces[i+1];
+                if(Math.round(top)!=y)continue;
+                int u=(int)Math.floor(faces[i])-x0,v=(int)Math.floor(faces[i+2])-z0;
+                if(u<0 || v<0 || u>=8 || v>=8)continue;
+                int k=v*8+u;
+                long bit=1L<<k;
+                // A reversed duplicate of a capped face must not reopen the ice.
+                if(tile.frozen!=null && tile.frozen.get(i/3)) {
+                    sealed|=bit;
+                    tops[k]=DRY;
+                } else if((sealed&bit)==0 && Math.abs(top-y)<Math.abs(tops[k]-y)) {
+                    wet|=bit;
+                    tops[k]=top;
+                }
+            }
+        }
+        return (wet&~sealed)!=0;
     }
     boolean begin(double cameraX,double cameraY,double cameraZ) {
         int cx=((int)Math.floor(cameraX+2)&~3)-SIDE/2,cz=((int)Math.floor(cameraZ+2)&~3)-SIDE/2;

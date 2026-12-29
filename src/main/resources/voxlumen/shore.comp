@@ -66,8 +66,8 @@ bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
 
 bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 n=face.xyz,p=ray*face.w;
-    float depth=face.w,speed;
-    vec3 optical=waveHit(p,ray,n,depth,speed);
+    float depth=face.w,speed,farFoam;
+    vec3 optical=waveHit(p,ray,n,depth,speed,farFoam);
     float crest=0.;
     if(vanillaWater()) {
         vec2 surface=unpackHalf2x16(floatBitsToUint(material.w));
@@ -83,7 +83,8 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     distantHaze(ray,0.,depth,direct,weight);
     uint packed=encodeNormal(optical)|SPEC_BIT;
     if(outline(p))packed|=EDGE_BIT;
-    if((scene.water.x&RIPPLES)!=0u)aeration(p,optical,index,direct,weight);
+    if((scene.water.x&RIPPLES)!=0u || farFoam>0.)
+        aeration(p,optical,index,material.w,farFoam,direct,weight);
 
     float eps=interfaceOffset(p,n,depth,true);
     vec3 transmitted=transmittedRay(ray,n,optical,ETA);

@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import java.nio.*;
 import java.util.*;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.phys.Vec3;
 import static dev.voxlumen.WaterContacts.*;
 import static dev.voxlumen.WaterMap.*;
@@ -75,6 +76,34 @@ final class WaterChecks {
         require(contacts.snapshot().recent().getLast().kicks().getFirst().force()<0,"Refill pulse sign");
         for(int i=0;i<5;i++){contacts.begin(null);contacts.publish();}
         require(contacts.snapshot().recent().isEmpty() && frozen.recent().size()==1,"Batch retirement");
+        distantContacts(water);
+    }
+    private static void distantContacts(Surface water) {
+        var contacts=new WaterContacts();
+        contacts.camera(new Vec3(0,96,0));
+        contacts.begin(null);
+        var pose=Pose.walking(0,0,0,false);
+        // Strong distant impacts arrive first. Neither band can evict the other.
+        for(int x:new int[]{96,0})for(int i=0;i<LIMIT+8;i++){
+            double z=i*.1;
+            contacts.trail(Kind.ITEM,pose,new Vec3(x,x==0?2:4,z),new Vec3(x,.98,z),.2f,.2f,water);
+        }
+        contacts.publish();
+        var impacts=contacts.snapshot().recent().getLast().kicks();
+        require(impacts.size()==2*LIMIT && impacts.get(LIMIT-1).x()==0 && impacts.get(LIMIT).x()==96,
+                "Independent near and distant impact budgets");
+        contacts.camera(new Vec3(96,96,0));
+        for(int i=0;i<3;i++){contacts.begin(null);contacts.publish();}
+        var refill=contacts.snapshot().recent().getLast().kicks();
+        require(refill.size()==2*LIMIT && refill.getFirst().x()==96 && refill.getLast().x()==0 &&
+                refill.stream().allMatch(k->k.force()<0),"Refill follows its original sheet after a camera move");
+        contacts.begin(null);
+        var boat=new Vec3(0,.83,1);
+        contacts.trail(Kind.BOAT,new Pose(0,0,0,false,2.29f,2.29f),boat,boat,1.375f,.5625f,water);
+        contacts.publish();
+        require(contacts.snapshot().recent().getLast().kicks().size()==2,"Distant stationary rowing");
+        contacts.camera(null);
+        require(contacts.snapshot().recent().isEmpty(),"Disabled interactions clear both bands");
     }
     static void patch(WaterMap map,boolean wall,boolean two) {
         for(int z=map.z-16;z<=map.z+SIDE;z+=16)for(int x=map.x-16;x<=map.x+SIDE;x+=16){
@@ -89,8 +118,35 @@ final class WaterChecks {
         }
         map.finish();
     }
+    private static void distantPages() {
+        var map=new WaterMap();
+        float[] tops=new float[64];
+        long low=SectionPos.asLong(-2,-1,-1),high=SectionPos.asLong(-2,0,-1);
+        int revision=map.revision();
+        BitSet ice=new BitSet();
+        ice.set(2);
+        map.insertTile(low,new Tile(new float[]{
+                8.5f,15.875f,.5f, 8.5f,13,.5f,
+                9.5f,16,.5f, 9.5f,16,.5f, 7.5f,16,.5f},ice));
+        map.insertTile(high,new Tile(new float[]{15.5f,.25f,7.5f}));
+        require(map.revision()!=revision && map.page(-3,-2,0,tops) &&
+                tops[0]==-.125f && tops[1]==DRY && tops[2]==DRY && tops[63]==.25f,
+                "Negative page, vertical seam, frozen duplicate and dry bank");
+        require(map.page(-3,-2,-3,tops) && tops[0]==-3 && tops[63]==DRY,"Independent water levels");
+        require(map.page(-4,-2,0,tops) && tops[7]==0 && tops[0]==DRY,"Adjacent water page");
+        revision=map.revision();
+        map.insertTile(low,new Tile(new float[]{9.5f,16,.5f}));
+        require(map.revision()!=revision && map.page(-3,-2,0,tops) && tops[0]==DRY && tops[1]==0,
+                "Water section replacement");
+        revision=map.revision();
+        map.remove(low);
+        map.remove(high);
+        require(map.revision()!=revision && !map.present() && !map.page(-3,-2,0,tops)
+                && tops[1]==DRY && tops[63]==DRY,"Removed sections leave no water");
+    }
     static void run() {
         contacts();
+        distantPages();
         require(WaterPass.LIGHT==WindSpectrum.RES && WaterPass.FOCUS<=WaterPass.GRID && WaterPass.FOCUS%8==0,
                 "Wind, caustic scatter, clear and filter dispatch extents");
         WaterMap m=new WaterMap();

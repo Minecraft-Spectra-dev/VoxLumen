@@ -1721,7 +1721,7 @@ public final class Checks {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
-                "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
+                "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
                 bytes = Objects.requireNonNull(stream, name).readAllBytes();
@@ -1774,6 +1774,7 @@ public final class Checks {
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
                 case "volumetric" -> Set.of(0, 1, 2, 3, 9);
                 case "water_volume" -> Set.of(0, 1, 2, 3, 4, 9, 12);
+                case "water_wake" -> Set.of(12);
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
@@ -1806,7 +1807,9 @@ public final class Checks {
             }
             if (bindings.contains(12)) check(offsets.containsAll(Set.of(WaterPass.COLUMNS, WaterPass.MASKS,
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
-                    WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
+                    WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.WAKE_OFFSET,
+                    WaterPass.WAKE_OFFSET+WakeAtlas.TOPS, WaterPass.WAKE_OFFSET+WakeAtlas.KICKS,
+                    WaterPass.WAKE_OFFSET+WakeAtlas.STATE, WaterPass.WAKE_OFFSET+WakeAtlas.TILT, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
                     && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
                     && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);

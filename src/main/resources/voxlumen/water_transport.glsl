@@ -96,21 +96,20 @@ float foamTap(ivec2 p,float y) {
 // Domain-warped cellular seafoam with energy-dependent lacy breakup.
 // Uses smooth bilinear sky and live per-pixel lighting so wakes never show
 // cached 1/6-block shadow staircases or static polka-dot blotches.
-void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
+void aeration(vec3 p,vec3 n,uint pixel,float access,float farFoam,inout vec3 direct,inout vec3 weight) {
     vec2 local=p.xz+scene.tide.xy;
     float y=scene.tide.z+p.y;
-    float fade=apron(local);
-    if(fade<=0.)return;
-    ivec2 c=ivec2(floor(local));
-    int layer=openLayer(c,y);
-    if(layer<0)return;
-    vec2 q=local*SUB-.5,f=fract(q);
-    ivec2 a=ivec2(floor(q));
-    float foam=mix(mix(foamTap(a,y),foamTap(a+ivec2(1,0),y),f.x),
-                   mix(foamTap(a+ivec2(0,1),y),foamTap(a+1,y),f.x),f.y);
+    float fade=(scene.water.x&RIPPLES)!=0u?apron(local):0.;
+    float foam=farFoam;
+    if(fade>0. && openLayer(ivec2(floor(local)),y)>=0){
+        vec2 q=local*SUB-.5,f=fract(q);
+        ivec2 a=ivec2(floor(q));
+        foam+=fade*mix(mix(foamTap(a,y),foamTap(a+ivec2(1,0),y),f.x),
+                       mix(foamTap(a+ivec2(0,1),y),foamTap(a+1,y),f.x),f.y);
+    }
     // Higher gain raises wave amplitudes linearly. Aeration saturates much
     // sooner, particularly close to a first-person swimmer's eyes.
-    float energy=foam*fade*(2.*scene.interactionStrength/(1.+scene.interactionStrength));
+    float energy=foam*(2.*scene.interactionStrength/(1.+scene.interactionStrength));
     if(energy<.05)return;
     float dist=length(p);
     float detailFade=1.-smoothstep(4.,22.,dist);
@@ -143,7 +142,8 @@ void aeration(vec3 p,vec3 n,uint pixel,inout vec3 direct,inout vec3 weight) {
     if(amount<.002)return;
     vec3 foamN=normalize(mix(vec3(0,1,0),n,.48));
     vec3 samplePos=p+vec3(0,.006,0);
-    vec3 sky=surfaceSky(local,y);
+    vec3 sky=vec3(skyReach(access));
+    if(fade>0.)sky=mix(sky,surfaceSky(local,y),farFoam>0.?fade:1.);
     vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
 #ifndef SHORE_PASS
@@ -167,8 +167,9 @@ void pixelWater(vec3 p,vec3 ray,vec3 base,float access,float crest,inout vec3 di
 // Correct the hardware hit against a local tangent to the displaced wave. Intersect
 // a second tangent for long grazing rays. Launch secondary rays from the corresponding
 // point on the static carrier, with its geometric normal controlling the side.
-vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity){
+vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity,out float farFoam){
     velocity=0.;
+    farFoam=0.;
     if(abs(geometric.y)<.72 || (scene.water.x&WATER_ENABLED)==0u)return geometric;
     float y=p.y+scene.tide.z;
     // Account for the subpixel coverage supplied by jittered reconstruction.
@@ -176,7 +177,7 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
     float density=scene.oldForward.w>0.?min(2.,float(scene.dims.w)/float(scene.dims.y)):1.;
     float pixel=t*scene.upY.w*2./float(scene.dims.y)*inversesqrt(density);
     vec2 footprint=vec2(pixel,pixel/max(.035,abs(d.y)));
-    vec4 field=wavesAt(p.xz,y,footprint);
+    vec4 field=wavesAt(p.xz,y,footprint,farFoam);
     // Calm the optical surface without changing the water simulation or caustic cache.
     float amplitude=vanillaWater() && geometric.y>.72?.42:1.;
     field.xyz*=amplitude;
@@ -189,7 +190,8 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
         delta*=1.-smoothstep(.35,1.75,footprint.y);
         if(abs(delta)>.06){
             vec2 point=p.xz+delta*d.xz;
-            vec4 corrected=wavesAt(point,y,footprint);
+            float nextFoam;
+            vec4 corrected=wavesAt(point,y,footprint,nextFoam);
             corrected.xyz*=amplitude;
             float blend=smoothstep(.06,.19,abs(delta));
             denom=d.y-dot(d.xz,corrected.xy);
@@ -197,6 +199,7 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
             if(confidence>0.)
                 delta=clamp(delta+blend*confidence*clamp((corrected.z-delta*d.y)/denom,-.17,.17),-limit,limit);
             field=mix(field,corrected,blend);
+            farFoam=mix(farFoam,nextFoam,blend);
         }
         vec2 stepXZ=delta*d.xz;
         float stepLen=length(stepXZ);
@@ -214,7 +217,7 @@ vec3 waveHit(inout vec3 p,vec3 d,vec3 geometric,inout float t,out float velocity
             if(clear<probe) delta*=max(0.,clear-.024)/(probe-.024);
         }
         vec2 local=p.xz+scene.tide.xy;
-        if(apron(local)>0. && (openLayer(ivec2(floor(local+delta*d.xz)),y)<0 ||
+        if(scene.water.y>0u && apron(local)>0. && (openLayer(ivec2(floor(local+delta*d.xz)),y)<0 ||
                 dryHull(p+vec3(delta*d.x,0,delta*d.z))))delta=0.;
         p.xz+=delta*d.xz;
         t+=delta;

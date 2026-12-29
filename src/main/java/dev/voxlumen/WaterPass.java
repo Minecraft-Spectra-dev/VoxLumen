@@ -12,7 +12,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** One persistent simulation per scene. Only the four view vectors travel with every frame. */
 final class WaterPass implements AutoCloseable {
     static final int GRID=320, LIGHT=192, SCALE=4;
-    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16, SCATTER=32, NO_WORLD_ACTORS=64;
+    static final int WIND=1, RIPPLES=2, SUN=4, LOCAL=8, BOATS=16, SCATTER=32, NO_WORLD_ACTORS=64, WAKES=128;
     // Bits 8..15 and 16..23 of scene.water.x carry percentages above the simulation flags.
     private static final int CAUSTIC_SHIFT=8, DISPERSION_SHIFT=16;
     static final int COLUMNS=WindSpectrum.BYTES, MASKS=COLUMNS+AREA*16, IMPULSES=MASKS+AREA*8;
@@ -28,7 +28,9 @@ final class WaterPass implements AutoCloseable {
     static final int FOCUS=WindSpectrum.RES*3/2;
     static final int PHOTON_OFFSET=BEAM_OFFSET+LAYERS*(LIGHT*LIGHT*8+AREA*8);
     static final int FOCUS_OFFSET=PHOTON_OFFSET+2*FOCUS*FOCUS*12;
-    static final int PATH_OFFSET=FOCUS_OFFSET+2*FOCUS*FOCUS*4;
+    static final int WAKE_OFFSET=FOCUS_OFFSET+2*FOCUS*FOCUS*4;
+    static final int PATH_OFFSET=WAKE_OFFSET+WakeAtlas.BYTES;
+    private final WakeAtlas wakes=new WakeAtlas();
     final WaterMap map=new WaterMap();
     private final Gpu gpu;
     private final ByteBuffer input=ByteBuffer.allocateDirect(INPUT_BYTES).order(ByteOrder.nativeOrder());
@@ -46,6 +48,7 @@ final class WaterPass implements AutoCloseable {
     void resetTimeline(WaterContacts.Snapshot contacts) {
         lastTime=Double.NaN;
         quietAt=0;
+        wakes.clear();
         collect(contacts,false);
     }
     Gpu.Buffer field(){return field;}
@@ -74,14 +77,8 @@ final class WaterPass implements AutoCloseable {
                     for(int v=Math.max(0,z-radius);v<=Math.min(SIDE-1,z+radius);v++)
                         for(int u=Math.max(0,x-radius);u<=Math.min(SIDE-1,x+radius);u++)
                             masks[v*SIDE+u]|=1L<<count;
-                    input.putFloat((float)(k.x()-map.x)).putFloat((float)(k.z()-map.z)).putFloat(k.y()).putFloat(k.radius())
-                         .putFloat(k.force()).putFloat(k.alongX()).putFloat(k.alongZ()).putFloat(body==null?0:body.immersion());
-                    if(body==null)input.position(input.position()+32);
-                    else {
-                        bodies=true;
-                        input.putFloat(body.axisX()).putFloat(body.axisZ()).putFloat(body.length()).putFloat(body.beam())
-                             .putFloat(body.moveX()).putFloat(body.moveZ()).putFloat(body.rise()).putFloat(body.turn());
-                    }
+                    WakeAtlas.writeContact(input,k,map);
+                    bodies|=body!=null;
                     if(++count==WaterContacts.LIMIT)break;
                 }
             }
@@ -117,7 +114,7 @@ final class WaterPass implements AutoCloseable {
                 scene.getInt(Frame.DISTANT+12)!=0 && scene.getFloat(Frame.SKY_OFFSET+12)>.5f &&
                 Math.abs(eye.y-scene.getFloat(Frame.DISTANT+8))*scene.getFloat(28)<2.5*size.height();
         boolean waves=(hasWater || distant) && cfg.enabled() && cfg.strength()>0;
-        boolean interactions=hasWater && cfg.enabled() && cfg.interactionStrength()>0;
+        boolean interactions=cfg.enabled() && cfg.interactionStrength()>0;
         boolean local=map.layers>0;
         float sx=scene.getFloat(Frame.SUN_OFFSET),sy=scene.getFloat(Frame.SUN_OFFSET+4),sz=scene.getFloat(Frame.SUN_OFFSET+8);
         float sky=scene.getFloat(Frame.SUN_OFFSET+12);
@@ -132,14 +129,6 @@ final class WaterPass implements AutoCloseable {
         boolean scatter=scene.getFloat(Volumetrics.LIGHT+12)>0 && (skyBeam || lamps);
         int before=flags;
         flags=(waves?WIND:0)|(local?LOCAL:0)|(day?SUN:0)|(scatter?SCATTER:0);
-        if(flags==0) {
-            lastTime=Double.NaN;
-            collect(contacts,false);
-            meta.putLong(0).putLong(0).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY);
-            return;
-        }
-        frame.water=this;
-        boolean fresh=reserve(PATH_OFFSET+(scatter?pathBytes(size):0));
         // Server time sync packets can step ClientLevel.gameTime back by a few ticks.
         // Hold phase monotonic across small backward corrections instead of wiping wakes.
         double step=Double.isFinite(lastTime)?seconds-lastTime:Double.NaN;
@@ -155,7 +144,18 @@ final class WaterPass implements AutoCloseable {
         scene.putFloat(Weather.WATER_CLOCK,(float)(waveTime-256*Math.floor(waveTime/256)));
         long now=(long)Math.floor(waveTime*60+.00001);
         boolean moving=cfg.speed()>0;
-        collect(contacts,interactions && moving && local);
+        int ticks=moving && !restart ? (int)Math.clamp(now-clock,0L,8L):0;
+        boolean remote=wakes.prepare(map,contacts,consumed,now,ticks,interactions,moving,restart);
+        if(remote)flags|=WAKES;
+        collect(contacts,hasWater && interactions && moving && local);
+        if(flags==0) {
+            meta.putLong(0).putLong(0).putFloat(Frame.WATER_OFFSET+28,WaterContacts.DRY);
+            previous=cfg;
+            clock=now;
+            return;
+        }
+        frame.water=this;
+        boolean fresh=reserve(PATH_OFFSET+(scatter?pathBytes(size):0));
         rebuild=changed || fresh || (before&LOCAL)==0 && local;
         reset=restart || (before&RIPPLES)==0;
         if(count>0)quietAt=now+360;
@@ -164,7 +164,7 @@ final class WaterPass implements AutoCloseable {
         if(day && (waves || active) && cfg.causticStrength()>0)
             flags|=(cfg.causticStrength()<<CAUSTIC_SHIFT)|(cfg.causticDispersion()<<DISPERSION_SHIFT);
         // Bound catch-up on a hitch. Zero speed freezes both the spectrum and the solver.
-        steps=active && moving && !restart ? (int)Math.clamp(now-clock,0L,8L):0;
+        steps=active?ticks:0;
         clock=now;
         // A larger scattering target requires fresh cache data, but does not by
         // itself move the simulation grid or change the sheet labels.
@@ -187,7 +187,7 @@ final class WaterPass implements AutoCloseable {
         meta.putInt(flags).putInt(map.layers).putInt((read+passes)&1).putInt(WindSpectrum.count(cfg.detail()));
         meta.putFloat((float)(eye.x-map.x)).putFloat((float)(eye.z-map.z)).putFloat((float)eye.y)
             .putFloat(submerged?map.surfaceAbove(eye.x,eye.y,eye.z):WaterContacts.DRY);
-        meta.putFloat(lightX).putFloat(lightY).putFloat(lightZ).putFloat(active?cfg.interactionStrength()*.01f:0);
+        meta.putFloat(lightX).putFloat(lightY).putFloat(lightZ).putFloat(active || remote?cfg.interactionStrength()*.01f:0);
         meta.putInt(map.moveX).putInt(map.moveZ).putFloat((float)Math.min(.1,dt*cfg.speed()*.01))
             .putFloat(waves?cfg.strength()*.01f:0);
     }
@@ -203,6 +203,8 @@ final class WaterPass implements AutoCloseable {
         vkCmdUpdateBuffer(cmd,field.handle,offset,input.slice(offset,bytes));
     }
     void record(VkCommandBuffer cmd,Programs programs,long layout) {
+        boolean remote=(flags&WAKES)!=0;
+        if(remote)wakes.transfer(cmd,field,prior);
         if(prior!=null) {
             // Keep the live half of the simulation on the GPU across sunrise and
             // changes in DLSS input size. Rebuild derivatives and light maps below.
@@ -217,10 +219,11 @@ final class WaterPass implements AutoCloseable {
         if(rebuild && map.layers>0)upload(cmd,COLUMNS,MASKS-COLUMNS);
         if(count>0)upload(cmd,MASKS,IMPULSES-MASKS+count*KICK_BYTES);
         if(hullBytes>0)upload(cmd,HULLS,hullBytes);
-        if(originChanged || rebuild || count>0 || hullBytes>0)
+        if(originChanged || rebuild || count>0 || hullBytes>0 || remote)
             Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
         if(wind)programs.run(cmd,programs.wind,WindSpectrum.RES,WindSpectrum.BANDS);
+        if(remote)wakes.record(cmd,programs,layout);
         if(map.layers==0)return;
         if(cache)programs.run(cmd,programs.light,LIGHT,map.layers);
         if(bodies)programs.run(cmd,programs.contact,GRID,map.layers);
@@ -256,13 +259,14 @@ final class WaterPass implements AutoCloseable {
     /** The device owns the programs, the world owns its data. */
     static final class Programs implements AutoCloseable {
         private final Gpu gpu;
-        final long wind,light,contact,step,normals,focus,filter,volume;
+        final long wind,light,contact,step,wake,normals,focus,filter,volume;
         Programs(Gpu gpu,long layout) {
             this.gpu=gpu;
             wind=gpu.pipeline(layout,"wind");
             light=gpu.pipeline(layout,"water_light");
             contact=gpu.pipeline(layout,"water_contact");
             step=gpu.pipeline(layout,"water_step");
+            wake=gpu.pipeline(layout,"water_wake");
             normals=gpu.pipeline(layout,"water_normals");
             focus=gpu.pipeline(layout,"water_focus");
             filter=gpu.pipeline(layout,"water_filter");
@@ -274,7 +278,7 @@ final class WaterPass implements AutoCloseable {
             Kernels.next(cmd);
         }
         @Override public void close(){
-            for(long shader:new long[]{wind,light,contact,step,normals,focus,filter,volume})vkDestroyPipeline(gpu.d,shader,null);
+            for(long shader:new long[]{wind,light,contact,step,wake,normals,focus,filter,volume})vkDestroyPipeline(gpu.d,shader,null);
         }
     }
 }

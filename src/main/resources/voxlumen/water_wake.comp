@@ -1,0 +1,110 @@
+#version 460
+#include "common.glsl"
+#include "water.glsl"
+
+layout(push_constant) uniform Step { int readIndex; int mode; int pad0; int pad1; } stepper;
+
+float pageHeight(int slot,ivec2 c) {
+    return sea.wakeTops[slot*64+c.y*8+c.x];
+}
+
+// Follow the pressure kernel back to its source, checking each crossed
+// column. Even a broad hull must not push water through a narrow bank.
+bool connected(vec2 a,vec2 b,float y) {
+    ivec2 c=ivec2(floor(a)),left=abs(ivec2(floor(b))-c);
+    vec2 d=b-a,delta=1./max(abs(d),vec2(1e-6));
+    vec2 t=(.5+sign(d)*(.5-fract(a)))*delta;
+    int slot=int(sea.wakeActive[gl_GlobalInvocationID.z]);
+    int steps=left.x+left.y;
+    for(int i=0;i<steps;i++) {
+        int axis=left.x>0 && (left.y==0 || t.x<t.y || (t.x==t.y && d.x>0.))?0:1;
+        left[axis]--;
+        t[axis]+=delta[axis];
+        c[axis]+=d[axis]>0.?1:-1;
+        if(uint(c[axis])>=8u) {
+            slot=wakeNeighbor(slot,axis*2+int(c[axis]>=8));
+            if(slot<0)return false;
+            c[axis]&=7;
+        }
+        float top=pageHeight(slot,c);
+        if(abs(top-y)>=STEP_HEIGHT)return false;
+        y=top;
+    }
+    return true;
+}
+#include "wake_pressure.glsl"
+
+float pagePressure(int slot,vec2 local,float y) {
+    uvec4 mask=sea.wakeEvents[slot];
+    vec2 base=vec2(sea.wakePage[slot].xy*8-sea.wakeInfo.xy);
+    float result=0.;
+    for(int word=0;word<4;word++) {
+        uint bits=mask[word];
+        while(bits!=0u) {
+            Contact e=sea.wakeKicks[word*32+findLSB(bits)];
+            bits&=bits-1u;
+            e.site.xy-=base;
+            result+=wakePressure(e,local,y);
+        }
+    }
+    return result;
+}
+
+int pageIndex(int slot,ivec2 p) {
+    return slot*WAKE_CELLS+p.y*WAKE_GRID+p.x;
+}
+vec4 pageState(int slot,ivec2 p) {
+    // A recycled slot must look empty to neighbours on its first step too.
+    if((stepper.mode&1)!=0 && sea.wakeReset[slot]!=0u)return vec4(0);
+    return readField(sea.wakeState[stepper.readIndex*WAKE_COUNT+pageIndex(slot,p)]);
+}
+
+// Height, aeration and wet-neighbour count. Dry faces have zero flux.
+vec3 adjacent(int slot,ivec2 n,int dir,float y,float h) {
+    if(!inside(n,WAKE_GRID)) {
+        slot=wakeNeighbor(slot,dir);
+        if(slot<0)return vec3(h,0,0);
+        n[dir>>1]+=(dir&1)==0?WAKE_GRID:-WAKE_GRID;
+    }
+    if(abs(pageHeight(slot,n/SUB)-y)>=STEP_HEIGHT)return vec3(h,0,0);
+    return vec3(pageState(slot,n).xw,1.);
+}
+
+void main() {
+    int slot=int(sea.wakeActive[gl_GlobalInvocationID.z]);
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    int k=pageIndex(slot,p),dst=(1-stepper.readIndex)*WAKE_COUNT+k;
+    bool normals=(stepper.mode&64)!=0;
+    float y=pageHeight(slot,p/SUB);
+    if(y==DRY) {
+        if(normals)sea.wakeTilt[k]=0u;
+        else sea.wakeState[dst]=uvec2(0);
+        return;
+    }
+    vec4 q=pageState(slot,p);
+    float h=q.x,v=q.y,foam=q.w;
+    vec2 local=(vec2(p)+.5)/SUB;
+    float kick=(stepper.mode&4)!=0?pagePressure(slot,local,y):0.;
+    v+=kick;
+    if(normals || (stepper.mode&8)!=0) {
+        vec3 l=adjacent(slot,p-ivec2(1,0),0,y,h);
+        vec3 r=adjacent(slot,p+ivec2(1,0),1,y,h);
+        vec3 b=adjacent(slot,p-ivec2(0,1),2,y,h);
+        vec3 t=adjacent(slot,p+ivec2(0,1),3,y,h);
+        if(normals) {
+            sea.wakeTilt[k]=packHalf2x16(vec2(r.x-l.x,t.x-b.x)*(.5*SUB));
+            return;
+        }
+        // Only absorb at the outer frontier. Internal page edges transmit
+        // the same finite differences as neighbouring cells within a page.
+        float d=2.;
+        if(wakeNeighbor(slot,0)<0)d=min(d,local.x);
+        if(wakeNeighbor(slot,1)<0)d=min(d,8.-local.x);
+        if(wakeNeighbor(slot,2)<0)d=min(d,local.y);
+        if(wakeNeighbor(slot,3)<0)d=min(d,8.-local.y);
+        float flux=4.84*((r.x-h)+(l.x-h)+(t.x-h)+(b.x-h));
+        vec2 sum=r.yz+l.yz+t.yz+b.yz;
+        advanceWave(h,v,foam,flux,sum.x,sum.y,d);
+    }
+    sea.wakeState[dst]=storeWave(h,v,0.,foam,kick,0.);
+}

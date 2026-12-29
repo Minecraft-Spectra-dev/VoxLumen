@@ -35,9 +35,9 @@ public final class WaterContacts {
     @FunctionalInterface interface Surface { float at(double x,double z,double min,double max); }
     static final int LIMIT=64;
     static final float DRY=-65536f;
-    private final ArrayList<Kick> pending=new ArrayList<>();
+    private final ArrayList<Kick> pending=new ArrayList<>(), distant=new ArrayList<>();
     private record Recoil(long at,Kick kick) {}
-    private final ArrayList<Recoil> recoils=new ArrayList<>();
+    private final ArrayList<Recoil> recoils=new ArrayList<>(), distantRecoils=new ArrayList<>();
     private final BlockPos.MutableBlockPos cell=new BlockPos.MutableBlockPos();
     private final Surface lookup=this::surface;
     private IdentityHashMap<Player,Vec3> lastPlayers=new IdentityHashMap<>(), nextPlayers=new IdentityHashMap<>();
@@ -48,19 +48,26 @@ public final class WaterContacts {
 
     public void camera(Vec3 eye) {
         if (eye==null && focus!=null) {
-            pending.clear();recoils.clear();lastPlayers.clear();nextPlayers.clear();
+            pending.clear();distant.clear();recoils.clear();distantRecoils.clear();
+            lastPlayers.clear();nextPlayers.clear();
             latest=new Snapshot(tick,List.of());
         }
         focus=eye;
     }
     Snapshot snapshot() {return latest;}
     public void begin(ClientLevel world) {
-        level=world;pending.clear();tick++;
-        for (int i=recoils.size()-1;i>=0;i--) {
-            var r=recoils.get(i);
+        level=world;pending.clear();distant.clear();tick++;
+        refill(recoils);
+        refill(distantRecoils);
+    }
+    private void refill(ArrayList<Recoil> queue) {
+        for (int i=queue.size()-1;i>=0;i--) {
+            var r=queue.get(i);
             if (r.at<=tick) {
-                pending.add(r.kick);
-                recoils.remove(i);
+                var k=r.kick;
+                // The camera can move or the original water can disappear before refill.
+                if(level==null || surface(k.x,k.z,k.y-.04,k.y+.04)!=DRY)kick(k);
+                queue.remove(i);
             }
         }
     }
@@ -76,6 +83,7 @@ public final class WaterContacts {
             var swap=lastPlayers;lastPlayers=nextPlayers;nextPlayers=swap;
             nextPlayers.clear();
         }
+        if (!distant.isEmpty())pending.addAll(distant);
         if (!pending.isEmpty() || !latest.recent.isEmpty()) {
             var batches=new ArrayList<Batch>(4);
             for (var batch:latest.recent) if (tick-batch.tick<4) batches.add(batch);
@@ -102,20 +110,19 @@ public final class WaterContacts {
     public void moved(Entity e,Vec3 from) {
         if (level==null || focus==null || e.isPassenger() || e.isSpectator()) return;
         var to=e.position();
-        if (Math.abs(to.x-focus.x)>21 || Math.abs(to.z-focus.z)>21 || Math.abs(to.y-focus.y)>64) return;
         Kind kind=e instanceof Player ? Kind.PLAYER : e instanceof AbstractBoat ? Kind.BOAT :
             e instanceof ItemEntity ? Kind.ITEM : e instanceof Projectile ? Kind.PROJECTILE :
             e instanceof LivingEntity ? Kind.MOB : null;
         if(kind==null)return;
-        float yaw=e.getYRot(),delta=yaw-e.yRotO,gait=0;
-        if(e instanceof LivingEntity living) {
-            yaw=living.yBodyRot;
-            delta=yaw-living.yBodyRotO;
-            gait=living.walkAnimation.position()*.6662f;
-        }
-        float turn=Math.clamp((float)Math.toRadians(Math.IEEEremainder(delta,360)),-.65f,.65f);
-        if(from.distanceToSqr(to)<=1e-6 && !(e instanceof AbstractBoat) &&
-                (!(e instanceof LivingEntity) || Math.abs(turn)<.025f))return;
+        boolean idle=from.distanceToSqr(to)<=1e-6;
+        if(idle && (kind==Kind.ITEM || kind==Kind.PROJECTILE))return;
+        float yaw=e instanceof LivingEntity living?living.yBodyRot:e.getYRot();
+        float delta=yaw-(e instanceof LivingEntity living?living.yBodyRotO:e.yRotO);
+        float turn=delta==0?0:Math.clamp((float)Math.toRadians(Math.IEEEremainder(delta,360)),-.65f,.65f);
+        // Skip idle entities before animation, pose allocation or loaded-chunk queries.
+        if(idle && Math.abs(turn)<.025f && !(e instanceof AbstractBoat boat &&
+                (boat.getPaddleState(AbstractBoat.PADDLE_LEFT) || boat.getPaddleState(AbstractBoat.PADDLE_RIGHT))))return;
+        float gait=e instanceof LivingEntity living?living.walkAnimation.position()*.6662f:0;
         float heading=(float)Math.toRadians(yaw);
         var pose=e instanceof AbstractBoat boat
                 ?new Pose(heading,turn,0,false,paddle(boat,AbstractBoat.PADDLE_LEFT),paddle(boat,AbstractBoat.PADDLE_RIGHT))
@@ -156,10 +163,10 @@ public final class WaterContacts {
                     kick(new Kick(kind,cx,cz,top,size,impact,ux*glide,uz*glide));
                     // The displaced column refills a few ticks after entry. Keep the
                     // delayed pulse on its original sheet and never emit spray.
-                    if(dy<-.14 && recoils.size()<LIMIT && (focus==null ||
-                            Math.abs(cx-focus.x)<18 && Math.abs(cz-focus.z)<18)) {
+                    var queue=near(cx,cz)?recoils:distantRecoils;
+                    if(dy<-.14 && queue.size()<LIMIT) {
                         int delay=Math.clamp(Math.round(size*16),3,6);
-                        recoils.add(new Recoil(tick+delay,new Kick(kind,cx,cz,top,size*.83f,-impact*.48f,0,0)));
+                        queue.add(new Recoil(tick+delay,new Kick(kind,cx,cz,top,size*.83f,-impact*.48f,0,0)));
                     }
                     if (item || projectile) return;
                 }
@@ -224,12 +231,19 @@ public final class WaterContacts {
                 -ax*.92f+leftX*side*.48f,-az*.92f+leftZ*side*.48f));
     }
 
+    // WaterMap snaps its centre every four blocks. Reserve the entire local
+    // budget across that shift, independent of the strength of distant wakes.
+    private boolean near(double x,double z) {
+        int radius=WaterMap.SIDE/2+2;
+        return focus==null || Math.abs(x-focus.x)<=radius && Math.abs(z-focus.z)<=radius;
+    }
     private void kick(Kick next) {
         float force=Math.abs(next.force);
-        if (force<.004f || (focus!=null && (Math.abs(next.x-focus.x)>19 || Math.abs(next.z-focus.z)>19))) return;
-        if (pending.size()<LIMIT) {pending.add(next);return;}
+        if (force<.004f) return;
+        var queue=near(next.x,next.z)?pending:distant;
+        if (queue.size()<LIMIT) {queue.add(next);return;}
         int weakest=0;
-        for (int i=1;i<LIMIT;i++) if (Math.abs(pending.get(i).force)<Math.abs(pending.get(weakest).force)) weakest=i;
-        if (force>Math.abs(pending.get(weakest).force)) pending.set(weakest,next);
+        for (int i=1;i<LIMIT;i++) if (Math.abs(queue.get(i).force)<Math.abs(queue.get(weakest).force)) weakest=i;
+        if (force>Math.abs(queue.get(weakest).force)) queue.set(weakest,next);
     }
 }

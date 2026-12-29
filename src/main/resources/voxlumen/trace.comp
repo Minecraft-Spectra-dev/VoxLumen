@@ -331,9 +331,10 @@ void main() {
         vec3 p=origin+hit.distance*direction,n=hit.face;
         bool water=(hit.flags&WATER)!=0u;
         vec3 optical=hit.normal;
+        float farFoam=0.;
         if(water && !foreground) {
             float vertical;
-            optical=waveHit(p,direction,n,hit.distance,vertical);
+            optical=waveHit(p,direction,n,hit.distance,vertical,farFoam);
             if(segment==0) {
                 waterSurface=true;
                 surfaceSpeed=vertical;
@@ -424,8 +425,8 @@ void main() {
             next=destination(hit,medium);
             if(water || hit.waterline>=0. || next==IN_WATER) nearWater=true;
             float before=ior(medium),after=ior(next);
-            if(segment==0 && water && !underwater && n.y>.72 && (scene.water.x&RIPPLES)!=0u)
-                aeration(p,optical,index,direct,weight);
+            if(segment==0 && water && !underwater && n.y>.72 && ((scene.water.x&RIPPLES)!=0u || farFoam>0.))
+                aeration(p,optical,index,hit.skyAccess,farFoam,direct,weight);
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.
                 if(!ice) iceFill=iceLight(p-n*BIAS,rayMask);
