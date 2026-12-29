@@ -28,7 +28,7 @@ public final class MenuChecks {
             List.of("waves", "underwater"),
             List.of("atmosphere", "weather", "end"),
             List.of("cloudRender", "lowClouds", "cloudNoise", "highClouds"),
-            List.of("metering", "tones", "lens"),
+            List.of("metering", "tones", "lens", "dof"),
             List.of("whiteBalance", "color", "channels"));
     static Config saved;
     private static final Map<RuntimeLibraries.Pack, RuntimeLibraries.Status> downloads =
@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 97 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 103 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 97 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 103 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 10, 9, 10, 7, 10, 11, 19, 8, 8};
+                int[] expectedCounts = {5, 10, 9, 10, 7, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -632,6 +632,9 @@ public final class MenuChecks {
                 require(saved.volumes().equals(new Config.Volumes(!original.volumes().enabled(),
                         (original.volumes().quality() + 1) % 3, 8 + (int) Math.round(184 * i / 5.), 60 * i, 18 * i,
                         60 * i, 60 * i, 60 * i, 60 * i, 20 * i, 60 * i)), "Scattering controls");
+                var lens = original.lens();
+                require(saved.lens().equals(new Config.Lens(!lens.depthOfField(), !lens.autoFocus(),
+                        1 + (int)Math.round(127 * i / 5.), 40 * i, !lens.catEye(), 20 * i)), "Focus and bokeh controls");
                 var grading = saved.grading();
                 require(grading.autoExposure().ordinal() == (original.grading().autoExposure().ordinal()+1)%6, "metering cycle");
                 require(grading.toneMap().ordinal() == (original.grading().toneMap().ordinal() + 1) % 4, "tone mapper");
@@ -719,6 +722,11 @@ public final class MenuChecks {
                 require(((CycleButton) page(second, "cloudLayers").list.controls.get(2)).value.equals(false), "reset cartoon clouds");
                 require(((CycleButton) page(second, "exposure").list.controls.get(0)).value == Config.ToneMap.REINHARD, "reset tone mapper");
                 require(((CycleButton) page(second, "exposure").list.controls.get(1)).value == Config.AutoExposure.CENTER_WEIGHTED, "reset auto exposure");
+                var resetLens = page(second, "exposure").list.controls;
+                require(((CycleButton)resetLens.get(8)).value.equals(false) && resetLens.get(9).text.endsWith("100%")
+                        && ((CycleButton)resetLens.get(10)).value.equals(true) && resetLens.get(11).text.endsWith("  6")
+                        && ((CycleButton)resetLens.get(12)).value.equals(false) && resetLens.get(13).text.endsWith("70%"),
+                        "reset lens controls");
                 double[] resetGrading={.5,.53,.5,.5,.5,.5,.5,.47,.5,.5,.5,.5};
                 var resetSliders = new ArrayList<>(page(second, "exposure").list.controls.subList(2, 6));
                 resetSliders.addAll(page(second, "color").list.controls);
@@ -733,7 +741,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 97 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 103 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -928,6 +936,11 @@ public final class MenuChecks {
         expected.load(new java.io.StringReader(sample));
         require("1".equals(expected.remove("voxlumen.presetVersion")) && expected.size() == 95, "Frozen v1 settings");
         var loaded = PresetFormat.decode(sample, Config.defaults());
+        var customLens = PresetFormat.decode("voxlumen.presetVersion=1\ndepthOfField=true\ncatEye=true\n"
+                + "dofStrength=132\ncatEyeStrength=75\nautoFocus=false\nfocusDistance=23\n", loaded);
+        require(customLens.lens().equals(new Config.Lens(true,false,23,132,true,75))
+                && PresetFormat.decode(sample, customLens).lens().equals(customLens.lens())
+                && PresetFormat.decode(PresetFormat.encode(customLens), loaded).equals(customLens), "Lens preset compatibility");
         var actual = loaded.properties();
         for (String key : expected.stringPropertyNames())
             require(expected.getProperty(key).equals(actual.getProperty(key)), "Lost v1 value " + key);

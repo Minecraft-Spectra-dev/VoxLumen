@@ -174,7 +174,13 @@
         {"id": "grading.greenGain", "property": "greenGain", "type": "slider", "label": "voxlumen.greenGain", "hint": "voxlumen.hint.greenGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "grading.blueGain", "property": "blueGain", "type": "slider", "label": "voxlumen.blueGain", "hint": "voxlumen.hint.blueGain", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.lensFlare", "property": "lensFlare", "type": "slider", "label": "voxlumen.lensFlare", "hint": "voxlumen.hint.lensFlare", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
-        {"id": "effects.bloomStrength", "property": "bloomStrength", "type": "slider", "label": "voxlumen.bloomStrength", "hint": "voxlumen.hint.bloomStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
+        {"id": "effects.bloomStrength", "property": "bloomStrength", "type": "slider", "label": "voxlumen.bloomStrength", "hint": "voxlumen.hint.bloomStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "lens.depthOfField", "property": "depthOfField", "type": "toggle", "label": "voxlumen.depthOfField", "hint": "voxlumen.hint.depthOfField", "preview": true},
+        {"id": "lens.dofStrength", "property": "dofStrength", "type": "slider", "label": "voxlumen.dofStrength", "hint": "voxlumen.hint.dofStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "lens.autoFocus", "property": "autoFocus", "type": "toggle", "label": "voxlumen.autoFocus", "hint": "voxlumen.hint.autoFocus", "preview": true},
+        {"id": "lens.focusDistance", "property": "focusDistance", "type": "slider", "label": "voxlumen.focusDistance", "hint": "voxlumen.hint.focusDistance", "preview": true, "min": 1, "max": 128, "step": 1, "unit": ""},
+        {"id": "lens.catEye", "property": "catEye", "type": "toggle", "label": "voxlumen.catEye", "hint": "voxlumen.hint.catEye", "preview": true},
+        {"id": "lens.catEyeStrength", "property": "catEyeStrength", "type": "slider", "label": "voxlumen.catEyeStrength", "hint": "voxlumen.hint.catEyeStrength", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"}
       ]}
     ]}
   ]

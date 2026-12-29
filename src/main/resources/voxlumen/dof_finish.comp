@@ -1,0 +1,39 @@
+#version 460
+#include "common.glsl"
+#include "output.glsl"
+#include "glare.glsl"
+#include "dof.glsl"
+#include "display.glsl"
+layout(set=0,binding=7,r32ui) uniform uimage2D outputColor;
+
+vec3 composeLens(uvec2 p) {
+    vec4 center=lensSample(fullIndex(p));
+    if(center.a==VIEW_MODEL) return center.rgb;
+    vec2 q=(vec2(p)+.5)*.5-.5;
+    vec2 f=fract(q);
+    vec4 behind=vec4(0),front=vec4(0);
+    for(int i=0;i<4;i++) {
+        ivec2 offset=ivec2(i&1,i>>1);
+        uvec2 cell=uvec2(clamp(ivec2(floor(q))+offset,ivec2(0),ivec2(halfSize())-1));
+        uint idx=blurBase()+4u*halfIndex(cell);
+        vec2 weight=mix(1.-f,f,vec2(offset));
+        float w=weight.x*weight.y;
+        vec4 farTap=lensSample(idx);
+        front+=w*lensSample(idx+2u);
+        // Match either the inpainted background behind a near silhouette
+        // or the far surface. Never expand a near color through a sharp edge.
+        if(farTap.a!=VIEW_MODEL && (farTap.a<-.5)==(center.a<-.5)) {
+            float similar=1.-smoothstep(.5,2.,abs(farTap.a-center.a));
+            behind+=w*similar*vec4(farTap.rgb,1.);
+        }
+    }
+    vec3 base=center.rgb;
+    if(behind.a>.001) base=mix(base,behind.rgb/behind.a,smoothstep(.5,2.5,abs(center.a)));
+    return base*(1.-front.a)+front.rgb;
+}
+
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(p,scene.dims.zw))) return;
+    imageStore(outputColor,ivec2(p),uvec4(displayPixel(p,composeLens(p))));
+}

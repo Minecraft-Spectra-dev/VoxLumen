@@ -201,6 +201,10 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         out.putFloat((e.oreGlow()-100)*.01f).putFloat((e.particleGlow()-100)*.01f)
            .putFloat((e.portalGlow()-100)*.01f).putFloat((e.glassTintStrength()-100)*.01f);
         out.putFloat((e.endSkyDetail()-100)*.01f).putFloat(0).putFloat((e.fillLightStrength()-100)*.01f).putFloat(0);
+        var lens=cfg.lens();
+        out.putFloat(lens.depthOfField()?lens.dofStrength()*.01f:0)
+           .putFloat(lens.autoFocus()?0:1f/lens.focusDistance())
+           .putFloat(lens.catEye()?lens.catEyeStrength()*.01f:0).putFloat(0);
     }
 
     boolean underWater() { return medium == CameraMedium.WATER; }

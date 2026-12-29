@@ -803,6 +803,23 @@ public final class Checks {
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.REINHARD,Config.AutoExposure.CENTER_WEIGHTED,0,103,94,0,0,0,0,0,0,100,100,100)),"Current grading defaults");
         check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==Config.AutoExposure.CENTER_WEIGHTED.ordinal(),"Default exposure flag");
+        check(cfg.lens().equals(new Config.Lens(false,true,6,100,false,70)), "Default lens");
+        var lensSettings=cfg.properties();
+        lensSettings.setProperty("depthOfField","true");
+        lensSettings.setProperty("autoFocus","false");
+        lensSettings.setProperty("focusDistance","999");
+        lensSettings.setProperty("dofStrength","250");
+        lensSettings.setProperty("catEye","true");
+        lensSettings.setProperty("catEyeStrength","150");
+        var lensConfig=Config.parse(lensSettings);
+        check(lensConfig.lens().equals(new Config.Lens(true,false,128,200,true,100)),"Lens input ranges");
+        var lensView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
+        View.writeEffects(lensView,lensConfig);
+        int lens=Frame.LENS-Frame.EFFECTS;
+        check(lensView.position()==Frame.EFFECT_BYTES && lensView.getFloat(lens)==2f
+                && lensView.getFloat(lens+4)==1f/128 && lensView.getFloat(lens+8)==1f,"Manual focus GPU layout");
+        View.writeEffects(lensView.clear(),cfg);
+        check(lensView.getLong(lens)==0 && lensView.getLong(lens+8)==0,"Disabled focus GPU layout");
         var defaults=new Properties();
         try(var stream=Checks.class.getResourceAsStream("/voxlumen/default.properties")) { defaults.load(stream); }
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
@@ -960,7 +977,7 @@ public final class Checks {
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139,true),
                         new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110,true),
-                        cfg.effects(),
+                        cfg.effects(), new Config.Lens(true,false,39,126,true,77),
                         new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
                                 16, -38, -42, 17, 164, 47, 82, 121, 99));
                 setting.write(path);
@@ -1486,7 +1503,8 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
-                "glare_source", "glare", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+                "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
+                "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1527,7 +1545,10 @@ public final class Checks {
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
                 case "sr_prepare" -> Set.of(0, 1, 2, 6, 8);
                 case "rr_prepare" -> Set.of(0, 1, 2, 4, 5, 6, 7, 8, 12);
-                case "sr_finish" -> Set.of(1, 3, 4, 7, 13);
+                case "sr_finish" -> Set.of(1, 3, 4, 7, 8, 13);
+                case "autofocus" -> Set.of(1, 4, 8);
+                case "dof_reduce", "dof_blur" -> Set.of(1, 13);
+                case "dof_finish" -> Set.of(1, 4, 7, 13);
                 case "native_finish" -> Set.of(1, 2, 4, 6, 7, 8, 13);
                 case "fg_flip" -> Set.of(0, 1);
                 case "precipitation" -> Set.of(1, 4, 6, 8, 13);
@@ -1538,6 +1559,8 @@ public final class Checks {
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
+            if(name.startsWith("dof_") || name.equals("autofocus") || name.equals("upscale") || name.endsWith("_finish"))
+                check(offsets.contains(Frame.LENS),name+" lens offset");
             if (Set.of("trace", "trace_orbit", "air_primary", "shore", "volumetric", "water_volume").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&

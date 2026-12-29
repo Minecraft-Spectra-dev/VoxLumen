@@ -2,7 +2,11 @@
 #include "common.glsl"
 #include "reconstruct.glsl"
 #include "output.glsl"
+#define WRITE_GLARE
+#define CAPTURE_LENS
 #include "glare.glsl"
+#include "lens_depth.glsl"
+#include "dof.glsl"
 #include "display.glsl"
 layout(set=0,binding=7,r32ui) uniform writeonly uimage2D outputColor;
 layout(set=1,binding=1,r32f) uniform writeonly image2D depth;
@@ -15,8 +19,9 @@ void main() {
     Sample s=decodeSample(raw);
     uvec4 guide=guides.data[index];
     #include "motion.glsl"
-    uint rgba=displayPixel(uvec2(p),composeLight(p,raw,guide));
-    imageStore(outputColor,p,uvec4(rgba));
+    vec3 linear=composeLight(p,raw,guide);
+    if(dofActive()) captureLens(uvec2(p),linear);
+    else imageStore(outputColor,p,uvec4(displayPixel(uvec2(p),linear)));
     imageStore(depth,p,vec4(reversed,0,0,0));
     imageStore(motion,p,vec4(motionPx,0,0));
 }

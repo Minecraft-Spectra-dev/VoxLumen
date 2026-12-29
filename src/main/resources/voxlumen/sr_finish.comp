@@ -1,7 +1,12 @@
 #version 460
 #include "common.glsl"
 #include "output.glsl"
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+#define WRITE_GLARE
+#define CAPTURE_LENS
 #include "glare.glsl"
+#include "lens_depth.glsl"
+#include "dof.glsl"
 #include "display.glsl"
 layout(set=1,binding=3,rgba16f) uniform readonly image2D reconstructed;
 layout(set=0,binding=7,r32ui) uniform uimage2D outputColor;
@@ -9,6 +14,10 @@ void main() {
     uvec2 p=gl_GlobalInvocationID.xy;
     if (any(greaterThanEqual(p,scene.dims.zw))) return;
     vec3 linear=imageLoad(reconstructed,ivec2(p)).rgb;
+    if(dofActive()) {
+        captureLens(p,linear);
+        return;
+    }
     vec3 rgb=displayColor(p,linear);
     // After reconstruction, sub-code changes can repeatedly cross an 8-bit
     // rounding boundary. Add 0.1 LSB of hysteresis to the existing output bin.

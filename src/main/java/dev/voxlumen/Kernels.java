@@ -13,6 +13,7 @@ final class Kernels implements AutoCloseable {
     private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
+    private long autofocus, dofReduce, dofBlur, dofFinish;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
@@ -175,7 +176,8 @@ final class Kernels implements AutoCloseable {
         private boolean allocationFailed;
         private final int glareBytes, layerBytes;
         final int width, height, pixelBytes, exposureOffset, queueOffset;
-        private long lastExposureNanos;
+        private long lastExposureNanos, lastFocusNanos;
+        private boolean lensAllocationFailed;
         private int lastExposureMode;
         int strikeSignature;
         final RenderSize input;
@@ -257,11 +259,72 @@ final class Kernels implements AutoCloseable {
             return normals();
         }
 
-        private Gpu.Buffer normals() {
-            if (pathNormals == null) {
-                pathNormals = gpu.buffer(Math.max(exposureOffset, layerBytes), Gpu.STORAGE | Gpu.COPY);
+        private Gpu.Buffer normals() { return normals(0); }
+
+        private Gpu.Buffer normals(int minimum) {
+            if (pathNormals == null || pathNormals.bytes < minimum) {
+                var old = pathNormals;
+                pathNormals = gpu.buffer(Math.max(minimum, Math.max(exposureOffset, layerBytes)), Gpu.STORAGE | Gpu.COPY);
+                if (old != null) gpu.later(old::close);
             }
             return pathNormals;
+        }
+
+        // Match the planes in dof.glsl. The weather and glare planes must survive until display.
+        private long lensBytes(boolean wet) {
+            return (wet ? (long)pixelBytes : 0) + glareBytes + 2L*pixelBytes
+                    + 24L*Math.ceilDiv(width,2)*Math.ceilDiv(height,2)
+                    + (height>=792 ? 8L*Math.ceilDiv(width,4)*Math.ceilDiv(height,4) : 0)
+                    + 4L*Math.ceilDiv(width,16)*Math.ceilDiv(height,16);
+        }
+
+        private Gpu.Buffer lensScratch(Gpu.Buffer scratch, boolean wet, boolean enabled) {
+            if (!enabled) {
+                lensAllocationFailed = false;
+                return scratch;
+            }
+            long bytes = lensBytes(wet);
+            if (scratch.bytes >= bytes || lensAllocationFailed) return scratch;
+            try {
+                if (bytes > gpu.maxStorage) throw new IllegalArgumentException("Lens buffer exceeds maxStorageBufferRange");
+                return normals((int)bytes);
+            } catch (RuntimeException ex) {
+                // Both CPU and shader check the actual descriptor range before using it.
+                lensAllocationFailed = true;
+                Config.LOG.warn("Depth of field unavailable at {}x{}, keeping sharp output",width,height,ex);
+                return scratch;
+            }
+        }
+
+        private void focus(VkCommandBuffer cmd, boolean auto, boolean reset, long now) {
+            if (!auto) {
+                lastFocusNanos = 0;
+                return;
+            }
+            if (autofocus == 0) autofocus = gpu.pipeline(layout, "autofocus");
+            float seconds = reset || lastFocusNanos == 0 ? -1f : Math.clamp((now-lastFocusNanos)*1e-9f,0f,.5f);
+            lastFocusNanos = now;
+            try (var s = MemoryStack.stackPush()) {
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.floats(seconds));
+            }
+            dispatch(cmd, autofocus, 8, 8);
+            next(cmd);
+        }
+
+        private void defocus(VkCommandBuffer cmd, Frame frame) {
+            if (dofReduce == 0) dofReduce = gpu.pipeline(layout, "dof_reduce");
+            if (dofBlur == 0) dofBlur = gpu.pipeline(layout, "dof_blur");
+            if (dofFinish == 0) dofFinish = gpu.pipeline(layout, "dof_finish");
+            // The native guide and SR passes use different pipeline layouts.
+            try (var s = MemoryStack.stackPush()) {
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.set), null);
+            }
+            next(cmd);
+            dispatch(cmd, dofReduce, Math.ceilDiv(width,2), Math.ceilDiv(height,2));
+            next(cmd);
+            dispatch(cmd, dofBlur, Math.ceilDiv(width,2), Math.ceilDiv(height,2));
+            next(cmd);
+            dispatch(cmd, dofFinish, width, height);
         }
 
         // Only the optional integration path pays for FP32 history and its pipeline.
@@ -432,6 +495,7 @@ final class Kernels implements AutoCloseable {
             var scratch = images.scratch(bounce, wet, previousHistory);
             boolean integrate = (frame.sceneUpload.mapped.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0;
             scratch = images.enableProgressive(integrate, bounce, scratch, previousHistory);
+            scratch = images.lensScratch(scratch, wet, frame.sceneUpload.mapped.getFloat(Frame.LENS) > 0);
             writeBuffer(s, writes.get(13), scratch);
             vkUpdateDescriptorSets(gpu.d, writes, null);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.set), null);
@@ -584,6 +648,8 @@ final class Kernels implements AutoCloseable {
         if (images.means != null) images.accumulate(cmd, frame, reset);
         frame.mark(cmd, FrameStats.Stage.RESOLVE);
         images.meter(cmd, (view.getInt(Frame.FLAGS_OFFSET) >>> Frame.EXPOSURE_SHIFT) & 7, now);
+        boolean dof = view.getFloat(Frame.LENS) > 0 && scratch.bytes >= images.lensBytes(radius > 0);
+        images.focus(cmd, dof && view.getFloat(Frame.LENS + 4) == 0, reset, now);
         if (radius > 0) {
             Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -626,6 +692,7 @@ final class Kernels implements AutoCloseable {
                 dispatch(cmd, upscale, images.width, images.height);
             }
         }
+        if (dof) images.defocus(cmd, frame);
         frame.mark(cmd, FrameStats.Stage.RECONSTRUCT);
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -644,6 +711,10 @@ final class Kernels implements AutoCloseable {
     public void close() {
         water.close();
         if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
+        if (autofocus != 0) vkDestroyPipeline(gpu.d, autofocus, null);
+        if (dofReduce != 0) vkDestroyPipeline(gpu.d, dofReduce, null);
+        if (dofBlur != 0) vkDestroyPipeline(gpu.d, dofBlur, null);
+        if (dofFinish != 0) vkDestroyPipeline(gpu.d, dofFinish, null);
         vkDestroyPipeline(gpu.d, glare, null);
         vkDestroyPipeline(gpu.d, glareSource, null);
         vkDestroyPipeline(gpu.d, coverage, null);

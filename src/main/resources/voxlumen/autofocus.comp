@@ -1,0 +1,34 @@
+#version 460
+#include "common.glsl"
+#define WRITE_EXPOSURE
+#include "output.glsl"
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+#include "lens_depth.glsl"
+layout(push_constant) uniform FocusTime { float seconds; } clockData;
+
+// Median of a small crosshair patch. Ignore view models, but include sky
+// at zero diopters so pointing through an opening can focus at infinity.
+void main() {
+    if(gl_LocalInvocationIndex!=0u) return;
+    float patchDepth[9];
+    int count=0;
+    vec2 center=.5*vec2(scene.dims.xy)-scene.jitter.xy;
+    float stride=max(1.,float(scene.dims.y)/360.);
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        ivec2 p=clamp(ivec2(center+vec2(x,y)*stride),ivec2(0),ivec2(scene.dims.xy)-1);
+        float d=lensDepth(p);
+        if(d<0.) continue;
+        int j=count++;
+        while(j>0 && patchDepth[j-1]>d) {
+            patchDepth[j]=patchDepth[j-1];
+            j--;
+        }
+        patchDepth[j]=d;
+    }
+    float target=count>0?patchDepth[count/2]:0.;
+    if(clockData.seconds>=0.) {
+        float previous=uintBitsToFloat(meterSource.data[exposureIndex()].y);
+        target=count>0?mix(target,previous,exp2(-clockData.seconds/.085)):previous;
+    }
+    meterSource.data[exposureIndex()].y=floatBitsToUint(target);
+}

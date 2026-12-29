@@ -1,0 +1,43 @@
+#version 460
+#include "common.glsl"
+#define WRITE_GLARE
+#include "glare.glsl"
+#include "dof.glsl"
+
+// Keep the closest layer when a 2x2 footprint straddles a silhouette. Averaging
+// colors across that discontinuity would leak bright sky into a dark outline.
+shared uint front;
+shared vec4 blocks[64];
+vec4 reduceLayer(vec4 block[4]) {
+    float nearest=min(min(block[0].a,block[1].a),min(block[2].a,block[3].a));
+    vec4 sum=vec4(0);
+    for(int i=0;i<4;i++) {
+        float weight=1.-smoothstep(.5,2.,block[i].a-nearest);
+        sum+=weight*vec4(block[i].rgb,1.);
+    }
+    return vec4(sum.rgb/sum.a,nearest);
+}
+void main() {
+    if(gl_LocalInvocationIndex==0u) front=0u;
+    barrier();
+    uvec2 cell=gl_GlobalInvocationID.xy;
+    vec4 block[4];
+    for(int i=0;i<4;i++) {
+        uvec2 p=min(2u*cell+uvec2(i&1,i>>1),scene.dims.zw-1u);
+        block[i]=lensSample(fullIndex(p));
+    }
+    vec4 reduced=reduceLayer(block);
+    if(all(lessThan(cell,halfSize()))) {
+        storeLens(halfBase()+2u*halfIndex(cell),reduced);
+        if(reduced.a<-.5) atomicMax(front,floatBitsToUint(-reduced.a));
+    }
+    uint lane=gl_LocalInvocationIndex;
+    blocks[lane]=reduced;
+    barrier();
+    if(scene.dims.w>=792u && all(equal(cell&1u,uvec2(0))) && all(lessThan(cell,halfSize()))) {
+        vec4 group[4]=vec4[](blocks[lane],blocks[lane+1u],blocks[lane+8u],blocks[lane+9u]);
+        storeLens(quarterBase()+2u*((cell.y/2u)*quarterSize().x+cell.x/2u),reduceLayer(group));
+    }
+    if(lane==0u)
+        layers.pixels[tileBase()+gl_WorkGroupID.y*dofTiles().x+gl_WorkGroupID.x]=front;
+}

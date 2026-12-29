@@ -36,7 +36,8 @@ public final class ArchiveVerifier {
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
             "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
-                "glare_source", "glare", "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip",
+            "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
+            "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
 
     private ArchiveVerifier() {}
@@ -206,6 +207,8 @@ public final class ArchiveVerifier {
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("leafCulling=false"), "Leaf culling must default to off");
+            require(defaultSet.containsAll(Set.of("depthOfField=false", "autoFocus=true", "focusDistance=6",
+                    "dofStrength=100", "catEye=false", "catEyeStrength=70")), "Missing depth of field defaults");
             require(defaultSet.contains("vanillaWater=false") && defaultSet.contains("waveStrength=107") && defaultSet.contains("interactionStrength=209")
                     && defaultSet.contains("waveScale=130") && defaultSet.contains("waveDetail=2"),
                     "Missing current water controls");
@@ -260,7 +263,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 97 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 103 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
@@ -305,7 +308,7 @@ public final class ArchiveVerifier {
                 }
                 for (String section : List.of("sampling", "resources", "shadowEdges", "ambient", "player", "emission",
                         "medium", "shafts", "surface", "glass", "heat", "waves", "underwater", "atmosphere", "weather",
-                        "end", "cloudRender", "lowClouds", "cloudNoise", "highClouds", "metering", "tones", "lens",
+                        "end", "cloudRender", "lowClouds", "cloudNoise", "highClouds", "metering", "tones", "lens", "dof",
                         "whiteBalance", "color", "channels")) {
                     require(nonEmptyString(messages, "voxlumen.section." + section), "Missing section " + section);
                 }

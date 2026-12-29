@@ -461,6 +461,13 @@ public final class SettingsScreen extends OptionsSubScreen {
                 list.addHeader(text("section.lens"));
                 slider("bloomStrength", 0, 200, 1, "%");
                 slider("lensFlare", 0, 200, 1, "%");
+                list.addHeader(text("section.dof"));
+                toggle("depthOfField");
+                slider("dofStrength", 0, 200, 1, "%");
+                toggle("autoFocus");
+                slider("focusDistance", 1, 128, 1, "");
+                toggle("catEye");
+                slider("catEyeStrength", 0, 100, 1, "%");
             }
             case "color" -> {
                 list.addHeader(text("section.whiteBalance"));

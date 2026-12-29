@@ -1,5 +1,5 @@
 // Binding 7 is the tiled output image. The extra uvec4 at the end of the
-// internal-resolution sample buffer persists across frames and stores metering.
+// internal-resolution sample buffer holds exposure (x), autofocus (y) and tile activity (w).
 #ifdef WRITE_EXPOSURE
 layout(set=0,binding=4,std430) buffer MeterSource { uvec4 data[]; } meterSource;
 #else

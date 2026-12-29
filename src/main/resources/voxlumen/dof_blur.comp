@@ -1,0 +1,99 @@
+#version 460
+#include "common.glsl"
+#define WRITE_GLARE
+#include "glare.glsl"
+#include "dof.glsl"
+
+// Bound the foreground search with the 16x16 tiles that could reach this group.
+shared uint nearMax;
+float foregroundRadius() {
+    if(gl_LocalInvocationIndex==0u) nearMax=0u;
+    barrier();
+    if(gl_LocalInvocationIndex<25u) {
+        ivec2 delta=ivec2(gl_LocalInvocationIndex%5u,gl_LocalInvocationIndex/5u)-2;
+        uvec2 tile=uvec2(ivec2(gl_WorkGroupID.xy)+delta);
+        if(all(lessThan(tile,dofTiles()))) {
+            uint bits=layers.pixels[tileBase()+tile.y*dofTiles().x+tile.x];
+            vec2 gap=vec2(max(abs(delta)-1,ivec2(0)))*16.;
+            if(uintBitsToFloat(bits)>length(gap)) atomicMax(nearMax,bits);
+        }
+    }
+    barrier();
+    return uintBitsToFloat(nearMax);
+}
+
+// The visible pupil is the intersection of two displaced disks. Their
+// separation increases radially, leaving a tangential, pointed highlight.
+float pupil(vec2 offset,vec2 shift,float radius) {
+    vec2 d=offset+shift*radius;
+    float r2=dot(d,d);
+    d=offset-shift*radius;
+    float extent=sqrt(max(r2,dot(d,d)));
+    return 1.-smoothstep(radius-1.,radius+1.,extent);
+}
+
+void main() {
+    float front=foregroundRadius();
+    uvec2 p=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(p,halfSize()))) return;
+    uint dest=blurBase()+4u*halfIndex(p);
+    vec4 center=lensSample(halfBase()+2u*halfIndex(p));
+    bool hand=center.a==VIEW_MODEL;
+    float back=hand?0.:max(0.,center.a);
+    float radius=max(front,back);
+    if(hand || radius<.75) {
+        storeLens(dest,center);
+        storeLens(dest+2u,vec4(0));
+        return;
+    }
+    vec2 sensor=2.*vec2(p)+1.-.5*vec2(scene.dims.zw);
+    vec2 field=sensor*(2./length(vec2(scene.dims.zw)));
+    vec2 shift=field*(.84*scene.lens.z*length(field));
+    vec3 farSum=vec3(0),nearSum=vec3(0);
+    float farWeight=0.,nearWeight=0.,coverage=0.;
+    // Anchor the wide kernel to the prefiltered 4x4 grid, not the target
+    // pixel. Otherwise adjacent pixels see different subsets of a small light.
+    bool wide=radius>19. && scene.dims.w>=792u;
+    float spacing=wide?4.:2.;
+    uvec2 dims=wide?quarterSize():halfSize();
+    uint source=wide?quarterBase():halfBase();
+    ivec2 origin=ivec2(wide?p/2u:p);
+    vec2 phase=wide?vec2(1.)-2.*vec2(p&1u):vec2(0);
+    int span=int(ceil((radius+1.)/spacing));
+    for(int y=-span;y<=span;y++) {
+        for(int x=-span;x<=span;x++) {
+            ivec2 delta=ivec2(x,y);
+            vec2 offset=spacing*vec2(delta)+phase;
+            if(dot(offset,offset)>(radius+1.)*(radius+1.)) continue;
+            uvec2 q=uvec2(clamp(origin+delta,ivec2(0),ivec2(dims)-1));
+            vec4 tap=lensSample(source+2u*(q.y*dims.x+q.x));
+            if(tap.a==VIEW_MODEL) continue;
+            if(center.a<-.5 && tap.a>=-.5) {
+                // Fill the part of the background exposed by a defocused
+                // silhouette. Reusing the sharp center leaves a bright core.
+                float weight=pupil(offset,shift,-center.a);
+                farSum+=weight*tap.rgb;
+                farWeight+=weight;
+            } else if(back>.5 && tap.a>0.) {
+                float weight=pupil(offset,shift,min(back,tap.a));
+                weight*=smoothstep(.1,.85,tap.a);
+                farSum+=weight*tap.rgb;
+                farWeight+=weight;
+            }
+            if(front>.5) {
+                coverage+=pupil(offset,shift,front);
+                if(tap.a<-.5) {
+                    float weight=pupil(offset,shift,-tap.a)*smoothstep(.5,1.8,-tap.a);
+                    float scale=front/max(1.5,-tap.a);
+                    weight*=scale*scale;
+                    nearSum+=weight*tap.rgb;
+                    nearWeight+=weight;
+                }
+            }
+        }
+    }
+    vec3 background=farWeight>0.?farSum/farWeight:center.rgb;
+    float alpha=min(1.,nearWeight/max(.001,coverage));
+    storeLens(dest,vec4(background,center.a));
+    storeLens(dest+2u,vec4(nearSum*(alpha/max(.001,nearWeight)),alpha));
+}

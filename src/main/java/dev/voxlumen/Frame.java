@@ -12,7 +12,7 @@ final class Frame implements AutoCloseable {
     static final int VANILLA_FIRE=1<<14, VANILLA_LAVA=1<<15;
     static final int WATER_OFFSET = SHADOW_OFFSET+16, WATER_BYTES=4*16;
     // Effect offsets are fixed for all world programs. Zero denotes the default gain.
-    static final int EFFECTS=WATER_OFFSET+WATER_BYTES, EFFECT_BYTES=64;
+    static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, EFFECT_BYTES=80;
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
     static final int VANILLA_WATER=1<<14;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;

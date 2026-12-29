@@ -26,6 +26,7 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     vec4 opticsGain;
     vec4 materialGain;
     vec4 environmentGain;
+    vec4 lens;          // defocus strength, manual inverse depth (0 for auto), aperture clipping, reserved
     vec4 air;           // relative density, range, forward scattering, cloud shadow strength
     vec4 volumeLight;   // active sun or moon, local, lightning, underwater gain
     uvec4 volumeGrid;   // columns, rows, depth slices, base index after sky and active cloud maps
