@@ -27,10 +27,10 @@ vec3 scatteredFlash(vec3 p) {
 
 // The precipitation grid uses the actual biome and roof heights, even when
 // looking out from a dry shelter. Weather mist stays separate from distance fog.
-float airDensity(vec3 p,float depth) {
+float airDensity(vec3 p,float depth,float concentration) {
     // At unit density a 64-block clear path transmits about 97% of the
     // surface light. Avoid concentrating a dense fog bank at the camera.
-    float density=(.00040+.00065*exp2(-.125*depth))*scene.air.x;
+    float density=(.00040+.00065*exp2(-.125*depth))*concentration;
     if(scene.weather.w>0.) {
         uint c=weatherColumn(p.xz);
         if(c!=0u && p.y>=weatherHeights(c).x)
@@ -39,13 +39,21 @@ float airDensity(vec3 p,float depth) {
     return density;
 }
 
+vec3 incident(vec3 p,vec3 l,float depth) {
+    float clear=cloudTransmission(p,l,scene.air.w);
+    float distanceToSky=min(130.,scene.forwardFar.w);
+    if(clear<=.001 || !reachesSky(p,l,distanceToSky))return vec3(0);
+    return clear*beamFilter(p,l,distanceToSky,NO_OWNER,depth<.45?WORLD_MASK:SCENE_MASK);
+}
+
 void main() {
     uvec2 xy=gl_GlobalInvocationID.xy;
     // Interleave columns only after a full-resolution volume has been seeded.
     // Keep all depth samples, including local emitters, in each refreshed column.
     if((scene.mode.z&CACHE_REUSE)!=0u)xy.x=2u*xy.x+((xy.y^scene.mode.x)&1u);
     if(any(greaterThanEqual(xy,scene.volumeGrid.xy)))return;
-    vec2 uv=2.*(vec2(xy)+.5)/vec2(scene.volumeGrid.xy)-1.;
+    float offsetY=airOffset(int(xy.x),airStagger());
+    vec2 uv=2.*(vec2(xy)+vec2(.5,.5+offsetY))/vec2(scene.volumeGrid.xy)-1.;
     vec3 d=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
     float range=scene.air.y;
     float stop=solidDistance(vec3(0),d,range,WORLD_MASK);
@@ -55,9 +63,21 @@ void main() {
     float strength=scene.sky.w*scene.sun.w*scene.sun.w;
     // The sky already carries the sun disc and aureole. Bound the part
     // of the forward lobe added in front of nearby opaque receivers.
-    float forwardScatter=scatterPhase(dot(l,d),g);
-    vec3 beam=beamEnergy()*(strength*forwardScatter/(1.+.38*forwardScatter));
+    float mu=clamp(dot(l,d),-1.,1.);
+    float a=g+.27*g*(1.-g);
+    float z=max(.01,1.+a*a-2.*a*mu);
+    float hg=(1.-a*a)*inversesqrt(z)/z;
+    float angular=1.5*(1.+mu*mu)/(2.+a*a);
+    // Directional light has a narrower forward peak than nearby emitters.
+    // Fade the angular term out at zero anisotropy to retain isotropic air.
+    float forwardScatter=.48*hg*mix(1.,angular,smoothstep(0.,.5,g));
+    float shoulder=max(0.,forwardScatter-1.45);
+    float bounded=min(1.45,forwardScatter)+shoulder*inversesqrt(1.+.90*shoulder*shoulder);
+    float grazing=clamp(1.-scene.sun.y,0.,1.);
+    float twilight=scene.sun.y>0.?1.+1.8*pow(grazing,5.):1.;
+    vec3 beam=beamEnergy()*(strength*twilight*bounded);
     if(scene.sun.y<0.)beam*=1.4;
+    float concentration=scene.air.x*exp2(-max(0.,scene.cloudOrigin.z-64.)*.0012);
     // Preserve short shafts seen from a dark interior. Ease out at the
     // entrance, and avoid a second boost when looking toward the sun.
     float dark=scene.environmentGain.w>0. ? 1.-smoothstep(0.,4.,float((scene.effects>>4)&3u)) : 0.;
@@ -71,36 +91,61 @@ void main() {
     float ratio=exp2(log2(1.+range*.25)/float(count));
     uint stride=scene.volumeGrid.x*scene.volumeGrid.y;
     uint index=scene.volumeGrid.w+xy.y*scene.volumeGrid.x+xy.x;
-    float t=0.,tau=0.,trans=1.;
+    float end=0.,t=0.,tau=0.,trans=1.;
     vec3 light=vec3(0),extra=vec3(0);
     float shadow=0.,lit=0.;
-    // Each 2x2 neighborhood samples all four depth strata, including when
-    // the camera jitters. No temporal noise or stale light history.
-    float phase=.125+.5*float((xy.x^xy.y)&1u)+.25*float(xy.y&1u);
+    // Offset each 2x2 group independently. Moving past a narrow aperture must
+    // not switch the whole screen to the next stratum on the same frame.
+    float offset=fract(.5+dot(vec2(xy>>1u),vec2(.75487767,.56984029)));
+    float phase=.005+.24*offset+.5*float((xy.x^xy.y)&1u)+.25*float(xy.y&1u);
+    // Keep view-aligned planes fine through the first 25 blocks. Even at
+    // the finest half pitch, 448 steps cover the maximum 192-block range.
+    float axis=max(.35,dot(scene.forwardFar.xyz,d));
+    float pitch=count==12u?.48:count==24u?.40:.34;
+    float stepLength=pitch/axis;
+    vec3 nearby=vec3(0);
+    vec4 increment=vec4(0.);
+    float ds=stepLength;
+    int k=0;
+    vec3 previous=celestial ? incident(vec3(0),l,0.) : vec3(0);
     for(uint j=0u;j<count;j++) {
-        float end=(4.+t)*ratio-4.;
-        int taps=count>=24u && t>1. && t<14.?4:2;
-        float ds=(end-t)/float(taps);
-        vec3 nearby=vec3(0);
-        for(int k=0;k<taps && t<stop;k++) {
-            // The last layer is interpolated at the actual trace hit. Extend
-            // its incident value from the near side, never from behind a roof.
-            float depth=min(last,t+ds*(float(k)+phase));
+        float start=end;
+        // One integration step may cross a storage boundary. Split its
+        // contribution without moving or repeating any visibility samples.
+        vec4 begin=vec4(light,tau)-increment*(max(0.,t-start)/ds);
+        end=(4.+end)*ratio-4.;
+        while(t<end && t<stop && k<448) {
+            ds=k==0?phase*stepLength:stepLength*(1.+max(0.,t*axis-25.)/14.);
+            // Two dark endpoints can hide a whole opening. Keep a quarter-
+            // block pitch in shade without doubling the cost under open sky.
+            if(celestial && all(lessThan(previous,vec3(.02))))ds*=.5;
+            ds=min(ds,stop-t);
+            float depth=min(last,t+.5*ds);
             vec3 p=d*depth;
-            float density=airDensity(p,depth);
+            float density=airDensity(p,depth,concentration);
             vec3 visibility=vec3(0),other=vec3(0);
             if(celestial) {
-                float clear=cloudTransmission(p,l,scene.air.w);
-                if(clear>.001 && reachesSky(p,l,min(130.,scene.forwardFar.w)))
-                    visibility=clear*beamFilter(p,l,min(130.,scene.forwardFar.w),NO_OWNER,
-                            depth<.45?WORLD_MASK:SCENE_MASK);
+                float nextDepth=min(last,t+ds);
+                vec3 current=incident(d*nextDepth,l,nextDepth);
+                visibility=.5*(previous+current);
+                vec3 change=current-previous;
+                // Bisect only when the end points disagree. The second
+                // query goes into the half with the larger transmission change.
+                if(dot(change,change)>.1) {
+                    vec3 mid=incident(p,l,depth);
+                    float sub=dot(mid-visibility,change)>0.?.25:.75;
+                    float refine=min(last,t+ds*sub);
+                    visibility=.5*mid+.25*(visibility+incident(d*refine,l,refine));
+                }
+                previous=current;
             }
             // Nearby area lights vary more slowly than narrow shafts. Share a
             // centered visibility sample across two substeps, with a different
             // phase in each neighboring column. Retain per-step attenuation.
             if(sources.count>0 && depth<39.) {
                 if((k&1)==0) {
-                    vec3 mid=d*min(last,t+ds*(float(k)+.5+phase));
+                    float nextStep=stepLength*(1.+max(0.,(t+ds)*axis-25.)/14.);
+                    vec3 mid=d*min(last,t+.5*min(stop-t,ds+nextStep));
                     nearby=scatteredLocal(sources,mid,d,g,vec3(density))*.72;
                 }
                 other+=nearby;
@@ -112,20 +157,35 @@ void main() {
             // completely open sightline never gets the indoor shaft boost.
             float mass=intercepted*luma(visibility);
             float gain=1.+max(4.*shadow/max(.00001,shadow+lit),shaft*max(0.,1.-48.*lit));
-            light+=intercepted*(beam*visibility*gain+other);
+            increment=vec4(intercepted*(beam*visibility*gain+other),density*ds);
+            light+=increment.rgb;
             lit+=mass;
             extra+=intercepted*other;
             if(celestial)shadow+=intercepted-mass;
             trans*=attenuation;
-            tau+=density*ds;
-            phase=fract(phase+.25);
+            tau+=increment.a;
+            t+=ds;
+            k++;
         }
-        clouds.pixels[index]=uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,tau)));
+        vec4 value=vec4(light,tau)-increment*(max(0.,t-end)/ds);
+        // Interpolation at a wall would shorten the last partial slice twice.
+        // Extend only the measured part of the slice, never sample behind it.
+        if(start<stop && stop<end && stop<range) {
+            float portion=log2((4.+stop)/(4.+start))/log2(ratio);
+            vec4 extension=max(vec4(0),value-begin)*(1./max(.25,portion)-1.);
+            value+=extension;
+            light=value.rgb;
+            tau=value.a;
+        }
+        clouds.pixels[index]=uvec2(packHalf2x16(value.rg),packHalf2x16(value.ba));
         index+=stride;
-        t=end;
     }
     // skyRadiance already models the unshadowed atmosphere. Apply only its
     // lost visibility and the additional scatter from lamps and discharges.
     float shade=clamp(shadow*strength*scene.volumeLight.x*(scene.sun.y>=0.?1.:.35),0.,.96);
-    clouds.pixels[index]=uvec2(packHalf2x16(extra.rg),packHalf2x16(vec2(extra.b,shade)));
+    // The sky correction shares its last word with the column's opaque
+    // endpoint. Log depth and sqrt(shade) preserve precision near the eye.
+    float zStop=log2(1.+stop*.25)/log2(1.+range*.25);
+    uint guide=(uint(round(zStop*255.))<<24u)|(uint(round(sqrt(shade)*255.))<<16u);
+    clouds.pixels[index]=uvec2(packHalf2x16(extra.rg),packHalf2x16(vec2(extra.b,0.))|guide);
 }

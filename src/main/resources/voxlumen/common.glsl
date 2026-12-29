@@ -148,6 +148,23 @@ vec3 rayDirection(ivec2 p) {
     vec2 uv=(vec2(p)+.5+scene.jitter.xy)*2.0/vec2(scene.dims.xy)-1.0;
     return normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
 }
+// A staggered grid samples near-horizontal shafts between neighboring rows.
+// Fade to the regular grid away from grazing light, without resizing history.
+float airStagger() {
+    if(scene.volumeLight.x==0. || scene.sky.w==0.)return 0.;
+    vec3 l=scene.sun.xyz;
+    float x=abs(dot(l,scene.rightX.xyz)),y=abs(dot(l,scene.upY.xyz));
+    float forward=abs(dot(l,scene.forwardFar.xyz));
+    // Bound the slope across the viewport so all affected rays reconstruct
+    // along X. A turn toward the light fades out the shift continuously.
+    float along=(x-forward*scene.rightX.w)/scene.rightX.w*float(scene.volumeGrid.x);
+    float across=(y+forward*scene.upY.w)/scene.upY.w*float(scene.volumeGrid.y);
+    return smoothstep(1.,8.,along)*(1.-smoothstep(.10,.17,across/max(1.,along)));
+}
+float airOffset(int x,float stagger) {
+    return ((x&1)==0?.25:-.25)*stagger;
+}
+
 bool stationaryCamera() {
     return scene.eyeDeltaValid.w>0 && all(equal(scene.eyeDeltaValid.xyz,vec3(0))) &&
         all(equal(scene.rightX,scene.oldRightX)) && all(equal(scene.upY,scene.oldUpY)) &&

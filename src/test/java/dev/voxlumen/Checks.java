@@ -270,8 +270,15 @@ public final class Checks {
             check(view.getLong(Volumetrics.GRID)==0,"No light should skip grid");
             view.putFloat(Frame.SKY_OFFSET+12,1);
             Volumetrics.plan(view,1<<27);
-            check(view.getFloat(Volumetrics.AIR+4)==48 && view.getInt(Volumetrics.GRID+4)==new int[]{96,160,240}[quality] &&
+            check(view.getFloat(Volumetrics.AIR+4)==48 && view.getInt(Volumetrics.GRID)==new int[]{192,320,480}[quality] &&
+                    view.getInt(Volumetrics.GRID+4)==new int[]{144,192,240}[quality] &&
                     view.getInt(Volumetrics.GRID+12)==Volumetrics.SKY_PIXELS && Volumetrics.bytes(view)<(1<<27),"Bounded grid");
+            long grid=view.getLong(Volumetrics.GRID);
+            view.putFloat(Frame.SUN_OFFSET+4,.12f);
+            Volumetrics.write(view.position(Volumetrics.AIR),Config.parse(p).volumes());
+            Volumetrics.plan(view,1<<27);
+            check(view.getLong(Volumetrics.GRID)==grid,"Low sun preserves the moonlight grid dimensions");
+            view.putFloat(Frame.SUN_OFFSET+4,-.65f);
             Volumetrics.plan(view,1<<23);
             check(Volumetrics.bytes(view)<=(1<<23),"Grid fitting");
         }

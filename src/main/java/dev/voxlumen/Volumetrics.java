@@ -39,9 +39,10 @@ final class Volumetrics {
         if(!sky && !local && !flash)return;
         float range=Math.min(view.getFloat(AIR+4),view.getFloat(2*16+12));
         if(range<=0)return;
-        // Keep resolution independent of DLSS jitter and cap both axes on ultrawide displays.
-        int rows=layers==12?96:layers==24?160:240;
-        int w=Math.min(2*rows,Math.ceilDiv(view.getInt(9*16),3));
+        // Reserve enough rows for grazing light without resizing the cache as the sun moves.
+        int columns=layers==12?192:layers==24?320:480;
+        int rows=layers==12?144:layers==24?192:240;
+        int w=Math.min(columns,Math.ceilDiv(view.getInt(9*16),3));
         int h=Math.min(rows,Math.ceilDiv(view.getInt(9*16+4),3));
         // An additional layer stores the sky correction, which excludes clear-air radiance.
         while(8L*(base+(long)w*h*(layers+1))>maxStorage && w>0 && h>0) {w/=2;h/=2;}

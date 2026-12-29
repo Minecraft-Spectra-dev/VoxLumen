@@ -12,7 +12,8 @@ import static dev.voxlumen.StormProbe.*;
 final class VolumeProbe {
     private enum Shot {
         OFF, CLOSED, SUN, REPEAT, PAN, STRONG, DENSE, ISOTROPIC, NO_AIR, NO_SUN, LOW, HIGH, NEAR_WALL, HAND_VIEW,
-        DISTANT, SHORT,
+        DISTANT, SHORT, SLIT, SLIT_STEP, GRAZING, SUN_5, SUN_10, SUN_15, GAP_25, GAP_50, GAP_80, GAP_100,
+        OPEN_AIR, HIGH_AIR, SIDE_WALL, SUN_WALL,
         MOON, NO_MOON, RED_GLASS, WINDOW, CLOUD, NO_CLOUD_SHADOW,
         LAMP, BEHIND_WALL, NO_LAMP, HELD, SKYLESS,
         WET_OFF, WET_SUN, WET_FILTER, WET_SUBMERGED, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
@@ -25,7 +26,7 @@ final class VolumeProbe {
     private static final Vec3 EYE=new Vec3(0,-2.2,0);
     private static final LightningPath BOLT=new LightningPath(817767L,164);
     private static int[] reference;
-    private static double sunlight,water,flash,night,muted,center,backlit;
+    private static double sunlight,water,flash,night,muted,center,backlit,slit,openAir,sideWall,gap;
     private static double waterRed,sunRed,sunGreen;
     private static double poolRed,poolGreen,poolBlue;
     private static void check(boolean ok,String message) {
@@ -34,8 +35,33 @@ final class VolumeProbe {
     private static void plane(ByteBuffer b,float y,float a,float z,float c,float back,int rgb,int flags) {
         quad(b,rgb,flags,a,y,back, a,y,z, c,y,z, c,y,back);
     }
+    // Keep the projected window in view as the sun skims the horizon.
+    private record Opening(double height,double distance,double center,double width,float gap) {
+        double slope() {return Math.sqrt(1-height*height)/height;}
+        static Opening at(Shot shot) {
+            double h=switch(shot) {
+                case GRAZING -> .18;
+                case SUN_5 -> Math.sin(Math.toRadians(5));
+                case SUN_10 -> Math.sin(Math.toRadians(10));
+                case SUN_15 -> Math.sin(Math.toRadians(15));
+                default -> 0;
+            };
+            if(h>0)return new Opening(h,5,shot==Shot.GRAZING?11.9:2.27*Math.sqrt(1-h*h)/h-.5,1.1,1.5f);
+            float gap=switch(shot) {
+                case GAP_25 -> .25f;
+                case GAP_50 -> .5f;
+                case SLIT, SLIT_STEP, GAP_80 -> .8f;
+                case GAP_100 -> 1;
+                default -> 0;
+            };
+            if(gap==0)return null;
+            double z=shot==Shot.SLIT?21.9:shot==Shot.SLIT_STEP?21.85:24;
+            return new Opening(Math.sqrt(1-.55*.55),z,3.6,4.4,gap);
+        }
+    }
     static int mesh(Frame frame,int index,WaterPass pass,RenderSize size) {
         Shot shot=Shot.values()[index];
+        Opening opening=Opening.at(shot);
         boolean wet=shot.name().startsWith("WET_");
         boolean pool=shot.name().endsWith("_POOL");
         boolean distant=shot==Shot.DISTANT || shot==Shot.SHORT;
@@ -64,7 +90,7 @@ final class VolumeProbe {
             case SHORT -> props.setProperty("volumeDistance","8");
             case NO_AIR -> props.setProperty("volumeDensity","0");
             case NO_SUN -> props.setProperty("volumeSun","0");
-            case LOW -> props.setProperty("volumeQuality","0");
+            case LOW, SIDE_WALL, SUN_WALL -> props.setProperty("volumeQuality","0");
             case HIGH, BACKLIT_HIGH -> props.setProperty("volumeQuality","2");
             case NO_CLOUD_SHADOW -> props.setProperty("volumeCloudShadows","0");
             case NO_MOON, WET_MOON_ZERO -> props.setProperty("volumeMoon","0");
@@ -72,6 +98,7 @@ final class VolumeProbe {
             case WET_ZERO -> props.setProperty("volumeWater","0");
             case FLASH_OFF, MUTED_OFF -> props.setProperty("volumeLightning","0");
         }
+        if(opening!=null)props.setProperty("volumeQuality","0");
         var cfg=Config.parse(props);
         var view=frame.sceneUpload.mapped;
         float sx=moon?-.55f:.55f;
@@ -80,11 +107,39 @@ final class VolumeProbe {
             .putFloat(140,shot==Shot.SKYLESS?0:1).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg))
             .putInt(172,(wet?CameraMedium.WATER:CameraMedium.AIR).ordinal());
         view.putLong(176,0).putLong(184,0).position(13*16);
-        View.writeAtmosphere(view,EYE,0,cfg,shot!=Shot.SKYLESS);
+        Vec3 eye=switch(shot) {
+            case OPEN_AIR -> new Vec3(0,64,0);
+            case HIGH_AIR -> new Vec3(0,1264,0);
+            default -> EYE;
+        };
+        View.writeAtmosphere(view,eye,0,cfg,shot!=Shot.SKYLESS);
         if(shot==Shot.REPEAT || shot==Shot.PAN)view.putFloat(108,1);
         if(shot==Shot.PAN)view.putFloat(96,.25f);
         view.position(Frame.HEADER);
         var b=frame.dynamicUpload.mapped.clear();
+        if(shot==Shot.OPEN_AIR || shot==Shot.HIGH_AIR) {
+            quad(b,0xff000000,0,-24,-6,-6,24,-6,-6,24,6,-6,-24,6,-6);
+            return 1;
+        }
+        if(shot==Shot.SIDE_WALL || shot==Shot.SUN_WALL) {
+            float horizontal=(float)Math.sqrt(1-.42*.42);
+            boolean back=shot==Shot.SUN_WALL;
+            view.putFloat(112,back?0:horizontal).putFloat(116,.42f).putFloat(120,back?-horizontal:0);
+            quad(b,0xff000000,0,-24,-6,-6,24,-6,-6,24,0,-6,-24,0,-6);
+            return 1;
+        }
+        if(opening!=null) {
+            view.putFloat(112,(float)Math.sqrt(1-opening.height*opening.height)).putFloat(116,(float)opening.height);
+            float back=opening.distance<10?-9:shot==Shot.SLIT_STEP?-39.95f:-40;
+            float near=(float)(-opening.distance+.5*opening.gap),far=(float)(-opening.distance-.5*opening.gap);
+            float left=(float)(opening.center-.5*opening.width),right=(float)(opening.center+.5*opening.width);
+            quad(b,0xff000000,0,-64,-32,back,64,-32,back,64,32,back,-64,32,back);
+            plane(b,2.27f,-64,4,64,near,0xff000000,0);
+            plane(b,2.27f,-64,far,64,-64,0xff000000,0);
+            plane(b,2.27f,-64,near,left,far,0xff000000,0);
+            plane(b,2.27f,right,near,64,far,0xff000000,0);
+            return 5;
+        }
         if(shot==Shot.BACKLIT || shot==Shot.BACKLIT_HIGH) {
             // A dark wall six blocks away, with the sun just above it.
             // Only the air between eye and wall may contribute radiance.
@@ -155,6 +210,44 @@ final class VolumeProbe {
         return quads;
     }
 
+    // Project the center of the roof opening onto each scanline. A lit
+    // average alone cannot distinguish a continuous shaft from bright dots.
+    private static double shaftCore(ByteBuffer guides,int w,int h,Shot shot) {
+        Opening opening=Opening.at(shot);
+        double slope=opening.slope(),z=opening.distance,center=opening.center,width=opening.width;
+        double sum=0, dark=0, weakest=Double.MAX_VALUE;
+        // At five degrees the shaft spans nearly the full field of view.
+        // Compare nearby scanlines so the phase lobe is not mistaken for a gap.
+        int rows=0;
+        double previous=0;
+        for(int y=h*43/100;y<h*57/100;y++) {
+            double dy=((y+.5)*2/h-1)*.675;
+            double core=0, edge=0;
+            int count=0, outside=0;
+            for(int x=0;x<w;x++) {
+                double dx=((x+.5)*2/w-1)*1.2;
+                double distance=Math.abs(dx*z+(2.27-dy*z)*slope-center)/width;
+                double g=Float.float16ToFloat(guides.getShort(16*(y*w+x)+2));
+                if(distance<.2) {core+=g;count++;}
+                if(distance>1.1 && distance<1.5) {edge+=g;outside++;}
+            }
+            check(count>0 && outside>0,"Aperture outside probe view");
+            core/=count;
+            if(shot==Shot.SUN_5 && rows>0)
+                check(Math.min(core,previous)>.68*Math.max(core,previous),"Discontinuous grazing light");
+            previous=core;
+            dark+=edge/outside;
+            weakest=Math.min(weakest,core);
+            sum+=core;
+            rows++;
+        }
+        double mean=sum/rows;
+        check(mean>.0001 && weakest>(shot==Shot.SUN_5?.30:.55)*mean,
+                "Broken or missing light shaft "+shot+" min/mean "+weakest/mean);
+        check(dark<sum*.02,"Excess light outside the opening "+shot+" dark "+dark/sum);
+        return mean;
+    }
+
     static void pixels(ByteBuffer image,ByteBuffer guides,RenderSize size,int index,Reconstruction mode) {
         Shot shot=Shot.values()[index];
         int[] data=new int[W*H];
@@ -193,6 +286,25 @@ final class VolumeProbe {
             case DENSE -> check(green>sunlight*1.6 && green<sunlight*2,"Air density");
             case ISOTROPIC -> check(green>sunlight*1.15,"Air phase function");
             case DISTANT -> check(green>.0002,"Shafts missing past eight blocks");
+            case SLIT -> slit=shaftCore(guides,width,height,shot);
+            case SLIT_STEP -> check(Math.abs(shaftCore(guides,width,height,shot)/slit-1)<.04,
+                    "Small forward step changed narrow shaft energy");
+            case GRAZING, SUN_5, SUN_10, SUN_15 -> shaftCore(guides,width,height,shot);
+            case GAP_25, GAP_50, GAP_80, GAP_100 -> {
+                double energy=shaftCore(guides,width,height,shot)/Opening.at(shot).gap;
+                if(shot!=Shot.GAP_25)check(Math.abs(energy/gap-1)<.10,"Narrow aperture energy "+shot);
+                gap=energy;
+            }
+            case SIDE_WALL, SUN_WALL -> {
+                double core=0;
+                for(int y=height*296/720;y<height*356/720;y++)
+                    for(int x=width*510/1280;x<width*770/1280;x++)
+                        core+=Float.float16ToFloat(guides.getShort((y*width+x)*16+2));
+                if(shot==Shot.SIDE_WALL)sideWall=core;
+                else check(core/sideWall>13 && core/sideWall<17,"Forward lobe "+core/sideWall);
+            }
+            case OPEN_AIR -> {check(green>.0001,"Missing clear air");openAir=green;}
+            case HIGH_AIR -> check(Math.abs(green/openAir-Math.exp(-1))<.025,"Air density at altitude");
             case LOW, HIGH -> check(Math.abs(green/sunlight-1)<.22,"Quality changed energy");
             case MOON -> check(blue>red*1.8 && green>.00005 && green<sunlight,"Moon color or power");
             case RED_GLASS -> check(red>green*3 && blue<red*.3,"Stained glass transmission");
