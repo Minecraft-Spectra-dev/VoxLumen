@@ -17,6 +17,8 @@ final class DistantMesh implements AutoCloseable {
     private final Accel.Reusable slot, solids;
     private Accel.Structure cached;
     private Transform transform;
+    private Projection projection;
+    private Accel.Structure updateSource;
     private final DistantFaces.Selection selection = new DistantFaces.Selection();
     private DistantFaces source;
     private Gpu.Buffer vertices, detail;
@@ -81,6 +83,16 @@ final class DistantMesh implements AutoCloseable {
         }
     }
 
+    // Jitter changes the sampled triangles on every frame. Even with a fixed
+    // projection and block set we must refit, never reuse old patch geometry.
+    record Projection(long right, long tanX, long up, long tanY, long forward, long near, long depth,
+                      int width, int height, int columns, int rows) {
+        Projection(ByteBuffer data, int width, int height, int columns, int rows) {
+            this(data.getLong(0), data.getLong(8), data.getLong(16), data.getLong(24), data.getLong(32),
+                    data.getLong(40), data.getLong(Frame.DISTANT), width, height, columns, rows);
+        }
+    }
+
     // A nearly full TLAS still gets all faces via the original two-group BLAS.
     static boolean split(int faces, int instances) {
         if (instances >= Frame.MAX_INSTANCES) throw new IllegalStateException("No room for distant geometry");
@@ -89,14 +101,16 @@ final class DistantMesh implements AutoCloseable {
 
     // The Build descriptors live only until the enclosing MemoryStack pops.
     record Builds(Accel.Build dynamic, Accel.Structure patches, long address,
-                  Accel.Build exact, Accel.Structure blocks, Transform key) {}
+                  Accel.Build exact, Accel.Structure blocks, Transform key,
+                  Projection view, boolean updatable, boolean refit, boolean refitBlocks) {}
 
     Builds attach(Frame frame, MemoryStack stack) {
         int count = columns * rows + faces;
         boolean split = split(faces, frame.count());
         var data = frame.sceneUpload.mapped;
-        Transform key = split ? new Transform(data) : null;
-        boolean reuse = split && cached != null && key.equals(transform);
+        Transform key = new Transform(data);
+        boolean sameOrigin = key.equals(transform);
+        boolean sameBlocks = split && cached != null;
         if (faces != 0) {
             // This mapped buffer belongs to the current in-flight slot.
             if (detail == null || detail.bytes < selection.bytes()) {
@@ -105,22 +119,27 @@ final class DistantMesh implements AutoCloseable {
                 detail = frame.gpu.upload(capacity, Gpu.STORAGE);
                 selection.reset();
             }
-            if (selection.upload(detail.mapped.asIntBuffer())) reuse = false;
+            if (selection.upload(detail.mapped.asIntBuffer())) sameBlocks = false;
         }
         int bytes = Math.ceilDiv(count, 8192) * 8192 * Geometry.QUAD;
         if (vertices == null || vertices.bytes < bytes) {
-            reuse = false;
+            sameBlocks = false;
             if (vertices != null) vertices.close();
             vertices = frame.gpu.buffer(bytes, Gpu.INPUT | Gpu.STORAGE);
         }
         Accel.Build exact = null;
         Accel.Structure blocks = null;
-        if (!reuse) cached = null;
+        // Projection-only providers (including DH) have no block BLAS to reuse.
+        boolean stable = sameBlocks || (faces == 0 && cached == null && sameOrigin);
+        boolean refitBlocks = false;
         if (split) {
-            if (reuse) blocks = cached;
+            if (sameBlocks && sameOrigin) blocks = cached;
             else {
-                exact = accel.new Build(stack, false, faces, faces, true);
+                // Translating the camera changes even curved world vertices,
+                // but an unchanged selection still has the same triangle indices.
+                exact = accel.new Build(stack, false, faces, faces, true, 0, true);
                 blocks = solids.fit(exact);
+                refitBlocks = sameBlocks && blocks == cached;
             }
             frame.add(blocks, vertices.address, Integer.MIN_VALUE | faces, MASK, 0, 0, 0, 0);
         }
@@ -129,23 +148,35 @@ final class DistantMesh implements AutoCloseable {
         int first = split ? faces : 0;
         int opaque = faces - first;
         long address = vertices.address + (long) first * Geometry.QUAD;
-        var dynamic = accel.new Build(stack, false, count - first, opaque, true);
+        Projection view = opaque == 0 ? new Projection(data, sourceWidth, sourceHeight, columns, rows) : null;
+        // Rebuild when turning or zooming. Refitting widely separated
+        // patches would make subsequent traversal more expensive.
+        boolean updatable = stable && view != null && view.equals(projection);
+        var dynamic = accel.new Build(stack, false, count - first, opaque, true, 0, updatable);
         var patches = slot.fit(dynamic);
+        boolean refit = updatable && patches == updateSource;
+        updateSource = cached = null;
         frame.add(patches, address, Integer.MIN_VALUE | opaque, MASK, 0, 0, 0, 0);
         data.putInt(Frame.EFFECTS, data.getInt(Frame.EFFECTS) | DistantTerrain.RAY_MESH);
-        return new Builds(dynamic, patches, address, exact, blocks, key);
+        return new Builds(dynamic, patches, address, exact, blocks, key, view, updatable, refit, refitBlocks);
     }
 
     void record(VkCommandBuffer cmd, Frame frame, Kernels kernels, long[] views, Builds builds) {
         boolean reuse = builds.blocks != null && builds.exact == null;
+        int levels = selection.levels() | (builds.updatable ? Integer.MIN_VALUE : 0);
         kernels.distantMesh(cmd, frame, views, vertices, columns, rows, faces == 0 ? frame.scene : detail,
-                faces, selection.levels(), reuse);
+                faces, levels, reuse);
         // The BLAS reads positions and the subsequent ray queries read material attributes.
-        Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT);
-        if (builds.exact != null) builds.exact.record(cmd, builds.blocks, vertices.address);
-        builds.dynamic.record(cmd, builds.patches, builds.address);
+        int build = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        boolean update = builds.refit || builds.refitBlocks;
+        int previous = update ? VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR : 0;
+        Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (update ? build : 0),
+                VK_ACCESS_SHADER_WRITE_BIT | previous, build | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | previous);
+        if (builds.exact != null) builds.exact.record(cmd, builds.blocks, vertices.address, builds.refitBlocks);
+        builds.dynamic.record(cmd, builds.patches, builds.address, builds.refit);
+        projection = builds.view;
+        if (builds.updatable) updateSource = builds.patches;
         // The encoder returns this Frame to the pool only after execution.
         // Never publish a fitted slot as built from attach().
         cached = builds.blocks;
@@ -156,6 +187,8 @@ final class DistantMesh implements AutoCloseable {
         source = null;
         cached = null;
         transform = null;
+        projection = null;
+        updateSource = null;
         selection.clear();
         if (detail != null) {
             detail.close();

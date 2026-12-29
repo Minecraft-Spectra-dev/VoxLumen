@@ -7,11 +7,13 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK12.*;
 
 /** Shadows from visible LOD geometry and off-camera terrain, including tile eviction. */
 final class LodProbe implements AutoCloseable {
-    static final int W = 384, H = 216, BED = 6, FRAMES = BED + 2;
+    static final int W = 384, H = 216, CLEAR = 7, BED = CLEAR + 1, FRAMES = BED + 2;
+    private static final int HOLE = 5;
     private static final int RGB = 0x7894b0, USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     private static final float M22 = .0001f, M32 = .05f;
     private static final long LEFT = DistantHeights.key(-11, -6, 0), RIGHT = DistantHeights.key(10, -6, 0);
@@ -24,7 +26,26 @@ final class LodProbe implements AutoCloseable {
         depth = new StorageImage(gpu, W, H, VK_FORMAT_R32_SFLOAT, USAGE);
     }
 
-    void upload(Gpu gpu, VkCommandBuffer cmd, long[] views) {
+    static boolean refit(int f) { return f >= HOLE && f < CLEAR; }
+
+    static void checkBuild(DistantMesh.Builds build, int f) {
+        boolean updatable = f == 1 || f == 2 || (f >= 4 && f < CLEAR) || f == BED + 1;
+        boolean update = refit(f) || f == 2;
+        if (refit(f)) {
+            var blocks = build.exact().descriptors.get(0);
+            if (blocks.mode() != VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR ||
+                    blocks.srcAccelerationStructure() != blocks.dstAccelerationStructure())
+                throw new AssertionError("Rebuilt the same block faces after translation");
+        }
+        var d = build.dynamic().descriptors.get(0);
+        if ((build.blocks() != null && build.exact() == null) != (f == 4) ||
+                ((d.flags() & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR) != 0) != updatable ||
+                (d.mode() == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR) != update ||
+                (update && d.srcAccelerationStructure() != d.dstAccelerationStructure()))
+            throw new AssertionError("Unexpected LOD build or refit at frame " + f);
+    }
+
+    void upload(Gpu gpu, VkCommandBuffer cmd, long[] views, int frame) {
         var data = gpu.upload(8 * W * H, Gpu.UPLOAD);
         gpu.later(data::close);
         for (int i = 0; i < W * H; i++) data.mapped.putInt(RGB | ((3 | 7 << 3) << 24)); // +Z, full sky
@@ -33,8 +54,11 @@ final class LodProbe implements AutoCloseable {
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
             boolean blocker = x >= 208 && x < 224 && y >= 132 && y < 148;
             // One actual texel at the centre of a four-pixel proxy cell.
+            // Pull it inside the 120-block exclusion for one refit. Its old
+            // triangle would still pass lodVisibleAir against the closer depth.
             boolean thin = x == 278 && y == 150;
-            data.mapped.putFloat(M32 / (blocker ? 240 : thin ? 312 : 320) - M22);
+            int z = blocker ? 240 : thin ? (frame == HOLE ? 96 : 312) : 320;
+            data.mapped.putFloat(M32 / z - M22);
         }
         upload(cmd, data, views);
     }
@@ -106,11 +130,13 @@ final class LodProbe implements AutoCloseable {
             // each. Only the BLAS contains them. The unrelated height pages
             // above enable the projected mesh's 0.4-block exclusion here.
             scene.putFloat(12, W / 6400f).putFloat(28, H / 6400f);
+            // Translate the eye and return without crossing either ledge.
+            scene.putFloat(Frame.WEATHER_OFFSET + 24, f == HOLE ? .01f : 0);
             scene.putFloat(Frame.SUN_OFFSET, 0).putFloat(Frame.SUN_OFFSET + 4, .6f);
             scene.putFloat(Frame.CURVE, 6_371_000).putFloat(Frame.CURVE + 4, 128);
             int top = 1 << 24 | (4096 - 4) << 10 | 28, color = RGB | (1 | 7 << 3) << 24;
             if (f == 3) faces.put(-1, -10, 0, new int[]{top | 2 << 5, color, 2, top, color, 2});
-            else if (f == 5) faces.clear();
+            else if (f == CLEAR) faces.clear();
             frame.distant.faces(faces);
         }
         var dst = frame.dynamicUpload.mapped.clear();
@@ -153,20 +179,21 @@ final class LodProbe implements AutoCloseable {
             int contact = output.getInt(4 * (67 * W + 168));
             int beside = output.getInt(4 * (49 * W + 196));
             System.out.printf("LOD ledge %s | ABGR wall=%08x above=%08x contact=%08x beside=%08x%n",
-                    f == 3 ? "loaded" : f == 4 ? "cached" : "removed", wall, above, contact, beside);
+                    f == 3 ? "loaded" : refit(f) ? "refit " + f : f == 4 ? "cached" : "removed", wall, above, contact, beside);
             for (int shift = 0; shift < 24; shift += 8) {
                 int lit = beside >>> shift & 255, target = wall >>> shift & 255;
                 if (lit < 60 || Math.abs(lit - (above >>> shift & 255)) > 4)
                     throw new AssertionError("LOD ledge shadow outside its projected bounds");
-                if (f < 5 ? target + 40 > lit : Math.abs(target - lit) > 4)
-                    throw new AssertionError(f < 5 ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
+                if (f < CLEAR ? target + 40 > lit : Math.abs(target - lit) > 4)
+                    throw new AssertionError(f < CLEAR ? "Missing subpixel ledge shadow" : "Stale ledge shadow");
                 if (Math.abs(lit - (left >>> shift & 255)) > 4 || Math.abs(lit - (right >>> shift & 255)) > 4)
                     throw new AssertionError("LOD proxy shadow outside its measured footprint");
-                if ((center >>> shift & 255) + 40 > lit)
-                    throw new AssertionError("Missing single-texel LOD shadow");
+                int middle = center >>> shift & 255;
+                if (f == HOLE ? Math.abs(middle - lit) > 4 : middle + 40 > lit)
+                    throw new AssertionError("Unexpected single-texel LOD shadow at frame " + f);
                 int close = contact >>> shift & 255;
-                if (f < 5 ? close + 40 > lit : Math.abs(close - lit) > 4)
-                    throw new AssertionError(f < 5 ? "Skipped short LOD shadow" : "Stale short LOD shadow");
+                if (f < CLEAR ? close + 40 > lit : Math.abs(close - lit) > 4)
+                    throw new AssertionError(f < CLEAR ? "Skipped short LOD shadow" : "Stale short LOD shadow");
             }
             return;
         }

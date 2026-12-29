@@ -161,24 +161,38 @@ final class Accel implements AutoCloseable {
     }
     final class Build extends Inputs {
         final int bytes;
-        final long scratchBytes;
+        final long scratchBytes, updateScratchBytes;
         Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild) {
             this(stack,top,quads,solid,fastBuild,0);
         }
         Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long classifiedIndices) {
+            this(stack,top,quads,solid,fastBuild,classifiedIndices,false);
+        }
+        Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long classifiedIndices,boolean updatable) {
             super(stack,top,quads,solid,fastBuild,top ? 0 : classifiedIndices!=0 ? classifiedIndices : index.address,
                     classifiedIndices!=0);
+            var desc=descriptors.get(0);
+            if (updatable) desc.flags(desc.flags()|VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR);
             var size=VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(gpu.d,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
                     descriptors.get(0),counts,size);
             bytes=FreeList.padded(size.accelerationStructureSize());
             scratchBytes=size.buildScratchSize();
+            updateScratchBytes=size.updateScratchSize();
         }
         void record(VkCommandBuffer cmd, Structure destination, long source) {
+            record(cmd,destination,source,false);
+        }
+        void record(VkCommandBuffer cmd, Structure destination, long source, boolean refit) {
             try (var stack=MemoryStack.stackPush()) {
                 var desc=descriptors.get(0).dstAccelerationStructure(destination.handle);
+                if (refit) {
+                    if ((desc.flags() & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR)==0)
+                        throw new IllegalStateException("AS was not prepared for updates");
+                    desc.mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR).srcAccelerationStructure(destination.handle);
+                }
                 input(source);
-                desc.scratchData().deviceAddress(scratch(cmd,scratchBytes));
+                desc.scratchData().deviceAddress(scratch(cmd,refit ? updateScratchBytes : scratchBytes));
                 vkCmdBuildAccelerationStructuresKHR(cmd,descriptors,stack.pointers(ranges.address()));
             }
         }

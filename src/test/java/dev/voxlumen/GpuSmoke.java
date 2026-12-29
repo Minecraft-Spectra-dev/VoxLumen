@@ -153,7 +153,8 @@ public final class GpuSmoke {
                     var ranges = VkImageSubresourceRange.calloc(1, s).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
                     vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
-                if (f == 0 && terrainLayer != null) terrainLayer.upload(gpu, cmd, textures);
+                if (terrainLayer != null && (f == 0 || lod && LodProbe.refit(f)))
+                    terrainLayer.upload(gpu, cmd, textures, f);
                 if (lod && f == LodProbe.BED) terrainLayer.uploadBed(gpu, cmd, textures);
                 Gpu.sync(cmd);
                 frame.start(cmd, stats, nrd || restir || gi || ao);
@@ -318,13 +319,12 @@ public final class GpuSmoke {
                 if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
                 if (shore) shoreProbe.schedule(frame, f);
                 if (lighting) LightingProbe.rangeLights(frame, currentView, f);
-                var lodBuild = terrainLayer != null ? frame.distant.attach(frame, s) : null;
-                if (lod && ((lodBuild.blocks() != null && lodBuild.exact() == null) != (f == 4)))
-                    throw new AssertionError("Unexpected LOD face reuse at frame " + f);
                 if (restir) directProbe.append(frame, f);
+                var lodBuild = terrainLayer != null ? frame.distant.attach(frame, s) : null;
                 frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : tileCache);
                 Accel.uploadsReady(cmd);
                 if (lodBuild != null) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
+                if (lod) LodProbe.checkBuild(lodBuild, f);
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
@@ -959,12 +959,12 @@ public final class GpuSmoke {
             var names = new LinkedHashSet<String>();
             List<FeatureSet> requested = new ArrayList<>();
             requested.add(Features.rayQueries());
-            if (nrd || (restir || gi || ao || stages) && DirectProbe.testNrd()) requested.add(Features.nrd());
             if (pipelines && deviceSupportsExtension(physical, "VK_EXT_pipeline_creation_cache_control")) {
                 var control = VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT.calloc(s).sType$Default();
                 vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(control));
                 if (control.pipelineCreationCacheControl()) requested.add(Features.pipelineCacheControl());
             }
+            if (nrd || (restir || gi || ao || stages) && DirectProbe.testNrd()) requested.add(Features.nrd());
             boolean usesFsr = upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench;
             if (usesFsr) requested.add(Features.fsr());
             if (sr || fgBackend == FrameGen.Backend.DLSS_FG) {

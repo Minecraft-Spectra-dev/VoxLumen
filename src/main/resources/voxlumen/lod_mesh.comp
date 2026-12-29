@@ -4,8 +4,8 @@
 layout(set=0,binding=2) uniform texture2D images[64];
 #include "lod_common.glsl"
 
-// Match Geometry.STRIDE and the ordinary quad index buffer. All four
-// vertices carry the same packed material and world-space cell footprint.
+// Match Geometry.STRIDE and the ordinary quad index buffer. The BLAS only
+// reads XYZ. Both triangles fetch their flat material from the first vertex.
 struct Vertex { float x,y,z,u,v; uint color,material; };
 layout(set=0,binding=4,std430) writeonly buffer Mesh { Vertex vertices[]; } mesh;
 layout(set=0,binding=5,std430) readonly buffer Faces { uint data[]; } detail;
@@ -74,7 +74,7 @@ bool covered(vec3 p,uint face) {
     if(face>=2u)pos[face<4u?1:0]+=(face&1u)==0u?.25:-.25;
     ivec2 b=scene.weatherOrigin+ivec2(floor(pos));
     int height=int(floor(y+(face<2u?.5:0.)))+4096;
-    for(uint levels=grid.levels;levels!=0u;levels&=levels-1u) {
+    for(uint levels=grid.levels&0x7fffffffu;levels!=0u;levels&=levels-1u) {
         int level=findLSB(levels);
         // Coarse walls are on stride-aligned planes. Avoid hiding a finer
         // model or face in another column of the same coarse cell.
@@ -118,6 +118,26 @@ vec3 corner(ivec2 c,ivec2 size,vec3 p,vec3 n,uint tag,float z,float footprint) {
     return ray*(z+offset)+n*(height-offset*slope);
 }
 
+void position(uint index,vec3 p) {
+    mesh.vertices[index].x=p.x;
+    mesh.vertices[index].y=p.y;
+    mesh.vertices[index].z=p.z;
+}
+
+void emptyPatch(uint first,vec3 p) {
+    if((grid.levels&0x80000000u)!=0u) {
+        // Only for ALLOW_UPDATE. A zero-area point has no intersections and
+        // can become a triangle on the next refit. Anchor it on the same ray
+        // so the BVH stays spatially coherent at the edge of a hole.
+        if(any(isnan(p)) || any(isinf(p)))p=vec3(0);
+        for(uint i=0u;i<4u;i++)position(first+i,p);
+        return;
+    }
+    // All four Xs are NaN, including both triangles of the quad. No hit
+    // shader can access any of the unused attributes of these vertices.
+    for(uint i=0u;i<4u;i++)mesh.vertices[first+i].x=uintBitsToFloat(0x7fc00000u);
+}
+
 void main() {
     ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
     if(cell.x>=grid.cells.x)return;
@@ -132,24 +152,29 @@ void main() {
     ivec2 hi=min((cell+1)*size/grid.cells,size-1);
     ivec2 center=(lo+hi)/2;
     float z=lodZ(center,true);
+    float near=scene.forwardFar.w;
+    if(z<=0. || any(lessThanEqual(hi,lo))) {
+        emptyPatch(first,distantPoint(center,size,max(near,1.)));
+        return;
+    }
     vec3 p=distantPoint(center,size,z);
     vec4 texel=lodTexel(center,true);
     uint tag=lodData(texel)&7u;
-    float near=scene.forwardFar.w;
-    if(z<=0. || tag==6u || dot(p,p)<near*near || any(lessThanEqual(hi,lo)) ||
-       (grid.faces!=0u && covered(p,tag))) {
-        // Vulkan marks a triangle with a NaN X coordinate inactive. Empty
-        // cells never contribute a bounding box or need CPU compaction.
-        Vertex empty=Vertex(uintBitsToFloat(0x7fc00000u),0.,0.,0.,0.,0u,0u);
-        for(uint i=0u;i<4u;i++)mesh.vertices[first+i]=empty;
+    if(tag==6u || dot(p,p)<near*near || (grid.faces!=0u && covered(p,tag))) {
+        emptyPatch(first,p);
         return;
     }
     vec3 n=tag==7u ? -normalize(p) : lodFace(tag,p);
     float footprint=2.*z*min(scene.rightX.w/float(grid.cells.x),scene.upY.w/float(grid.cells.y));
-    uint color=packUnorm4x8(texel);
+    mesh.vertices[first].color=packUnorm4x8(texel);
+    mesh.vertices[first].u=footprint;
     for(uint i=0u;i<4u;i++) {
         ivec2 c=ivec2(i==0u || i==3u ? lo.x : hi.x,i<2u ? lo.y : hi.y);
         vec3 v=corner(c,size,p,n,tag,z,footprint);
-        mesh.vertices[first+i]=Vertex(v.x,v.y,v.z,footprint,0.,color,0u);
+        if((grid.levels&0x80000000u)!=0u && (any(isnan(v)) || any(isinf(v)))) {
+            emptyPatch(first,p);
+            return;
+        }
+        position(first+i,v);
     }
 }
