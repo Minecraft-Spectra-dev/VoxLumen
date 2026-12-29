@@ -17,6 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean progressive, tiles, shore, vanillaWater, quality, denoise, nrd, ice, lightning, storm, exposure, glare, dof;
+    private static boolean restir;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, blockClouds, orbit, water, caustics, volumetric, heat, emission, portal, labPbr;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -93,6 +94,7 @@ public final class GpuSmoke {
         if (pipelines) PipelineProbe.run(d);
         var stats = new FrameStats();
         var noiseProbe = nrd ? new NrdProbe() : null;
+        var directProbe = restir ? new DirectProbe() : null;
         var tileProbe = tiles ? new TileProbe() : null;
         var shoreProbe = shore ? new ShoreProbe() : null;
         var tileCache = tiles ? tileProbe.tiles : (glare || dof) && !sr ? new NativeTiles() : null;
@@ -146,7 +148,7 @@ public final class GpuSmoke {
                     vkCmdClearColorImage(cmd, atlas.image, VK_IMAGE_LAYOUT_GENERAL, clear, ranges);
                 }
                 Gpu.sync(cmd);
-                frame.start(cmd, stats, nrd);
+                frame.start(cmd, stats, nrd || restir);
                 View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
                 accel.begin();
                 int quads, opaque = 0;
@@ -186,6 +188,9 @@ public final class GpuSmoke {
                     x = (float) -eye.x; y = (float) -eye.y; z = (float) -eye.z;
                 } else if (ice) {
                     quads = IceProbe.mesh(frame, f, liquid, size);
+                    x = 0;
+                } else if (restir) {
+                    quads = directProbe.mesh(frame, image, f);
                     x = 0;
                 } else if (nrd) {
                     quads = noiseProbe.mesh(frame, f);
@@ -347,6 +352,10 @@ public final class GpuSmoke {
                 } finally { vkDestroyFence(d, fence.get(0), null); }
                 retired.forEach(Runnable::run); retired.clear();
                 prevView = currentView;
+                if (restir) {
+                    directProbe.verify(frame, readback.mapped, f);
+                    continue;
+                }
                 if (ice) {
                     require(!sr || image.upscaler.active(), "No upscaler in ice test");
                     IceProbe.pixels(readback.mapped, f, sr);
@@ -868,7 +877,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
+        return restir || tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -902,7 +911,7 @@ public final class GpuSmoke {
             var names = new LinkedHashSet<String>();
             List<FeatureSet> requested = new ArrayList<>();
             requested.add(Features.rayQueries());
-            if (nrd) requested.add(Features.nrd());
+            if (nrd || restir && DirectProbe.testNrd()) requested.add(Features.nrd());
             boolean usesFsr = upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench;
             if (usesFsr) requested.add(Features.fsr());
             if (sr || fgBackend == FrameGen.Backend.DLSS_FG) {
@@ -1017,6 +1026,7 @@ public final class GpuSmoke {
                 "volumetric", "dlss-volumetric", "dlaa-volumetric", "ultra-volumetric", "fsr-volumetric",
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "nrd", "dlss-nrd", "fsr-nrd", "rr-nrd",
+                "restir-di",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
                 "glare", "dlss-glare", "rr-glare", "fsr-glare",
                 "dof", "native-hd-dof", "dlss-dof", "rr-dof", "fsr-dof",
@@ -1053,6 +1063,7 @@ public final class GpuSmoke {
         volumetric = c.endsWith("volumetric");
         denoise = c.endsWith("denoise");
         nrd = c.endsWith("nrd");
+        restir = c.equals("restir-di");
         blockClouds = c.equals("block-clouds");
         atmosphere = blockClouds || c.endsWith("atmosphere");
         orbit = c.endsWith("orbit");
@@ -1071,7 +1082,7 @@ public final class GpuSmoke {
         boolean sr = !progressive && !shore && !c.equals("glare") && !weather && !lighting && !grass && !lamp && !water && !emission && !portal && !labPbr
                 && !c.equals("small") && !c.equals("dof") && !vanillaWater && !pipelines && !c.startsWith("native-")
                 && !c.equals("heat") && !c.equals("volumetric") && !c.equals("caustics") && !c.equals("storm") && !c.equals("lightning") && !c.equals("exposure")
-                && !c.equals("orbit") && !blockClouds && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("nrd") && !c.equals("ice");
+                && !c.equals("orbit") && !blockClouds && !c.equals("atmosphere") && !c.equals("denoise") && !c.equals("nrd") && !restir && !c.equals("ice");
         boolean full = c.equals("4k");
 
         switch (c) {
@@ -1162,6 +1173,7 @@ public final class GpuSmoke {
                 else if (ice) device(instance, selected, sr, IceProbe.W, IceProbe.H, IceProbe.FRAMES);
                 else if (denoise) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, DenoiseProbe.FRAMES);
                 else if (nrd) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, NrdProbe.FRAMES);
+                else if (restir) device(instance, selected, false, DirectProbe.W, DirectProbe.H, DirectProbe.FRAMES);
                 else if (orbit) device(instance, selected, sr, OrbitProbe.W, OrbitProbe.H, OrbitProbe.FRAMES);
                 else if (atmosphere) device(instance, selected, sr, AtmosphereProbe.W, AtmosphereProbe.H,
                         blockClouds ? BlockCloudProbe.FRAMES : sr ? AtmosphereProbe.GRADING_FRAMES : AtmosphereProbe.FRAMES);

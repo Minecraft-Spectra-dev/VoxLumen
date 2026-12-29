@@ -183,7 +183,10 @@ public final class MockVk {
                 cleared=true;
             }
             case "vkCmdPushConstants" -> {
-                require(copies==2 && ((FloatBuffer)a[4]).get(0)<0,"New exposure history must not be read");
+                if(a[4] instanceof java.nio.IntBuffer addresses) {
+                    require(copies==2 && phase==5 && addresses.remaining()==4,"Local light constants");
+                    for(int i=0;i<4;i++)require(addresses.get(i)==0,"Unexpected reservoir on eight lights");
+                } else require(copies==2 && ((FloatBuffer)a[4]).get(0)<0,"New exposure history must not be read");
             }
             case "vkCmdDispatch" -> {
                 require((int)a[1]>0 && (int)a[2]>0 && (int)a[3]==1,"Workgroup count");

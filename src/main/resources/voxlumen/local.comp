@@ -9,13 +9,17 @@
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 #include "local_light.glsl"
+#include "restir_di.glsl"
 
 // Each invocation owns an aligned 2x2 quad, including partial viewport edges.
 // Only share a soft-light estimate over a small patch of the same plane.
 void main() {
     ivec2 base=ivec2(gl_GlobalInvocationID.xy)*2;
     ivec2 size=ivec2(scene.dims.xy);
-    if(any(greaterThanEqual(base,size)) || retainedTile(uvec2(base)/8u)) return;
+    if(any(greaterThanEqual(base,size))) return;
+    bool reuse=scene.denseLighting==2u;
+    if(reuse) Reservoirs(di.current).data[diIndex(base/2)]=0u;
+    if(retainedTile(uvec2(base)/8u)) return;
     uint first=uint(base.y)*scene.dims.x+uint(base.x);
     uvec4 pixels[4];
     vec3 points[4];
@@ -45,7 +49,10 @@ void main() {
     if(activeMask==0u) return;
     merge=merge && activeMask==15u && !progressiveRendering();
     vec3 sharedLight=vec3(0);
-    if(merge) sharedLight=localLight(sum*.25+normal*BIAS,normal,first,true);
+    if(merge) {
+        vec3 point=sum*.25+normal*BIAS;
+        sharedLight=reuse?resampleDirect(point,normal,base,first):localLight(point,normal,first,true);
+    }
     for(int i=0;i<4;i++) {
         if((activeMask&(1u<<i))==0u) continue;
         uint id=first+uint(i&1)+uint(i>>1)*scene.dims.x;

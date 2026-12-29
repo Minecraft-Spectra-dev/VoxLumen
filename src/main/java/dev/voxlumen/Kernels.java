@@ -187,6 +187,7 @@ final class Kernels implements AutoCloseable {
         Upscaler upscaler;
         private NativeGuides nativeGuides;
         private Nrd nrd;
+        final DirectReservoirs direct;
         private int failedDenoiser, activeDenoiser = -1;
 
         int denoiser() { return activeDenoiser; }
@@ -257,6 +258,7 @@ final class Kernels implements AutoCloseable {
                 }
             }
             input = upscaler == null ? new RenderSize(w, h) : upscaler.input();
+            direct = new DirectReservoirs(gpu, input);
             if (needGuides) enableNativeGuides(true);
             long frameBytes = 16L * input.width() * input.height();
             long outBytes = 4L * w * h;
@@ -473,6 +475,7 @@ final class Kernels implements AutoCloseable {
         public void close() {
             if (upscaler != null) upscaler.close();
             if (nrd != null) nrd.close();
+            direct.close();
             if (nativeGuides != null) nativeGuides.close();
             samples.close();
             guides.close();
@@ -603,6 +606,7 @@ final class Kernels implements AutoCloseable {
         }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
         images.planDenoiser(view, bounce, reset, now);
+        images.direct.plan(view, reset);
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
         var scratch = bind(cmd, frame, tlas, views, images, odd, bounce, radius > 0);
         // Sky view is parameterized relative to the sun. Camera rotation and
@@ -677,6 +681,7 @@ final class Kernels implements AutoCloseable {
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);
         if (view.getInt(Frame.VIEW_BYTES - 8) != 0) {
+            images.direct.bind(cmd, layout, view.getInt(Frame.VIEW_BYTES - 8) == 2);
             dispatch(cmd, local, (size.width() + 1) / 2, (size.height() + 1) / 2);
             next(cmd);
         }

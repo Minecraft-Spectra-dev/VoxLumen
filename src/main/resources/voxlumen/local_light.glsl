@@ -10,7 +10,7 @@ float projectedSquare(vec3 center,vec3 u,vec3 v,vec3 n) {
     vec3 integral=edgeIntegral(a,b)+edgeIntegral(b,c)+edgeIntegral(c,d)+edgeIntegral(d,a);
     return .5*abs(dot(n,integral));
 }
-vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask) {
+vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint rayMask,bool resampled) {
     int axis=face>>1;
     vec3 facing=vec3(0),u=vec3(0),v=vec3(0);
     facing[axis]=(face&1)==0 ? -1:1;
@@ -33,6 +33,8 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     }
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
             : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
+    // Spend rays on distinct emitters. Preserve the full near-field integral.
+    if(resampled && filtering && d2>=4.)taps=d2<9.?2:1;
     float spread=scene.shadow.y;
     vec2 phase=vec2(0);
     if(filtering) {
@@ -61,7 +63,7 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     return power*visible/max(total,1e-9);
 }
 
-vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool resampled) {
     if(id<0) return vec3(0);
     vec4 emitter=scene.lights[id].centerPower;
     vec3 color=scene.lights[id].color;
@@ -107,7 +109,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
     while(faces!=0) {
         int face=findLSB(faces);
         faces&=faces-1;
-        sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask);
+        sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask,resampled);
     }
     return color.rgb*(energy*.76*sum);
 }
@@ -146,7 +148,7 @@ vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
             }else phase=(draw-w)/max(total-w,1e-10);
             phase=fract(phase+.618033989);
         }
-        if(chosen>=0)sum+=illuminate(p,n,chosen,pixel+uint(chosen)*1307u,filtered,rayMask)*(total/chosenWeight);
+        if(chosen>=0)sum+=illuminate(p,n,chosen,pixel+uint(chosen)*1307u,filtered,rayMask,false)*(total/chosenWeight);
     }
     return sum;
 }
@@ -163,7 +165,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         if(d2>=225 || cosine<=0) continue;
         float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
         if(w<.0001) continue;
-        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask);
+        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask,false);
     }
     return sum;
 }
