@@ -260,8 +260,9 @@ processResources {
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
 		include { entry ->
-			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/indirect_gi.spv'] || (entry.name.endsWith('.spv') &&
-					file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
+			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/indirect_rr.spv',
+					'voxlumen/indirect_gi.spv', 'voxlumen/shore_rr.spv'] ||
+					(entry.name.endsWith('.spv') && file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}
 	}
 	// Keep old SDK runtimes and checksums from leaking into incremental builds.

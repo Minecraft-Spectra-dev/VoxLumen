@@ -13,7 +13,9 @@
 #define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
+#ifndef INTEGRATED_RR
 #define LAB_PBR
+#endif
 #define LOD_PATHS
 #include "hit.glsl"
 #include "lod_common.glsl"
@@ -75,6 +77,17 @@ bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint ind
     return true;
 }
 
+#ifdef INTEGRATED_RR
+// In the full material path reliefSun is dynamic. Its multiplication
+// leaves the preceding RGB product rounded before the add. Preserve
+// that boundary when reliefSun folds to one, without constraining the
+// calculations of the incoming path or the sun visibility.
+vec3 addBedSun(vec3 direct,vec3 response,vec3 light) {
+    precise vec3 sum=direct+response*light;
+    return sum;
+}
+#endif
+
 bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 n=face.xyz,p=ray*face.w;
     float depth=face.w,speed,farFoam;
@@ -96,7 +109,11 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
     weight*=visibility;
     distantHaze(ray,0.,depth,direct,weight);
+#ifdef INTEGRATED_RR
+    const bool rr=true;
+#else
     bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+#endif
     uint packed=(rr?0u:encodeNormal(optical))|SPEC_BIT;
     if(outline(p))packed|=EDGE_BIT;
     if((scene.water.x&RIPPLES)!=0u || farFoam>0.)
@@ -142,7 +159,11 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         // As in trace's transmitted segment, indirect.comp evaluates the
         // bed's local lights once. It is never a deferred primary plane.
         direct+=response*(shadowFill(bed,depth+bed.distance)+lodLamp(bed));
+#ifdef INTEGRATED_RR
+        direct=addBedSun(direct,response,surfaceSun(offset,bed.normal,true,top));
+#else
         direct+=response*surfaceSun(offset,bed.normal,true,top)*bed.reliefSun;
+#endif
         if(!adaptiveWater() || scene.lightCount>0. || max(response.r,max(response.g,response.b))>=.0025) {
             continuation=uvec4(floatBitsToUint(offset),PATH_ACTIVE|IN_WATER|diffuseFace(bed.face,bed.normal)|
                     ((bed.flags&PARTICLE)!=0u?PATH_PARTICLE:0u));
@@ -165,10 +186,12 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     guide.w=waterGuide(wet,true,speed);
     guides.data[index]=guide;
     noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
+#ifndef INTEGRATED_RR
     // refresh.comp only uses depth on fully diffuse tiles. Water always
     // refreshes, so the low bits need no per-pixel distance reduction.
     if((scene.mode.z&CACHE_REUSE)!=0u)
         atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,0x40000000u);
+#endif
     return true;
 }
 
@@ -177,11 +200,17 @@ void shadePixel(ivec2 pixel) {
     uint index=addressOf(pixel);
     vec3 ray=rayDirection(pixel);
     vec4 face,material;
-    if((scene.mode.z&AIR_PRIMARY)!=0u) {
+    // The compact RR queue always has a fresh interface from air_primary.
+#ifndef INTEGRATED_RR
+    if((scene.mode.z&AIR_PRIMARY)!=0u)
+#endif
+    {
         if(noisy.data[index].w!=WATER_HIT)return;
         face=normals.data[index];
         material=uintBitsToFloat(origins.data[index]);
-    } else {
+    }
+#ifndef INTEGRATED_RR
+    else {
         // Last frame's guide is only a routing hint. Query the surface again
         // to respect moving entities, animation, hands and water edits.
         noisy.data[index].w=RETRY_PRIMARY;
@@ -194,12 +223,17 @@ void shadePixel(ivec2 pixel) {
         face=vec4(hit.normal,hit.distance);
         material=waterMaterial(hit);
     }
+#endif
     if(!shadeWater(pixel,index,ray,face,material))noisy.data[index].w=RETRY_PRIMARY;
 }
 
 shared uint pending;
 void main() {
+#ifdef INTEGRATED_RR
+    const bool compact=true;
+#else
     bool compact=(scene.mode.z&CACHE_TILES)==0u;
+#endif
     uvec2 tile;
     ivec2 p;
     if(compact) {

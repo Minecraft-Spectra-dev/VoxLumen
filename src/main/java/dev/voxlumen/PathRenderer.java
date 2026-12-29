@@ -131,18 +131,18 @@ public final class PathRenderer implements AutoCloseable {
             previous = null;
         }
         var size = images.input;
-        if (config.stageDebug()) images.debugChinese = minecraft.getLanguageManager().getSelected().startsWith("zh_");
         var view = View.of(state.levelRenderState, size, number, images.jitterMode(), images.jitterPhases());
         distant.projection(view, width, height);
         var layer = distant.collect(minecraft, fog);
         dynamic.collect(minecraft, frame.dynamicUpload.mapped, config, layer);
         if (materials.refresh(gpu, config.labPbr())) previous=null;
+        if (config.stageDebug()) images.debugChinese = minecraft.getLanguageManager().getSelected().startsWith("zh_");
 
         // Async FG owns stable snapshots. A single-queue context references the upscaler's
         // depth and motion directly and must release its views before those images retire.
-        // The full-screen motion and depth guides do not describe a tiled debug view.
         // The editor composites a separate viewport. Exports never present
         // their captured frames through the swapchain.
+        // Full-screen motion and depth guides cannot describe a tiled debug view.
         var requestedFg = direct || config.stageDebug() ? FrameGen.Backend.OFF : config.frameGen();
         boolean fgChanged = requestedFg != lastFgRequest
                 || (frameGen != null && !frameGen.asyncCompute && images != previousImages)

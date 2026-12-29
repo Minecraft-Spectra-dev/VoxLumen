@@ -121,7 +121,11 @@ float skySaturation() { return 1.+scene.skyGain; }
 float airDensity() { return 1.+scene.airGain; }
 float sunHalo() { return 1.+scene.opticsGain.x; }
 float nightBrightness() { return 1.+scene.opticsGain.y; }
+#ifdef INTEGRATED_RR
+bool progressiveRendering() { return false; }
+#else
 bool progressiveRendering() { return (scene.effects&8u)!=0u; }
+#endif
 bool spectatorView() { return (scene.effects&4u)!=0u; }
 bool vanillaWater() { return (scene.effects&(1u<<14))!=0u; }
 bool spatialGI() { return (scene.effects&(1u<<19))!=0u; }
@@ -140,6 +144,9 @@ float endDragonDarkening() { return scene.environmentGain.y; }
 // before its end. Each 16x16 column tests all crossed vertical sections
 // with one bit mask. The outdoor path never reads this optional table.
 bool reachesSky(vec3 p,vec3 d,float limit) {
+#ifdef INTEGRATED_RR
+    return true; // Kernels only selects this variant without a sky occlusion grid.
+#endif
     if(scene.environmentGain.w==0.)return true;
     uint start=uint(scene.environmentGain.w)-1u;
     vec4 grid=uintBitsToFloat(scene.objects[start]);

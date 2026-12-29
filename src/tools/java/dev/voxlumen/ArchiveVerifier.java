@@ -33,7 +33,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "torch", "lod_mesh", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
+            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
             "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
             "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
@@ -187,7 +187,8 @@ public final class ArchiveVerifier {
 
             for (String name : List.of("BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
                     "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
-                    "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx",
+                    "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx", "Nrd",
+                    "DirectReservoirs", "IndirectReservoirs", "StageDebug",
                     "SodiumMenu", "SodiumTerrain", "SodiumQuads", "TerrainSection")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
@@ -213,7 +214,8 @@ public final class ArchiveVerifier {
             require(defaultSet.containsAll(Set.of("upscaler=NATIVE","reconstruction=NATIVE","frameGen=OFF",
                     "dlssPreset=AUTO","rrPreset=AUTO","fsrVersion=AUTO",
                     "frameGenMultiplier=2","reflex=OFF",
-                    "samples=2","bounces=2","specularBounces=3","diagnostics=false","stageDebug=false","shadowWidth=4","celestialTilt=9",
+                    "denoise=2","samples=2","bounces=2","specularBounces=3","diagnostics=false","stageDebug=false",
+                    "shadowWidth=4","celestialTilt=9",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
@@ -253,8 +255,16 @@ public final class ArchiveVerifier {
                         require(Set.of("slider", "choice", "toggle").contains(opt.get("type").getAsString()),
                                 "Unsupported Hyperion control");
                         require(properties.add(opt.get("property").getAsString()), "Duplicate Hyperion option");
-                        if (opt.get("property").getAsString().equals("denoise"))
-                            require(opt.getAsJsonArray("values").size() == 5, "Missing NRD choices");
+                        if (opt.get("property").getAsString().equals("denoise")) {
+                            var values = opt.getAsJsonArray("values");
+                            require("choice".equals(opt.get("type").getAsString()) && values.size() == 5, "Missing NRD choices");
+                            for (int mode = 0; mode < values.size(); mode++) {
+                                var choice = values.get(mode).getAsJsonObject();
+                                require(choice.get("value").getAsInt() == mode &&
+                                        ("voxlumen.strength." + mode).equals(choice.get("label").getAsString()),
+                                        "Incorrect denoiser choice " + mode);
+                            }
+                        }
                         schemaKeys.add(opt.get("label").getAsString());
                         require(!opt.has("hint"), "Unexpected setting description");
                         if (opt.has("values")) for (var choice : opt.getAsJsonArray("values")) {
@@ -307,6 +317,10 @@ public final class ArchiveVerifier {
                 keys = currentKeys;
                 for (String page : pages) {
                     require(nonEmptyString(messages, "voxlumen.page." + page), "Missing native category " + page);
+                }
+                for (String stage : List.of("final", "raw", "filtered", "primary", "ao", "shadow", "response",
+                        "normal", "depth", "flags", "contribution", "composite", "rr", "accumulated")) {
+                    require(nonEmptyString(messages, "voxlumen.stage." + stage), "Missing debug stage " + stage);
                 }
                 for (String tone : List.of("aces", "agx", "reinhard", "linear")) {
                     require(nonEmptyString(messages, "voxlumen.toneMap." + tone), "Missing mapper " + tone);

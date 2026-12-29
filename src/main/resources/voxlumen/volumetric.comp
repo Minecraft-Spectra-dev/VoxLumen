@@ -150,6 +150,7 @@ void main() {
             // Nearby area lights vary more slowly than narrow shafts. Share a
             // centered visibility sample across two substeps, with a different
             // phase in each neighboring column. Retain per-step attenuation.
+            // Both fixed and indexed lists can contain lights far from the eye.
             if(sources.count>0 || localGrid) {
                 if((k&1)==0) {
                     float nextStep=stepLength*(1.+max(0.,(t+ds)*axis-25.)/14.);

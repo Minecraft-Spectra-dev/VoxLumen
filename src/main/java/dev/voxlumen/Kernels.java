@@ -18,7 +18,7 @@ final class Kernels implements AutoCloseable {
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private final long orbitalTrace;
+    private final long orbitalTrace, indirectRr, shoreRr;
     private boolean noiseReady;
 
     Kernels(Gpu gpu) {
@@ -61,6 +61,8 @@ final class Kernels implements AutoCloseable {
         shore = gpu.pipeline(layout, "shore");
         torch = gpu.pipeline(layout, "torch");
         lodMesh = gpu.pipeline(layout, "lod_mesh");
+        indirectRr = gpu.pipeline(layout, "indirect_rr");
+        shoreRr = gpu.pipeline(layout, "shore_rr");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -213,6 +215,8 @@ final class Kernels implements AutoCloseable {
                     if (debug == null) debug = new StageDebug(gpu, width, height, input, debugChinese);
                     else debug.updateLabels(gpu, debugChinese);
                 } catch (RuntimeException | LinkageError ex) {
+                    if (debug != null) gpu.later(debug::close);
+                    debug = null;
                     debugFailed = true;
                     Config.LOG.warn("Render stage view unavailable, keeping the full image", ex);
                 }
@@ -235,7 +239,8 @@ final class Kernels implements AutoCloseable {
             nrd = null;
         }
 
-        private void planDenoiser(java.nio.ByteBuffer view, boolean bounce, boolean reset, long now) {
+        private void planDenoiser(Frame frame, boolean bounce, boolean reset, long now) {
+            var view = frame.sceneUpload.mapped;
             int flags = view.getInt(Frame.FLAGS_OFFSET);
             int requested = flags & 255;
             int mode = requested;
@@ -246,7 +251,7 @@ final class Kernels implements AutoCloseable {
             if (mode >= Nrd.REBLUR) {
                 try {
                     if (nrd == null) nrd = new Nrd(gpu, descriptors, input, mode);
-                    nrd.plan(view, reset || view.getFloat(108) == 0 ||
+                    nrd.plan(frame, reset || view.getFloat(108) == 0 ||
                             view.getInt(Lightning.SIGNATURE) != strikeSignature, now);
                 } catch (java.io.IOException | RuntimeException | LinkageError failure) {
                     retireNrd();
@@ -616,6 +621,18 @@ final class Kernels implements AutoCloseable {
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
     }
 
+    // The RR paths can omit native scheduling, the sky grid and LabPBR only
+    // when the actual frame has none of them. Check dynamic texture slots too.
+    static boolean diffuseRr(java.nio.ByteBuffer view, int flags) {
+        if ((flags & (View.RR_MODE_BIT | NativeTiles.TRACK | NativeTiles.REUSE)) != View.RR_MODE_BIT
+                || view.getInt(Frame.PATH_DEPTH_OFFSET) != 2 || view.getInt(Frame.MEDIUM_OFFSET) != CameraMedium.AIR.ordinal()
+                || (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0 || view.getFloat(SkyOcclusion.INDEX) != 0)
+            return false;
+        for (int i = Frame.MATERIALS; i < Frame.LIGHT_GRID; i += Long.BYTES)
+            if (view.getLong(i) != 0) return false;
+        return true;
+    }
+
     private void paths(VkCommandBuffer cmd, long pipeline, Images images, boolean queued) {
         if (!queued) {
             dispatch(cmd, pipeline, images.input.width(), images.input.height());
@@ -663,7 +680,7 @@ final class Kernels implements AutoCloseable {
         }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
         images.planDebug((view.getInt(Frame.EFFECTS) & Frame.STAGE_DEBUG) != 0);
-        images.planDenoiser(view, bounce, reset, now);
+        images.planDenoiser(frame, bounce, reset, now);
         images.direct.plan(view, reset);
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
         var scratch = bind(cmd, frame, tlas, views, images, odd, bounce, radius > 0);
@@ -700,6 +717,11 @@ final class Kernels implements AutoCloseable {
         if (frame.water != null) frame.water.record(cmd, water, layout);
         frame.mark(cmd, FrameStats.Stage.WAVES);
         int flags = view.getInt(Frame.FLAGS_OFFSET);
+        boolean integratedRr = diffuseRr(view, flags);
+        long indirectProgram = images.gi.program(layout, view, integratedRr ? indirectRr : indirect);
+        // A failed lazy compilation must also use ordinary primary flags and temporal filtering.
+        int effects = view.getInt(Frame.EFFECTS);
+        if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
         if (view.getInt(Volumetrics.GRID) > 0) {
             int columns = view.getInt(Volumetrics.GRID);
             if ((flags & NativeTiles.REUSE) != 0) columns = Math.ceilDiv(columns, 2);
@@ -740,7 +762,7 @@ final class Kernels implements AutoCloseable {
         if ((flags & NativeTiles.SHORE) != 0) {
             if ((flags & NativeTiles.TRACK) == 0) {
                 // Only unresolved SR tiles continue to the full optical pass.
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shore);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, split && integratedRr ? shoreRr : shore);
                 vkCmdDispatchIndirect(cmd, images.samples.handle, images.shoreOffset);
                 queueReady(cmd);
             } else {
@@ -760,7 +782,6 @@ final class Kernels implements AutoCloseable {
             }
         }
         frame.mark(cmd, FrameStats.Stage.TRACE);
-        long indirectProgram = images.gi.program(layout, view, indirect);
         if (bounce) {
             try (var s = MemoryStack.stackPush()) {
                 long ao = images.debug == null ? 0 : images.debug.aoAddress();
@@ -875,6 +896,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, refresh, null);
         vkDestroyPipeline(gpu.d, airPrimary, null);
         vkDestroyPipeline(gpu.d, shore, null);
+        vkDestroyPipeline(gpu.d, shoreRr, null);
         vkDestroyPipeline(gpu.d, torch, null);
         vkDestroyPipeline(gpu.d, lodMesh, null);
         emptyWater.close();
@@ -890,6 +912,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, resolve, null);
         vkDestroyPipeline(gpu.d, local, null);
         vkDestroyPipeline(gpu.d, indirect, null);
+        vkDestroyPipeline(gpu.d, indirectRr, null);
         vkDestroyPipeline(gpu.d, orbitalTrace, null);
         vkDestroyPipeline(gpu.d, trace, null);
         vkDestroySampler(gpu.d, sampler, null);

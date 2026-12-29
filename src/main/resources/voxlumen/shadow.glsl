@@ -172,8 +172,15 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     }
     // Resolve averages indirect samples over pixels and frames. Draw one
     // point from its 16-point disk, or use the centre for a hard shadow.
+#if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
+    // Only indirect bounces reach this variant. RR already selects a single
+    // disk point here. Direct light in the shore pass keeps the full disk.
+    bool stochastic=blur!=0u;
+    int taps=1;
+#else
     bool stochastic=blur!=0u && indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u);
     int taps=stochastic?1:int[](1,3,5,9)[blur];
+#endif
     // Test the outer ring first. A boundary between two colors is a
     // penumbra too, even if all three paths are geometrically unblocked.
     vec3 visibility=vec3(0),first=vec3(0);

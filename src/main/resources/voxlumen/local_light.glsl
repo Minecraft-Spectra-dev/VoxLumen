@@ -153,7 +153,11 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     uvec2 range=lightRange(p);
     int count=int(range.y);
     if(count==0) return vec3(0);
+#ifdef INTEGRATED_RR
+    bool gather=false;
+#else
     bool gather=(scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32);
+#endif
     int stepSize=gather ? (filtered ? (count+7)/8 : (count+15)/16) : 1;
     float phase=.5;
     if(gather && filtered) {

@@ -135,7 +135,7 @@ public final class Checks {
         check((scene.getInt(Frame.FLAGS_OFFSET)&NativeTiles.REUSE)==0,"Moving camera cannot inherit tiles");
         scene.putFloat(96,0);
         for(int offset:new int[]{0,12,176,192,Frame.SUN_OFFSET+12,Frame.SKY_OFFSET,Frame.WEATHER_OFFSET,
-                Frame.WEATHER_OFFSET+12,Weather.COLUMNS,Frame.WATER_OFFSET,Volumetrics.GRID+12,
+                Frame.WEATHER_OFFSET+12,Weather.COLUMNS,Frame.WATER_OFFSET,Frame.AO,Frame.AO+4,Volumetrics.GRID+12,
                 Frame.VIEW_BYTES-4,Frame.VIEW_BYTES,Frame.SUN_OFFSET,Lightning.COUNT}){
             for(int i=0;i<4;i++){
                 scene.putInt(Frame.FLAGS_OFFSET,source);
@@ -190,6 +190,26 @@ public final class Checks {
         view.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.VIEW_BYTES-24,1024);
         view.putFloat(Frame.VIEW_BYTES-56,80).putFloat(Frame.VIEW_BYTES-48,700).putFloat(Frame.VIEW_BYTES-44,440);
         view.putFloat(Frame.HIGH_CLOUD+12,1).putFloat(Frame.HIGH_CLOUD+16,1650).putFloat(Frame.HIGH_CLOUD+20,140);
+        int rr=View.RR_MODE_BIT|2|(1<<8);
+        check(Kernels.diffuseRr(view,rr),"Two-bounce RR diffuse path");
+        view.putInt(Frame.FLAGS_OFFSET,rr).putFloat(92,1).putInt(Frame.WATER_OFFSET,WaterPass.WIND);
+        new NativeTiles().plan(view,Integer.MAX_VALUE);
+        int ocean=view.getInt(Frame.FLAGS_OFFSET);
+        check((ocean&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE)
+                && Kernels.diffuseRr(view,ocean),"RR shore uses the current primary interface");
+        view.putFloat(92,0).putInt(Frame.WATER_OFFSET,0);
+        check(!Kernels.diffuseRr(view,rr|NativeTiles.TRACK) && !Kernels.diffuseRr(view,rr|NativeTiles.REUSE) &&
+                !Kernels.diffuseRr(view,rr&~View.RR_MODE_BIT),"Native path dispatch");
+        check(!Kernels.diffuseRr(view.putLong(Frame.LIGHT_GRID-8,1),rr),"Entity material needs the full path");
+        view.putLong(Frame.LIGHT_GRID-8,0);
+        check(!Kernels.diffuseRr(view.putFloat(SkyOcclusion.INDEX,1),rr),"Preserve sky grid checks");
+        view.putFloat(SkyOcclusion.INDEX,0);
+        check(!Kernels.diffuseRr(view.putInt(Frame.PATH_DEPTH_OFFSET,3),rr),"Preserve every diffuse continuation");
+        view.putInt(Frame.PATH_DEPTH_OFFSET,2);
+        check(!Kernels.diffuseRr(view.putInt(Frame.EFFECTS,Frame.PROGRESSIVE),rr),"Keep progressive sampling");
+        view.putInt(Frame.EFFECTS,0);
+        check(!Kernels.diffuseRr(view.putInt(Frame.FLAGS_OFFSET+4,CameraMedium.WATER.ordinal()),rr),"Keep submerged scheduling");
+        view.putInt(Frame.FLAGS_OFFSET+4,CameraMedium.AIR.ordinal());
         var plan=new NativeTiles();
         int source=2|(1<<8);
         for(int i=0;i<5;i++) {
@@ -1760,7 +1780,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
@@ -1797,17 +1817,18 @@ public final class Checks {
                 });
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
-            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "indirect", "indirect_rr", "indirect_gi", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
-                case "shore" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "shore", "shore_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 9, 12, 13);
+                case "indirect_rr" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
@@ -1838,7 +1859,7 @@ public final class Checks {
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
             if(name.startsWith("dof_") || name.equals("autofocus") || name.equals("upscale") || name.endsWith("_finish"))
                 check(offsets.contains(Frame.LENS),name+" lens offset");
-            if (Set.of("trace", "trace_orbit", "air_primary", "shore", "torch", "volumetric", "water_volume").contains(name))
+            if (Set.of("trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "volumetric", "water_volume").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
@@ -1852,7 +1873,7 @@ public final class Checks {
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.WAKE_OFFSET,
                     WaterPass.WAKE_OFFSET+WakeAtlas.TOPS, WaterPass.WAKE_OFFSET+WakeAtlas.KICKS,
                     WaterPass.WAKE_OFFSET+WakeAtlas.STATE, WaterPass.WAKE_OFFSET+WakeAtlas.TILT, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
-            if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
+            if (ray) check(stride && offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
                     && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
                     && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);
         }

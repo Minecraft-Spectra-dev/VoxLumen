@@ -14,6 +14,9 @@ vec3 extinctionOver(float distanceM){return exp(-extinction*max(0.,distanceM));}
 // Submerged cameras never set CACHE_TILES. Match the native adaptive
 // sampling contract here, including Frame.NO_ADAPTIVE and camera cuts.
 bool adaptiveWater() {
+#ifdef INTEGRATED_RR
+    return false;
+#endif
     return (scene.effects&2u)==0u && !progressiveRendering() && scene.eyeDeltaValid.w>0. &&
            scene.oldForward.w==0. && all(equal(scene.dims.xy,scene.dims.zw)) &&
            scene.mode.y>1u && (scene.mode.z&(RR_MODE_BIT|255u))==2u;

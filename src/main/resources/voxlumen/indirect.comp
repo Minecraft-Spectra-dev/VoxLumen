@@ -9,7 +9,9 @@
 
 #include "water.glsl"
 #define CLIP_BOAT_INTERIORS
+#ifndef INTEGRATED_RR
 #define LAB_PBR
+#endif
 #define LOD_PATHS
 #define LOD_DIFFUSE
 #include "hit.glsl"
@@ -19,7 +21,9 @@
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+#ifndef INTEGRATED_RR
 layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
+#endif
 layout(set=0,binding=13,std430) readonly buffer PathNormal { vec4 data[]; } normals;
 layout(buffer_reference,std430,buffer_reference_align=4) writeonly buffer DebugAO { float data[]; };
 layout(push_constant) uniform Capture { uvec2 ao; } capture;
@@ -79,7 +83,14 @@ vec2 bounceSample(bool stratify,uvec2 p) {
 // Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
 // progressively instead of re-rolling an unrelated direction every frame.
 vec3 bounceDirection(vec3 normal,uint ordinal,vec2 u) {
+#ifdef INTEGRATED_RR
+    // The ordinary path rounds the rotation before selecting its sequence.
+    // Preserve that rounding when the progressive branch is folded out.
+    precise vec2 phase=float(ordinal)*vec2(.754877666,.569840296);
+    u=fract(u+phase);
+#else
     u=fract(u+(progressiveRendering()?pathPhase(ordinal):float(ordinal)*vec2(.754877666,.569840296)));
+#endif
     float z=1-2*u.x;
     vec3 d=normal+vec3(vec2(cos(2*PI*u.y),sin(2*PI*u.y))*sqrt(max(0,1-z*z)),z);
     return dot(d,d)<.00001 ? normal : normalize(d);
@@ -109,9 +120,13 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     hitDistance=scene.forwardFar.w;
     blocker=hitDistance;
     vec3 light=vec3(0),weight=vec3(1);
-    for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
-        Surface hit;
-        bool trimWater=medium==IN_WATER && adaptiveWater();
+#ifdef INTEGRATED_RR
+     for(int segment=0;segment<7 && bounce<2u;segment++) {
+ #else
+     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
+ #endif
+         Surface hit;
+         bool trimWater=medium==IN_WATER && adaptiveWater();
         float limit=min(scene.forwardFar.w,trimWater ? (direction.y>.05?48.:28.) : 72.);
         uint mask=lodSegmentMask(bounce==1u ? firstMask : SCENE_MASK,origin,direction,limit);
         if(!traceSurface(origin,direction,mask,limit,hit)) {
@@ -205,7 +220,11 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         origin=p+surfaceBias(p)*hit.face;
         bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
         vec3 specular;
+#ifdef INTEGRATED_RR
+        vec3 diffuse=hit.base*hit.ao*(metal?.26:1.);
+#else
         vec3 diffuse=labResponse(hit,direction,false,specular)*(metal?.26:1.);
+#endif
         vec3 exitant=directSun(origin,n,true)+lodLamp(hit);
         if(glossy && bounce==1u && medium==IN_AIR) {
             // The last bounce in a reflection needs the same sky access
@@ -222,6 +241,10 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             exitant+=fill*range*diffuseDaylight(hit.skyAccess,n.y);
         }
         light+=weight*diffuse*exitant;
+#ifdef INTEGRATED_RR
+        // One diffuse continuation. Keep all seven segments for glass, water and portals.
+        break;
+#else
         if (++bounce>=scene.mode.y) break;
         if (metal) {
             direction=labReflection(hit,direction);
@@ -239,6 +262,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
         }
         if (max(weight.r,max(weight.g,weight.b))<.005) break;
+#endif
     }
     return light;
 }
@@ -305,6 +329,13 @@ vec3 ambientIrradiance(vec3 point,vec3 face,float access) {
 }
 
 void traceIndirect() {
+#ifdef INTEGRATED_RR
+    // RR dispatches the entire input, with no native tile reuse or adaptive merging.
+    uvec2 pos=gl_GlobalInvocationID.xy,originPixel=pos;
+    uint quality=scene.mode.z&255u;
+    uint spp=clamp((scene.mode.z>>8)&7u,1u,4u);
+    bool motion=false,submerged=false,merged=false;
+#else
     // Submerged paths often traverse several cutouts before reaching the
     // surface. Group the same stratum of adjacent 4x4 footprints so their
     // directions stay coherent. The 8x8 lane and 4x4 group coordinates
@@ -339,6 +370,7 @@ void traceIndirect() {
     if((motion || (scene.mode.w==IN_WATER && (scene.mode.z&CACHE_REUSE)==0u && quality!=0u)) &&
             all(lessThanEqual(tile+32u,scene.dims.xy)))
         pos=tile+(pos&7u)*4u+((pos>>3u)&3u);
+#endif
     ivec2 pixel=ivec2(pos);
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
@@ -376,11 +408,19 @@ void traceIndirect() {
     bool dynamicHit=(flags&PATH_DYNAMIC)!=0u;
     bool defer=(flags&PATH_DEFERRED)!=0u;
     bool planar=(flags&PATH_PLANAR)!=0u;
+#ifdef INTEGRATED_RR
+    bool rrMode=true;
+#else
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
+#endif
     // A dense emitter list is importance sampled in the filtered irradiance
     // channel. Elsewhere dynamic direct light is already in the material guide.
     // Static axis-aligned receivers still have a dedicated local light pass.
+#ifdef INTEGRATED_RR
+    bool gather=false;
+#else
     bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
+#endif
     vec3 nearby=(dynamicHit && !gather) || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);
     // At ground contact the diffuse origin can be INSIDE the hidden leg mesh.
     // Let the first diffuse ray see the same floor surroundings as the eye.
@@ -390,7 +430,11 @@ void traceIndirect() {
     // Both sides of the hidden legs touch the deck. Treat the whole
     // ridden model consistently, not just rays that start inside a leg.
     uint diffuseMask=underfoot || (flags&PATH_RIDDEN_BOAT)!=0u ? WORLD_MASK : rayMask;
+#ifdef INTEGRATED_RR
+    bool glossy=false;
+#else
     bool glossy=(flags&PATH_GLOSSY)!=0u;
+#endif
     bool ambient=!glossy && (flags&PATH_RTAO)!=0u;
     float access=glossy?-1.:receiver.w;
     vec3 face=vec3(0),view=vec3(0);
@@ -465,6 +509,7 @@ void traceIndirect() {
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
     if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));
+#ifndef INTEGRATED_RR
     if(usesNrd()) {
         lobes.data[index].y=floatBitsToUint(distanceSum/float(paths));
         if(glossy) {
@@ -472,6 +517,7 @@ void traceIndirect() {
             lobes.data[index].w=packHalf2x16(vec2(indirect.b,0.));
         }
     }
+#endif
     indirect+=nearby;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     indirect=clamp(indirect,vec3(0),vec3(16));

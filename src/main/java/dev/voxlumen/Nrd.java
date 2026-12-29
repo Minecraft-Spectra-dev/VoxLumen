@@ -263,9 +263,10 @@ final class Nrd implements AutoCloseable {
 
     // Build the complete plan before recording any work. A failed allocation
     // or incompatible SDK can therefore fall back without partial execution.
-    void plan(ByteBuffer view, boolean reset, long now) {
-        float dt = lastTime == 0 ? 16.667f : Math.clamp((now-lastTime)*1e-6f, .1f, 500f);
-        lastTime = now;
+    void plan(Frame frame, boolean reset, long now) {
+        var view = frame.sceneUpload.mapped;
+        float dt = frame.upscalerMillis(lastTime, now);
+        lastTime = frame.exportFrameMillis > 0 ? 0 : now;
         // A sudden switch can leave a long, spatially stable afterglow.
         // Compare energy, independent of camera motion and light list order.
         float power = 0;

@@ -46,9 +46,17 @@ void storeGI(GIReservoir r,vec3 p,vec3 n,float access,uint index,uint rng) {
 
 bool giVisible(vec3 p,vec3 d,float distance) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsTerminateOnFirstHitEXT,SCENE_MASK,p,BIAS,d,distance-BIAS);
+    uint mask=lodSegmentMask(SCENE_MASK,p,d,distance);
+    rayQueryInitializeEXT(q,world,gl_RayFlagsTerminateOnFirstHitEXT,mask,p,BIAS,d,distance-BIAS);
     while(rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
+        // Match the diffuse trace: reject projected patches over visible air
+        // before interpreting ordinary block materials.
+        if((mask&LOD_MASK)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+            float t=rayQueryGetIntersectionTEXT(q,false);
+            if(!lodVisibleAir(p+d*t,true))rayQueryConfirmIntersectionEXT(q);
+            continue;
+        }
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
         uint material=candidateMaterial(id,group,prim);
