@@ -120,7 +120,7 @@ public final class SgMaterials implements AutoCloseable {
 
     private void capture() {
         pendingOpaque = false;
-        if (opaque.capture(color, depth)) smallColor = smallDepth = null;
+        if (opaque.capture(color, depth, deferOpaque)) smallColor = smallDepth = null;
     }
 
     public static void finished(String name, List<GpuTextureView> attachments) {
