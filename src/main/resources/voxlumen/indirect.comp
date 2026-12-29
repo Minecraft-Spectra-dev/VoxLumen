@@ -121,12 +121,19 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     blocker=hitDistance;
     vec3 light=vec3(0),weight=vec3(1);
 #ifdef INTEGRATED_RR
-     for(int segment=0;segment<7 && bounce<2u;segment++) {
- #else
-     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
- #endif
-         Surface hit;
-         bool trimWater=medium==IN_WATER && adaptiveWater();
+    // Every RR path has just one diffuse receiver. Continue through
+    // all interfaces first, then run the terrain and sun queries together.
+    Surface hit;
+    vec3 p,n;
+    int segment;
+    bool solid=false;
+    for(segment=0;segment<7 && bounce<2u;segment++) {
+#else
+    for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
+        Surface hit;
+        vec3 p,n;
+#endif
+        bool trimWater=medium==IN_WATER && adaptiveWater();
         float limit=min(scene.forwardFar.w,trimWater ? (direction.y>.05?48.:28.) : 72.);
         uint mask=lodSegmentMask(bounce==1u ? firstMask : SCENE_MASK,origin,direction,limit);
         if(!traceSurface(origin,direction,mask,limit,hit)) {
@@ -159,7 +166,8 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         if (medium==IN_ICE)weight*=exp(-iceExtinction*hit.distance);
         else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
         if (trimWater && max(weight.r,max(weight.g,weight.b))<.004) break;
-        vec3 p=origin+hit.distance*direction, n=hit.normal;
+        p=origin+hit.distance*direction;
+        n=hit.normal;
 #ifdef RESTIR_GI
         if(segment==0 && giStatic(hit)) {
             giEndpoint=p;
@@ -217,6 +225,12 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
             continue;
         }
+#ifdef INTEGRATED_RR
+        solid=true;
+        break;
+    }
+    if(!solid)return light;
+#endif
         origin=p+surfaceBias(p)*hit.face;
         bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
         vec3 specular;
@@ -241,10 +255,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             exitant+=fill*range*diffuseDaylight(hit.skyAccess,n.y);
         }
         light+=weight*diffuse*exitant;
-#ifdef INTEGRATED_RR
-        // One diffuse continuation. Keep all seven segments for glass, water and portals.
-        break;
-#else
+#ifndef INTEGRATED_RR
         if (++bounce>=scene.mode.y) break;
         if (metal) {
             direction=labReflection(hit,direction);
@@ -262,8 +273,8 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
         }
         if (max(weight.r,max(weight.g,weight.b))<.005) break;
-#endif
     }
+#endif
     return light;
 }
 

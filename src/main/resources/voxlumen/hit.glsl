@@ -240,6 +240,13 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #endif
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
+#if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
+    if((material&DYNAMIC)==0u && !pairedGrass(material) && portal!=GRATE) {
+        Vertex x,y,z;
+        triangle(id,group,prim,x,y,z);
+        return texel(0u,interpUv(x,y,z,bary),0).a*unpackUnorm4x8(x.color).a>=.28;
+    }
+#endif
 #ifdef SHORE_RECEIVER
     // Only a grate needs the winding test. Consume the positions before
     // loading UVs so both sets need not stay live during the shadow test.

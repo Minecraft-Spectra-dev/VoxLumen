@@ -167,6 +167,30 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     }
     bool temporal=filtered && (gather || (scene.mode.z&255u)!=0u || progressiveRendering());
     vec3 sum=vec3(0);
+#if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
+    // Test consecutive emitters first. Walking the surviving bits low
+    // to high preserves both the exact list order and sample identities.
+    for(int base=0;base<count;base+=32) {
+        uint live=0u;
+        int end=min(count-base,32);
+        for(int i=0;i<end;i++) {
+            int id=lightId(range,base+i);
+            vec4 source=lightAt(id).centerPower;
+            vec3 diff=source.xyz-p;
+            float d2=dot(diff,diff);
+            float cosine=dot(n,diff);
+            if(d2>=225 || cosine<=0)continue;
+            float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
+            if(w<.0001)continue;
+            live|=1u<<i;
+        }
+        while(live!=0u) {
+            int id=lightId(range,base+findLSB(live));
+            live&=live-1u;
+            sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask);
+        }
+    }
+#else
     for(int first=0;first<count;first+=stepSize) {
         int id;
         float scale=1.;
@@ -185,6 +209,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         }
         sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask)*scale;
     }
+#endif
     return sum;
 }
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
