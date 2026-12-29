@@ -126,6 +126,7 @@ float cloudCeiling() {
 const uint SKY_BIT=1u<<24, MOVING_BIT=1u<<25, EDGE_BIT=1u<<26, HAND_BIT=1u<<27, SPEC_BIT=1u<<28;
 const uint CACHE_TILES=1u<<11, CACHE_REUSE=1u<<12, CACHE_SEED=1u<<13;
 const uint RR_MODE_BIT=1u<<22;
+bool usesNrd() { return (scene.mode.z&255u)>=3u && (scene.mode.z&RR_MODE_BIT)==0u; }
 const uint VANILLA_FIRE=1u<<14, VANILLA_LAVA=1u<<15;
 // Top three bits: 0 = regular normal, 1..6 = direction + local light.
 // 7 marks pending local shading in trace, or an unstable light in history.

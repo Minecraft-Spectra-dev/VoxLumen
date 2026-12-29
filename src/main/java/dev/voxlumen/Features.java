@@ -8,6 +8,12 @@ import java.util.Set;
 public final class Features {
     private Features() {}
 
+    public static FeatureSet nrd() {
+        return new FeatureSet("VoxLumen / NRD", Set.of(),
+            Set.of(new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageExtendedFormats"),
+                   new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderStorageImageWriteWithoutFormat")));
+    }
+
     /** Requirements returned by SDK 310.9.16's Vulkan discovery API for DLSS SR & DLSS-RR. */
     public static FeatureSet dlss() {
         return new FeatureSet("VoxLumen / NVIDIA DLSS SR & RR",

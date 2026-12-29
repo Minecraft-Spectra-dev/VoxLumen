@@ -1,6 +1,7 @@
 """Fetch build-time headers, the static loader and the verified DLSS SR runtime into .gradle/sdk."""
 import hashlib
 import pathlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -17,6 +18,31 @@ FFX_TAG = "v2.4.0"
 
 VK_REPO = "https://github.com/KhronosGroup/Vulkan-Headers.git"
 VK_TAG = "v1.4.341"
+
+NRD_REPO = "https://github.com/NVIDIA-RTX/NRD.git"
+NRD_COMMIT = "8f12a22fc90e6a3c7f5da4c9c3103633c842963a"  # v4.18.0
+
+
+def build_nrd() -> None:
+    sdk = ROOT / "NRD"
+    build = ROOT / "nrd-vs"
+    if not sdk.exists():
+        subprocess.run(["git", "clone", "--depth", "1", "--branch", "v4.18.0", NRD_REPO, str(sdk)], check=True)
+    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sdk, text=True).strip()
+    if rev != NRD_COMMIT:
+        raise RuntimeError(f"Unexpected NRD checkout {rev} at {sdk}")
+    subprocess.run(["git", "diff", "--exit-code", "HEAD", "--"], cwd=sdk, check=True)
+    # SPIR-V only, compiled into the /MT bridge. No NRI, vendor driver API or
+    # VK_KHR_compute_shader_derivatives dependency on the player's machine.
+    subprocess.run([
+        "cmake", "-S", str(sdk), "-B", str(build), "-G", "Visual Studio 17 2022", "-A", "x64",
+        "-DNRD_STATIC_LIBRARY=ON", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+        "-DNRD_EMBEDS_DXBC_SHADERS=OFF", "-DNRD_EMBEDS_DXIL_SHADERS=OFF",
+        "-DNRD_SUPPORTS_QUAD_INTRINSICS=OFF", "-DNRD_SUPPORTS_HISTORY_CONFIDENCE=OFF",
+        "-DNRD_SUPPORTS_DISOCCLUSION_THRESHOLD_MIX=OFF", "-DNRD_SUPPORTS_CHECKERBOARD=OFF",
+        "-DNRD_NORMAL_ENCODING=2", "-DNRD_ROUGHNESS_ENCODING=1"
+    ], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--config", "Release", "--target", "NRD"], check=True)
 
 
 def sparse_fetch(repo: str, ref: str, patterns: list[str], dest: pathlib.Path, sentinel: str) -> None:
@@ -82,7 +108,9 @@ def main() -> int:
         ROOT / "Vulkan-Headers-1.4.341",
         "include/vulkan/vulkan.h",
     )
-    print("All build-time SDK headers are ready in", ROOT)
+    if os.name == "nt":
+        build_nrd()
+    print("Build-time SDKs are ready in", ROOT)
     return 0
 
 

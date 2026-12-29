@@ -37,7 +37,7 @@ public final class ArchiveVerifier {
     private static final List<String> SHADERS = List.of(
             "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
-            "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip",
+            "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
             "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
 
     private ArchiveVerifier() {}
@@ -194,7 +194,7 @@ public final class ArchiveVerifier {
             for (String name : names) {
                 if (name.toLowerCase(java.util.Locale.ROOT).endsWith(".dll")) {
                     require(Set.of("voxlumen/win64/voxlumen_ngx.dll", "voxlumen/win64/voxlumen_fsr.dll",
-                            "voxlumen/win64/nvngx_dlss.dll").contains(name), "Unexpected native library " + name);
+                            "voxlumen/win64/voxlumen_nrd.dll", "voxlumen/win64/nvngx_dlss.dll").contains(name), "Unexpected native library " + name);
                 }
             }
             byte[] defaultsRaw = entries.get("voxlumen/default.properties");
@@ -248,6 +248,8 @@ public final class ArchiveVerifier {
                         require(Set.of("slider", "choice", "toggle").contains(opt.get("type").getAsString()),
                                 "Unsupported Hyperion control");
                         require(properties.add(opt.get("property").getAsString()), "Duplicate Hyperion option");
+                        if (opt.get("property").getAsString().equals("denoise"))
+                            require(opt.getAsJsonArray("values").size() == 5, "Missing NRD choices");
                         schemaKeys.add(opt.get("label").getAsString());
                         schemaKeys.add(opt.get("hint").getAsString());
                         if (opt.has("values")) for (var choice : opt.getAsJsonArray("values")) {
@@ -425,6 +427,20 @@ public final class ArchiveVerifier {
                 require(new String(entries.get("voxlumen/NOTICE.txt"), StandardCharsets.UTF_8)
                         .contains("Copyright (C) 2026 Advanced Micro Devices, Inc."), "AMD notice");
                 System.out.println("AMD FidelityFX JNI bridge hash and notice OK");
+            }
+
+            byte[] nrd = entries.get("voxlumen/win64/voxlumen_nrd.dll");
+            if (requireDlss) require(nrd != null, "Missing native NRD bridge");
+            if (nrd != null) {
+                byte[] hash = entries.get("voxlumen/win64/nrd.sha256");
+                require(hash != null && sha256(nrd).equals(new String(hash, StandardCharsets.US_ASCII).trim()),
+                        "NRD bridge hash");
+                require(containsBytes(nrd, "Java_dev_voxlumen_Nrd_dispatches".getBytes(StandardCharsets.US_ASCII)),
+                        "NRD dispatch entry point missing");
+                require(entries.containsKey("voxlumen/win64/NVIDIA-NRD-LICENSE.txt") &&
+                        entries.containsKey("voxlumen/win64/MathLib-LICENSE.txt") &&
+                        entries.containsKey("voxlumen/win64/ShaderMake-LICENSE.txt"), "NRD licenses");
+                System.out.println("NVIDIA NRD Vulkan bridge hash and notices OK");
             }
 
             Set<String> expectedShaders = new HashSet<>();

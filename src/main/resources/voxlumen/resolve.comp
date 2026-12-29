@@ -173,7 +173,8 @@ void main() {
     // A hard-shadow, direct-only path is deterministic. Reusing its history
     // would leave an outline after an occluder moves away.
     bool stochastic=scene.mode.y>=2u || (scene.lightCount>0 && scene.shadow.x>0);
-    uint quality=scene.mode.z&255u;
+    // Keep PCF and water resolve, but never prefilter NRD's input signal.
+    uint quality=usesNrd()?0u:scene.mode.z&255u;
     if((scene.mode.z&RR_MODE_BIT)!=0u || (!usePcf() && (quality==0u || !stochastic))) {
         if(inBounds) {
             uvec4 raw=centerRaw;

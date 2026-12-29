@@ -1,0 +1,25 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=5,std430) readonly buffer Lobes { uvec4 data[]; } lobes;
+layout(set=0,binding=6,std430) buffer Filtered { uvec4 data[]; } filtered;
+layout(set=1,binding=2,r32f) uniform readonly image2D viewZ;
+layout(set=1,binding=5,rgba16f) uniform readonly image2D diffuse;
+layout(set=1,binding=6,rgba16f) uniform readonly image2D specular;
+
+vec3 radiance(vec3 v) {
+    if((scene.mode.z&255u)==4u) return max(v,vec3(0));
+    float t=v.x-v.z;
+    return max(vec3(t+v.y,v.x+v.z,t-v.y),vec3(0));
+}
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(uvec2(p),scene.dims.xy)) || imageLoad(viewZ,p).r>=60000.)return;
+    uint i=addressOf(p);
+    vec3 rgb=radiance(imageLoad(diffuse,p).rgb);
+    if(uintBitsToFloat(lobes.data[i].x)<0.) rgb+=radiance(imageLoad(specular,p).rgb);
+    if(any(isnan(rgb)) || any(isinf(rgb))) return;
+    rgb=min(rgb,vec3(16));
+    filtered.data[i].x=packHalf2x16(rgb.rg);
+    filtered.data[i].y=packHalf2x16(vec2(rgb.b,0));
+}

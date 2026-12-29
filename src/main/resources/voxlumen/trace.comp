@@ -21,6 +21,8 @@
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
+// NRD owns history internally. Reuse the retired history slot for lobe data.
+layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
 layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
@@ -573,6 +575,13 @@ void main() {
         atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,activity | uint(min(65000.,ceil(depth*128.))));
     }
     guides.data[index]=guide;
+    if(usesNrd()) {
+        // LabPBR supplies GGX alpha. NRD uses perceptual roughness.
+        float linearRoughness=clamp(sqrt(roughness),.02,1.);
+        bool glossy=(pathOrigin.w&PATH_GLOSSY)!=0u;
+        lobes.data[index]=uvec4(floatBitsToUint(glossy?-linearRoughness:linearRoughness),
+                floatBitsToUint(scene.forwardFar.w),0u,0u);
+    }
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));
 }

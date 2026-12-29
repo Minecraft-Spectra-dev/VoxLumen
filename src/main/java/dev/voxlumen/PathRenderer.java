@@ -184,7 +184,7 @@ public final class PathRenderer implements AutoCloseable {
             frameGen.captureWorld(cmd, color.vkImage(), images.depthImage(), images.motionImage(), view, previous, reset);
         }
         if (reset) Config.LOG.info("VoxLumen | {} | FG: {} | {}x{} -> {}x{} | {} spp | denoise {}",
-                images.mode(), fgModeLabel(), size.width(), size.height(), width, height, config.samples(), config.denoise());
+                images.mode(), fgModeLabel(), size.width(), size.height(), width, height, config.samples(), images.denoiserName());
         frame.end(cmd);
         Gpu.check(vkEndCommandBuffer(cmd), "finish path trace");
         gpu.encoder.execute(cmd);

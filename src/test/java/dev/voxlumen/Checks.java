@@ -1511,7 +1511,7 @@ public final class Checks {
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "local", "resolve", "progressive", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
-                "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish",
+                "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1540,9 +1540,12 @@ public final class Checks {
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
-                case "trace", "trace_orbit", "shore" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
+                case "shore" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
-                case "indirect" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
+                case "indirect" -> Set.of(0, 1, 2, 3, 4, 5, 6, 9, 12, 13);
+                case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
+                case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);

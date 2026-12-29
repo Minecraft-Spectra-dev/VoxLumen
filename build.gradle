@@ -80,6 +80,12 @@ def localSdk = file('.gradle/sdk')
 def ngxSdk = providers.environmentVariable('VOXLUMEN_DLSS_SDK').orElse(new File(localSdk, 'DLSS').absolutePath)
 def vkInclude = providers.environmentVariable('VOXLUMEN_VULKAN_INCLUDE').orElse(new File(localSdk, 'Vulkan-Headers-1.4.341/include').absolutePath)
 def ffxSdk = providers.environmentVariable('VOXLUMEN_FFX_SDK').orElse(new File(localSdk, 'FidelityFX').absolutePath)
+def nrdSdk = new File(localSdk, 'NRD')
+def nrdLib = new File(nrdSdk, '_Bin/Release/NRD.lib')
+def mathLicense = new File(localSdk, 'nrd-vs/_deps/mathlib-src/LICENSE.txt')
+def blobLib = new File(localSdk, 'nrd-vs/_deps/shadermake-build/Release/ShaderMakeBlob.lib')
+def blobLicense = new File(localSdk, 'nrd-vs/_deps/shadermake-src/LICENSE.txt')
+def withNrd = System.getProperty('os.name').startsWith('Windows') && nrdSdk.isDirectory()
 def withFfx = providers.environmentVariable('VOXLUMEN_FFX_SDK').isPresent() || file(ffxSdk.get()).isDirectory()
 def withNgx = providers.environmentVariable('VOXLUMEN_DLSS_SDK').isPresent() ||
 		file(ngxSdk.get()).isDirectory()
@@ -207,6 +213,40 @@ tasks.register('compileFsr') {
 	}
 }
 
+tasks.register('compileNrd') {
+	onlyIf { withNrd }
+	inputs.file 'src/native/cpp/nrd.cpp'
+	if (withNrd) {
+		inputs.files nrdLib, new File(nrdSdk, 'LICENSE.txt'), mathLicense, blobLib, blobLicense
+		inputs.dir new File(nrdSdk, 'Include')
+		inputs.dir vkInclude
+	}
+	outputs.dir 'build/generated/nrd'
+	doLast {
+		if (sha256Hex(new File(nrdSdk, 'Include/NRD.h')) != '9b6e0b6f9307199bcf83a0412c045a450a537bc02f8464b60617d59c59cc1631') {
+			throw new GradleException('Expected NVIDIA NRD 4.18.0. Run src/tools/python/fetch_sdks.py')
+		}
+		def jdk = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile
+		def outDir = file('build/generated/nrd/voxlumen/win64')
+		def objDir = file('build/generated/obj/nrd')
+		outDir.mkdirs()
+		objDir.mkdirs()
+		def bridge = new File(outDir, 'voxlumen_nrd.dll')
+		compileBridge('NRD', [
+			'/nologo', '/std:c++17', '/O2', '/EHsc', '/MT', '/LD', '/utf-8', '/guard:cf',
+			"/I${new File(nrdSdk, 'Include').absolutePath}", "/I${file(vkInclude.get()).absolutePath}",
+			"/I${new File(jdk, 'include').absolutePath}", "/I${new File(jdk, 'include/win32').absolutePath}",
+			file('src/native/cpp/nrd.cpp').absolutePath, nrdLib.absolutePath, blobLib.absolutePath,
+			'/link', '/DYNAMICBASE', '/NXCOMPAT', '/guard:cf', '/Brepro',
+			"/OUT:${bridge.absolutePath}", '/IMPLIB:voxlumen_nrd.lib'
+		], objDir)
+		new File(outDir, 'nrd.sha256').setText(sha256Hex(bridge) + '\n', 'US-ASCII')
+		new File(outDir, 'NVIDIA-NRD-LICENSE.txt').bytes = new File(nrdSdk, 'LICENSE.txt').bytes
+		new File(outDir, 'MathLib-LICENSE.txt').bytes = mathLicense.bytes
+		new File(outDir, 'ShaderMake-LICENSE.txt').bytes = blobLicense.bytes
+	}
+}
+
 processResources {
 	inputs.property 'version', packagedVersion
 
@@ -214,7 +254,7 @@ processResources {
 		expand 'version': packagedVersion
 	}
 
-	dependsOn 'compileNgx', 'compileFsr'
+	dependsOn 'compileNgx', 'compileFsr', 'compileNrd'
 	dependsOn 'compileSpirv'
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
@@ -230,6 +270,7 @@ processResources {
 		}
 	}
 	if (withFfx) from 'build/generated/fsr'
+	if (withNrd) from 'build/generated/nrd'
 }
 
 tasks.register('offlineChecks', JavaExec) {

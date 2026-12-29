@@ -48,6 +48,7 @@ DLSS 超分辨率和 DLAA 需要 NVIDIA RTX 显卡。在 **超分与帧生成** 
 - **原版风格水面** 默认关闭。开启后使用当前资源包的水面动画和群系水色，保留反射、折射和水下光照。可同时开启动态水波，也可关闭动态水波，只保留像素纹理动画。
 - **卡通方块云** 默认关闭。打开体积云后可切换到单层柔边方块云。调高云噪声密度会缩小方块。关闭后恢复原有双层云设置。
 - **自适应采样** 默认开启。原生分辨率、强降噪且光路深度至少为 2 时，静止区域轮流刷新，运动物体和水面优先更新。**树叶相邻面剔除** 默认关闭，开启后会移除相邻树叶之间的完整面，树冠和阴影可能更通透。
+- **光照降噪** 保留关、标准和强三档，另有 NRD REBLUR 和 NRD RELAX。两者在 Windows x64 上使用 Vulkan 处理漫反射和粗糙金属反射，支持原生分辨率、DLSS 超分和 FSR。NRD 每帧采样全图，额外占用显存。光路深度为 1 或组件不可用时使用内置强降噪。DLSS-RR 和离线累积会跳过 NRD。可在日志中查看实际降噪器。
 - **持续累积渲染** 适合固定机位。每帧沿用当前分辨率，持续累积间接光样本。移动视角、切换世界或场景变化后重新累积。每个输入像素额外使用 16 字节显存，原生 4K 约为 127 MiB。动态物体、波浪和界面仍然实时更新。
 - **云噪声密度** 调整云团的纹理疏密，范围为 0%～100%。数值越高，云团越小、纹理越密。**云层分辨率** 调整渲染精度，范围为 50%～150%。
 
@@ -100,16 +101,16 @@ parallaxDepth=25
 使用 JDK 25，在仓库根目录构建开发快照。Windows PowerShell 运行 `.\gradlew.bat build -Pdev`，Linux 运行 `./gradlew build -Pdev`。构建会编译着色器、运行离线检查并校验 JAR。快照输出到 `build/libs/`，文件名形如 `voxlumen-fabric-mc26.4-0.0.4-dev.jar`。
 
 <details>
-<summary>Windows x64 发布包（含 DLSS 和 FSR 原生组件）</summary>
+<summary>Windows x64 发布包（含 DLSS、FSR 和 NRD 原生组件）</summary>
 
-安装 MSVC x64 工具链、Python 3.9+、Git 和 Git LFS 后，在 PowerShell 中运行以下命令。
+安装 Visual Studio 2022 的 MSVC x64 工具链、CMake、Python 3.9+、Git 和 Git LFS 后，在 PowerShell 中运行以下命令。
 
 ```powershell
 python src/tools/python/fetch_sdks.py
 .\gradlew.bat clean build -PrequireDlss=true
 ```
 
-[fetch_sdks.py](src/tools/python/fetch_sdks.py) 会将 NVIDIA DLSS SDK、AMD FidelityFX SDK 和 Vulkan 头文件下载到 `.gradle/sdk/`。如果本地已有这些文件，可分别设置 `VOXLUMEN_DLSS_SDK`、`VOXLUMEN_FFX_SDK` 和 `VOXLUMEN_VULKAN_INCLUDE`，跳过第一条命令。
+[fetch_sdks.py](src/tools/python/fetch_sdks.py) 会将 NVIDIA DLSS SDK、AMD FidelityFX SDK 和 Vulkan 头文件下载到 `.gradle/sdk/`，并在 Windows 上构建固定版本的 NRD 4.18.0 静态库和 SPIR-V 着色器。前三项可以分别通过 `VOXLUMEN_DLSS_SDK`、`VOXLUMEN_FFX_SDK` 和 `VOXLUMEN_VULKAN_INCLUDE` 指定路径。强制校验包还需要 NRD 构建产物。
 
 </details>
 

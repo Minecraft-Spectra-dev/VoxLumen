@@ -146,7 +146,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             if (p.getProperty("shadowBlur") != null) width = number(p,"shadowWidth",(oldWidth*100+1)/3,0,100);
             smoothing = number(p,"sunShadowSmoothing",oldPcf?100:0,0,100);
         }
-        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",0,2),spp==3?2:spp,
+        return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
             number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
             number(p,"terrainMiB",128,4096),
             number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"),
@@ -229,7 +229,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     frameGenMultiplier=%d
                     # OFF, ON, ON_BOOST (NVIDIA Reflex via VK_NV_low_latency2).
                     reflex=%s
-                    # 0 off, 1 standard, 2 strong. Samples per pixel 1, 2 or 4.
+                    # 0 off, 1 standard, 2 strong, 3 NRD REBLUR, 4 NRD RELAX. Samples per pixel 1, 2 or 4.
                     denoise=%d
                     samples=%d
                     bounces=%d

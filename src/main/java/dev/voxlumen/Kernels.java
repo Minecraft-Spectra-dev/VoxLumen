@@ -186,6 +186,53 @@ final class Kernels implements AutoCloseable {
         final long libraryGeneration;
         Upscaler upscaler;
         private NativeGuides nativeGuides;
+        private Nrd nrd;
+        private int failedDenoiser, activeDenoiser = -1;
+
+        int denoiser() { return activeDenoiser; }
+
+        String denoiserName() {
+            if (isRayReconstruction()) return "DLSS-RR";
+            if (means != null) return "Offline accumulation";
+            if (nrd != null) return nrd.name();
+            return switch (activeDenoiser) {
+                case 0 -> "Off";
+                case 1 -> "Standard";
+                default -> failedDenoiser == 0 ? "Strong" : "Strong (NRD unavailable)";
+            };
+        }
+
+        private void retireNrd() {
+            if (nrd != null) gpu.later(nrd::close);
+            nrd = null;
+        }
+
+        private void planDenoiser(java.nio.ByteBuffer view, boolean bounce, boolean reset, long now) {
+            int flags = view.getInt(Frame.FLAGS_OFFSET);
+            int requested = flags & 255;
+            int mode = requested;
+            if (requested != failedDenoiser) failedDenoiser = 0;
+            if (mode >= Nrd.REBLUR && (!bounce || isRayReconstruction() ||
+                    (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0 || failedDenoiser != 0)) mode = 2;
+            if (nrd != null && mode != nrd.mode) retireNrd();
+            if (mode >= Nrd.REBLUR) {
+                try {
+                    if (nrd == null) nrd = new Nrd(gpu, descriptors, input, mode);
+                    nrd.plan(view, reset || view.getFloat(108) == 0 ||
+                            view.getInt(Lightning.SIGNATURE) != strikeSignature, now);
+                } catch (java.io.IOException | RuntimeException | LinkageError failure) {
+                    retireNrd();
+                    failedDenoiser = requested;
+                    mode = 2;
+                    Config.LOG.warn("NRD mode {} unavailable, using strong denoising", requested, failure);
+                }
+            }
+            // uploadScene records a copy from this frame's coherent staging buffer.
+            // Its bytes remain CPU-owned until submission, including a failed plan.
+            if (mode != requested) view.putInt(Frame.FLAGS_OFFSET, (flags & ~255) | mode);
+            if (activeDenoiser >= Nrd.REBLUR && mode < Nrd.REBLUR) view.putFloat(108, 0);
+            activeDenoiser = mode;
+        }
 
         Images(int w, int h, Reconstruction requested) {
             this(w, h, requested == Reconstruction.NATIVE ? Upscaler.Backend.NATIVE : Upscaler.Backend.DLSS, requested, false);
@@ -425,6 +472,7 @@ final class Kernels implements AutoCloseable {
         @Override
         public void close() {
             if (upscaler != null) upscaler.close();
+            if (nrd != null) nrd.close();
             if (nativeGuides != null) nativeGuides.close();
             samples.close();
             guides.close();
@@ -554,6 +602,7 @@ final class Kernels implements AutoCloseable {
             if (old != null) gpu.later(old::close);
         }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
+        images.planDenoiser(view, bounce, reset, now);
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
         var scratch = bind(cmd, frame, tlas, views, images, odd, bounce, radius > 0);
         // Sky view is parameterized relative to the sun. Camera rotation and
@@ -644,6 +693,7 @@ final class Kernels implements AutoCloseable {
         if (!rr) {
             dispatch(cmd, resolve, size.width(), size.height());
             next(cmd);
+            if (images.nrd != null) images.nrd.record(cmd, frame, layout);
         }
         if (images.means != null) images.accumulate(cmd, frame, reset);
         frame.mark(cmd, FrameStats.Stage.RESOLVE);

@@ -26,7 +26,7 @@ final class Ngx {
         extractBinary(Files.createDirectories(dir), SR_NAME, SR_HASH, false);
     }
 
-    private static Path extractBinary(Path root, String name, String hash, boolean replace) throws IOException {
+    static Path extractBinary(Path root, String name, String hash, boolean replace) throws IOException {
         Path file = root.resolve(name);
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && RuntimeLibraries.sha256(file).equals(hash)) {
             return file;

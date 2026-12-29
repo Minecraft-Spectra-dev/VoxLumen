@@ -13,6 +13,7 @@ vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
     vec3 direct,response;
     unpackGuide(g,direct,response);
     Sample center=decodeSample(raw);
+    if(usesNrd()) return direct+response*center.rgb;
     center.packed=geometryOf(center.packed);
     uint quality=scene.mode.z&255u;
     bool ice=(raw.y>>31)!=0u;

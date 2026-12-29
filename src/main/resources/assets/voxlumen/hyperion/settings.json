@@ -39,7 +39,9 @@
         {"id": "denoise", "property": "denoise", "type": "choice", "label": "voxlumen.denoise", "hint": "voxlumen.hint.denoise", "preview": true, "values": [
           {"value": 0, "label": "voxlumen.strength.0"},
           {"value": 1, "label": "voxlumen.strength.1"},
-          {"value": 2, "label": "voxlumen.strength.2"}
+          {"value": 2, "label": "voxlumen.strength.2"},
+          {"value": 3, "label": "voxlumen.strength.3"},
+          {"value": 4, "label": "voxlumen.strength.4"}
         ]},
         {"id": "samples", "property": "samples", "type": "choice", "label": "voxlumen.samples", "hint": "voxlumen.hint.samples", "preview": true, "values": [1, 2, 4]},
         {"id": "bounces", "property": "bounces", "type": "slider", "label": "voxlumen.bounces", "hint": "voxlumen.hint.bounces", "preview": true, "min": 1, "max": 5, "step": 1, "unit": ""},

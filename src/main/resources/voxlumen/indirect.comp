@@ -14,6 +14,7 @@
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
 layout(set=0,binding=13,std430) readonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
 #include "optics.glsl"
@@ -89,7 +90,9 @@ vec3 glossyDirection(vec3 n,vec3 face,vec3 view,float alpha,uint ordinal,vec2 u)
     return dot(d,face)>.001?d:reflect(-view,face);
 }
 
-vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill,bool glossy) {
+vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint medium,uint firstMask,float fill,bool glossy,
+                  out float hitDistance) {
+    hitDistance=scene.forwardFar.w;
     vec3 light=vec3(0),weight=vec3(1);
     for(int segment=0;segment<7 && bounce<scene.mode.y;segment++) {
         Surface hit;
@@ -114,6 +117,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
             break;
         }
+        if(segment==0)hitDistance=hit.distance;
         if (medium==IN_ICE)weight*=exp(-iceExtinction*hit.distance);
         else if (medium==IN_WATER) weight*=extinctionOver(hit.distance);
         if (trimWater && max(weight.r,max(weight.g,weight.b))<.004) break;
@@ -276,7 +280,7 @@ void main() {
     bool motion=(scene.mode.z&(CACHE_TILES|CACHE_REUSE|CACHE_SEED))==CACHE_TILES &&
             spp<=2u && scene.lightCount==0 && scene.sky.w>.5 &&
             scene.mode.w==IN_AIR && scene.eyeDeltaValid.w>0 && !stationaryCamera() && !progressiveRendering();
-    bool submerged=scene.mode.w==IN_WATER && spp<=2u && scene.strikeCount==0u &&
+    bool submerged=!usesNrd() && scene.mode.w==IN_WATER && spp<=2u && scene.strikeCount==0u &&
             scene.lightCount==0 && (scene.mode.z&CACHE_REUSE)==0u && adaptiveWater();
     bool merged=false;
     uvec2 originPixel=pos;
@@ -366,6 +370,7 @@ void main() {
     seed=(index*9781u)^0xa3c59ac3u;
     vec2 startSample=bounceSample(quality!=0u,pos);
     uint secondarySeed=seed;
+    float distanceSum=0.;
     for(uint i=0;i<paths;i++) {
         uint ordinal=scene.mode.x*paths+i;
         if(!progressiveRendering())ordinal&=65535u;
@@ -375,7 +380,9 @@ void main() {
         // Preserve the per-pixel rotation of the first bounce, then vary
         // secondary visibility samples independently of the primary direction.
         if(progressiveRendering())seed^=ordinal*0x9e3779b9u;
-        vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy);
+        float firstHit;
+        vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy,firstHit);
+        distanceSum+=firstHit;
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;
@@ -385,6 +392,13 @@ void main() {
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
     if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));
+    if(usesNrd()) {
+        lobes.data[index].y=floatBitsToUint(distanceSum/float(paths));
+        if(glossy) {
+            lobes.data[index].z=packHalf2x16(indirect.rg);
+            lobes.data[index].w=packHalf2x16(vec2(indirect.b,0.));
+        }
+    }
     indirect+=nearby;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     indirect=clamp(indirect,vec3(0),vec3(16));

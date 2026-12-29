@@ -1,0 +1,49 @@
+#version 460
+#include "common.glsl"
+layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=5,std430) readonly buffer Lobes { uvec4 data[]; } lobes;
+layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
+
+layout(set=1,binding=0,rg16f) uniform writeonly image2D motion;
+layout(set=1,binding=1,rgb10_a2) uniform writeonly image2D normalRoughness;
+layout(set=1,binding=2,r32f) uniform writeonly image2D viewZ;
+layout(set=1,binding=3,rgba16f) uniform writeonly image2D diffuse;
+layout(set=1,binding=4,rgba16f) uniform writeonly image2D specular;
+
+// NRD 4.18 linear perceptual roughness with Z hemisphere in its sign bit.
+vec4 encodeGeometry(vec3 n,float roughness,float material) {
+    n/=max(.0001,dot(abs(n),vec3(1)));
+    vec3 enc=vec3(n.y+n.x,n.y-n.x,n.z<0.?-roughness:roughness);
+    return vec4(enc*.5+.5,material/3.);
+}
+
+vec4 signalData(vec3 light,float hit,float z,float roughness) {
+    if((scene.mode.z&255u)==4u) return vec4(light,min(hit,65504.));
+    // REBLUR default hit distance parameters and YCoCg.
+    float smc=(1.-exp2(-200.*roughness*roughness))*sqrt(roughness);
+    float range=(3.+.1*z)*mix(20.,1.,smc);
+    float y=dot(light,vec3(.25,.5,.25));
+    return vec4(y,.5*(light.r-light.b),light.g-y,clamp(hit/range,0.,1.));
+}
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(uvec2(p),scene.dims.xy))) return;
+    uint i=addressOf(p);
+    Sample s=decodeSample(noisy.data[i]);
+    s.packed=geometryOf(s.packed);
+    uvec4 guide=guides.data[i];
+    #include "motion.glsl"
+    uvec4 lob=lobes.data[i];
+    float r=uintBitsToFloat(lob.x);
+    float hit=max(.001,uintBitsToFloat(lob.y));
+    vec3 spec=min(s.rgb,vec3(unpackHalf2x16(lob.z),unpackHalf2x16(lob.w).x));
+    float material=hand?3.:(s.packed&MOVING_BIT)!=0u?2.:r<0.?1.:0.;
+    vec3 n=normalOf(s.packed);
+    bool skip=(s.packed&SKY_BIT)!=0u || dot(n,n)<.1;
+    imageStore(motion,p,vec4(motionPx,0,0));
+    imageStore(normalRoughness,p,encodeGeometry(n,abs(r),material));
+    imageStore(viewZ,p,vec4(skip?65504.:z));
+    imageStore(diffuse,p,signalData(max(vec3(0),s.rgb-spec),hit,z,1.));
+    imageStore(specular,p,signalData(spec,hit,z,abs(r)));
+}

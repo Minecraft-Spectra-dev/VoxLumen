@@ -162,23 +162,26 @@ public final class Gpu {
     }
     long pipeline(long layout,String name) { return pipeline(d,Pipelines.cache(d),layout,name); }
     static long pipeline(VkDevice d,long cache,long layout,String name) {
-        try (var s=MemoryStack.stackPush()) {
+        try {
             byte[] bytes=program(name);
             ByteBuffer code=MemoryUtil.memAlloc(bytes.length);
-            long module;
-            var value=s.callocLong(1);
             try {
-                code.put(bytes).flip();
-                var create=VkShaderModuleCreateInfo.calloc(s).sType$Default().pCode(code);
-                check(vkCreateShaderModule(d,create,null,value),"create "+name);
-                module=value.get(0);
+                return pipeline(d,cache,layout,name,code.put(bytes).flip());
             } finally { MemoryUtil.memFree(code); }
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+    static long pipeline(VkDevice d,long cache,long layout,String name,ByteBuffer code) {
+        try (var s=MemoryStack.stackPush()) {
+            var value=s.callocLong(1);
+            var create=VkShaderModuleCreateInfo.calloc(s).sType$Default().pCode(code);
+            check(vkCreateShaderModule(d,create,null,value),"create "+name);
+            long module=value.get(0);
             try {
                 var info=VkComputePipelineCreateInfo.calloc(1,s).sType$Default().layout(layout);
                 info.stage().sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(s.UTF8("main"));
                 check(vkCreateComputePipelines(d,cache,info,null,value),"compute "+name);
                 return value.get(0);
             } finally { vkDestroyShaderModule(d,module,null); }
-        } catch (IOException e) { throw new UncheckedIOException(e); }
+        }
     }
 }

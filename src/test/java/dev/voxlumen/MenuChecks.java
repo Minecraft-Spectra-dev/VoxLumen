@@ -801,6 +801,8 @@ public final class MenuChecks {
                             require(value.equals(cycle.values[i].toString()),"Choice mismatch " + prop + " " + value);
                             trials.add(value);
                         }
+                        if (prop.equals("denoise"))
+                            require(trials.equals(List.of("0","1","2","3","4")), "Denoiser preset IDs");
                     }
                 } else {
                     require(w instanceof AbstractSliderButton && kind.equals("slider") && prop.equals(field(w,"key")),

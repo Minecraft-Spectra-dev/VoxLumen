@@ -14,6 +14,7 @@ abstract class FeaturesMixin {
     private static void vl$enable(CallbackInfoReturnable<Set<FeatureSet>> cir) {
         var sets = cir.getReturnValue();
         sets.add(Features.rayQueries());
+        sets.add(Features.nrd());
         sets.add(Features.dlss());
         sets.add(Features.dlssFg());
         sets.add(Features.reflex());
