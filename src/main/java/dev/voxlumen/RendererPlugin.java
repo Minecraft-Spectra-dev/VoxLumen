@@ -57,6 +57,7 @@ public final class RendererPlugin implements IMixinConfigPlugin {
                 mixins.add("sg.SgTileDataMixin");
                 mixins.add("sg.SgMeshMixin");
                 mixins.add("sg.SgTileLifeMixin");
+                if (SgHeightApi.knownBiomes(mod)) mixins.add("sg.SgBiomeMixin");
                 if (SgHeightApi.knownSeam(mod)) mixins.add("sg.SgSeamMixin");
                 if (SgHeightApi.hasFaceAtlas(mod)) {
                     mixins.add("sg.SgAtlasMixin");

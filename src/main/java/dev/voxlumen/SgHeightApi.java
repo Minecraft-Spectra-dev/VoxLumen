@@ -23,6 +23,7 @@ import static org.objectweb.asm.Opcodes.DMUL;
 public final class SgHeightApi {
     public static final String MESH = "mobius.sgvulkanite.p9fa5ddee.CfMlcocLai$NGEunKHWwz";
     public static final String RENDERER = "mobius.sgvulkanite.pecf44813.CjoUiwEvio";
+    public static final String BIOMES = "mobius.sgvulkanite.p450d8cfc.CjEChPMJyI";
     public static final String SEAM = "mobius.sgvulkanite.pecf44813.CQqBiivJAe";
     public static final String ATLAS = "mobius.sgvulkanite.pecf44813.FaceAtlas";
     public static final String RUN = RENDERER + "$NVcurQHKBi";
@@ -48,11 +49,21 @@ public final class SgHeightApi {
     // The seam hook relies on draw ordering as well as the signature. Limit
     // it to the inspected 0.1.0 class, even if another build reuses its name.
     static boolean knownSeam(ModContainer mod) {
-        var file = mod.findPath(SEAM.replace('.', '/') + ".class");
+        return known(mod, SEAM, "e3dfba78a2d5c629b29040f2bd3c50dbf081bcaf8f9e7c7b0e41afa3550c4ad1");
+    }
+
+    // The worker shortcut depends on how this build publishes and
+    // invalidates its per-biome position-dependence flags.
+    static boolean knownBiomes(ModContainer mod) {
+        return known(mod, BIOMES, "4866fc72125bc40d8fa199049bd232a2cd94087503a4277830c282a40da889e2");
+    }
+
+    private static boolean known(ModContainer mod, String type, String expected) {
+        var file = mod.findPath(type.replace('.', '/') + ".class");
         if (file.isEmpty()) return false;
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file.get()));
-            return HexFormat.of().formatHex(hash).equals("e3dfba78a2d5c629b29040f2bd3c50dbf081bcaf8f9e7c7b0e41afa3550c4ad1");
+            return HexFormat.of().formatHex(hash).equals(expected);
         } catch (IOException | NoSuchAlgorithmException | RuntimeException ignored) {
             return false;
         }

@@ -365,7 +365,7 @@ public final class ArchiveVerifier {
                     "SgHeightTiles", "DhHeightTiles", "mixin/VulkaniteDepthMixin", "mixin/sg/SgPipelineMixin",
                     "mixin/sg/SgPassMixin", "mixin/sg/SgMeshMixin", "mixin/sg/SgTileLifeMixin", "mixin/sg/SgTileDataMixin",
                     "mixin/sg/SgDetailMixin", "mixin/sg/SgFootprintMixin", "mixin/sg/SgAtlasMixin", "SgFaceColors",
-                    "mixin/sg/SgRunMixin", "mixin/sg/SgDrawMixin", "mixin/sg/SgSeamMixin",
+                    "mixin/sg/SgRunMixin", "mixin/sg/SgDrawMixin", "mixin/sg/SgSeamMixin", "mixin/sg/SgBiomeMixin",
                     "mixin/dh/DhTerrainMixin", "mixin/dh/DhFogMixin", "mixin/dh/DhHeightMixin"))
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing LOD bridge " + name);
             for (JsonElement el : clientMixins) {
