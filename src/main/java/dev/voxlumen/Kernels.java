@@ -799,7 +799,8 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.LOCAL);
         if (frame.water != null && frame.water.scatter()) {
             // water_volume uses 16 lanes per path, four horizontal paths per workgroup.
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, water.volume);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                    WaterPass.gridVolume(view) ? water.volumeGrid : water.volume);
             vkCmdDispatch(cmd, Math.ceilDiv(size.width(), 4 * WaterPass.SCALE),
                     Math.ceilDiv(size.height(), WaterPass.SCALE), 1);
             next(cmd);

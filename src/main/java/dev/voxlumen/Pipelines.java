@@ -25,7 +25,7 @@ public final class Pipelines {
     static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "indirect_rr", "local", "resolve", "exposure", "precipitation",
             "glare_source", "glare",
             "upscale", "clouds", "volumetric", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_wake", "water_normals",
-            "water_focus", "water_filter", "water_volume", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "trace", "trace_orbit");
+            "water_focus", "water_filter", "water_volume", "water_volume_grid", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "trace", "trace_orbit");
     private static final int MAGIC = 0x564c5043, HASH = 32, HEADER = 4 + HASH * 2;
     private static final int MAX_BYTES = 256 << 20;
     private static volatile Pipelines current;

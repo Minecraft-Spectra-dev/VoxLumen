@@ -256,10 +256,16 @@ final class WaterPass implements AutoCloseable {
         if(field!=null)field.close();
     }
 
+    // This preset fits one batch of 16 samples per path, with interleaved indexed lights.
+    static boolean gridVolume(ByteBuffer view) {
+        return view.getInt(Volumetrics.GRID+8)==12 && view.getInt(Frame.LIGHT_GRID)!=0
+                && view.getFloat(Volumetrics.LIGHT+4)>0;
+    }
+
     /** The device owns the programs, the world owns its data. */
     static final class Programs implements AutoCloseable {
         private final Gpu gpu;
-        final long wind,light,contact,step,wake,normals,focus,filter,volume;
+        final long wind,light,contact,step,wake,normals,focus,filter,volume,volumeGrid;
         Programs(Gpu gpu,long layout) {
             this.gpu=gpu;
             wind=gpu.pipeline(layout,"wind");
@@ -271,6 +277,7 @@ final class WaterPass implements AutoCloseable {
             focus=gpu.pipeline(layout,"water_focus");
             filter=gpu.pipeline(layout,"water_filter");
             volume=gpu.pipeline(layout,"water_volume");
+            volumeGrid=gpu.pipeline(layout,"water_volume_grid");
         }
         void run(VkCommandBuffer cmd,long pipeline,int extent,int layers) {
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
@@ -278,7 +285,7 @@ final class WaterPass implements AutoCloseable {
             Kernels.next(cmd);
         }
         @Override public void close(){
-            for(long shader:new long[]{wind,light,contact,step,wake,normals,focus,filter,volume})vkDestroyPipeline(gpu.d,shader,null);
+            for(long shader:new long[]{wind,light,contact,step,wake,normals,focus,filter,volume,volumeGrid})vkDestroyPipeline(gpu.d,shader,null);
         }
     }
 }

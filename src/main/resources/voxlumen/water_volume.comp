@@ -16,8 +16,12 @@ layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
 // in parallel, then integrate each path in the original order on lane 0.
 const int LANES=16, PATHS=64/LANES;
 shared uvec4 starts[PATHS];
+#ifdef WATER_VOLUME_GRID
+const int MAX_STEPS=LANES;
+#else
 const int MAX_STEPS=48;
 shared Sources along[PATHS];
+#endif
 // Keep the cloud factor separate to preserve the order of the camera,
 // submerged, cloud and sky transmission products during integration.
 shared vec4 directBelow[PATHS*MAX_STEPS];
@@ -54,8 +58,13 @@ void main(){
     const float g=.6;
     float phase=(.26+.74*(1.-g*g)/pow(max(.001,1.+g*g-2.*g*dot(d,l)),1.5))/(4.*PI);
     float span=min(24.,len);
+#ifdef WATER_VOLUME_GRID
+    const int quality=0;
+    const int maxSteps=MAX_STEPS;
+#else
     int quality=scene.volumeGrid.z<=12u?0:scene.volumeGrid.z<=24u?1:2;
     int maxSteps=16+16*quality;
+#endif
     int samples=clamp(int(ceil(span*(2.+1.1*quality))),4,maxSteps);
     float ds=span/float(samples);
     float dt=-d.y*ds/l.y;
@@ -77,12 +86,16 @@ void main(){
     vec3 ratio=exp(-extinction*(ds+dt));
     vec3 sum=vec3(0),local=vec3(0);
     Sources lamps=Sources(uvec2(0),uvec2(0),0,1);
+#ifdef WATER_VOLUME_GRID
+    const bool localGrid=true;
+#else
     bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
     if(!localGrid && scene.volumeLight.y>0.) {
         if(lane==0)along[row]=len>=.008?sourcesAlong(eye,d,span):lamps;
         barrier();
         lamps=along[row];
     }
+#endif
     vec3 camera=extinctionOver(.5*ds),stepTrans=extinctionOver(ds);
     int base=row*MAX_STEPS;
     bool pair=ds<=.5;
@@ -90,7 +103,12 @@ void main(){
     // Reproduce the per-step rounded positions even at grazing boundaries.
     for(int j=0;j<lane;j++){ start+=increment; depth+=dt; }
     int end=len>=.008?samples:0;
+#ifdef WATER_VOLUME_GRID
+    if(lane<end){
+        int i=lane;
+#else
     for(int i=lane;i<end;i+=LANES){
+#endif
         int slot=base+i;
         // Converging light also lights the suspended medium en route to the floor.
         // A volume sample has no receiver plane.
@@ -133,7 +151,9 @@ void main(){
             int phaseIndex=(pair?i/2:i)+p.x+3*p.y;
             localSamples[slot]=scatteredLocal(lamps,mid,d,.42,extinction,phaseIndex);
         }
+#ifndef WATER_VOLUME_GRID
         if(i+LANES<end)for(int j=0;j<LANES;j++){start+=increment;depth+=dt;}
+#endif
     }
     barrier();
     if(lane!=0 || !valid)return;

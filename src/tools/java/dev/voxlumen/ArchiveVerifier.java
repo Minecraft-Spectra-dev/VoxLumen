@@ -36,7 +36,7 @@ public final class ArchiveVerifier {
             "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
             "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
-            "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume");
+            "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid");
 
     private ArchiveVerifier() {}
 
