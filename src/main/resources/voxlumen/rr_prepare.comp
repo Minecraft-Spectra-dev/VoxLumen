@@ -6,12 +6,39 @@
 layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
 layout(set=1,binding=0,rgba16f) uniform writeonly image2D hdr;
-layout(set=1,binding=1,r32f) uniform writeonly image2D depth;
+layout(set=1,binding=1,r32f) uniform image2D depth;
 layout(set=1,binding=2,rg16f) uniform writeonly image2D motion;
-layout(set=1,binding=4,rgba16f) uniform writeonly image2D diffuseAlbedo;
+layout(set=1,binding=4,rgba16f) uniform image2D diffuseAlbedo;
 layout(set=1,binding=5,rgba16f) uniform writeonly image2D specularAlbedo;
 layout(set=1,binding=6,rgba16f) uniform writeonly image2D normalRoughness;
 layout(set=1,binding=7,rg16f) uniform writeonly image2D reflectedMotion;
+layout(set=1,binding=8,rg16f) uniform writeonly image2D frameMotion;
+
+// When a coarse SGVK cell is replaced by its children, the background
+// behind a disappearing model has no corresponding point in the old frame.
+// Read only our own two persistent guide texels before overwriting them.
+// Reading displaced coordinates here would race other invocations.
+bool terrainChanged(ivec2 p,vec3 point,float travel,vec3 albedo,vec2 motion) {
+    if(scene.distantMode!=4u || scene.eyeDeltaValid.w<=0. || travel<=scene.forwardFar.w)return false;
+    vec2 shift=motion+scene.jitter.xy-scene.jitter.zw;
+    if(any(greaterThan(abs(shift),vec2(1.25))))return false;
+    float oldDepth=imageLoad(depth,p).x;
+    if(oldDepth<=0.)return false;
+    float before=.05/oldDepth,now=dot(point,scene.oldForward.xyz);
+    float pixel=2.*travel*scene.upY.w/float(scene.dims.y);
+    if(before<=scene.forwardFar.w || abs(before-now)<max(.4,6.*pixel))return false;
+    vec3 old=imageLoad(diffuseAlbedo,p).rgb;
+    vec3 delta=old/max(.01,length(old))-albedo/max(.01,length(albedo));
+    if(dot(delta,delta)<.05)return false;
+    // An edge passing through a pixel with jitter is not a tile replacement.
+    // Require a continuous new surface across the reprojected footprint.
+    const ivec2 steps[4]=ivec2[](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
+    for(int i=0;i<4;i++) {
+        float other=uintBitsToFloat(noisy.data[addressOf(p+steps[i])].z);
+        if(abs(other-travel)>max(.45,4.*pixel))return false;
+    }
+    return true;
+}
 
 float waterReflectance(float ci) {
     float eta=scene.mode.w==IN_WATER ? 1./ETA : ETA;
@@ -118,6 +145,11 @@ void main() {
         hitDist=0.0;
     }
 
+    // Preserve physical motion for frame generation. Only reconstruction
+    // uses the same out-of-bounds convention as a point behind the old eye.
+    imageStore(frameMotion,p,vec4(motionPx,0,0));
+    if(!sky && !wet && !hand && !fireMotion && (s.packed&SPEC_BIT)==0u
+       && terrainChanged(p,point,s.depth,diffAlb,motionPx))motionPx=vec2(scene.dims.xy);
     imageStore(hdr,p,vec4(direct+response*s.rgb,1));
     imageStore(depth,p,vec4(reversed,0,0,0));
     imageStore(motion,p,vec4(motionPx,0,0));

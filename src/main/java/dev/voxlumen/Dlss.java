@@ -34,9 +34,11 @@ final class Dlss implements Upscaler {
         this.mode = mode;
         this.width = width;
         this.height = height;
-        int count = rayReconstruction ? 8 : 4;
+        // The last RR image carries physical motion to frame generation only.
+        int ngxCount = rayReconstruction ? 8 : 4;
+        int count = rayReconstruction ? ngxCount + 1 : ngxCount;
         this.resources = new StorageImage[count];
-        this.ids = new long[count * 2];
+        this.ids = new long[ngxCount * 2];
         try (var s = MemoryStack.stackPush()) {
             int[] size = new int[2];
             handle = Ngx.startUpscale(gpu, backend, mode, width, height, preset, size);
@@ -51,7 +53,8 @@ final class Dlss implements Upscaler {
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 4: diffuse albedo
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 5: specular albedo
                         VK_FORMAT_R16G16B16A16_SFLOAT, // 6: normals + packed roughness
-                        VK_FORMAT_R16G16_SFLOAT        // 7: motion of reflected geometry
+                        VK_FORMAT_R16G16_SFLOAT,       // 7: motion of reflected geometry
+                        VK_FORMAT_R16G16_SFLOAT        // 8: frame generation motion
                     }
                     : new int[]{
                         VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -65,8 +68,10 @@ final class Dlss implements Upscaler {
                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                                 | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
                 resources[i] = im;
-                ids[2 * i] = im.image;
-                ids[2 * i + 1] = im.view;
+                if (i < ngxCount) {
+                    ids[2 * i] = im.image;
+                    ids[2 * i + 1] = im.view;
+                }
                 bindings.get(i).binding(i).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                         .descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
             }
@@ -107,8 +112,7 @@ final class Dlss implements Upscaler {
     @Override public boolean active() { return !failed && !first; }
     @Override public boolean available() { return !failed && handle != 0; }
     @Override public StorageImage depthImage() { return resources[1]; }
-    @Override public StorageImage motionImage() { return resources[2]; }
-    StorageImage specularDistance() { return rayReconstruction ? resources[7] : null; }
+    @Override public StorageImage motionImage() { return resources[rayReconstruction ? 8 : 2]; }
 
     @Override
     public String label() {

@@ -1730,6 +1730,7 @@ public final class Checks {
             check(bytes.length % 4 == 0 && w.get(0) == 0x07230203 && w.get(1) == 0x10500, "Not SPIR-V 1.5");
             boolean ray = false, compute = false, local = false, traceOp = false, stride = false;
             Set<Integer> bindings = new HashSet<>(), offsets = new HashSet<>();
+            Map<Integer, Integer> descriptorSets = new HashMap<>(), descriptorSlots = new HashMap<>();
             for (int i = 5; i < w.limit();) {
                 int op = w.get(i) & 65535, words = w.get(i) >>> 16;
                 if (words < 1 || words + i > w.limit()) throw new AssertionError("Bad SPIR-V instruction");
@@ -1737,12 +1738,23 @@ public final class Checks {
                 if (op == 4473) traceOp = true;
                 if (op == 15 && w.get(i + 1) == 5) compute = true;
                 if (op == 16 && w.get(i + 2) == 17 && w.get(i + 3) == 8 && w.get(i + 4) == 8 && w.get(i + 5) == 1) local = true;
-                if (op == 71 && w.get(i + 2) == 33) bindings.add(w.get(i + 3));
+                if (op == 71 && w.get(i + 2) == 33) {
+                    bindings.add(w.get(i + 3));
+                    descriptorSlots.put(w.get(i + 1), w.get(i + 3));
+                }
+                if (op == 71 && w.get(i + 2) == 34) descriptorSets.put(w.get(i + 1), w.get(i + 3));
                 if (op == 71 && w.get(i + 2) == 6 && w.get(i + 3) == Geometry.STRIDE) stride = true;
                 if (op == 72 && w.get(i + 3) == 35) offsets.add(w.get(i + 4));
                 i += words;
             }
             check(compute && local, name + " dispatch shape");
+            if (name.equals("rr_prepare")) {
+                Set<Integer> inputs = new HashSet<>();
+                descriptorSlots.forEach((id, slot) -> {
+                    if (descriptorSets.getOrDefault(id, -1) == 1) inputs.add(slot);
+                });
+                check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
+            }
             check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "torch", "indirect", "indirect_gi", "local", "volumetric", "water_volume", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);

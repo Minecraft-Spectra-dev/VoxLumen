@@ -115,7 +115,7 @@ public final class GpuSmoke {
              var materialProbe = labPbr ? new LabPbrProbe() : null;
              var terrainLayer = lod ? new LodProbe(gpu) : null;
              var relief = labPbr ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
-             var distances = storm && image.isRayReconstruction() ? gpu.upload(image.guides.bytes / 8, Gpu.COPY) : null;
+             var lakeSamples = storm && image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var irradiance = (nrd || gi) && !image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var giRaw = gi ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var atlas = new StorageImage(gpu, vanillaWater ? VanillaWaterProbe.ATLAS : labPbr ? LabPbrProbe.ATLAS : emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : 1,
@@ -329,15 +329,8 @@ public final class GpuSmoke {
                 if (gi) Gpu.copy(cmd, image.samples, 0, giRaw, 0, giRaw.bytes);
                 if (irradiance != null) Gpu.copy(cmd, (f & 1) != 0 ? image.historyA : image.historyB, 0,
                         irradiance, 0, irradiance.bytes);
-                if (distances != null && StormProbe.lake(f)) {
-                    var distance = ((Dlss) image.upscaler).specularDistance();
-                    var region = VkBufferImageCopy.calloc(1, s);
-                    region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-                    region.imageExtent().set(distance.width, distance.height, 1);
-                    distance.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                    vkCmdCopyImageToBuffer(cmd, distance.image, distance.layout(), distances.handle, region);
-                    distance.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                }
+                if (lakeSamples != null && StormProbe.lake(f))
+                    Gpu.copy(cmd, image.samples, 0, lakeSamples, 0, lakeSamples.bytes);
                 if (exposure && ExposureProbe.enabled(f)) Gpu.copy(cmd, image.samples, image.exposureOffset, readback, 12, Float.BYTES);
                 if (tiles) {
                     if (f >= TileProbe.PAN) Gpu.copy(cmd, image.samples, 0, radiance, 0, radiance.bytes);
@@ -440,7 +433,7 @@ public final class GpuSmoke {
                     else if (volumetric) VolumeProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
                     else if (caustics) CausticProbe.pixels(readback.mapped, radiance.mapped, shafts.mapped, size, f, mode);
                     else {
-                        if (distances != null && StormProbe.lake(f)) StormProbe.reflections(radiance.mapped, distances.mapped);
+                        if (lakeSamples != null && StormProbe.lake(f)) StormProbe.reflections(radiance.mapped, lakeSamples.mapped);
                         StormProbe.pixels(readback.mapped, radiance.mapped, f, mode);
                     }
                     continue;

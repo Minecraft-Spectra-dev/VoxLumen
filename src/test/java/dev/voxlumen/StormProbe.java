@@ -26,11 +26,13 @@ final class StormProbe {
     private static final EnumMap<Shot,int[]> captures=new EnumMap<>(Shot.class);
     static boolean lake(int f) { return f==Shot.LAKE.ordinal() || f==Shot.WET_LAKE.ordinal(); }
 
-    static void reflections(ByteBuffer guides,ByteBuffer distances) {
+    static void reflections(ByteBuffer guides,ByteBuffer samples) {
         int count=0, near=0;
-        for(int i=0;i<distances.capacity()/2;i++) {
+        check(samples.capacity()==guides.capacity(),"Incomplete RR lake samples");
+        for(int i=0;i<samples.capacity()/16;i++) {
             if((guides.getInt(16*i+12)&0xc0000000)!=0xc0000000)continue;
-            float t=Float.float16ToFloat(distances.getShort(2*i));
+            // rr_prepare reprojects reflections from abs(sample.age). The sign marks a transmitted bed hit.
+            float t=Math.abs(Float.float16ToFloat(samples.getShort(16*i+6)));
             check(Float.isFinite(t) && t>0,"RR lost water reflection distance");
             if(t<32)near++;
             count++;
