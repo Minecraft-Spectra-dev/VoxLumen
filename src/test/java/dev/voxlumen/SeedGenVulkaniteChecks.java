@@ -223,8 +223,12 @@ final class SeedGenVulkaniteChecks {
                     throw new AssertionError("Distant water must not require a sheet below the camera");
             }
             view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL);
+            tiles.plan(view.putInt(Frame.EFFECTS, 0), Integer.MAX_VALUE);
+            if (view.getInt(Frame.FLAGS_OFFSET) != (mode | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+                throw new AssertionError("Turning off LOD must not disable per-pixel primary routing");
+            view.putInt(Frame.EFFECTS, lod);
             for (int[] change : new int[][]{{92, 0}, {Frame.EFFECTS, lod | Frame.NO_ADAPTIVE},
-                    {Frame.EFFECTS, 0}, {Frame.PATH_DEPTH_OFFSET, 1}}) {
+                    {Frame.EFFECTS, DistantTerrain.ENABLED}, {Frame.PATH_DEPTH_OFFSET, 1}}) {
                 int old = view.getInt(change[0]);
                 tiles.plan(view.putInt(change[0], change[1]), Integer.MAX_VALUE);
                 if (view.getInt(Frame.FLAGS_OFFSET) != mode)

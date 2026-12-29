@@ -69,9 +69,10 @@ final class ShoreProbe {
     void schedule(Frame frame,int f) {
         var view=frame.sceneUpload.mapped;
         if(f>=11) {
-            // Compare the SR input before reconstruction. Only advertise
-            // the ray mask, with no provider geometry in this water scene.
-            view.putFloat(92,1).putInt(Frame.EFFECTS,view.getInt(Frame.EFFECTS)|DistantTerrain.RAY_MESH);
+            // Exercise both kinds of frame with the same water geometry:
+            // a provider mesh in shallow water, ordinary terrain in deep water.
+            view.putFloat(92,1);
+            if(f==RR || f==RR+1)view.putInt(Frame.EFFECTS,view.getInt(Frame.EFFECTS)|DistantTerrain.RAY_MESH);
             var lights=new LightSet();
             for(int i=0;i<8;i++)
                 lights.add(new Light(i-3.5f,i<4?-2:.6f,-6,2,1,.25f,.1f,0),0,0,0);

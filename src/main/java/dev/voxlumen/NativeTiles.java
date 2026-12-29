@@ -99,8 +99,10 @@ final class NativeTiles {
             // Both SR and RR retrace the entire input grid. In particular RR
             // uses the previous history as scratch and must never reuse tiles.
             reset();
-            if(sr && (view.getInt(Frame.EFFECTS)&DistantTerrain.RAY_MESH)!=0)
-                flags=primary(view,flags,true);
+            // Normal worlds and ray-traced distant terrain can use the same
+            // split. A raster-only provider still needs the full composite.
+            int terrain=view.getInt(Frame.EFFECTS)&(DistantTerrain.ENABLED|DistantTerrain.RAY_MESH);
+            if(sr && terrain!=DistantTerrain.ENABLED)flags=primary(view,flags,true);
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;
         }
