@@ -121,7 +121,6 @@ vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
 vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     uint blur=shadowBudget();
     float radius=scene.shadow.x;
-    int taps=int[](1,3,5,9)[blur];
     if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
     float limit=sunRayExtent(p,l);
     mask=sunRayMask(mask);
@@ -133,20 +132,22 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
         float skip=max(0.,min(cell,min(3.,length(p)-scene.forwardFar.w)));
         p+=skip*l;
     }
-    if(blur==0u)return beamFilter(p,l,limit,mask);
-    if (indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u)) {
-        // An indirect path already averages over pixels and frames in resolve.
-        vec3 d=normalize(l+diskOffset(l,int(random01()*16),16,radius));
-        return beamFilter(p,d,limit,mask);
-    }
+    // Resolve averages indirect samples over pixels and frames. Draw one
+    // point from its 16-point disk, or use the centre for a hard shadow.
+    bool stochastic=blur!=0u && indirect && ((scene.mode.z&255u)!=0u || (scene.mode.z&RR_MODE_BIT)!=0u);
+    int taps=stochastic?1:int[](1,3,5,9)[blur];
     // Test the outer ring first. A boundary between two colors is a
     // penumbra too, even if all three paths are geometrically unblocked.
     vec3 visibility=vec3(0),first=vec3(0);
     bool same=true;
     for(int k=0;k<taps;k++) {
-        int j=k<3?taps-3+k:k-3;
-        vec3 d=normalize(l+diskOffset(l,j,taps,radius));
+        vec3 d=l;
+        if(blur!=0u) {
+            int j=stochastic?int(random01()*16):(k<3?taps-3+k:k-3);
+            d=normalize(l+diskOffset(l,j,stochastic?16:taps,radius));
+        }
         vec3 v=beamFilter(p,d,limit,mask);
+        if(taps==1)return v;
         if(k==0)first=v;
         else if(k<3)same=same && all(equal(v,first));
         if(k==2 && same)return first;

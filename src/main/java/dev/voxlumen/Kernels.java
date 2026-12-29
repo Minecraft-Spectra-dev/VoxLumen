@@ -25,7 +25,8 @@ final class Kernels implements AutoCloseable {
         this.gpu = gpu;
         try (var s = MemoryStack.stackPush()) {
             descriptors = descriptorLayout(gpu.d);
-            layout = pipelineLayout(gpu.d, descriptors);
+            long prepared = Pipelines.takeLayout(gpu.d);
+            layout = prepared != VK_NULL_HANDLE ? prepared : pipelineLayout(gpu.d, descriptors);
             var out = s.callocLong(1);
             var si = VkSamplerCreateInfo.calloc(s).sType$Default().magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_LINEAR)
                     .mipmapMode(VK_SAMPLER_MIPMAP_MODE_LINEAR).minLod(0).maxLod(8)

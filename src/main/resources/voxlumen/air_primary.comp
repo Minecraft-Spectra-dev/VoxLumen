@@ -61,7 +61,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     uvec4 origin=uvec4(0);
     if(!found) {
         if(reachesSky(vec3(0),ray,scene.forwardFar.w))
-            direct+=weight*cameraBackground(pixel,ray,depth,packed);
+            direct+=weight*cameraBackground(pixel,ray,true,depth,packed);
     }
     else {
         if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);

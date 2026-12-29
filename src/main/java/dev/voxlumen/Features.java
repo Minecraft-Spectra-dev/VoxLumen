@@ -62,6 +62,13 @@ public final class Features {
                    new VulkanFeature(subgroup, "subgroupSizeControl")));
     }
 
+    public static FeatureSet pipelineCacheControl() {
+        var control = new VulkanPNextStruct(VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT.class);
+        return new FeatureSet("VoxLumen / pipeline creation cache control",
+                Set.of("VK_EXT_pipeline_creation_cache_control"),
+                Set.of(new VulkanFeature(control, "pipelineCreationCacheControl")));
+    }
+
     public static FeatureSet rayQueries() {
         var acceleration = new VulkanPNextStruct(VkPhysicalDeviceAccelerationStructureFeaturesKHR.class);
         var queries = new VulkanPNextStruct(VkPhysicalDeviceRayQueryFeaturesKHR.class);

@@ -238,19 +238,22 @@ void distantHaze(vec3 d,float travel,float distance,inout vec3 direct,inout vec3
     weight*=visibility*(1.-layer.a);
 }
 
-// Only used when an optional renderer could supply a finished image but
-// its material pipeline was unavailable. Do not relight a baked image.
-vec3 cameraBackground(ivec2 pixel,vec3 d,inout float depth,inout uint packed) {
-    if(!lodEnabled() || lodMaterials())return skyLight(d,true);
-    ivec2 size=lodSize(false);
-    vec2 uv=lodCameraUV(pixel);
-    ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
-    float z=lodZ(c,false);
-    if(z<=0.)return skyLight(d,true);
-    if(scene.distantMode!=0u) {
-        depth=length(distantPoint(c,size,z));
-        packed=encodeNormal(vec3(0,1,0));
+// Only camera rays can use a provider's baked fallback. Keep one sky
+// evaluation for all misses, including rays bent by optical interfaces.
+vec3 cameraBackground(ivec2 pixel,vec3 d,bool cameraRay,inout float depth,inout uint packed) {
+    if(cameraRay && lodEnabled() && !lodMaterials()) {
+        ivec2 size=lodSize(false);
+        vec2 uv=lodCameraUV(pixel);
+        ivec2 c=clamp(ivec2(uv*vec2(size)),ivec2(0),size-1);
+        float z=lodZ(c,false);
+        if(z>0.) {
+            if(scene.distantMode!=0u) {
+                depth=length(distantPoint(c,size,z));
+                packed=encodeNormal(vec3(0,1,0));
+            }
+            vec3 baked=lodTexel(c,false).rgb;
+            return baked*baked;
+        }
     }
-    vec3 baked=lodTexel(c,false).rgb;
-    return baked*baked;
+    return skyLight(d,true);
 }

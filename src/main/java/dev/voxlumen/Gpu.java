@@ -162,18 +162,21 @@ public final class Gpu {
     }
     long pipeline(long layout,String name) {
         long prepared = Pipelines.take(d,name);
-        return prepared != VK_NULL_HANDLE ? prepared : pipeline(d,Pipelines.cache(d),layout,name);
+        if (prepared != VK_NULL_HANDLE) return prepared;
+        try { return pipeline(d,Pipelines.cache(d),layout,name,program(name),false); }
+        catch (IOException e) { throw new UncheckedIOException(e); }
     }
-    static long pipeline(VkDevice d,long cache,long layout,String name) {
+    static long pipeline(VkDevice d,long cache,long layout,String name,byte[] bytes,boolean cachedOnly) {
+        ByteBuffer code=MemoryUtil.memAlloc(bytes.length);
         try {
-            byte[] bytes=program(name);
-            ByteBuffer code=MemoryUtil.memAlloc(bytes.length);
-            try {
-                return pipeline(d,cache,layout,name,code.put(bytes).flip());
-            } finally { MemoryUtil.memFree(code); }
-        } catch (IOException e) { throw new UncheckedIOException(e); }
+            return pipeline(d,cache,layout,name,code.put(bytes).flip(),cachedOnly);
+        } finally { MemoryUtil.memFree(code); }
     }
+    // NRD owns the SPIR-V returned by its SDK and supplies a separate descriptor layout.
     static long pipeline(VkDevice d,long cache,long layout,String name,ByteBuffer code) {
+        return pipeline(d,cache,layout,name,code,false);
+    }
+    private static long pipeline(VkDevice d,long cache,long layout,String name,ByteBuffer code,boolean cachedOnly) {
         try (var s=MemoryStack.stackPush()) {
             var value=s.callocLong(1);
             var create=VkShaderModuleCreateInfo.calloc(s).sType$Default().pCode(code);
@@ -182,7 +185,10 @@ public final class Gpu {
             try {
                 var info=VkComputePipelineCreateInfo.calloc(1,s).sType$Default().layout(layout);
                 info.stage().sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(s.UTF8("main"));
-                check(vkCreateComputePipelines(d,cache,info,null,value),"compute "+name);
+                if (cachedOnly) info.flags(EXTPipelineCreationCacheControl.VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_EXT);
+                int result=vkCreateComputePipelines(d,cache,info,null,value);
+                if (cachedOnly && result==EXTPipelineCreationCacheControl.VK_PIPELINE_COMPILE_REQUIRED_EXT) return VK_NULL_HANDLE;
+                check(result,"compute "+name);
                 return value.get(0);
             } finally { vkDestroyShaderModule(d,module,null); }
         }

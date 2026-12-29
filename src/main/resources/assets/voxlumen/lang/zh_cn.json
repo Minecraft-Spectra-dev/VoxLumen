@@ -288,7 +288,6 @@
   "voxlumen.lib.dialog.pickerFailed": "无法选取文件，请拖入 DLL 或按 Ctrl+V 粘贴路径",
   "voxlumen.lib.dialog.folderFailed": "无法打开 .fabric/voxlumen/libs 文件夹",
   "voxlumen.lib.dialog.importedOne": "已导入 1 个文件",
-  "voxlumen.shaders.preparing": "正在准备光追着色器（%s/%s）",
   "voxlumen.terrainMiB": "地形显存预算",
   "voxlumen.dynamicQuads": "动态面数上限",
   "voxlumen.adaptiveRendering": "自适应采样",

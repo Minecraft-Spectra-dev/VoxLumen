@@ -69,7 +69,7 @@ public final class Checks {
         System.out.println("PASS: " + transformed + " transformed client classes, " + n + " offline assertions.");
     }
     private static void testPipelineCache() {
-        check(!Pipelines.pending() && Pipelines.status()==null, "No startup gate without a Vulkan worker");
+        check(!Pipelines.pending() && Pipelines.prepared()==0, "No startup gate without a Vulkan worker");
         try (var stack=MemoryStack.stackPush()) {
             var device=VkPhysicalDeviceProperties.calloc(stack);
             device.pipelineCacheUUID().put(0,(byte)17);
@@ -79,10 +79,8 @@ public final class Checks {
                     .putInt(VkPipelineCacheHeaderVersionOne.SIZEOF).putInt(VK10.VK_PIPELINE_CACHE_HEADER_VERSION_ONE)
                     .putInt(device.vendorID()).putInt(device.deviceID()).put(device.pipelineCacheUUID()).putInt(101).array();
             byte[] file=Pipelines.encode(data,shaders);
-            var seed=Pipelines.decode(file,shaders,device);
-            check(seed.samePrograms() && Arrays.equals(seed.data(),data),"Pipeline cache round trip");
-            var previous=Pipelines.decode(file,other,device);
-            check(!previous.samePrograms() && Arrays.equals(previous.data(),data),"Reuse compatible driver data across shader builds");
+            check(Arrays.equals(Pipelines.decode(file,shaders,device),data),"Pipeline cache round trip");
+            check(Pipelines.decode(file,other,device)==null,"Do not seed a new shader set with old pipelines");
             check(Pipelines.decode(Arrays.copyOf(file,file.length-1),shaders,device)==null
                     && Pipelines.decode(new byte[0],shaders,device)==null,"Truncated pipeline cache");
             file[file.length-1]^=1;

@@ -311,16 +311,14 @@ void main() {
                     // Straight-through panes can still see the camera layer. Reflections
                     // and bent rays must never sample the terrain behind their pixel.
                     bool cameraRay=segment==0 || (!reflected && dot(direction,rayDirection(pixel))>.999999);
-                    if(cameraRay) {
-                        float surface=scene.forwardFar.w;
-                        uint normal=SKY_BIT;
-                        direct+=weight*cameraBackground(pixel,direction,surface,normal);
-                        if(segment==0 && normal!=SKY_BIT) {
-                            depth=surface;
-                            packed=normal;
-                            reactive=true;
-                        }
-                    } else direct+=weight*skyLight(direction,true);
+                    float surface=scene.forwardFar.w;
+                    uint normal=SKY_BIT;
+                    direct+=weight*cameraBackground(pixel,direction,cameraRay,surface,normal);
+                    if(segment==0 && normal!=SKY_BIT) {
+                        depth=surface;
+                        packed=normal;
+                        reactive=true;
+                    }
                 }
                 if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
             }
@@ -405,29 +403,36 @@ void main() {
             minT=BIAS;
             continue;
         }
-        if ((hit.flags&GLASS)!=0u) {
+        uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
+        bool dielectric=(hit.flags&GLASS)!=0u,iceFace=(hit.flags&ICE)!=0u;
+        bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
+        bool traceReflection;
+        vec3 offset,specular,nearby=vec3(0);
+        uint next=medium;
+        float eps=BIAS;
+        vec3 r=vec3(0);
+        if(dielectric) {
             if(glassJoin(hit.flags)) {
                 weight*=hit.base;
                 origin=p-n*BIAS;
                 minT=BIAS;
                 continue;
             }
-            uint next=destination(hit,medium);
+            next=destination(hit,medium);
             if(water || hit.waterline>=0. || next==IN_WATER) nearWater=true;
             float before=ior(medium),after=ior(next);
             if(segment==0 && water && !underwater && n.y>.72 && (scene.water.x&RIPPLES)!=0u)
                 aeration(p,optical,index,direct,weight);
-            bool iceFace=(hit.flags&ICE)!=0u;
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.
-                if(!ice) iceFill=iceLight(p-n*BIAS,foreground ? WORLD_MASK : SCENE_MASK);
+                if(!ice) iceFill=iceLight(p-n*BIAS,rayMask);
                 frost=hit.base;
                 float scatter=.22*hit.alpha;
                 direct+=weight*scatter*frost*iceFill;
                 weight*=1.-scatter;
             }
-            float eps=foreground?BIAS:interfaceOffset(p,n,travel,water);
-            vec3 r=transmittedRay(direction,n,optical,before/after);
+            eps=foreground?BIAS:interfaceOffset(p,n,travel,water);
+            r=transmittedRay(direction,n,optical,before/after);
             if(rrMode && segment==0)packed=(packed&0xff000000u)|encodeNormal(optical);
             if (dot(r,r)<.01) {
                 if(rrMode && segment==0)specHitDist=-1.;
@@ -452,15 +457,109 @@ void main() {
                 float f=fresnel(direction,r,optical,before/after);
                 if (f>.04) reflectedWeight=f*smoothstep(.04,.12,f);
             }
-            if (segment==0 || reflectedWeight>0.) {
-                float rDist;
-                vec3 reflectedRay=water?reflect(direction,optical):labReflection(hit,direction);
-                direct+=weight*reflectedWeight*reflectedLight(foreground?vec3(0):p+eps*n,reflectedRay,
-                                               travel,index,medium,top,waterSky,water,foreground ? WORLD_MASK : SCENE_MASK,
-                                               foreground?BIAS:eps*.25,nearWater,rDist);
-                if(segment==0) specHitDist=rDist;
-                weight*=1.-reflectedWeight;
+            traceReflection=segment==0 || reflectedWeight>0.;
+            specular=vec3(reflectedWeight);
+            offset=foreground?vec3(0):p+eps*n;
+        } else {
+            offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+surfaceBias(p)*n;
+            n=hit.normal;
+            bool mapped=hit.lab.r>=0.;
+            float metal=!mapped && (hit.flags&METAL)!=0u ? .74:0;
+            float wet=0.,film=0.;
+            if(scene.puddleRadius>0u && medium==IN_AIR && hit.face.y>.99 &&
+                    (hit.flags&(DYNAMIC|HAND|CUTOUT|METAL|(15u<<8)))==0u) {
+                wet=puddleExposure(p);
+                if(wet>0.)film=wet*(1.-labPorosity(hit))*puddleFilm(p.xz,clamp(-dot(direction,hit.face),0.,1.),travel);
             }
+            if(segment==0) roughness=mapped?labRoughness(hit):(metal>0?.12:.90);
+            // Only a real, single-interface bed hit can drive refraction parallax.
+            // Keep its full distance even if scattering is disabled or clipped.
+            if(rrMode && segment==1 && waterSurface && underwater && scene.mode.w==IN_AIR) {
+                rrBed=true;
+                wetGuide.x=hit.distance;
+            }
+            float absorb=mapped?(.08+.46*labPorosity(hit)):.24;
+            bool glossy=segment==0 && labFilteredReflection(hit);
+            response=weight*labResponse(hit,direction,glossy,specular)*(1.-metal-film)*(1.-absorb*wet);
+            bool dryReceiver=medium==IN_AIR && segment==0;
+            bool conductor=hit.lab.g>=230.;
+            uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
+            vec3 fill=(ambient==0u?shadowFill(hit,travel):vec3(0))+lodLamp(hit);
+            if(ambient==0u && dryReceiver && !glossy && (scene.mode.y>1u || conductor))
+                fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
+            if(conductor && !glossy && dryReceiver && scene.mode.y==1u && scene.sky.w>.5)
+                fill+=skyLight(n,false)*skyReach(hit.skyAccess);
+            direct+=response*fill;
+            if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
+            if(labScatter(hit)>0. && !underwater && (hit.flags&CUTOUT)!=0u) {
+                vec3 back=surfaceSun(offset-2.*BIAS*hit.face,-n,false,top,rayMask);
+                direct+=response*back*(.55*labScatter(hit));
+            }
+            float sunFactor=hit.reliefSun;
+            if(conductor) {
+                vec3 light=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
+                if(underwater && top!=DRY && (scene.water.x&WATER_SUN)!=0u)light=sunlightDirection();
+                sunFactor*=labSunLobe(hit,direction,light);
+            }
+            if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
+                comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
+                irradiance*=sunFactor;
+            } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask)*sunFactor;
+            // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
+            // exactly from packed normals in the dense light pass.
+            bool planar=segment==0 && hit.relief==0. && (packed&(MOVING_BIT|SPEC_BIT|HAND_BIT))==0u
+                    && axisAligned(packed);
+            bool defer=planar && scene.denseLighting!=0u;
+            if(defer) packed|=LOCAL_MASK;
+            bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
+            nearby=(defer || gather || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
+                    localLight(offset,n,index,!dynamicHit,rayMask);
+            if(progressiveRendering() && scene.mode.y==1u && planar && !defer && scene.lightCount>0.)
+                packed=withLight(packed,n,nearby);
+            traceReflection=metal>0. || film>.006 || any(greaterThan(specular,vec3(0)));
+            if(traceReflection) {
+                specular=metal*mix(vec3(1),hit.base,.68)+vec3(film)+specular*(1.-film);
+                if(rrMode && segment==0) {
+                    // Opaque reflectors have no transmitted rain depth. Store the actual
+                    // RGB weight as three base-31 digits in a negative, normal FP16.
+                    // 0x8400..0xf85e avoids subnormals, infinities and NaNs.
+                    uvec3 q=uvec3(round(30.*sqrt(clamp(specular,vec3(0),vec3(1)))));
+                    rrReflectance=unpackHalf2x16(0x8400u+q.r+31u*q.g+961u*q.b).x;
+                }
+            }
+            if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
+                    max(response.r,max(response.g,response.b))>=.0025)) {
+                uint flags=PATH_ACTIVE|ambient|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
+                        |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
+                        |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
+                // A kelp quad and a receiver reached through an optical interface
+                // can share the same diffuse normal. Only the former is a direct hit.
+                if(scene.mode.w==IN_WATER && (segment!=0 || (packed&SPEC_BIT)!=0u))flags|=PATH_OPTICAL;
+                float access=dryReceiver?hit.skyAccess:-1.;
+                if(glossy) {
+                    flags|=PATH_GLOSSY|(packHalf2x16(vec2(0.,roughness))&0xffff0000u);
+                    access=uintBitsToFloat(0x3f000000u|encodeNormal(hit.face));
+                } else flags|=diffuseFace(hit.face,n);
+                if(spatialGI() && !glossy && (hit.animated || (hit.flags&CUTOUT)!=0u || conductor || film>.006))
+                    flags|=PATH_NO_REUSE;
+                pathOrigin=uvec4(floatBitsToUint(offset),flags);
+                normals.data[index]=vec4(n,access);
+            }
+        }
+
+        // Share the inlined reflection path. A dielectric still reflects
+        // in its incident medium before the transmitted ray crosses it.
+        if(traceReflection) {
+            bool waterReflection=dielectric && water;
+            vec3 reflectedRay=waterReflection?reflect(direction,optical):labReflection(hit,direction);
+            float reflectedMin=dielectric && !foreground?eps*.25:BIAS;
+            float rDist;
+            direct+=weight*specular*reflectedLight(offset,reflectedRay,travel,index,medium,top,waterSky,
+                    waterReflection,rayMask,reflectedMin,dielectric && nearWater,rDist);
+            if(segment==0)specHitDist=rDist;
+            if(dielectric)weight*=1.-specular.x;
+        }
+        if(dielectric) {
             if(vanillaWater() && medium==IN_AIR && next==IN_WATER && !foreground && water &&
                n.y>.72 && (hit.flags&(SEALED|DYNAMIC))==0u)
                 pixelWater(p,direction,hit.base,hit.skyAccess,hit.shade,direct,weight);
@@ -481,95 +580,6 @@ void main() {
                 weight*=mix(vec3(1),sqrt(hit.base),clamp(hit.alpha*.68,.03,.65));
             }
             continue;
-        }
-        uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
-        vec3 offset=foreground ? normalize(p)*min(.045,length(p))+BIAS*n : p+surfaceBias(p)*n;
-        n=hit.normal;
-        bool mapped=hit.lab.r>=0.;
-        float metal=!mapped && (hit.flags&METAL)!=0u ? .74:0;
-        float wet=0.,film=0.;
-        if(scene.puddleRadius>0u && medium==IN_AIR && hit.face.y>.99 &&
-                (hit.flags&(DYNAMIC|HAND|CUTOUT|METAL|(15u<<8)))==0u) {
-            wet=puddleExposure(p);
-            if(wet>0.)film=wet*(1.-labPorosity(hit))*puddleFilm(p.xz,clamp(-dot(direction,hit.face),0.,1.),travel);
-        }
-        if(segment==0) roughness=mapped?labRoughness(hit):(metal>0?.12:.90);
-        // Only a real, single-interface bed hit can drive refraction parallax.
-        // Keep its full distance even if scattering is disabled or clipped.
-        if(rrMode && segment==1 && waterSurface && underwater && scene.mode.w==IN_AIR) {
-            rrBed=true;
-            wetGuide.x=hit.distance;
-        }
-        vec3 specular;
-        float absorb=mapped?(.08+.46*labPorosity(hit)):.24;
-        bool glossy=segment==0 && labFilteredReflection(hit);
-        response=weight*labResponse(hit,direction,glossy,specular)*(1.-metal-film)*(1.-absorb*wet);
-        bool dryReceiver=medium==IN_AIR && segment==0;
-        bool conductor=hit.lab.g>=230.;
-        uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
-        vec3 fill=(ambient==0u?shadowFill(hit,travel):vec3(0))+lodLamp(hit);
-        if(ambient==0u && dryReceiver && !glossy && (scene.mode.y>1u || conductor))
-            fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
-        if(conductor && !glossy && dryReceiver && scene.mode.y==1u && scene.sky.w>.5)
-            fill+=skyLight(n,false)*skyReach(hit.skyAccess);
-        direct+=response*fill;
-        if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
-        if(labScatter(hit)>0. && !underwater && (hit.flags&CUTOUT)!=0u) {
-            vec3 back=surfaceSun(offset-2.*BIAS*hit.face,-n,false,top,rayMask);
-            direct+=response*back*(.55*labScatter(hit));
-        }
-        float sunFactor=hit.reliefSun;
-        if(conductor) {
-            vec3 light=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
-            if(underwater && top!=DRY && (scene.water.x&WATER_SUN)!=0u)light=sunlightDirection();
-            sunFactor*=labSunLobe(hit,direction,light);
-        }
-        if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
-            comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
-            irradiance*=sunFactor;
-        } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask)*sunFactor;
-        // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
-        // exactly from packed normals in the dense light pass.
-        bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
-        bool planar=segment==0 && hit.relief==0. && (packed&(MOVING_BIT|SPEC_BIT|HAND_BIT))==0u
-                && axisAligned(packed);
-        bool defer=planar && scene.denseLighting!=0u;
-        if(defer) packed|=LOCAL_MASK;
-        bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
-        vec3 nearby=(defer || gather || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
-                localLight(offset,n,index,!dynamicHit,rayMask);
-        if(progressiveRendering() && scene.mode.y==1u && planar && !defer && scene.lightCount>0.)
-            packed=withLight(packed,n,nearby);
-        if(metal>0. || film>.006 || any(greaterThan(specular,vec3(0)))) {
-            specular=metal*mix(vec3(1),hit.base,.68)+vec3(film)+specular*(1.-film);
-            float mDist=0.;
-            direct+=weight*specular*reflectedLight(offset,labReflection(hit,direction),travel,index,medium,top,waterSky,false,rayMask,BIAS,false,mDist);
-            if(segment==0) specHitDist=mDist;
-            if(rrMode && segment==0) {
-                // Opaque reflectors have no transmitted rain depth. Store the actual
-                // RGB weight as three base-31 digits in a negative, normal FP16.
-                // 0x8400..0xf85e avoids subnormals, infinities and NaNs.
-                uvec3 q=uvec3(round(30.*sqrt(clamp(specular,vec3(0),vec3(1)))));
-                rrReflectance=unpackHalf2x16(0x8400u+q.r+31u*q.g+961u*q.b).x;
-            }
-        }
-        if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
-                max(response.r,max(response.g,response.b))>=.0025)) {
-            uint flags=PATH_ACTIVE|ambient|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
-                    |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
-                    |(defer?PATH_DEFERRED:0u)|(planar?PATH_PLANAR:0u);
-            // A kelp quad and a receiver reached through an optical interface
-            // can share the same diffuse normal. Only the former is a direct hit.
-            if(scene.mode.w==IN_WATER && (segment!=0 || (packed&SPEC_BIT)!=0u))flags|=PATH_OPTICAL;
-            float access=dryReceiver?hit.skyAccess:-1.;
-            if(glossy) {
-                flags|=PATH_GLOSSY|(packHalf2x16(vec2(0.,roughness))&0xffff0000u);
-                access=uintBitsToFloat(0x3f000000u|encodeNormal(hit.face));
-            } else flags|=diffuseFace(hit.face,n);
-            if(spatialGI() && (hit.animated || (hit.flags&CUTOUT)!=0u || conductor || film>.006))
-                flags|=PATH_NO_REUSE;
-            pathOrigin=uvec4(floatBitsToUint(offset),flags);
-            normals.data[index]=vec4(n,access);
         }
         if(dynamicHit) direct+=response*nearby;
         else indirect+=nearby;

@@ -46,9 +46,6 @@ abstract class GameMixin {
                     if (!Pipelines.ready(device)) {
                         // Fallback for clients that bypass the normal startup overlay.
                         ((LevelBridge)level).vl$updateSections();
-                        var status=Pipelines.status();
-                        if (status!=null && minecraft.gui.screen()==null)
-                            minecraft.gui.hud.setOverlayMessage(status,false);
                         vl$clearWorld();
                         return;
                     }

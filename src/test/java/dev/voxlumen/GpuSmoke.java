@@ -950,6 +950,11 @@ public final class GpuSmoke {
             List<FeatureSet> requested = new ArrayList<>();
             requested.add(Features.rayQueries());
             if (nrd || (restir || gi) && DirectProbe.testNrd()) requested.add(Features.nrd());
+            if (pipelines && deviceSupportsExtension(physical, "VK_EXT_pipeline_creation_cache_control")) {
+                var control = VkPhysicalDevicePipelineCreationCacheControlFeaturesEXT.calloc(s).sType$Default();
+                vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(control));
+                if (control.pipelineCreationCacheControl()) requested.add(Features.pipelineCacheControl());
+            }
             boolean usesFsr = upscalerBackend == Upscaler.Backend.FSR || fgBackend == FrameGen.Backend.FSR_FG || fgBench;
             if (usesFsr) requested.add(Features.fsr());
             if (sr || fgBackend == FrameGen.Backend.DLSS_FG) {

@@ -2,7 +2,6 @@ package dev.voxlumen;
 
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.network.chat.Component;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
@@ -11,7 +10,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.*;
 import java.security.*;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.lwjgl.vulkan.VK12.*;
 
@@ -20,7 +21,7 @@ import static org.lwjgl.vulkan.VK12.*;
  * The first renderer takes ownership of the handles. Later worlds use the Vulkan cache.
  */
 public final class Pipelines {
-    /** The slowest program comes last, so the progress moves early on. */
+    // Stable fingerprint order. The compiler schedules by module size.
     static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "local", "resolve", "exposure", "precipitation",
             "glare_source", "glare",
             "upscale", "clouds", "volumetric", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_normals",
@@ -36,16 +37,16 @@ public final class Pipelines {
     private final Thread worker;
     private volatile long cache;
     private volatile boolean cancelled, finished;
+    private long layout;
     private byte[] programs;
     private int savedBytes;
 
     private Pipelines(VkDevice device, Path file) {
         d = device;
         this.file = file;
-        // One thread is enough. NVIDIA's driver compiles these programs one after another anyway.
         worker = new Thread(this::run, "VoxLumen shader compiler");
         worker.setDaemon(true);
-        worker.setPriority(Thread.MIN_PRIORITY);
+        worker.setPriority(Thread.NORM_PRIORITY - 1);
     }
 
     /** Render thread only. Repeated calls for the same device do nothing. */
@@ -95,16 +96,16 @@ public final class Pipelines {
 
     static int prepared() { return current == null ? 0 : current.done.get(); }
 
-    /** Progress text while programs are still compiling, otherwise null. */
-    public static Component status() {
+    // Vulkan 1.2 devices without maintenance4 can require the original
+    // layout for the lifetime of the pipelines. Transfer it to the first renderer.
+    static long takeLayout(VkDevice device) {
         var active = current;
-        return active == null || active.finished ? null
-                : Component.translatable("voxlumen.shaders.preparing", active.done.get(), PROGRAMS.size());
+        if (active == null || active.d != device || !active.finished) return VK_NULL_HANDLE;
+        long layout = active.layout;
+        active.layout = VK_NULL_HANDLE;
+        return layout;
     }
 
-    // Both this worker and Kernels use Kernels.pipelineLayout(). Only the
-    // named world programs have that layout. Upscalers and presentation
-    // create their pipelines with different layouts and never claim these.
     static long take(VkDevice device, String name) {
         var active = current;
         if (active == null || active.d != device || !active.finished) return VK_NULL_HANDLE;
@@ -134,6 +135,7 @@ public final class Pipelines {
         current = null;
         // Exiting from the title screen or during startup leaves unclaimed handles.
         for (long handle : old.handles) if (handle != VK_NULL_HANDLE) vkDestroyPipeline(old.d, handle, null);
+        if (old.layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(old.d, old.layout, null);
         if (old.cache == VK_NULL_HANDLE) return;
         // Upscaling and frame generation add their own programs after the first save.
         old.save();
@@ -142,13 +144,20 @@ public final class Pipelines {
     }
 
     private void run() {
-        long started = System.nanoTime(), descriptors = 0, layout = 0;
+        long started = System.nanoTime(), descriptors = 0;
         try {
-            programs = fingerprint();
+            var code = new byte[PROGRAMS.size()][];
+            var digest = sha256();
+            for (int i = 0; i < code.length; i++) {
+                if (cancelled) return;
+                code[i] = Gpu.program(PROGRAMS.get(i));
+                digest.update(code[i]);
+            }
+            programs = digest.digest();
             cache = open();
             descriptors = Kernels.descriptorLayout(d);
             layout = Kernels.pipelineLayout(d, descriptors);
-            for (int i = 0; i < PROGRAMS.size() && !cancelled; i++) compile(layout, i);
+            compile(code);
             if (!cancelled) {
                 save();
                 Config.LOG.info("VoxLumen prepared {} of {} shader programs in {} ms", done.get(), PROGRAMS.size(),
@@ -158,19 +167,54 @@ public final class Pipelines {
             // The renderer then compiles what is missing itself and reports any real failure.
             Config.LOG.warn("VoxLumen could not prepare its shader programs", e);
         } finally {
-            if (layout != 0) vkDestroyPipelineLayout(d, layout, null);
             if (descriptors != 0) vkDestroyDescriptorSetLayout(d, descriptors, null);
             finished = true;
         }
     }
 
-    private void compile(long layout, int i) {
+    private void compile(byte[][] code) {
+        int workers = Math.clamp(Runtime.getRuntime().availableProcessors() - 1, 1, 3);
+        if (savedBytes > 0 || workers == 1 || !d.getCapabilities().VK_EXT_pipeline_creation_cache_control) {
+            for (int i = 0; i < code.length && !cancelled; i++) compile(i, code[i], false);
+            return;
+        }
+
+        // Concurrent first-time vkCreateComputePipelines calls can produce ray
+        // queries that miss every triangle on NVIDIA 621.47. A cache hit does
+        // not initialize the compiler. Finish one actual compilation first.
+        var order = new Integer[code.length];
+        Arrays.setAll(order, i -> i);
+        Arrays.sort(order, (a, b) -> Integer.compare(code[b].length, code[a].length));
+        int remaining = order.length;
+        while (remaining > 0 && !cancelled) {
+            int i = order[--remaining];
+            if (!compile(i, code[i], true) && !cancelled && compile(i, code[i], false)) break;
+        }
+        if (remaining == 0 || cancelled) return;
+
+        // Start the largest remaining jobs first and join before saving the cache.
+        var factory = Thread.ofPlatform().daemon().priority(worker.getPriority()).name("VoxLumen pipeline ", 1).factory();
+        try (var pool = Executors.newFixedThreadPool(workers, factory)) {
+            for (int j = 0; j < remaining; j++) {
+                int i = order[j];
+                pool.execute(() -> { if (!cancelled) compile(i, code[i], false); });
+            }
+        }
+    }
+
+    private boolean compile(int i, byte[] code, boolean cachedOnly) {
         String name = PROGRAMS.get(i);
         try {
-            handles[i] = Gpu.pipeline(d, cache, layout, name);
+            long start = System.nanoTime();
+            handles[i] = Gpu.pipeline(d, cache, layout, name, code, cachedOnly);
+            if (handles[i] == VK_NULL_HANDLE) return false;
             done.incrementAndGet();
+            long ms = (System.nanoTime() - start) / 1_000_000;
+            if (ms >= 1000) Config.LOG.info("VoxLumen prepared shader {} in {} ms", name, ms);
+            return true;
         } catch (RuntimeException e) {
             Config.LOG.warn("VoxLumen could not prepare shader {}", name, e);
+            return false;
         }
     }
 
@@ -179,25 +223,14 @@ public final class Pipelines {
         catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
 
-    private static byte[] fingerprint() throws IOException {
-        var digest = sha256();
-        for (var name : PROGRAMS) digest.update(Gpu.program(name));
-        return digest.digest();
-    }
-
-    record Seed(byte[] data, boolean samePrograms) {}
-
-    // This file is only a driver hint. Even after a shader edit, Vulkan can
-    // reuse unaffected entries when creating pipelines from the current SPIR-V.
-    static Seed decode(byte[] raw, byte[] programs, VkPhysicalDeviceProperties device) {
+    // Keep the on-disk cache scoped to a single shader set and driver.
+    static byte[] decode(byte[] raw, byte[] programs, VkPhysicalDeviceProperties device) {
         if (raw.length < HEADER + VkPipelineCacheHeaderVersionOne.SIZEOF || raw.length > MAX_BYTES) return null;
         var in = ByteBuffer.wrap(raw);
         if (in.getInt() != MAGIC) return null;
         byte[] shaders = new byte[HASH], hash = new byte[HASH];
         in.get(shaders).get(hash);
-        boolean same = MessageDigest.isEqual(shaders, programs);
-        // Periodically shed stale entries rather than accumulating every past build.
-        if (!same && raw.length > MAX_BYTES / 2) return null;
+        if (!MessageDigest.isEqual(shaders, programs)) return null;
         var header = in.slice().order(ByteOrder.LITTLE_ENDIAN);
         if (header.getInt() != VkPipelineCacheHeaderVersionOne.SIZEOF
                 || header.getInt() != VK_PIPELINE_CACHE_HEADER_VERSION_ONE
@@ -205,7 +238,7 @@ public final class Pipelines {
                 || !header.slice(16, VK_UUID_SIZE).equals(device.pipelineCacheUUID())) return null;
         byte[] data = new byte[in.remaining()];
         in.get(data);
-        return MessageDigest.isEqual(hash, sha256().digest(data)) ? new Seed(data, same) : null;
+        return MessageDigest.isEqual(hash, sha256().digest(data)) ? data : null;
     }
 
     static byte[] encode(byte[] data, byte[] programs) {
@@ -222,8 +255,8 @@ public final class Pipelines {
                     vkGetPhysicalDeviceProperties(d.getPhysicalDevice(), device);
                     var seed = decode(Files.readAllBytes(file), programs, device);
                     if (seed != null) {
-                        initial = MemoryUtil.memAlloc(seed.data.length).put(seed.data).flip();
-                        if (seed.samePrograms) savedBytes = seed.data.length;
+                        initial = MemoryUtil.memAlloc(seed.length).put(seed).flip();
+                        savedBytes = seed.length;
                     }
                 }
             } catch (IOException e) {
@@ -245,6 +278,8 @@ public final class Pipelines {
     }
 
     private void save() {
+        // Shutdown may interrupt a cold compile. Keep the last complete file.
+        if (done.get() != PROGRAMS.size()) return;
         ByteBuffer data = null;
         try (var s = MemoryStack.stackPush()) {
             var size = s.callocPointer(1);
