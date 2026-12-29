@@ -196,7 +196,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     // Fire bounds and particle sprites can contribute even when there is
     // no committed surface. The optical pass must see the entire original ray.
     if(!shadow && !pairedGrass(material) &&
-            ((material&(SEALED|DYNAMIC))!=0u || (material&FIRE_KIND)==WICK)) {
+            ((material&DYNAMIC)!=0u || (material&(GLASS|SEALED))==SEALED || (material&FIRE_KIND)==WICK)) {
         needsFullTrace=true;
         return false;
     }

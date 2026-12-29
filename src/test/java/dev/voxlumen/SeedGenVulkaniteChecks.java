@@ -207,18 +207,33 @@ final class SeedGenVulkaniteChecks {
             throw new AssertionError("SR boat clipping must also work with no lights");
         tiles.plan(view.putInt(Frame.WATER_OFFSET, WaterPass.BOATS), Integer.MAX_VALUE);
         if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY))
-            throw new AssertionError("Shore needs a local water grid");
+            throw new AssertionError("Boat clipping alone has no water field");
         view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL);
-        for (int[] change : new int[][]{{92, 0}, {Frame.FLAGS_OFFSET, source | dev.voxlumen.View.RR_MODE_BIT},
-                {Frame.EFFECTS, lod | Frame.NO_ADAPTIVE}, {Frame.EFFECTS, 0}, {Frame.PATH_DEPTH_OFFSET, 1}}) {
-            int old = view.getInt(change[0]);
-            tiles.plan(view.putInt(change[0], change[1]), Integer.MAX_VALUE);
-            if ((view.getInt(Frame.FLAGS_OFFSET) & ~(source | dev.voxlumen.View.RR_MODE_BIT)) != 0)
-                throw new AssertionError("Invalid SR queue after transition at " + change[0]);
-            view.putInt(change[0], old);
+        int rr = source | dev.voxlumen.View.RR_MODE_BIT;
+        for (int i = 0; i < 5; i++) {
+            tiles.plan(view.putInt(Frame.FLAGS_OFFSET, rr), Integer.MAX_VALUE);
+            if (view.getInt(Frame.FLAGS_OFFSET) != (rr | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+                throw new AssertionError("RR must refresh every LOD input without native reuse");
         }
-        tiles.plan(view, 16 * 2560 * 1440 + 16);
-        if (view.getInt(Frame.FLAGS_OFFSET) != source) throw new AssertionError("Undersized SR queue");
+        for (int mode : new int[]{rr, source}) {
+            view.putInt(Frame.FLAGS_OFFSET, mode);
+            for (int field : new int[]{WaterPass.WIND, WaterPass.WAKES}) {
+                tiles.plan(view.putInt(Frame.WATER_OFFSET, field), Integer.MAX_VALUE);
+                if (view.getInt(Frame.FLAGS_OFFSET) != (mode | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+                    throw new AssertionError("Distant water must not require a sheet below the camera");
+            }
+            view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL);
+            for (int[] change : new int[][]{{92, 0}, {Frame.EFFECTS, lod | Frame.NO_ADAPTIVE},
+                    {Frame.EFFECTS, 0}, {Frame.PATH_DEPTH_OFFSET, 1}}) {
+                int old = view.getInt(change[0]);
+                tiles.plan(view.putInt(change[0], change[1]), Integer.MAX_VALUE);
+                if (view.getInt(Frame.FLAGS_OFFSET) != mode)
+                    throw new AssertionError("Invalid reconstruction queue after transition at " + change[0]);
+                view.putInt(change[0], old);
+            }
+            tiles.plan(view, 16 * 2560 * 1440 + 16);
+            if (view.getInt(Frame.FLAGS_OFFSET) != mode) throw new AssertionError("Undersized input queue");
+        }
     }
 
     private static void checkFootprint() {

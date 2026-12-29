@@ -64,7 +64,10 @@ final class NativeTiles {
         // At rest the native refresh pass already queues visible water.
         if((flags&REUSE)==0)flags|=AIR_PRIMARY;
         int water=view.getInt(Frame.WATER_OFFSET);
-        if((water&WaterPass.LOCAL)!=0 && (sr || (view.getFloat(Frame.VIEW_BYTES-4)==0 && (water&WaterPass.BOATS)==0)))
+        // A distant ocean still has a wave field when the 32x32 grid under
+        // the camera contains no water. Only native tile reuse needs that grid.
+        if(sr ? (water&(WaterPass.LOCAL|WaterPass.WIND|WaterPass.WAKES))!=0
+                : (water&(WaterPass.LOCAL|WaterPass.BOATS))==WaterPass.LOCAL && view.getFloat(Frame.VIEW_BYTES-4)==0)
             flags|=SHORE;
         return flags;
     }
@@ -79,21 +82,22 @@ final class NativeTiles {
             return;
         }
         int w=view.getInt(DIMENSIONS),h=view.getInt(DIMENSIONS+4);
+        boolean sr=view.getFloat(OLD_UPSCALING)!=0;
+        boolean rr=(flags&View.RR_MODE_BIT)!=0;
         // Indirect dispatch emits batches of 32 within the guaranteed X limit.
         if((view.getInt(Frame.EFFECTS)&Frame.NO_ADAPTIVE)!=0 || w<=0 || h<=0 ||
                 (long)Math.ceilDiv(w,8)*Math.ceilDiv(h,8)>65535L*32 ||
                 view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() ||
                 (flags&255)!=2 || view.getInt(Frame.PATH_DEPTH_OFFSET)<2 ||
-                (flags&View.RR_MODE_BIT)!=0 || view.getInt(Lightning.COUNT)!=0 ||
+                (rr && !sr) || view.getInt(Lightning.COUNT)!=0 ||
                 16L*w*h+16+metadataBytes(w,h)>maxStorage) {
             reset();
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;
         }
-        boolean sr=view.getFloat(OLD_UPSCALING)!=0;
         if(sr || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12)) {
-            // SR rebuilds its input-sized queue and shades every pixel every
-            // frame. Never let a spatial fallback index it at output size.
+            // Both SR and RR retrace the entire input grid. In particular RR
+            // uses the previous history as scratch and must never reuse tiles.
             reset();
             if(sr && (view.getInt(Frame.EFFECTS)&DistantTerrain.RAY_MESH)!=0)
                 flags=primary(view,flags,true);

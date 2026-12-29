@@ -107,6 +107,7 @@ public final class GpuSmoke {
              var accumulation = progressive ? new ProgressiveProbe(gpu) : null;
              var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater ? new WaterPass(gpu) : null;
              var marks = shore ? gpu.upload(ShoreProbe.META_BYTES, Gpu.COPY) : null;
+             var shoreInputs = shore ? gpu.upload(2*image.guides.bytes, Gpu.COPY) : null;
              var radiance = tiles || heat || storm || caustics || volumetric || emission || labPbr ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var shafts = caustics ? gpu.upload(WaterPass.pathBytes(image.input), Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
@@ -154,6 +155,7 @@ public final class GpuSmoke {
                 if (f == 0 && terrainLayer != null) terrainLayer.upload(gpu, cmd, textures);
                 Gpu.sync(cmd);
                 frame.start(cmd, stats, nrd || restir || gi || ao);
+                if (shore && f == ShoreProbe.RR) image.upscaler = new ShoreProbe.Input(image, shoreInputs);
                 View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
                 accel.begin();
                 int quads, opaque = 0;
@@ -344,7 +346,10 @@ public final class GpuSmoke {
                     Gpu.copy(cmd, liquid.field(), WaterPass.PATH_OFFSET, shafts, 0, shafts.bytes);
                 if (pipelines) PipelineProbe.copy(cmd, image, readback, f);
                 if (labPbr) Gpu.copy(cmd, image.samples, 0, relief, 0, relief.bytes);
-                if (shore && f >= 3) Gpu.copy(cmd, image.samples, image.exposureOffset + 16, marks, 0, marks.bytes);
+                if (shore && f >= ShoreProbe.RR) {
+                    Gpu.copy(cmd, image.samples, image.queueOffset, marks, 0, 16);
+                    Gpu.copy(cmd, image.samples, image.shoreOffset, marks, 16, 16);
+                } else if (shore && f >= 3) Gpu.copy(cmd, image.samples, image.exposureOffset + 16, marks, 0, marks.bytes);
                 if (progressive) accumulation.copy(cmd, image);
                 boolean fullImage = fullImage();
                 var copy = VkBufferImageCopy.calloc(fullImage ? 1 : 3, s);
@@ -412,7 +417,7 @@ public final class GpuSmoke {
                 if (portal) { portals.pixels(readback.mapped, f); continue; }
                 if (lamp) { TerrainProbe.lampPixels(readback.mapped, f); continue; }
                 if (tiles) { tileProbe.verify(frame, f, readback.mapped, radiance.mapped); continue; }
-                if (shore) { shoreProbe.verify(f, readback.mapped, marks.mapped); continue; }
+                if (shore) { shoreProbe.verify(f, readback.mapped, marks.mapped, shoreInputs.mapped); continue; }
                 if (vanillaWater) { VanillaWaterProbe.pixels(readback.mapped,f); continue; }
                 if (progressive) { accumulation.verify(frame, image, f, readback.mapped); continue; }
                 if (dof) {

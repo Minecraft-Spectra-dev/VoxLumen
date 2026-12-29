@@ -65,7 +65,8 @@ uint shadeAir(ivec2 pixel,uint index) {
     vec3 direct=vec3(0),response=vec3(0),weight=vec3(1);
     throughAir(pixel,0.,distanceToHit,visibility,direct,weight);
     uint packed=SKY_BIT;
-    float depth=scene.forwardFar.w,comparison=-1.,irradiance=0.;
+    bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+    float depth=scene.forwardFar.w,comparison=rr?0.:-1.,irradiance=0.,roughness=1.;
     uvec4 origin=uvec4(0);
     if(!found) {
         if(reachesSky(vec3(0),ray,scene.forwardFar.w))
@@ -87,8 +88,16 @@ uint shadeAir(ivec2 pixel,uint index) {
                                   : lodLamp(hit);
             direct+=response*fill;
             vec3 offset=p+hit.face*surfaceBias(p);
-            comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
-            irradiance*=hit.reliefSun;
+            // RR bypasses the PCF resolve. Share its sun query but include
+            // the actual incident light in the guide, exactly as directSun.
+            vec3 sun=sunVisibility(offset,n,false,!rr,SCENE_MASK,irradiance);
+            if(rr) {
+                direct+=response*(sunEnergy()*(irradiance*sun))*hit.reliefSun;
+                roughness=hit.lab.r>=0.?labRoughness(hit):.90;
+            } else {
+                comparison=shadowCode(sun);
+                irradiance*=hit.reliefSun;
+            }
             bool planar=hit.relief==0. && axisAligned(packed);
             bool defer=planar && scene.denseLighting!=0u;
             if(defer)packed|=LOCAL_MASK;
@@ -100,7 +109,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     }
     origins.data[index]=origin;
     uvec4 guide=primaryGuide(direct,response,packed);
-    guide.w=floatBitsToUint(irradiance);
+    guide.w=rr?packHalf2x16(vec2(0.,roughness)):floatBitsToUint(irradiance);
     guides.data[index]=guide;
     noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
     if((scene.water.x&WATER_SCATTER)!=0u && representative(pixel))

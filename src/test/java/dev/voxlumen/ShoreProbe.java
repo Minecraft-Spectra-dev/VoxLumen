@@ -1,21 +1,24 @@
 package dev.voxlumen;
 
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.vulkan.VkCommandBuffer;
 import java.nio.ByteBuffer;
 import static dev.voxlumen.Geometry.*;
 import static dev.voxlumen.StormProbe.quad;
 import static dev.voxlumen.WaterChecks.require;
+import static org.lwjgl.vulkan.VK12.*;
 
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,FRAMES=13,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,RR=13,FRAMES=RR+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
+    private final int[] referenceInput=new int[W*H*8];
     private int completed;
 
-    static boolean holding(int f) {return f==7 || f==8;}
+    static boolean holding(int f) {return f==7 || f==8 || f>=RR+2;}
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
     int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
@@ -23,7 +26,9 @@ final class ShoreProbe {
         var out=frame.dynamicUpload.mapped.clear();
         // A broad water sheet, a diffuse receiver and an object poking
         // out of the water. The submerged pane needs a second interface.
-        quad(out,0xff9bc8df,0,-99,-3.25f,-99,-99,-3.25f,4,99,-3.25f,4,99,-3.25f,-99);
+        boolean deep=f>=RR+2;
+        float floor=deep?-28:-3.25f;
+        quad(out,0xff9bc8df,0,-99,floor,-99,-99,floor,4,99,floor,4,99,floor,-99);
         quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,-1.25f,-96,-96,-1.25f,3,96,-1.25f,3,96,-1.25f,-96);
         quad(out,0xff4a8e69,240<<12,1,-3,-9,4,-3,-9,4,2,-9,1,2,-9);
         quad(out,0xff654abf,GLASS|(15<<GLASS_COLOR),-3,-3.2f,-5,-1,-3.2f,-5,-1,-1.6f,-5,-3,-1.6f,-5);
@@ -36,14 +41,16 @@ final class ShoreProbe {
 
         var view=frame.sceneUpload.mapped;
         view.putInt(160,17+phase).putFloat(Frame.VIEW_BYTES-56,(float)EYE.y);
-        view.putFloat(Volumetrics.LIGHT,1).putFloat(Volumetrics.LIGHT+12,1);
+        view.putFloat(Volumetrics.LIGHT,1).putFloat(Volumetrics.LIGHT+12,deep?0:1);
+        if(deep)view.putFloat(Frame.SUN_OFFSET+4,-.48f);
+        if(f>=RR)view.putFloat(176,.31f).putFloat(180,-.23f);
         View.writeShadows(view.position(Frame.SHADOW_OFFSET),67,100);
         view.position(Frame.HEADER);
         boolean changed=water.map.begin(EYE.x,EYE.y,EYE.z);
         if(changed)WaterChecks.patch(water.map,false,false);
         water.prepare(frame,EYE,size,8.+phase*.17,new Config.Water(true,105,100,100,2,100,85,125),
                 changed,true,false,null);
-        require(water.sun() && water.scatter(),"Inactive shore lighting");
+        require(water.sun()!=deep && water.scatter()!=deep,"Unexpected shore lighting");
         if(f>=11) {
             // Cut a dry opening through several water tiles, including a
             // mixed edge. The SR pass must agree with full optical clipping.
@@ -76,6 +83,7 @@ final class ShoreProbe {
         int flags=view.getInt(Frame.FLAGS_OFFSET);
         int expected=f<2 || f>=11?NativeTiles.AIR_PRIMARY:f==2?NativeTiles.SEED:NativeTiles.REUSE;
         require((flags&expected)!=0 && ((flags&NativeTiles.SHORE)!=0)==(f!=2),"Shore routing "+f);
+        if(f>=RR)require((flags&View.RR_MODE_BIT)!=0 && (flags&NativeTiles.TRACK)==0,"RR routing "+f);
         // Compare the same resolve and indirect work in both paths, with
         // fresh temporal samples and the same cached tile selection.
         if(!optimized(f))view.putInt(Frame.FLAGS_OFFSET,flags&~(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE));
@@ -83,12 +91,14 @@ final class ShoreProbe {
         frame.skyPeriod=tiles.skyPeriod();
     }
 
-    void verify(int f,ByteBuffer pixels,ByteBuffer marks) {
+    void verify(int f,ByteBuffer pixels,ByteBuffer marks,ByteBuffer inputs) {
         if(f==2)return;
         if(!optimized(f)) {
             pixels.asIntBuffer().get(reference);
+            if(f>=RR)inputs.asIntBuffer().get(referenceInput);
             return;
         }
+        if(f>=RR)verifyInput(f,inputs,marks);
         if(f>=4 && f<11) {
             // Full water hits include a positive depth. Only the specialized
             // path can produce a live water tile with zero depth metadata.
@@ -110,6 +120,66 @@ final class ShoreProbe {
             int color=pixels.getInt(4*((H/4)*W+W*7/10));
             require((color&255)>((color>>>8)&255)+50,"Held item disappeared over water");
         }
-        if(f==FRAMES-1)System.out.println("Shore PASS: "+6*W*H+" reference pixels, "+completed+" fully accelerated water tiles");
+        if(f==FRAMES-1)System.out.println("Shore PASS: "+8*W*H+" reference pixels, "+completed+" fully accelerated water tiles");
+    }
+
+    // Capture the two buffer inputs at the actual reconstruction boundary.
+    // Return failure to exercise the first-frame fallback as well, without NGX.
+    record Input(Kernels.Images image,Gpu.Buffer out) implements Upscaler {
+        public RenderSize input(){return image.input;}
+        public Backend backend(){return Backend.DLSS_RR;}
+        public int jitterPhases(){return 1;}
+        public boolean isRayReconstruction(){return true;}
+        public boolean available(){return true;}
+        public boolean active(){return false;}
+        public String label(){return "RR input probe";}
+        public StorageImage depthImage(){return null;}
+        public StorageImage motionImage(){return null;}
+        public void close(){}
+        public boolean record(VkCommandBuffer cmd,Frame frame,View view,boolean reset) {
+            int bytes=image.guides.bytes;
+            Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+            Gpu.copy(cmd,image.samples,0,out,0,bytes);
+            Gpu.copy(cmd,image.guides,0,out,bytes,bytes);
+            Gpu.barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+            return false;
+        }
+    }
+
+    private void verifyInput(int f,ByteBuffer input,ByteBuffer marks) {
+        int retry=marks.getInt(12),shore=marks.getInt(28);
+        require(shore>128 && retry<shore,"No substantial RR water work "+shore+" / "+retry);
+        int beds=0,longBeds=0,sky=0,wall=0,reflections=0;
+        for(int p=0;p<W*H;p++) {
+            int tag=input.getInt((W*H+p)*16+12),age=input.getInt(p*16+4)>>>16;
+            int packed=input.getInt(p*16+12);
+            if((tag>>>30)==3) {
+                if((age&0x8000)!=0) {
+                    beds++;
+                    if((tag&16383)>24*512)longBeds++;
+                }
+                if((age&32767)==(Float.floatToFloat16(65000)&65535))reflections++;
+            } else if((packed&(1<<24))!=0 && tag==0x3c000000 && age==0)sky++;
+            else if(tag==(Float.floatToFloat16(.9f)<<16) && age==0)wall++;
+            for(int lane=0;lane<8;lane++) {
+                int index=p*4+(lane&3)+(lane<4?0:W*H*4);
+                int a=referenceInput[index],b=input.getInt(index*4);
+                if(a==b)continue;
+                // A refracted distance can straddle a 1/512 block rounding boundary.
+                // Keep the guide type, upper fields and long-range encoding exact.
+                if(lane==7 && (a>>>30)==3 && (a>>>14)==(b>>>14)
+                        && Math.max(a&16383,b&16383)<=24*512 && Math.abs((a&16383)-(b&16383))==1)continue;
+                // Allow one FP16 step in light values, never in signed reflection age.
+                if((lane<2 || (lane>=4 && lane<=6)) && Math.abs((a&65535)-(b&65535))<=1
+                        && Math.abs((a>>>16)-(b>>>16))<=(lane==1?0:1))continue;
+                throw new AssertionError("RR input "+f+" at "+p%W+","+p/W+" lane "+lane+
+                        " full "+Integer.toHexString(a)+" split "+Integer.toHexString(b));
+            }
+        }
+        require(beds>1000 && reflections>1000 && sky>1000 && wall>100 && (f<RR+2 || longBeds>1000),
+                "Missing RR guides "+beds+" / "+reflections+" / "+sky+" / "+wall+" / "+longBeds);
+        System.out.printf("Shore RR %d: %d water tiles, %d retries, %d beds, %d long beds%n",f,shore,retry,beds,longBeds);
     }
 }

@@ -43,16 +43,19 @@ bool ordinary(Surface s) {
     return !s.animated && !labMirror(s) && labScatter(s)==0. && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
 }
 
-bool reflection(vec3 origin,vec3 d,float travel,float minT,uint index,out vec3 color) {
+bool reflection(vec3 origin,vec3 d,float travel,float minT,uint index,out vec3 color,out float distanceToHit) {
     Surface s;
     bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,false,travel,s);
     if(needsFullTrace)return false;
     found=lodReflection(origin,d,minT,found,s);
     if(!found) {
-        color=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,true):vec3(0);
+        bool sky=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel));
+        distanceToHit=sky?65000.:0.;
+        color=sky?skyLight(d,true,true):vec3(0);
         return true;
     }
     if(!ordinary(s))return false;
+    distanceToHit=s.distance;
     vec3 point=origin+d*s.distance;
     if(scene.oldForward.w>0. && scene.cloudShape.z>0. &&
             scene.cloudOrigin.z+point.y>=scene.cloudLayer.x)return false;
@@ -92,7 +95,8 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
     weight*=visibility;
     distantHaze(ray,0.,depth,direct,weight);
-    uint packed=encodeNormal(optical)|SPEC_BIT;
+    bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+    uint packed=(rr?0u:encodeNormal(optical))|SPEC_BIT;
     if(outline(p))packed|=EDGE_BIT;
     if((scene.water.x&RIPPLES)!=0u || farFoam>0.)
         aeration(p,optical,index,material.w,farFoam,direct,weight);
@@ -100,8 +104,12 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     float eps=interfaceOffset(p,n,depth,true);
     vec3 transmitted=transmittedRay(ray,n,optical,ETA);
     if(dot(transmitted,transmitted)<.01)return false;
+    // transmittedRay may have corrected the optical normal. RR keeps
+    // its full octahedral precision for wave motion and reprojection.
+    if(rr)packed|=encodeWaterNormal(optical);
     vec3 reflected;
-    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,index,reflected))return false;
+    float specDistance;
+    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,index,reflected,specDistance))return false;
     float f=fresnel(ray,transmitted,optical,ETA);
     direct+=weight*f*reflected;
     weight*=1.-f;
@@ -141,9 +149,20 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     }
     origins.data[index]=continuation;
     uvec4 guide=primaryGuide(direct,response,packed);
+    // Only the scattering integral is clipped. RR motion uses the actual
+    // transmitted length even when scattering is off. A negative specular
+    // distance (including -0) identifies a real first-interface bed.
+    float comparison=-1.;
+    if(rr) {
+        comparison=clamp(specDistance,0.,65000.);
+        if(found) {
+            wet.x=bed.distance;
+            comparison=-comparison;
+        }
+    }
     guide.w=waterGuide(wet,true,speed);
     guides.data[index]=guide;
-    noisy.data[index]=encodeSample(Sample(vec3(0),-1.,depth,packed));
+    noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
     // refresh.comp only uses depth on fully diffuse tiles. Water always
     // refreshes, so the low bits need no per-pixel distance reduction.
     if((scene.mode.z&CACHE_REUSE)!=0u)
