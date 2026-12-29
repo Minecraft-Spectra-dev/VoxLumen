@@ -104,6 +104,7 @@ public final class GpuSmoke {
              var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater ? new WaterPass(gpu) : null;
              var marks = shore ? gpu.upload(ShoreProbe.META_BYTES, Gpu.COPY) : null;
              var radiance = tiles || heat || storm || caustics || volumetric || emission || labPbr ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
+             var shafts = caustics ? gpu.upload(WaterPass.pathBytes(image.input), Gpu.COPY) : null;
              var probe = water ? new WaterProbe(gpu, w, h) : null;
              var portals = portal ? new PortalProbe() : null;
              var materialProbe = labPbr ? new LabPbrProbe() : null;
@@ -177,7 +178,8 @@ public final class GpuSmoke {
                     x = (float) -probe.eye.x; y = (float) -probe.eye.y; z = (float) -probe.eye.z;
                 } else if (caustics) {
                     var eye = CausticProbe.mesh(frame, f, liquid, size);
-                    quads = frame.dynamicUpload.mapped.position() / Geometry.QUAD;
+                    self = CausticProbe.actorCount(f);
+                    quads = frame.dynamicUpload.mapped.position() / Geometry.QUAD - self;
                     x = (float) -eye.x; y = (float) -eye.y; z = (float) -eye.z;
                 } else if (ice) {
                     quads = IceProbe.mesh(frame, f, liquid, size);
@@ -297,6 +299,8 @@ public final class GpuSmoke {
                     if (f >= TileProbe.PAN) Gpu.copy(cmd, image.samples, 0, radiance, 0, radiance.bytes);
                 } else if (radiance != null && (!heat || HeatProbe.switching(f))) Gpu.copy(cmd, image.guides, 0, radiance, 0, radiance.bytes);
                 if (water) probe.copy(cmd);
+                if (caustics && liquid.scatter())
+                    Gpu.copy(cmd, liquid.field(), WaterPass.PATH_OFFSET, shafts, 0, shafts.bytes);
                 if (labPbr) Gpu.copy(cmd, image.samples, 0, relief, 0, relief.bytes);
                 if (shore && f >= 3) Gpu.copy(cmd, image.samples, image.exposureOffset + 16, marks, 0, marks.bytes);
                 if (progressive) accumulation.copy(cmd, image);
@@ -365,7 +369,7 @@ public final class GpuSmoke {
                     else if (exposure) ExposureProbe.pixels(readback.mapped, f);
                     else if (lightning) LightningProbe.pixels(readback.mapped, f, mode);
                     else if (volumetric) VolumeProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
-                    else if (caustics) CausticProbe.pixels(readback.mapped, radiance.mapped, size, f, mode);
+                    else if (caustics) CausticProbe.pixels(readback.mapped, radiance.mapped, shafts.mapped, size, f, mode);
                     else StormProbe.pixels(readback.mapped, radiance.mapped, f, mode);
                     continue;
                 }

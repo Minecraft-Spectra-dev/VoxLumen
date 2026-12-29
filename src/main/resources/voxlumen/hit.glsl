@@ -373,11 +373,15 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // the back of a cave wall. A section shares one instance across solid,
     // cutout and refractive geometry, so instance-wide culling is unsafe.
     bool inspectShell=primary && mask==WORLD_MASK && spectatorView() && all(equal(p,vec3(0)));
-    rayQueryInitializeEXT(q,world,inspectShell?gl_RayFlagsNoOpaqueEXT:gl_RayFlagsNoneEXT,mask,p,minT,d,maxT);
+    // At the waterline a zero-distance hit can be rejected by the device.
+    // Start just behind the eye and keep all distances relative to the eye.
+    float backstep=minT==0.?BIAS:0.;
+    rayQueryInitializeEXT(q,world,inspectShell?gl_RayFlagsNoOpaqueEXT:gl_RayFlagsNoneEXT,
+                          mask,p-d*backstep,minT+.98*backstep,d,maxT+backstep);
     while (rayQueryProceedEXT(q)) {
         float candidate;
         Flame fire;
-        float t=rayQueryGetIntersectionTEXT(q,false);
+        float t=max(0.,rayQueryGetIntersectionTEXT(q,false)-backstep);
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
@@ -412,7 +416,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         }
     }
     bool found=rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
-    float limit=found?rayQueryGetIntersectionTEXT(q,true):maxT;
+    float limit=found?max(0.,rayQueryGetIntersectionTEXT(q,true)-backstep):maxT;
     hit.smoke=smokeDistance<limit?opacity:0.;
     hit.glow=vec4(0);
     hit.fireDepth=0.;

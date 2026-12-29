@@ -1,6 +1,17 @@
 // Both sentinels are outside the encoding of a normal and its surface flags.
 const uint AIR_PRIMARY=1u<<20, SHORE=1u<<21;
 const uint RETRY_PRIMARY=0xffffffffu, WATER_HIT=0xfffffffeu;
+// A primary ray aimed through the waterline can hit it before the normal
+// self-intersection bias. Keep the bias when looking away from the interface.
+float cameraMinT(vec3 ray) {
+    if((scene.water.x&LOCAL_WATER)==0u || !((scene.mode.w==IN_AIR && ray.y<0.) ||
+            (scene.mode.w==IN_WATER && ray.y>0.)))return BIAS;
+    ivec2 cell=ivec2(floor(scene.tide.xy));
+    int layer=openLayer(cell,scene.tide.z);
+    if(layer<0)return BIAS;
+    float delta=sea.columns[columnIndex(cell)][layer]-scene.tide.z;
+    return abs(delta)<=BIAS && delta*ray.y>=0.?0.:BIAS;
+}
 // Local, non-directional fill uses the baked corner occlusion of the
 // visible receiver. Optical paths attenuate the receiver's contribution
 // with the same Fresnel, absorption and tint as any other surface light.

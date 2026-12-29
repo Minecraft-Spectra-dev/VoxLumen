@@ -43,6 +43,15 @@ void main(){
     float depth=(surface-eye.y)/l.y+.5*dt;
     vec2 start=eye.xz+scene.tide.xy+.5*ds*d.xz+depth*l.xz;
     vec2 increment=ds*d.xz+dt*l.xz;
+    uint actors=(scene.water.x&NO_WORLD_ACTORS)==0u?4u:0u;
+    bool fine=sky && day && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u;
+    // Unresolved folds average towards unit irradiance across the step.
+    float detail=1.;
+    if(fine) {
+        vec2 width=increment*(sea.bands[1].z*4.8*FOCUS);
+        // A path through suspended particles sees a softer pattern than the bed.
+        detail=.36*inversesqrt(1.+.09*dot(width,width));
+    }
     // Both travel distances vary linearly. One exponential ratio covers the camera
     // path and the path to the sun even when the viewing ray is heading up.
     vec3 trans=extinctionOver(depth+.5*ds);
@@ -56,9 +65,20 @@ void main(){
         vec3 point=eye+d*(ds*(float(i)+.5));
         if(sky && day) {
             float t=max(0.,depth);
-            vec4 visible=sunAccess(start,top,t,vec3(0));
-            if(visible.a>0.)visible.rgb*=beamFilter(point,l,t,8u);
-            sum+=trans*(visible.rgb*apron(start));
+            float w=apron(start);
+            vec4 visible=w>0.?sunAccess(start,top,t,vec3(0)):vec4(0);
+            if(any(greaterThan(visible.rgb,vec3(0)))) {
+                vec3 entry=point+l*t;
+                uint below=actors|(visible.a>0.?8u:0u);
+                if(below!=0u)visible.rgb*=beamFilter(point,l,t,below);
+                if(actors!=0u && occludedMask(entry+l*.004,source,min(scene.forwardFar.w,64.),actors))
+                    visible.rgb=vec3(0);
+                // sunAccess already includes the broad wave flux. Only add the
+                // capillary modulation, in the receiver's coordinates and phase.
+                if(fine && any(greaterThan(visible.rgb,vec3(0))))
+                    visible.rgb*=caustics(start,top,t*l.y,l,length(point)*REDUCTION,w*detail);
+                sum+=trans*visible.rgb*(w*cloudTransmission(entry,source));
+            }
         } else if(sky) {
             // Moonlight follows the refracted segment and the sky segment.
             // No daylight cache is touched at night.
@@ -66,7 +86,8 @@ void main(){
             vec3 entry=point+l*t;
             vec3 visible=beamFilter(point,l,t,NO_OWNER,SCENE_MASK);
             if(any(greaterThan(visible,vec3(0))) && reachesSky(entry,source,min(130.,scene.forwardFar.w)))
-                sum+=trans*visible*beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
+                sum+=trans*visible*cloudTransmission(entry,source)*
+                     beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
         }
         if(lamps.count>0) {
             // Only reuse a sample within one block. Long rays and the final
@@ -85,9 +106,6 @@ void main(){
         depth+=dt;
     }
     vec3 scatter=local*ds*vec3(.032,.044,.047);
-    if(sky) {
-        vec3 entry=eye+l*max(0.,(surface-eye.y)/l.y);
-        scatter+=sum*ds*vec3(.092,.128,.133)*beamEnergy()*phase*sunStrength()*cloudTransmission(entry,source);
-    }
+    if(sky)scatter+=sum*ds*vec3(.092,.128,.133)*beamEnergy()*phase*sunStrength();
     sea.paths[id]=floatBitsToUint(vec4(scatter*scene.volumeLight.w,len));
 }

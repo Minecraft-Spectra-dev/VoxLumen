@@ -10,7 +10,10 @@ import static dev.voxlumen.WaterChecks.require;
 
 /** An untextured, stepped pool plus a uniform receiver viewed from below the surface. */
 final class CausticProbe {
-    private enum Shot { SHORE, MONO, OFF, LATER, PAUSED, LONG_WAVES, BELOW, SCROLL, REPEAT, STILL, FROZEN, SHADE, LOW_SUN, NIGHT }
+    private enum Shot {
+        SHORE, MONO, OFF, LATER, PAUSED, LONG_WAVES, BELOW, SCROLL, REPEAT, STILL, FROZEN, SHADE, LOW_SUN, NIGHT,
+        FLAT, SHALLOW, MOVING, HOLD, DEEP, ABOVE_LINE, ON_LINE, BELOW_LINE, ACTOR_ABOVE, ACTOR_BELOW, UNCOVERED
+    }
     static final int FRAMES=Shot.values().length;
     private static final int SAND=0xff9cc5da;
     private static long[] lit,moving;
@@ -33,8 +36,70 @@ final class CausticProbe {
         map.add(new WaterMap.Tile(columns,covers),offset-3,0,-4);
         map.finish();
     }
+    static int actorCount(int index) {
+        return switch(Shot.values()[index]) {
+            case ACTOR_ABOVE, ACTOR_BELOW -> 1;
+            default -> 0;
+        };
+    }
+
+    // Align the viewing direction with the sun. Over a short segment, fine
+    // folds on a white bed should also modulate the light just above it.
+    private static Vec3 shafts(Frame frame,Shot shot,WaterPass pass,RenderSize size) {
+        boolean crossing=shot.ordinal()>=Shot.ABOVE_LINE.ordinal();
+        double y=switch(shot) {
+            case ABOVE_LINE -> .01;
+            case ON_LINE -> 0;
+            case BELOW_LINE -> -.01;
+            case DEEP -> -10.6;
+            default -> -.62;
+        };
+        var eye=new Vec3(0,y,0);
+        float depth=shot==Shot.DEEP?11.06f:crossing?1.6f:.94f;
+        var b=frame.dynamicUpload.mapped.clear();
+        floor(b,-32,32,-32,32,-depth,-1,0);
+        floor(b,-32,32,-32,32,0,-1,GLASS|WATER);
+        // Actor geometry is eye-relative and excluded from both the static
+        // light cache and primary rays. Keep the cache hot when it moves.
+        if(actorCount(shot.ordinal())>0)
+            floor(b,-8,8,-8,8,shot==Shot.ACTOR_ABOVE?1.1f:.3f,-1,DYNAMIC);
+        var p=ProbeSettings.baseline();
+        p.setProperty("volumetricClouds","false");
+        p.setProperty("volumeDensity","0");
+        p.setProperty("volumeQuality","0");
+        p.setProperty("volumeWater","100");
+        p.setProperty("waterWaves","true");
+        p.setProperty("causticStrength",shot==Shot.FLAT?"0":"85");
+        p.setProperty("waveSpeed",shot==Shot.HOLD?"0":"100");
+        var cfg=Config.parse(p);
+        float tx=crossing?.2f:.26f;
+        var v=frame.sceneUpload.mapped;
+        v.putFloat(12,tx).putFloat(20,0).putFloat(24,-1).putFloat(28,tx*.5625f)
+            .putFloat(36,-1).putFloat(40,0).putFloat(96,0).putFloat(108,0)
+            .putFloat(112,0).putFloat(116,1).putFloat(120,0).putFloat(124,1)
+            .putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg))
+            .putInt(172,(y<0?CameraMedium.WATER:CameraMedium.AIR).ordinal())
+            .putLong(176,0).putLong(184,0).position(13*16);
+        double seconds=switch(shot) {
+            case FLAT, SHALLOW -> 8.+1./30;
+            case MOVING -> 8.+16./30;
+            case HOLD -> 8.6;
+            default -> 12.;
+        };
+        View.writeAtmosphere(v,eye,seconds,cfg,true);
+        v.position(Frame.HEADER);
+        if(shot==Shot.FLAT)pass.map.invalidate();
+        boolean changed=pass.map.begin(0,y,0);
+        if(changed)WaterChecks.patch(pass.map,false,false);
+        pass.prepare(frame,eye,size,seconds,cfg.water(),changed,true,y<0,null);
+        require(pass.scatter() && pass.sun(),"Missing water shaft pass "+shot);
+        if(actorCount(shot.ordinal())==0)
+            v.putInt(Frame.WATER_OFFSET,v.getInt(Frame.WATER_OFFSET)|WaterPass.NO_WORLD_ACTORS);
+        return eye;
+    }
     static Vec3 mesh(Frame frame,int index,WaterPass water,RenderSize size) {
         Shot shot=Shot.values()[index];
+        if(index>=Shot.FLAT.ordinal())return shafts(frame,shot,water,size);
         boolean below=index>=Shot.BELOW.ordinal();
         // Translate by an exact number of pixels across a four-block cache recenter.
         double eyeX=switch(shot){
@@ -98,10 +163,64 @@ final class CausticProbe {
         require(transmission>.8f && transmission<1,"Missing water path on white receiver");
         return Float.float16ToFloat(guides.getShort(16*i+2))/transmission;
     }
+    private static float[] flatLight,flatBed,previousLight,previousBed;
+    private static double atLine;
+    private static void checkShafts(Shot shot,ByteBuffer paths,ByteBuffer guides,RenderSize size) {
+        int scale=WaterPass.SCALE,w=Math.ceilDiv(size.width(),scale),h=Math.ceilDiv(size.height(),scale);
+        float[] water=new float[w*h],bed=new float[w*h];
+        double sum=0,xx=0,yy=0,xy=0;
+        boolean compare=shot==Shot.MOVING;
+        for(int i=0;i<water.length;i++) {
+            int x=Math.min(size.width()-1,i%w*scale+scale/2);
+            int y=Math.min(size.height()-1,i/w*scale+scale/2);
+            water[i]=paths.getFloat(16*i+4);
+            // A slanted camera ray crosses multiple folds. Project the whole
+            // segment vertically onto the bed under the overhead sun.
+            if(shot==Shot.FLAT || shot==Shot.SHALLOW || compare)for(int k=0;k<8;k++) {
+                double t=(k+.5)/8.;
+                int u=(int)Math.floor(size.width()*.5*(1-t)+(x+.5)*t);
+                int v=(int)Math.floor(size.height()*.5*(1-t)+(y+.5)*t);
+                bed[i]+=Float.float16ToFloat(guides.getShort(16*(v*size.width()+u)+2))*.125f;
+            }
+            require(paths.getFloat(16*i+12)>.25f && Float.isFinite(water[i]) && water[i]>=0,
+                    "Invalid water path "+shot);
+            sum+=water[i];
+            if(compare) {
+                // Divide out the view-dependent absorption of an unfocused ray.
+                double a=(water[i]-previousLight[i])/flatLight[i];
+                double b=(bed[i]-previousBed[i])/flatBed[i];
+                xx+=a*a;yy+=b*b;xy+=a*b;
+            }
+        }
+        double mean=sum/water.length;
+        System.out.printf("Water shafts %s | mean %.7f%n",shot,mean);
+        switch(shot) {
+            case FLAT -> {flatLight=water;flatBed=bed;require(mean>.001,"Unlit flat pool");}
+            case SHALLOW -> {previousLight=water;previousBed=bed;}
+            case MOVING -> {
+                double alignment=xy/Math.sqrt(xx*yy);
+                System.out.printf("  Moving wave and bed alignment %.4f%n",alignment);
+                require(alignment>.90 && xx/water.length>.002 && xx<yy,
+                        "Unsynchronized or amplified volumetric caustics");
+                previousLight=water;
+            }
+            case HOLD -> require(Arrays.equals(water,previousLight),"Frozen waves altered shafts");
+            case DEEP -> require(mean>.0001 && mean<.002,"Invalid deep shaft energy");
+            case ABOVE_LINE -> {atLine=mean;require(mean>.005,"Missing transmitted path");}
+            case ON_LINE, BELOW_LINE -> require(Math.abs(mean/atLine-1)<.06,"Shaft popped at waterline");
+            case ACTOR_ABOVE, ACTOR_BELOW -> require(mean<.00001,"Actor shadow missed "+shot);
+            case UNCOVERED -> require(mean>.002,"Cached actor shadow survived movement");
+            default -> throw new AssertionError(shot);
+        }
+    }
     // Inspect the linear lighting before tone mapping and NGX. A colored albedo or
     // the water's own absorption must not count as evidence of dispersion.
-    static void pixels(ByteBuffer src,ByteBuffer guides,RenderSize size,int f,Reconstruction mode) {
+    static void pixels(ByteBuffer src,ByteBuffer guides,ByteBuffer paths,RenderSize size,int f,Reconstruction mode) {
         Shot shot=Shot.values()[f];
+        if(f>=Shot.FLAT.ordinal()) {
+            checkShafts(shot,paths,guides,size);
+            return;
+        }
         if(shot.ordinal()<=Shot.LATER.ordinal() || shot==Shot.BELOW || shot==Shot.LONG_WAVES) {
             int[] data=new int[W*H];
             src.asIntBuffer().get(data);

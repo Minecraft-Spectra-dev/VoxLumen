@@ -251,7 +251,7 @@ void main() {
     bool foreground=handPixel(pixel);
     bool reflected=false;
     uint fireGuide=0u;
-    float travel=0,minT=BIAS;
+    float travel=0,minT=foreground?BIAS:cameraMinT(direction);
     float throughPane=0.;
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
@@ -273,7 +273,7 @@ void main() {
                 foreground=false;
                 origin=vec3(0);
                 medium=scene.mode.w;
-                minT=BIAS;
+                minT=cameraMinT(direction);
             }
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;

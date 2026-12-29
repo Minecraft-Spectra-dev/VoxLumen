@@ -137,7 +137,7 @@ void main() {
         noisy.data[index].w=RETRY_PRIMARY;
         if(handPixel(pixel) || (guides.data[index].w&(WET_GUIDE|WATER_SURFACE))!=(WET_GUIDE|WATER_SURFACE))return;
         Surface hit;
-        if(!traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit)
+        if(!traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),scene.forwardFar.w,true,false,hit)
                 || needsFullTrace || !openSurface(hit))return;
         face=vec4(hit.normal,hit.distance);
         material=waterMaterial(hit);

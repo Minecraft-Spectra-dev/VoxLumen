@@ -35,7 +35,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     if(handPixel(pixel))return RETRY_PRIMARY;
     vec3 ray=rayDirection(pixel);
     Surface hit;
-    bool found=traceSurface(vec3(0),ray,WORLD_MASK,BIAS,scene.forwardFar.w,true,false,hit);
+    bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),scene.forwardFar.w,true,false,hit);
     if(needsFullTrace)return RETRY_PRIMARY;
     if(found && (scene.mode.z&SHORE)!=0u && openSurface(hit)) {
         // The continuation slots are unused until the bed is shaded.
