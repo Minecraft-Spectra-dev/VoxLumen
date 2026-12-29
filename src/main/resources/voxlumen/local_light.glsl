@@ -65,12 +65,13 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
 
 vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool resampled) {
     if(id<0) return vec3(0);
-    vec4 emitter=scene.lights[id].centerPower;
-    vec3 color=scene.lights[id].color;
+    Emitter light=lightAt(id);
+    vec4 emitter=light.centerPower;
+    vec3 color=light.color;
     vec3 delta=emitter.xyz-p;
     float d2=dot(delta,delta);
     float energy=emitter.w*max(0,1-d2/225);
-    uint tag=scene.lights[id].tag;
+    uint tag=light.tag;
     uint mask=tag&63u;
     if(mask==0u) {
         float r=sqrt(max(d2,1e-8));
@@ -117,9 +118,9 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
 // One weighted reservoir per stratum. A selected emitter represents the
 // total incident power in its stratum, without assuming identical colors.
 // Keep the receiver normal, actual emitter visibility and soft shadow test.
-vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
+vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered,uvec2 range) {
     vec3 sum=vec3(0);
-    int count=int(scene.lightCount);
+    int count=int(range.y);
     uint h=(pixel*747796405u+2891336453u);
     h=((h>>((h>>28u)+4u))^h)*277803737u;
     int stepSize=(count+7)/8;
@@ -129,7 +130,8 @@ vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
         float total=0.,chosenWeight=0.;
         int chosen=-1;
         for(int i=first;i<min(first+stepSize,count);i++) {
-            Emitter light=scene.lights[i];
+            int id=lightId(range,i);
+            Emitter light=lightAt(id);
             vec3 diff=light.centerPower.xyz-p;
             float d2=dot(diff,diff);
             float cosine=dot(n,diff);
@@ -142,7 +144,7 @@ vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
             // Recycle the residual uniform deviate after the binary choice.
             float draw=phase*total;
             if(draw<w || chosen<0) {
-                chosen=i;
+                chosen=id;
                 chosenWeight=w;
                 phase=draw/w;
             }else phase=(draw-w)/max(total-w,1e-10);
@@ -153,19 +155,23 @@ vec3 gatherLights(vec3 p,vec3 n,uint pixel,uint rayMask,bool filtered) {
     return sum;
 }
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
-    int count=int(scene.lightCount);
-    if(count==0 || dot(p,p)>1600) return vec3(0);
-    if((scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32)) return gatherLights(p,n,pixel,rayMask,filtered);
+    if(scene.lightCount==0.) return vec3(0);
+    uvec2 range=lightRange(p);
+    int count=int(range.y);
+    if(count==0) return vec3(0);
+    if((scene.mode.z&CACHE_TILES)!=0u && count>=12 && (filtered || count>=32))
+        return gatherLights(p,n,pixel,rayMask,filtered,range);
     vec3 sum=vec3(0);
     for(int i=0;i<count;i++) {
-        vec4 source=scene.lights[i].centerPower;
+        int id=lightId(range,i);
+        vec4 source=lightAt(id).centerPower;
         vec3 diff=source.xyz-p;
         float d2=dot(diff,diff);
         float cosine=dot(n,diff);
         if(d2>=225 || cosine<=0) continue;
         float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
         if(w<.0001) continue;
-        sum+=illuminate(p,n,i,pixel+uint(i)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask,false);
+        sum+=illuminate(p,n,id,pixel+uint(id)*1307u,filtered && ((scene.mode.z&255u)!=0u || progressiveRendering()),rayMask,false);
     }
     return sum;
 }

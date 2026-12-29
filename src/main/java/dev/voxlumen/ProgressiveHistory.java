@@ -8,7 +8,7 @@ final class ProgressiveHistory {
     private final int[] lights = new int[Frame.LIGHTS * 8];
     private final float[] sky = new float[8];
     private float rain, thunder, fight;
-    private int revision, count, medium;
+    private int revision, count, medium, lightGrid;
     private boolean ready;
 
     boolean restart(ByteBuffer view, int currentRevision, boolean reset) {
@@ -16,6 +16,7 @@ final class ProgressiveHistory {
         int cameraMedium = view.getInt(Frame.FLAGS_OFFSET + 4);
         boolean flash = view.getInt(Lightning.COUNT) != 0;
         boolean changed = !ready || reset || flash || revision != currentRevision || count != n
+                || lightGrid != view.getInt(Frame.LIGHT_GRID + 12)
                 || cameraMedium != medium || view.getFloat(108) == 0
                 || Math.abs(view.getFloat(Frame.WEATHER_OFFSET) - rain) > .05f
                 || Math.abs(view.getFloat(Frame.WEATHER_OFFSET + 4) - thunder) > .05f
@@ -34,6 +35,7 @@ final class ProgressiveHistory {
         if (changed) {
             revision = currentRevision;
             count = n;
+            lightGrid = view.getInt(Frame.LIGHT_GRID + 12);
             medium = cameraMedium;
             rain = view.getFloat(Frame.WEATHER_OFFSET);
             thunder = view.getFloat(Frame.WEATHER_OFFSET + 4);

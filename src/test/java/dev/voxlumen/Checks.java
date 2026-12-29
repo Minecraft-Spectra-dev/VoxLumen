@@ -42,6 +42,7 @@ public final class Checks {
         testPipelineCache();
         testBuildInfo();
         testLightSet();
+        testLightGrid();
         testStateLights();
         testPortalLights();
         testView();
@@ -1401,6 +1402,86 @@ public final class Checks {
             check(Reconstruction.NATIVE.jitter(i, 2) == 0 && Reconstruction.NATIVE.jitter(i, 3) == 0, "Steady native camera");
         }
     }
+    private static void testLightGrid() {
+        var lights=new LightSet();
+        var data=ByteBuffer.allocate(Frame.SCENE_BYTES).order(ByteOrder.nativeOrder());
+        int start=Frame.HEADER+Frame.MAX_INSTANCES*16;
+        for(int turn=0;turn<3;turn++) {
+            lights.reset(1,-2049.25,64.5,1024);
+            data.position(start);
+            for(int i=0;i<80;i++)lights.add(new Geometry.Light(.5f,.5f,.5f,3,1,0,0,63),i%8,0,i/8);
+            if(turn!=2)lights.add(new Geometry.Light(.5f,.5f,.5f,4,0,1,0,31),-127,0,-96,41);
+            lights.write(data);
+            lights.append(data);
+            int table=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID);
+            int sources=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+4);
+            int indices=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+8);
+            check(sources==start && data.position()%16==0 && data.position()<=start+LightGrid.MAX_BYTES,"Light index boundaries");
+            // A negative-coordinate corner straddles three section planes. One remote
+            // source must reach all eight neighbors even with 80 closer emitters.
+            for(int x=-9;x<=-8;x++)for(int y=3;y<=4;y++)for(int z=-7;z<=-6;z++) {
+                int range=data.getInt(table+4*LightGrid.cell(x,y,z));
+                check((range&255)==(turn==2?0:1),"Stale or missing light at section seam");
+                if(turn==2)continue;
+                int id=Short.toUnsignedInt(data.getShort(indices+2*(range>>>8)));
+                check(id==80 && data.getFloat(sources+32*id)==-126.5f &&
+                        data.getInt(sources+32*id+28)==((41<<18)|31),"Light owner or remote position lost");
+            }
+        }
+        lights.reset();
+        lights.write(data);
+        check(data.getInt(Frame.LIGHT_GRID)==0 && data.getInt(Frame.LIGHT_GRID+12)==0,"Stale light grid");
+        testCrowdedLights(lights,data);
+    }
+    private static void testCrowdedLights(LightSet lights,ByteBuffer data) {
+        var red=new Geometry.Light(.5f,.5f,.5f,4,1,0,0,63);
+        var green=new Geometry.Light(.5f,.5f,.5f,4,0,1,0,63);
+        // Neighboring emitters intersect the cell but cannot reach its far corner.
+        lights.reset();
+        for(int i=0;i<128;i++) lights.add(red,23,i%16,i/16);
+        lights.add(green,1,1,1);
+        int[] ids=cellIds(lights,data,0);
+        check(ids.length==128 && Arrays.stream(ids).anyMatch(i->i==128),"Neighbor lights displaced a local lamp");
+
+        lights.reset();
+        lights.hand(red);
+        for(int z=0;z<16;z++) for(int x=0;x<16;x++) lights.add(green,x,0,z);
+        ids=cellIds(lights,data,0);
+        check(ids[0]==0 && ids[1]<=3 && ids[127]>253,"Held light or half the lava surface missing");
+
+        // A world above the global storage limit must still reach the last sparse section.
+        lights.reset();
+        var filled=new ArrayList<Geometry.Light>();
+        for(int i=0;i<4096;i++) filled.add(new Geometry.Light((i&15)+.5f,((i>>4)&15)+.5f,(i>>8)+.5f,3,1,0,0,63));
+        for(int k=0;k<9;k++) lights.section(filled,k*16,0,0,k);
+        lights.section(List.of(green),320,0,0,9);
+        ids=cellIds(lights,data,20);
+        int start=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+4);
+        check(ids.length==1 && data.getFloat(start+ids[0]*32)==320.5f &&
+                data.position()<=Frame.HEADER+LightGrid.MAX_BYTES,"Full grid lost a sparse section");
+
+        var history=new ProgressiveHistory();
+        data.putFloat(108,1);
+        for(int i=0;i<4;i++) {
+            lights.reset();
+            lights.hand(new Geometry.Light(i*.005f,0,0,3,1,1,1,0));
+            for(int k=0;k<70;k++) lights.add(red,k%10,0,k/10);
+            if(i!=3) lights.add(new Geometry.Light(.5f,.5f,.5f,4,0,1,0,i==2?62:63),128,0,0);
+            cellIds(lights,data,8);
+            check(history.restart(data,0,false)==(i!=1),"Grid history ignored a distant change or tiny hand movement");
+        }
+    }
+    private static int[] cellIds(LightSet lights,ByteBuffer data,int x) {
+        data.position(Frame.HEADER);
+        lights.write(data);
+        lights.append(data);
+        int table=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID);
+        int range=data.getInt(table+4*LightGrid.cell(x,0,0));
+        int start=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+8)+2*(range>>>8);
+        int[] ids=new int[range&255];
+        for(int i=0;i<ids.length;i++) ids[i]=Short.toUnsignedInt(data.getShort(start+2*i));
+        return ids;
+    }
     static void testLightSet() {
         var lights = new LightSet();
         var buffer = ByteBuffer.allocate(Frame.HEADER + 16).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
@@ -1628,7 +1709,7 @@ public final class Checks {
                     WaterPass.IMPULSES, WaterPass.HULLS, WaterPass.INPUT_BYTES, WaterPass.STATE_OFFSET, WaterPass.SURFACE_OFFSET, WaterPass.BEAM_OFFSET,
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
             if (ray) check(stride && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
-                    && offsets.contains(Frame.MATERIALS), "Vertex or scene ABI " + offsets);
+                    && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID), "Vertex or scene ABI " + offsets);
         }
     }
 }

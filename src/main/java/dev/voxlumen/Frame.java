@@ -22,8 +22,9 @@ final class Frame implements AutoCloseable {
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int MATERIALS=SPLASHES+444*4;
-    static final int HEADER=MATERIALS+Dynamic.TEXTURES*Long.BYTES;
-    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+PuddleMap.MAX_BYTES+SkyOcclusion.BYTES;
+    static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, HEADER=LIGHT_GRID+16;
+    static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+
+            PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES;
     SkyOcclusion skyOcclusion;
     final int[] readySections=new int[SkyOcclusion.AREA];
     static final int PATH_DEPTH_OFFSET = 10*16+4; // scene.mode.y

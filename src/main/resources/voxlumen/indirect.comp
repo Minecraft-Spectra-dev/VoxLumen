@@ -28,9 +28,11 @@ layout(push_constant) uniform Capture { uvec2 ao; } capture;
 
 bool directlySampled(uint owner,vec3 from) {
     if(owner==NO_OWNER) return false;
-    for(int i=0;i<int(scene.lightCount);i++) {
-        if((scene.lights[i].tag>>6)!=owner) continue;
-        vec3 delta=scene.lights[i].centerPower.xyz-from;
+    uvec2 range=lightRange(from);
+    for(int i=0;i<int(range.y);i++) {
+        Emitter light=lightAt(lightId(range,i));
+        if((light.tag>>6)!=owner) continue;
+        vec3 delta=light.centerPower.xyz-from;
         return dot(delta,delta)<225;
     }
     return false;
@@ -39,8 +41,9 @@ bool directlySampled(uint owner,vec3 from) {
 // Block entities have no terrain owner. Match the actual portal cell so
 // a full or empty light list cannot erase the first diffuse bounce.
 bool sampledEndPortal(vec3 point,vec3 from) {
-    for(int i=0;i<int(scene.lightCount);i++) {
-        vec3 center=scene.lights[i].centerPower.xyz;
+    uvec2 range=lightRange(from);
+    for(int i=0;i<int(range.y);i++) {
+        vec3 center=lightAt(lightId(range,i)).centerPower.xyz;
         if(any(greaterThan(abs(center-point),vec3(.501))))continue;
         vec3 delta=center-from;
         if(dot(delta,delta)<225.)return true;
@@ -245,7 +248,7 @@ bool samePlane(uvec2 base) {
     vec3 p=uintBitsToFloat(a.xyz);
     // Thin point-light shadows need the original receiver. Their direct
     // term shares this pass unless it has been deferred to local.comp.
-    if(scene.lightCount>0 && (a.w&PATH_DEFERRED)==0u && dot(p,p)<1600. && scene.shadow.z<.03)return false;
+    if(scene.lightCount>0 && (a.w&PATH_DEFERRED)==0u && scene.shadow.z<.03)return false;
     float maxDist2=refractedWater ? max(.00390625,min(.09,dot(p,p)*2e-5)) : .0036;
     float maxPlane=refractedWater ? .002 : .0008;
     for(int k=1;k<4;k++) {

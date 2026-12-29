@@ -9,7 +9,9 @@ final class LightingProbe {
     private static final int FILL_FIRST=SPECTATOR_SHADOW+1;
     static final int GLASS_FIRST=FILL_FIRST+FillProbe.FRAMES, OWNER_FIRST=GLASS_FIRST+GlassProbe.FRAMES;
     private static final int CAVE_FIRST=OWNER_FIRST+4;
-    static final int FRAMES=CAVE_FIRST+CaveProbe.FRAMES;
+    private enum Range { SINGLE, OFF, DENSE, OUTSIDE, CROWDED }
+    private static final int RANGE_FIRST=CAVE_FIRST+CaveProbe.FRAMES;
+    static final int FRAMES=RANGE_FIRST+Range.values().length;
     static int opaqueQuads(int f) {
         if(f>=CAVE_FIRST)return 1;
         if(f>=OWNER_FIRST)return f==OWNER_FIRST+1 ? 1 : 2;
@@ -60,6 +62,14 @@ final class LightingProbe {
     }
     static int mesh(Frame frame,int index) {
         selfCount=0;
+        if(index>=RANGE_FIRST) {
+            // Only the source can illuminate this receiver, fifty blocks from the camera.
+            var scene=frame.sceneUpload.mapped;
+            scene.putFloat(108,0).putFloat(140,0).putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,2|(1<<8));
+            shadows(scene,67,0);
+            quad(frame.dynamicUpload.mapped.clear(),-5,5,-50,-1,0);
+            return 1;
+        }
         if(index>=CAVE_FIRST)return CaveProbe.mesh(frame,index-CAVE_FIRST);
         if(index>=OWNER_FIRST) {
             var scene=frame.sceneUpload.mapped;
@@ -244,8 +254,35 @@ final class LightingProbe {
         lights.write(scene);
         return dst.position()/QUAD;
     }
+    static void rangeLights(ByteBuffer scene,int f) {
+        if(f<RANGE_FIRST)return;
+        var shot=Range.values()[f-RANGE_FIRST];
+        var lights=new LightSet();
+        // Face the near lights away from the wall. They activate deferred shading
+        // or fill the camera's light list without contributing to the measured pixel.
+        int count=shot==Range.CROWDED ? Frame.LIGHTS+8 : shot==Range.DENSE ? 8 : 0;
+        for(int i=0;i<count;i++)
+            lights.add(new Light(i%9-4,i/9-4,2,1,0,1,0,1<<5),0,0,0);
+        if(shot!=Range.OFF) {
+            // The wall and the lamp straddle z=-48. Moving the lamp another
+            // fourteen blocks toward the camera puts the wall outside its reach.
+            float z=shot==Range.OUTSIDE ? -33.5f : -47.5f;
+            lights.add(new Light(.5f,.5f,.5f,4,1,0,0,0),-.5f,-.5f,z-.5f,0);
+        }
+        lights.write(scene);
+        lights.append(scene);
+        if(shot==Range.DENSE)check(scene.getInt(Frame.VIEW_BYTES-8)!=0,"Missing deferred light coverage");
+    }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
     static void pixels(ByteBuffer b,int f) {
+        if(f>=RANGE_FIRST) {
+            var shot=Range.values()[f-RANGE_FIRST];
+            int center=b.getInt(4*(108*384+192)),r=center&255,g=center>>8&255;
+            System.out.printf("Distant lamp %s | red %d green %d%n",shot,r,g);
+            boolean dark=shot==Range.OFF || shot==Range.OUTSIDE;
+            check((dark ? r<5 : r>80) && g<5,"Distant lamp "+shot+" lost or leaked light");
+            return;
+        }
         if(f>=CAVE_FIRST){CaveProbe.pixels(b,f-CAVE_FIRST);return;}
         if(f>=OWNER_FIRST) {
             int lit=b.getInt(4*(108*384+192))&255;

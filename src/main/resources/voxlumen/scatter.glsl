@@ -10,6 +10,11 @@ vec3 beamEnergy() {
     return sunEnergy()*scene.volumeLight.x*(scene.sun.y<0.?2.6:1.);
 }
 
+int scatterStride(int count) {
+    int budget=scene.volumeGrid.z<=12u?4:6;
+    return count<=budget?1:count<=2*budget?2:count<=4*budget?4:count<=8*budget?8:16;
+}
+
 // The two words cover the 64 entries in Frame.LIGHTS. Keep nearby lamps
 // (including the held light) on every step. Rotate the remaining lights
 // across depth and neighboring rays without a frame-dependent selection.
@@ -28,27 +33,60 @@ Sources sourcesAlong(vec3 origin,vec3 d,float len) {
         if(r2<=1. || dot(source.xyz,source.xyz)<.1)s.nearby[id>>5]|=bit;
         s.count++;
     }
-    int budget=scene.volumeGrid.z<=12u?4:6;
     // Use power-of-two strides so an id can be selected with one bit mask.
     // A new, distant lamp cannot renumber the other candidates on this ray.
-    if(s.count>budget)s.stride=s.count<=2*budget?2:s.count<=4*budget?4:s.count<=8*budget?8:16;
+    s.stride=scatterStride(s.count);
     return s;
+}
+
+// LightGrid.PER_CELL is 128. Store cell slots in the mask, but always use the
+// full light id for the phase so crossing a cell boundary cannot rotate a lamp.
+uvec4 gridSources(uvec2 range,vec3 p,int phase,out int stride) {
+    uvec4 pending=uvec4(0);
+    int count=0;
+    for(int i=0;i<int(range.y);i++) {
+        int id=lightId(range,i);
+        vec4 source=lightAt(id).centerPower;
+        vec3 r=source.xyz-p;
+        float r2=dot(r,r);
+        if(source.w*(1.-r2/225.)<=.001*(.65+r2))continue;
+        count++;
+        // The final stride is a multiple of every prefix stride. Discard a
+        // distant lamp early only if no larger stride could select it either.
+        if(((id^phase)&(scatterStride(count)-1))==0 || r2<=1. || dot(source.xyz,source.xyz)<.1)
+            pending[i>>5]|=1u<<(i&31);
+    }
+    stride=scatterStride(count);
+    return pending;
 }
 
 vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int phase) {
     vec3 sum=vec3(0);
     int stride=sources.stride;
-    uvec2 batch=sources.mask;
-    if(stride>1) {
-        uint pattern=stride==2?0x55555555u:stride==4?0x11111111u:stride==8?0x01010101u:0x00010001u;
-        batch&=uvec2(pattern<<(phase&(stride-1)));
+    uvec2 range=uvec2(0);
+    uvec4 pending;
+#ifdef WATER_VOLUME_GRID
+    const bool grid=true;
+#else
+    bool grid=scene.lightGrid.x!=0u;
+#endif
+    if(grid) {
+        range=lightRange(p);
+        pending=gridSources(range,p,phase,stride);
+    } else {
+        uvec2 batch=sources.mask;
+        if(stride>1) {
+            uint pattern=stride==2?0x55555555u:stride==4?0x11111111u:stride==8?0x01010101u:0x00010001u;
+            batch&=uvec2(pattern<<(phase&(stride-1)));
+        }
+        pending=uvec4(batch|sources.nearby,0u,0u);
     }
-    uvec2 pending=batch|sources.nearby;
-    while(any(notEqual(pending,uvec2(0)))) {
-        int word=pending.x==0u?1:0;
+    while(any(notEqual(pending,uvec4(0)))) {
+        int word=pending.x!=0u?0:pending.y!=0u?1:pending.z!=0u?2:3;
         int bit=findLSB(pending[word]);
         pending[word]&=pending[word]-1u;
-        Emitter light=scene.lights[(word<<5)+bit];
+        int id=lightId(range,(word<<5)+bit);
+        Emitter light=lightAt(id);
         vec3 r=light.centerPower.xyz-p;
         float r2=dot(r,r);
         if(r2>=225.)continue;
@@ -60,7 +98,7 @@ vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int ph
         // Blend full sampling at short distances into interleaved sampling.
         // Each light still receives unit weight over one complete cycle.
         if(stride>1 && dot(light.centerPower.xyz,light.centerPower.xyz)>=.1) {
-            float weight=(batch[word]&(1u<<bit))!=0u?float(stride):0.;
+            float weight=((id^phase)&(stride-1))==0?float(stride):0.;
             power*=mix(1.,weight,smoothstep(.25,1.,r2));
             if(power==0.)continue;
         }

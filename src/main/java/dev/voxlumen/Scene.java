@@ -90,18 +90,19 @@ final class Scene implements AutoCloseable {
         for (var handle:visible) {
             var section=(TerrainSection)handle;
             if (resident.containsKey(section)) continue;
+            double d=distance(section,eye);
+            if(d>radius*radius)continue;
             var mesh=section.vl$mesh();
             if (mesh==null) continue;
             Geometry.Terrain terrain=mesh.vl$terrain(config.leafCulling());
             if (terrain==null) continue;
             if (terrain.quads()==0) {
                 long node=section.vl$node();
-                for(var light:terrain.lights()) lights.add(light,(float)((SectionPos.x(node)<<4)-eye.x),
-                        (float)((SectionPos.y(node)<<4)-eye.y),(float)((SectionPos.z(node)<<4)-eye.z));
+                lights.section(terrain.lights(),(float)((SectionPos.x(node)<<4)-eye.x),
+                        (float)((SectionPos.y(node)<<4)-eye.y),(float)((SectionPos.z(node)<<4)-eye.z),-1);
                 continue;
             }
-            double d=distance(section,eye);
-            if (d<=radius*radius)queue(section,mesh,terrain.forFire(config.volumetricFire()),d);
+            queue(section,mesh,terrain.forFire(config.volumetricFire()),d);
         }
         while (!pending.isEmpty()) buildList.add(pending.poll());
         Collections.reverse(buildList);
@@ -179,7 +180,7 @@ final class Scene implements AutoCloseable {
                           double seconds,WaterContacts.Snapshot events,Kernels kernels) {
         Vec3 eye=view.eye();
         accel.begin();
-        lights.reset(config.effects().portalGlow()*.01f);
+        lights.reset(config.effects().portalGlow()*.01f,eye.x,eye.y,eye.z);
         if(config.handLighting()) geometry.addLights(lights);
         int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
         int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)));
@@ -207,9 +208,7 @@ final class Scene implements AutoCloseable {
             if(rebuild)water.map.add(entry.water,bx,by,bz);
             float x=(float)(bx-eye.x),y=(float)(by-eye.y),z=(float)(bz-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);
-            if (Math.abs(x+8)<40 && Math.abs(y+8)<40 && Math.abs(z+8)<40) {
-                for(var light:entry.terrain.lights()) lights.add(light,x,y,z,frame.count()-1);
-            }
+            lights.section(entry.terrain.lights(),x,y,z,frame.count()-1);
         }
         lights.write(frame.sceneUpload.mapped);
         if(rebuild)water.map.finish();
@@ -242,6 +241,7 @@ final class Scene implements AutoCloseable {
             int wf=frame.sceneUpload.mapped.getInt(Frame.WATER_OFFSET)|WaterPass.NO_WORLD_ACTORS;
             frame.sceneUpload.mapped.putInt(Frame.WATER_OFFSET,wf);
         }
+        lights.append(frame.sceneUpload.mapped);
         frame.uploadScene(cmd,tiles);
         Accel.uploadsReady(cmd);
         Accel.bottomReady(cmd);

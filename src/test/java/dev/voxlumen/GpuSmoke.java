@@ -303,6 +303,7 @@ public final class GpuSmoke {
                 // Isolate the optical controls from probes with exact radiance or colour targets.
                 if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
                 if (shore) shoreProbe.schedule(frame, f);
+                if (lighting) LightingProbe.rangeLights(scene, f);
                 frame.uploadScene(cmd, tiles ? tileProbe.tiles : progressive ? accumulation.tiles : tileCache);
                 Accel.uploadsReady(cmd);
                 Accel.bottomReady(cmd);

@@ -33,7 +33,6 @@ void main() {
         uvec4 raw=noisy.data[first+uint(i&1)+uint(i>>1)*scene.dims.x];
         if((raw.w&LOCAL_MASK)!=LOCAL_MASK) continue;
         float depth=uintBitsToFloat(raw.z);
-        if(depth>=40.01) continue;
         activeMask|=1u<<i;
         pixels[i]=raw;
         vec3 pt=rayDirection(p)*depth;

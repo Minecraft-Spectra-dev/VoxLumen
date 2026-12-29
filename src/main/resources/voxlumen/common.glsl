@@ -51,8 +51,30 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     float splashPartial;
     uint puddleRadius, puddleStart; // chunk radius and first vec4 after instances / strike trees
     uvec2 materials[64]; // LabPBR device address for each albedo view, zero when absent
+    uvec4 lightGrid; // receiver table, light data and packed 16-bit index offsets in objects[]
     uvec4 objects[]; // vertex buffer device address (lo,hi), opaque quad count, possible opaque light owners
 } scene;
+
+uvec2 lightRange(vec3 p) {
+    if(scene.lightGrid.x==0u)return uvec2(0,uint(scene.lightCount));
+    vec3 phase=uintBitsToFloat(scene.objects[scene.lightGrid.x-1u].xyz);
+    uvec3 section=uvec3(ivec3(floor((p+phase)/16.)))&uvec3(63,31,63);
+    uint key=section.x|(section.y<<6)|(section.z<<11);
+    uint span=scene.objects[scene.lightGrid.x+(key>>2)][key&3u];
+    return uvec2(span>>8,span&255u);
+}
+int lightId(uvec2 range,int i) {
+    if(scene.lightGrid.x==0u)return i;
+    uint k=range.x+uint(i);
+    uint pair=scene.objects[scene.lightGrid.z+(k>>3)][(k>>1)&3u];
+    return int((pair>>((k&1u)*16u))&65535u);
+}
+Emitter lightAt(int id) {
+    if(scene.lightGrid.x==0u)return scene.lights[id];
+    uint start=scene.lightGrid.y+2u*uint(id);
+    uvec4 extra=scene.objects[start+1u];
+    return Emitter(uintBitsToFloat(scene.objects[start]),uintBitsToFloat(extra.xyz),extra.w);
+}
 
 // Binding 9. Keep the cached sky at a fixed address as the cloud maps resize.
 const ivec2 SKY_RES=ivec2(128,80);

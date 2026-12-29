@@ -57,7 +57,9 @@ void main(){
     vec3 trans=extinctionOver(depth+.5*ds);
     vec3 ratio=exp(-extinction*(ds+dt));
     vec3 sum=vec3(0),local=vec3(0),nearby=vec3(0);
-    Sources lamps=sourcesAlong(eye,d,span);
+    bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
+    Sources lamps=Sources(uvec2(0),uvec2(0),0,1);
+    if(!localGrid)lamps=sourcesAlong(eye,d,span);
     vec3 camera=extinctionOver(.5*ds),stepTrans=extinctionOver(ds);
     for(int i=0;i<samples;i++){
         // Converging light also lights the suspended medium en route to the floor.
@@ -89,7 +91,7 @@ void main(){
                 sum+=trans*visible*cloudTransmission(entry,source)*
                      beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
         }
-        if(lamps.count>0) {
+        if(lamps.count>0 || localGrid) {
             // Only reuse a sample within one block. Long rays and the final
             // unpaired sample still evaluate the midpoint of their own step.
             bool pair=ds<=.5;

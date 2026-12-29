@@ -88,7 +88,9 @@ void main() {
     float dark=scene.environmentGain.w>0. ? 1.-smoothstep(0.,4.,float((scene.effects>>4)&3u)) : 0.;
     float shaft=dark*11./(1.+2.*forwardScatter);
     bool celestial=any(greaterThan(beam,vec3(.00001)));
-    Sources sources=sourcesAlong(vec3(0),d,stop);
+    bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
+    Sources sources=Sources(uvec2(0),uvec2(0),0,1);
+    if(!localGrid)sources=sourcesAlong(vec3(0),d,stop);
     // Logarithmic boundaries put the most detail near hands and windows.
     // Store cumulative in-scattered radiance and optical depth, not the color
     // of a particular surface. The primary ray supplies the exact endpoints.
@@ -148,7 +150,7 @@ void main() {
             // Nearby area lights vary more slowly than narrow shafts. Share a
             // centered visibility sample across two substeps, with a different
             // phase in each neighboring column. Retain per-step attenuation.
-            if(sources.count>0 && depth<39.) {
+            if(sources.count>0 || localGrid) {
                 if((k&1)==0) {
                     float nextStep=stepLength*(1.+max(0.,(t+ds)*axis-25.)/14.);
                     if(celestial && previous.a<.02)nextStep*=.5;

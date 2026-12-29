@@ -10,7 +10,7 @@ final class NativeTiles {
     private static final int MEDIUM=Frame.MEDIUM_OFFSET;
     private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
     private final int[] last=new int[Weather.WATER_CLOCK/4];
-    private int age, revision, renderFlags, scatter, puddleRadius;
+    private int age, revision, renderFlags, scatter, puddleRadius, lightGrid;
     private float sunX, sunY, sunZ, windX, windZ, highX, highZ, phase;
     private int skyPeriod=8;
 
@@ -92,6 +92,9 @@ final class NativeTiles {
                 & unchanged(view,Frame.ORBIT+12,CLOUD)
                 & unchanged(view,CLOUD+8,Frame.VIEW_BYTES-16);
         int lightEnd=Frame.VIEW_BYTES+32*(int)view.getFloat(Frame.VIEW_BYTES-4);
+        int nextGrid=view.getInt(Frame.LIGHT_GRID+12);
+        same &= lightGrid==nextGrid;
+        lightGrid=nextGrid;
         same &= unchanged(view,Frame.VIEW_BYTES-8,lightEnd) & unchanged(view,WEATHER,WEATHER+8);
         boolean wet=view.getFloat(WEATHER+12)>0;
         same &= unchanged(view,WEATHER+12,wet?Weather.WATER_CLOCK:WEATHER+16);

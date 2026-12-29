@@ -83,7 +83,7 @@ final class HeldLights {
             if(center.lengthSquared()>.25f*.25f) center.normalize(.25f);
         }
         void addTo(LightSet lights) {
-            if(level>0) lights.add(BlockLights.source(name,level,center.x,center.y,center.z,0),0,0,0);
+            if(level>0) lights.hand(BlockLights.source(name,level,center.x,center.y,center.z,0));
         }
     }
 }

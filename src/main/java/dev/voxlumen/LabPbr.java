@@ -96,7 +96,7 @@ public final class LabPbr implements AutoCloseable {
     }
 
     boolean bind(Gpu gpu,VkCommandBuffer cmd,ByteBuffer scene,Map<Identifier,Integer> slots,ResourceProvider resources) {
-        for(int i=Frame.MATERIALS;i<Frame.HEADER;i+=8)scene.putLong(i,0);
+        for(int i=Frame.MATERIALS;i<Frame.LIGHT_GRID;i+=8)scene.putLong(i,0);
         if(!enabled)return false;
         boolean changed=false;
         for(var entry:slots.entrySet()) {
