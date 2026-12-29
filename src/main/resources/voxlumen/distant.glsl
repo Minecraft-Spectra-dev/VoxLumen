@@ -112,6 +112,7 @@ void lodContact(ivec2 c,ivec2 size,vec3 p,float z,float pixel,inout Surface hit)
         if(above<=bias || (lodData(lodTexel(q,true))&7u)==6u)continue;
         float occlusion=smoothstep(bias,bias+.5*pixel,min(gap,above))*(1.-smoothstep(.8,1.5,gap/reach));
         hit.reliefSun=min(hit.reliefSun,1.-occlusion*fade);
+        if(occlusion>=1.)break;
     }
 }
 
@@ -155,12 +156,14 @@ bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,bool found,inout Surface hit) {
     if(forward<=0.)return false;
     float t=z>0.?(z-dot(origin,scene.forwardFar.xyz))/forward:1.e9;
     if(t<=BIAS)return false;
-    vec4 texel=lodTexel(c,false);
-    bool water=z>0. && (lodData(texel)&7u)==6u;
-    if(found && !water && scene.distantMode!=SG_MATERIALS)return false;
-    if(!found && !reachesSky(origin,d,scene.forwardFar.w))return false;
+    vec4 texel=z>0.?lodTexel(c,false):vec4(0);
+    bool water=(lodData(texel)&7u)==6u;
     float sea;
-    if(!water && seaSurface(origin,d,found?min(t,hit.distance):t,sea)) {
+    bool recover=!water && seaSurface(origin,d,found?min(t,hit.distance):t,sea);
+    // Leave empty pixels to the background's existing sky test.
+    if(!recover && (z<=0. || (found && (!water || t+.2>=hit.distance))))return false;
+    if(!found && !reachesSky(origin,d,scene.forwardFar.w))return false;
+    if(recover) {
         // Use a nearby surface's biome tint when available. The recovered
         // surface continues through the normal wave, reflection and bed paths.
         vec4 tint=vec4(.25,.46,.89,62./255.);
@@ -179,7 +182,6 @@ bool lodCamera(ivec2 pixel,vec3 origin,vec3 d,bool found,inout Surface hit) {
         lodSurface(tint,p,d,sea,hit);
         return true;
     }
-    if(z<=0. || (found && (!water || t+.2>=hit.distance)))return false;
     vec3 surface=distantPoint(c,size,z);
     lodSurface(texel,surface,d,t,hit);
     // Fractional scaling can still leave the ray off centre. Re-intersect
@@ -224,7 +226,6 @@ bool lodReflection(vec3 p,vec3 d,float minT,bool found,inout Surface hit) {
         if(!lodProject(p+t*d,size,q))break;
         float z=lodZ(q,true);
         if(z<=0.)break;
-        vec3 b=distantPoint(q,size,z);
         float pixel=max(.02,2.*z*scene.upY.w/float(size.y));
         float gap=z-(z0+t*dz);
         if(!found && gap>pixel*2. && i<3) {
@@ -232,6 +233,7 @@ bool lodReflection(vec3 p,vec3 d,float minT,bool found,inout Surface hit) {
             t+=gap/dz;
             continue;
         }
+        vec3 b=distantPoint(q,size,z);
         vec4 texel=lodTexel(q,true);
         uint tag=lodData(texel)&7u;
         if(tag==6u || dot(b,b)<near*near)break;
@@ -264,7 +266,7 @@ bool lodReflection(vec3 p,vec3 d,float minT,bool found,inout Surface hit) {
 // The depth *behind* the water is projected along the transmitted direction.
 bool lodBed(vec3 p,vec3 d,float minT,float limit,bool found,inout Surface bed) {
     if(!lodOpaqueLayer() || limit<=minT || (scene.curve.x==0. && d.y>=-.01))return found;
-    if(found && dot(p+d*bed.distance,p+d*bed.distance)<scene.forwardFar.w*scene.forwardFar.w)return true;
+    if(found && (!bed.distant || dot(p+d*bed.distance,p+d*bed.distance)<scene.forwardFar.w*scene.forwardFar.w))return true;
     ivec2 size=lodSize(true);
     float t=found?bed.distance:0.;
     for(int i=0;i<3;i++) {

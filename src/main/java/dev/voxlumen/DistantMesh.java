@@ -14,10 +14,28 @@ final class DistantMesh implements AutoCloseable {
     private static final int MAX_QUADS = 65536;
     private final Accel.Reusable slot;
     private Gpu.Buffer vertices;
-    private int columns, rows;
+    private int columns, rows, sourceWidth, sourceHeight;
 
     DistantMesh(Accel accel) {
         slot = accel.new Reusable();
+    }
+
+    void sourceExtent(DistantTerrain.Layer layer) {
+        var depth = layer.hasOpaque() ? layer.opaqueDepth() : layer.depth();
+        sourceWidth = depth.getWidth(0);
+        sourceHeight = depth.getHeight(0);
+    }
+
+    // lod_mesh rejects centres inside the near sphere. A corner's depth
+    // can differ by span*z and its ray by at most the half-cell diagonal.
+    // Projecting that displacement onto a face only shortens it. Thus every
+    // point of either triangle stays outside this smaller, concentric sphere.
+    static float innerRadius(int w, int h, int columns, int rows, float tanX, float tanY, float near) {
+        if (w <= 0 || h <= 0 || tanX <= 0 || tanY <= 0) return 0;
+        double dx = 2.0 * tanX * Math.ceilDiv(w, 2 * columns) / w;
+        double dy = 2.0 * tanY * Math.ceilDiv(h, 2 * rows) / h;
+        double span = Math.min(.25, 24.0 * Math.min(tanX / columns, tanY / rows));
+        return (float) (near * Math.max(0, .999 - span - (1 + span) * Math.hypot(dx, dy)));
     }
 
     int plan(ByteBuffer scene) {
@@ -34,7 +52,9 @@ final class DistantMesh implements AutoCloseable {
         double scale = Math.min(.25, Math.sqrt((double) MAX_QUADS / width / height));
         columns = Math.clamp((int) (width * scale), 1, MAX_QUADS);
         rows = Math.clamp((int) (height * scale), 1, MAX_QUADS / columns);
-        scene.putFloat(Frame.LOD_SHIFT + 8, 1f / rows);
+        float inner = innerRadius(sourceWidth, sourceHeight, columns, rows,
+                scene.getFloat(12), scene.getFloat(28), scene.getFloat(44));
+        scene.putFloat(Frame.LOD_SHIFT + 8, 1f / rows).putFloat(Frame.LOD_SHIFT + 12, inner * inner);
         return columns * rows;
     }
 

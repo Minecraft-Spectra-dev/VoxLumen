@@ -2,6 +2,13 @@
 // material as the full-resolution camera layer. No block atlas lookup here.
 
 uint lodMask(uint mask) { return lodMesh() ? mask|LOD_MASK : mask; }
+// A segment with both endpoints inside the empty sphere cannot hit the
+// proxy. Keep the regular world and object masks for the entire segment.
+uint lodSegmentMask(uint mask,vec3 p,vec3 d,float limit) {
+    if(!lodMesh())return mask;
+    vec3 q=p+d*limit;
+    return max(dot(p,p),dot(q,q))<scene.lodShift.w ? mask : mask|LOD_MASK;
+}
 float lodReflectionRange(float travel) {
     return lodMesh() ? 8.e7 : max(.01,scene.forwardFar.w-travel);
 }

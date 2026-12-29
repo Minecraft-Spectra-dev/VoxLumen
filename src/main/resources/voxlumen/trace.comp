@@ -265,8 +265,8 @@ void main() {
             uint mask=reflected ? SCENE_MASK : WORLD_MASK;
             if(cameraRay && medium==IN_AIR)maxDist=cameraRange();
             if(!cameraRay && lodMesh()) {
-                mask|=LOD_MASK;
                 if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
+                mask=lodSegmentMask(mask,origin,direction,maxDist);
             }
             if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
                     true,true,underwater && top!=DRY,travel,hit);

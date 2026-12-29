@@ -455,22 +455,24 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     }
 #endif
     if (!found) return false;
-    Vertex a,b,c;
     uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
     uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
-    triangle(id,rayQueryGetIntersectionGeometryIndexEXT(q,true),prim,a,b,c);
 #ifdef LOD_PATHS
-    // The LOD BLAS has one opaque group. Its instance has a tagged count,
-    // so ordinary translucent groups keep their original vertex offsets.
+    // One opaque group, with the same material and footprint on every
+    // corner of a proxy quad. Neither triangle needs vertex interpolation.
     if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
-        vec4 material=unpackUnorm4x8(a.color);
+        Vertices verts=Vertices(scene.objects[id].xy);
+        uint base=(prim>>1)*4u;
+        vec4 material=unpackUnorm4x8(verts.v[base].color);
 #ifndef LOD_DIFFUSE
-        material=lodDetail(p+d*limit,material,a.u);
+        material=lodDetail(p+d*limit,material,verts.v[base].u);
 #endif
         lodSurface(material,p+d*limit,d,limit,hit);
         return true;
     }
 #endif
+    Vertex a,b,c;
+    triangle(id,rayQueryGetIntersectionGeometryIndexEXT(q,true),prim,a,b,c);
     vec2 bc=rayQueryGetIntersectionBarycentricsEXT(q,true);
     vec3 weights=vec3(1-bc.x-bc.y,bc);
     vec3 n=normalize(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)));

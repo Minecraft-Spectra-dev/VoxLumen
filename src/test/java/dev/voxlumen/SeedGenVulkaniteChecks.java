@@ -84,6 +84,7 @@ final class SeedGenVulkaniteChecks {
     static void run() throws ReflectiveOperationException {
         checkJitter();
         checkFootprint();
+        checkMeshBounds();
         float distance = DistantTerrain.nearRange(128, 98);
         if (distance < Math.hypot(128, 98) || distance > 182
                 || DistantTerrain.nearRange(128, 143) < Math.hypot(128, 143)
@@ -150,6 +151,26 @@ final class SeedGenVulkaniteChecks {
                     }
                 }
             }
+        }
+    }
+
+    private static void checkMeshBounds() {
+        if (DistantMesh.innerRadius(0, 0, 341, 192, 2, 1, 128) != 0)
+            throw new AssertionError("Unknown depth extent must keep every ray");
+        // Cover both halves of an odd cell. A coarser depth image can
+        // move a corner farther from its centre than the nominal spacing.
+        for (int w : new int[]{161, 960, 1919, 1920}) {
+            int h = w * 9 / 16;
+            float radius = DistantMesh.innerRadius(w, h, 341, 192, 2, 1, 128);
+            if (!(radius > 0 && radius < 128)) throw new AssertionError("Empty LOD interior");
+            double dx = 0, dy = 0;
+            for (int x = 0; x < 341; x++)
+                dx = Math.max(dx, 4.0 * Math.ceilDiv((x + 1) * w / 341 - x * w / 341, 2) / w);
+            for (int y = 0; y < 192; y++)
+                dy = Math.max(dy, 2.0 * Math.ceilDiv((y + 1) * h / 192 - y * h / 192, 2) / h);
+            double span = 24.0 / 192;
+            if (radius > 128 * (1 - span - (1 + span) * Math.hypot(dx, dy)))
+                throw new AssertionError("LOD bounds would cull a valid corner");
         }
     }
 

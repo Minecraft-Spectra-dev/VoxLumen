@@ -93,6 +93,7 @@ public final class DistantTerrain implements AutoCloseable {
 
     void write(Minecraft game, Layer layer, Frame frame, VkCommandBuffer cmd) {
         layer.write(frame.sceneUpload.mapped, game.level.getSeaLevel());
+        frame.distant.sourceExtent(layer);
         frame.sceneUpload.mapped.putFloat(Frame.LOD_SHIFT, shiftU).putFloat(Frame.LOD_SHIFT + 4, shiftV);
         if (layer.mode == SG_MATERIALS) vulkanite.writeTerrain(frame, cmd, game.options.getEffectiveRenderDistance());
         if (layer.mode == DH_MATERIALS) horizons.heights().write(frame, cmd);

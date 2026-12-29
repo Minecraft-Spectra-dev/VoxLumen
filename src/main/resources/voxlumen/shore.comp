@@ -99,7 +99,8 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 origin=p-n*eps,d=normalize(transmitted);
     float maxBed=waterHorizon(weight);
     Surface bed;
-    bool found=maxBed>eps*.25 && traceSurface(origin,d,lodMask(WORLD_MASK),eps*.25,maxBed,true,false,true,depth,bed);
+    uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
+    bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,bed);
     found=lodBed(origin,d,eps*.25,maxBed,found,bed);
     if(needsFullTrace || (found && !ordinary(bed)))return false;
     float top=scene.tide.z+p.y;

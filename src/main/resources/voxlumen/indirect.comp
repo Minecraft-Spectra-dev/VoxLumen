@@ -113,7 +113,8 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         Surface hit;
         bool trimWater=medium==IN_WATER && adaptiveWater();
         float limit=min(scene.forwardFar.w,trimWater ? (direction.y>.05?48.:28.) : 72.);
-        if(!traceSurface(origin,direction,lodMask(bounce==1u ? firstMask : SCENE_MASK),limit,hit)) {
+        uint mask=lodSegmentMask(bounce==1u ? firstMask : SCENE_MASK,origin,direction,limit);
+        if(!traceSurface(origin,direction,mask,limit,hit)) {
             // No exit through the surface within this path. A bounded
             // underwater miss is not an unoccluded source of skylight.
             if(medium==IN_ICE || medium==IN_WATER || !reachesSky(origin,direction,limit))break;
