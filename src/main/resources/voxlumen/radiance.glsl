@@ -92,7 +92,7 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     color+=vec3(1.04,1.26,1.74)*(clear*moon);
     float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
     if(visibility>0) color+=stars(d)*visibility*(1-moon);
-    vec4 c=cloudAt(d);
+    vec4 c=viewClouds(d,waterReflection);
     return color*(1-c.a)+c.rgb+lightningSky(d);
 }
 vec3 skyLight(vec3 d,bool primary,bool waterReflection) {

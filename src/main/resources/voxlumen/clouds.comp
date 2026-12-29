@@ -3,6 +3,13 @@
 #include "atmosphere.glsl"
 
 layout(set=0,binding=9,std430) writeonly buffer CloudMap { uvec2 pixels[]; } clouds;
+layout(push_constant) uniform CloudPass { int focusBase; } cloudPass;
+
+float angularWidth(vec3 d) {
+    if(cloudPass.focusBase==0)return 2.*dot(abs(d),vec3(1))/scene.cloudShape.z;
+    vec2 stepSize=2.*vec2(scene.rightX.w,scene.upY.w)/vec2(gl_NumWorkGroups.xy*gl_WorkGroupSize.xy);
+    return max(stepSize.x,stepSize.y)*dot(d,scene.forwardFar.xyz);
+}
 #include "block_clouds.glsl"
 #include "cloud_density.glsl"
 // A discharge illuminates the cloud from inside. March two intervals towards
@@ -60,7 +67,7 @@ vec4 lowerLayer(vec3 d) {
     // Project the angular texel footprint onto the cloud deck. CloudNoise's
     // first lobe has 5 cells per 4 units, then frequencies roughly double.
     // Fade erosion too fine for this direction before it aliases into squares.
-    float angular=2.*dot(abs(d),vec3(1))/scene.cloudShape.z;
+    float angular=angularWidth(d);
     float widthCells=angular*(start+.5*span)*scene.cloudShape.x;
     float limit=1.+log2(.4/max(1e-6,widthCells));
     float octaves=clamp(min(limit,mix(1.25,2.5,detail)-log2(max(.0001,footprint))),1.0,scene.cloudShape.y);
@@ -120,7 +127,8 @@ vec4 upperLayer(vec3 d) {
     vec3 entry=vec3(scene.highCloud.x,(y-base)/depth,scene.highCloud.y);
     vec3 dv=d*vec3(1./1800.,1./depth,1./1800.);
     float mass=0.;
-    float footprint=max(dt/900.,start*3./(1800.*scene.cloudShape.z));
+    float angle=cloudPass.focusBase==0 ? 3./scene.cloudShape.z : angularWidth(d);
+    float footprint=max(dt/900.,start*angle/1800.);
     for(int i=0;i<steps;i++)
         mass+=highDensity(entry+dv*(start+dt*(float(i)+.5)),footprint);
     if(mass<=0.) return vec4(0);
@@ -184,7 +192,7 @@ vec4 blockLayer(vec3 d) {
             // The angular footprint grows towards the corners of the octahedral map.
             // Keep the closest grazing sample and integrate a soft silhouette,
             // even if the ray just misses the rounded box.
-            float radius=clamp((t+.5)*dot(abs(d),vec3(1))*.81/scene.cloudShape.z,.002,.09);
+            float radius=clamp((t+.5)*angularWidth(d)*.405,.002,.09);
             float best=radius, nearest=t, surface=-1.;
             for(int j=0;j<16 && t<=end;j++) {
                 vec3 p=local+dir*t;
@@ -211,6 +219,11 @@ vec4 blockLayer(vec3 d) {
 }
 
 vec3 cloudDirection(vec2 uv,bool down) {
+    if(cloudPass.focusBase!=0) {
+        vec3 d=scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w);
+        if(abs(d.y)<1e-6)d.y=d.y<0.?-1e-6:1e-6;
+        return normalize(d);
+    }
     vec2 xz=vec2(uv.x+uv.y,uv.x-uv.y)*.5;
     float y=1.-abs(xz.x)-abs(xz.y);
     return normalize(vec3(xz.x,down?-y:y,xz.y));
@@ -219,34 +232,46 @@ vec3 cloudDirection(vec2 uv,bool down) {
 void main() {
     ivec2 id=ivec2(gl_GlobalInvocationID.xy);
     int side=int(scene.cloudShape.z);
-    // A half-sized dispatch refreshes one texel of each 2x2 group, including
-    // both hemispheres when inside the cloud layer. Keep full-resolution rays.
-    if(int(gl_NumWorkGroups.x*gl_WorkGroupSize.x)<side)
-        id=id*2+ivec2(scene.mode.x&1u,(scene.mode.x>>1u)&1u);
-    bool down=scene.cloudOrigin.z>=cloudCeiling() || id.y>=side;
-    vec2 uv=(vec2(id.x,id.y%side)+.5)*2.0/float(side)-1;
+    ivec2 size=ivec2(gl_NumWorkGroups.xy*gl_WorkGroupSize.xy);
+    int target;
+    bool down=false;
+    if(cloudPass.focusBase!=0) {
+        target=cloudPass.focusBase+id.y*size.x+id.x;
+    } else {
+        // Interleave updates only in the world-space map.
+        if(size.x<side)id=id*2+ivec2(scene.mode.x&1u,(scene.mode.x>>1u)&1u);
+        down=scene.cloudOrigin.z>=cloudCeiling() || id.y>=side;
+        target=CLOUD_BASE+id.y*side+id.x;
+        id.y%=side;
+        size=ivec2(side);
+    }
+    vec2 uv=(vec2(id)+.5)*2./vec2(size)-1.;
     vec4 c=vec4(0);
     if(scene.cloudProfile.z==3.) {
         // A rotated grid also covers silhouettes parallel to the world axes.
         // Keep sample positions fixed across temporal phases and reflections.
-        vec2 offset=vec2(.75,.25)/float(side);
+        vec2 offset=vec2(.75,.25);
         for(int i=0;i<4;i++) {
-            c+=.25*blockLayer(cloudDirection(uv+offset,down));
+            c+=.25*blockLayer(cloudDirection(uv+offset/vec2(size),down));
             offset=vec2(-offset.y,offset.x);
         }
     } else {
         vec3 d=cloudDirection(uv,down);
         c=lowerLayer(d);
         if(scene.highCloud.w>0.) {
-            // The upper deck may cast a shadow through a different low-cloud
-            // texel. Its opacity is needed even behind an opaque foreground.
+            // A zoom view can span both hemispheres. Composite in ray order.
             vec4 high=upperLayer(d);
-            vec3 rgb=down?high.rgb+c.rgb*(1.-high.a):c.rgb+high.rgb*(1.-c.a);
-            uint layers=packUnorm4x8(vec4(0.,0.,c.a,high.a));
-            clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(rgb.rg),
-                    packHalf2x16(vec2(rgb.b,0.))|layers);
-            return;
+            vec4 visible=d.y>0. ? c+high*(1.-c.a) : high+c*(1.-high.a);
+            if(cloudPass.focusBase==0) {
+                // Only the world map casts shadows. A high cloud behind
+                // opaque low clouds can shadow a different ground texel.
+                uint layers=packUnorm4x8(vec4(0.,0.,c.a,high.a));
+                clouds.pixels[target]=uvec2(packHalf2x16(visible.rg),
+                        packHalf2x16(vec2(visible.b,0.))|layers);
+                return;
+            }
+            c=visible;
         }
     }
-    clouds.pixels[CLOUD_BASE+id.y*side+id.x]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
+    clouds.pixels[target]=uvec2(packHalf2x16(c.rg),packHalf2x16(c.ba));
 }

@@ -6,28 +6,32 @@ vec4 cloudTexel(int id) {
     uvec2 c=clouds.pixels[id];
     return vec4(unpackHalf2x16(c.x),unpackHalf2x16(c.y));
 }
-// Only the two-deck cloud map uses separate UNORM8 opacities. Sky LUT
-// and air columns retain their original half-float layouts in this buffer.
-vec4 skyCloudTexel(int id) {
-    if(scene.highCloud.w<=0.)return cloudTexel(id);
+// Only world maps with two decks use separate UNORM8 opacities.
+// The zoom view retains its full half-float composite opacity.
+vec4 skyCloudTexel(int id,bool split) {
+    if(!split)return cloudTexel(id);
     uvec2 c=clouds.pixels[id];
     vec2 a=unpackUnorm4x8(c.y).zw;
     return vec4(unpackHalf2x16(c.x),unpackHalf2x16(c.y).x,a.x+a.y*(1.-a.x));
 }
-// Positive quadratic B-spline weights preserve premultiplied colour and
-// opacity, with a continuous slope across texels and no bright edge ringing.
+// Narrow the quadratic spline without negative lobes. The two outer weights
+// keep their difference (linear reproduction) and continuous slopes at seams.
 vec3 cloudWeights(float f) {
-    return vec3(.5*(1.-f)*(1.-f),.5+f*(1.-f),.5*f*f);
+    vec2 a=vec2(1.-f,f);
+    a*=a;
+    vec2 w=(.5*a*a)/(a.x+a.y);
+    return vec3(w.x,1.-w.x-w.y,w.y);
 }
-vec4 cloudSmooth(vec2 grid,int side,int offset) {
+vec4 cloudSmooth(vec2 grid,ivec2 size,int offset,bool split) {
     ivec2 center=ivec2(floor(grid));
     vec2 f=fract(grid);
     vec3 wx=cloudWeights(f.x),wy=cloudWeights(f.y);
-    ivec3 x=clamp(center.x+ivec3(-1,0,1),0,side-1);
+    ivec3 x=clamp(center.x+ivec3(-1,0,1),0,size.x-1);
     vec4 c=vec4(0);
     for(int i=0;i<3;i++) {
-        int row=CLOUD_BASE+offset+clamp(center.y+i-1,0,side-1)*side;
-        c+=wy[i]*(wx.x*skyCloudTexel(row+x.x)+wx.y*skyCloudTexel(row+x.y)+wx.z*skyCloudTexel(row+x.z));
+        int row=offset+clamp(center.y+i-1,0,size.y-1)*size.x;
+        c+=wy[i]*(wx.x*skyCloudTexel(row+x.x,split)+wx.y*skyCloudTexel(row+x.y,split)
+                +wx.z*skyCloudTexel(row+x.z,split));
     }
     return c;
 }
@@ -42,14 +46,42 @@ vec4 cloudAt(vec3 d) {
     if(side==0 || (d.y<=0 && y<=base) || (d.y>=0 && y>=top))return vec4(0);
     vec2 grid=cloudGrid(d,float(side));
     int offset=d.y<0 && y<top ? side*side : 0;
-    vec4 c=cloudSmooth(grid,side,offset);
+    bool split=scene.highCloud.w>0.;
+    vec4 c=cloudSmooth(grid,ivec2(side),CLOUD_BASE+offset,split);
     // Only blend hemispheres within a slab. In the gap, high clouds must
     // stay above the viewer and low clouds below, even near the horizon.
     float edge=abs(d.y)*float(side)*.5/max(1e-6,dot(abs(d),vec3(1)));
     bool inside=y>base && y<top && (y<base+scene.cloudLayer.y || y>scene.cloudProfile.x);
     if(inside && edge<1.)
-        c=mix(cloudSmooth(grid,side,side*side-offset),c,.5+.5*smoothstep(0.,1.,edge));
+        c=mix(cloudSmooth(grid,ivec2(side),CLOUD_BASE+side*side-offset,split),
+              c,.5+.5*smoothstep(0.,1.,edge));
     return c;
+}
+
+// The camera grid is unjittered. Project the actual ray once, including
+// its subpixel offset, and blend only where its angular footprint is finer.
+vec4 viewClouds(vec3 d,bool reflection) {
+    int side=int(scene.cloudShape.z);
+    float y=scene.cloudOrigin.z;
+    int maps=y>scene.cloudLayer.x && y<cloudCeiling() ? 2 : 1;
+    int base=CLOUD_BASE+maps*side*side;
+    int pixels=int(scene.volumeGrid.w)-base;
+    float f=dot(d,scene.forwardFar.xyz);
+    vec4 detail=vec4(0);
+    float weight=0.;
+    if(!reflection && side>0 && pixels>0 && f>0.) {
+        ivec2 size=ivec2(pixels/(side/2),side/2);
+        vec2 span=vec2(scene.rightX.w,scene.upY.w);
+        vec2 grid=(vec2(dot(d,scene.rightX.xyz),dot(d,scene.upY.xyz))/(f*span)*.5+.5)*vec2(size);
+        vec2 edge=min(grid,vec2(size)-grid);
+        float angle=max(span.x/float(size.x),span.y/float(size.y));
+        float ratio=dot(abs(d),vec3(1))/(float(side)*f*angle);
+        weight=(1.-smoothstep(.40,.625,max(span.y,.5*span.x)))*smoothstep(1.,1.55,ratio)
+                *smoothstep(0.,2.,min(edge.x,edge.y));
+        if(weight>0.)detail=cloudSmooth(grid,size,base,false);
+        if(weight>=1.)return detail;
+    }
+    return mix(cloudAt(d),detail,weight);
 }
 
 float deckAlpha(int id,bool upper) {

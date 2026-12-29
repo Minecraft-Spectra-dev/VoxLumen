@@ -675,9 +675,20 @@ final class Kernels implements AutoCloseable {
         }
         frame.mark(cmd, FrameStats.Stage.SKY);
         int stride = cloudHistory.stride(view, reset || replaced);
-        if (stride > 0) {
-            int span = (int) view.getFloat(CloudHistory.SIDE) / stride;
-            dispatch(cmd, clouds, span, span * CloudHistory.hemispheres(view));
+        int focusWidth = cloudHistory.focusUpdate(view, stride);
+        if (stride > 0 || focusWidth > 0) {
+            int side = (int) view.getFloat(CloudHistory.SIDE);
+            try (var s = MemoryStack.stackPush()) {
+                if (stride > 0) {
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0));
+                    dispatch(cmd, clouds, side / stride, side / stride * CloudHistory.hemispheres(view));
+                }
+                if (focusWidth > 0) {
+                    int offset = view.getInt(Volumetrics.GRID + 12) - focusWidth * (side / 2);
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(offset));
+                    dispatch(cmd, clouds, focusWidth, side / 2);
+                }
+            }
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.CLOUDS);

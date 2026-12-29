@@ -207,7 +207,7 @@ void distantHaze(vec3 d,float travel,float distance,inout vec3 direct,inout vec3
     float visibility=exp(-optical-air*(.0024*scene.weather.x+.0028*scene.weather.y));
     vec3 fog=skyLight(d,false);
     vec4 layer=vec4(0);
-    if(crossesClouds(d,travel,distance) && scene.orbit.w<1.)layer=cloudAt(d);
+    if(crossesClouds(d,travel,distance) && scene.orbit.w<1.)layer=viewClouds(d,false);
 #ifdef ORBITAL_SKY
     float y=scene.cloudOrigin.z;
     if(scene.orbit.w>0. && crossesClouds(d,travel,distance) && d.y<-.001) {

@@ -20,6 +20,13 @@ final class Volumetrics {
 
     // Called after the emitters and bolts are known, before uploading the frame.
     static void plan(ByteBuffer view,int maxStorage) {
+        planGrid(view,maxStorage);
+        int focus=CloudHistory.focusPixels(view);
+        if(focus>0 && 8*focus<=maxStorage-bytes(view))
+            view.putInt(GRID+12,view.getInt(GRID+12)+focus);
+    }
+
+    private static void planGrid(ByteBuffer view,int maxStorage) {
         view.putLong(GRID,0);
         int layers=view.getInt(GRID+8);
         boolean air=view.getFloat(AIR)>0 && layers>0;

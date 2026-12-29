@@ -369,6 +369,22 @@ public final class Checks {
         Volumetrics.plan(scene,1<<27);
         check(scene.getFloat(CloudHistory.SIDE)==448 && Volumetrics.bytes(scene)==8*(Volumetrics.SKY_PIXELS+448*448),
                 "Low resolution above a single layer with air disabled");
+        int baseBytes=Volumetrics.bytes(scene);
+        scene.putFloat(12,.6f).putFloat(28,.3375f);
+        Volumetrics.plan(scene,1<<27);
+        var history=new CloudHistory();
+        check(Volumetrics.bytes(scene)==baseBytes+8*400*224 && history.focusUpdate(scene,1)==400
+                && history.focusUpdate(scene,0)==0,"Cache a static magnified cloud view");
+        scene.putFloat(11*16,.25f);
+        check(history.focusUpdate(scene,0)==0 && history.focusUpdate(scene.putFloat(32,.3f),0)==400
+                && history.focusUpdate(scene.putFloat(28,.3f),0)==400 && history.focusUpdate(scene,2)==400,
+                "Refresh a projected cloud view on rotation, zoom and weather but not jitter");
+        Volumetrics.plan(scene,baseBytes);
+        check(Volumetrics.bytes(scene)==baseBytes && history.focusUpdate(scene,1)==0
+                && scene.getFloat(CloudHistory.SIDE)==448,"Preserve hemispheres under storage pressure");
+        scene.putFloat(12,1.7f).putFloat(28,1.f);
+        Volumetrics.plan(scene,1<<27);
+        check(Volumetrics.bytes(scene)==baseBytes,"Wide FOV uses the full sky alone");
         expectFailure(()->CloudHistory.fit(scene.putFloat(CloudHistory.SIDE,513),1<<27));
         p.setProperty("highClouds","true");
         p.setProperty("cartoonClouds","true");

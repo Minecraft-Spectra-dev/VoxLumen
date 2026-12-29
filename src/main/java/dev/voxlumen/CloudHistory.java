@@ -9,7 +9,8 @@ final class CloudHistory {
     private static final int MAX_SIDE=1344; // High quality at 150% of the 896-texel cap.
     private final float[] current=new float[25];
     private final float[][] last=new float[4][current.length];
-    private boolean ready,wasLit;
+    private boolean ready,wasLit,focused;
+    private final float[] projection=new float[11]; // Camera basis and both half-angle tangents.
 
     // Retain the small-viewport budget and add at most one quality step as
     // output height rises. Changing reconstruction scale must not resize the sky.
@@ -40,6 +41,35 @@ final class CloudHistory {
             scene.putFloat(SIDE,side);
         }
         return count*side*side;
+    }
+
+    // Zoom magnifies only the camera cone. Leave both hemispheres and
+    // the air grid intact and use spare storage for at most half a hemisphere.
+    static int focusPixels(ByteBuffer scene) {
+        int side=(int)scene.getFloat(SIDE);
+        float tanX=scene.getFloat(12),tanY=scene.getFloat(28);
+        if(side==0 || tanX<=0 || tanY<=0 || tanY>=.625f || tanX>=1.25f)return 0;
+        int height=side/2;
+        int w=scene.getInt(Frame.DIMENSIONS+8), h=scene.getInt(Frame.DIMENSIONS+12);
+        if(w<=0 || h<=0)return 0;
+        int width=Math.min(side,8*Math.ceilDiv(height*w,8*h));
+        return width*height;
+    }
+
+    // In contrast to the world-space map, a change of direction or FOV
+    // invalidates every projected ray. Never interleave old camera positions.
+    int focusUpdate(ByteBuffer scene,int stride) {
+        int side=(int)scene.getFloat(SIDE);
+        int extra=scene.getInt(Volumetrics.GRID+12)-Volumetrics.SKY_PIXELS-hemispheres(scene)*side*side;
+        if(side==0 || extra<=0) { focused=false; return 0; }
+        boolean changed=!focused || stride>0;
+        focused=true;
+        for(int i=0;i<projection.length;i++) {
+            float v=scene.getFloat(i*4);
+            changed|=projection[i]!=v;
+            projection[i]=v;
+        }
+        return changed ? extra/(side/2) : 0;
     }
 
     // The shader uses the frame number modulo four to select the same texels.
