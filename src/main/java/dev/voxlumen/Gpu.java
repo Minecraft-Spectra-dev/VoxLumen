@@ -160,7 +160,10 @@ public final class Gpu {
             return input.readAllBytes();
         }
     }
-    long pipeline(long layout,String name) { return pipeline(d,Pipelines.cache(d),layout,name); }
+    long pipeline(long layout,String name) {
+        long prepared = Pipelines.take(d,name);
+        return prepared != VK_NULL_HANDLE ? prepared : pipeline(d,Pipelines.cache(d),layout,name);
+    }
     static long pipeline(VkDevice d,long cache,long layout,String name) {
         try {
             byte[] bytes=program(name);

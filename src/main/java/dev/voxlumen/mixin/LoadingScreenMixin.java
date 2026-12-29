@@ -13,6 +13,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LevelLoadingScreen.class)
 abstract class LoadingScreenMixin extends Screen {
     protected LoadingScreenMixin(Component title) { super(title); }
+    // A replacement for the startup overlay can bypass its completion
+    // callback. Only defer automatic entry, never an explicit disconnect.
+    @Inject(method="tick",at=@At(value="INVOKE",
+            target="Lnet/minecraft/client/gui/screens/LevelLoadingScreen;onClose()V"),cancellable=true)
+    private void vl$waitForShaders(CallbackInfo ci) {
+        if (Pipelines.pending()) ci.cancel();
+    }
+
     @Inject(method="extractRenderState",at=@At("RETURN"))
     private void vl$shaderProgress(GuiGraphicsExtractor graphics,CallbackInfo ci) {
         var status=Pipelines.status();

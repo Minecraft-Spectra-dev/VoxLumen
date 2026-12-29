@@ -69,15 +69,30 @@ public final class Checks {
         System.out.println("PASS: " + transformed + " transformed client classes, " + n + " offline assertions.");
     }
     private static void testPipelineCache() {
-        byte[] shaders=new byte[32], other=new byte[32], data="driver data".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        other[5]=1;
-        byte[] file=Pipelines.encode(data,shaders);
-        check(Arrays.equals(Pipelines.decode(file,shaders),data),"Pipeline cache round trip");
-        check(Pipelines.decode(file,other)==null,"Pipeline cache from other shaders");
-        check(Pipelines.decode(Arrays.copyOf(file,file.length-1),shaders)==null && Pipelines.decode(new byte[0],shaders)==null,
-                "Truncated pipeline cache");
-        file[file.length-1]^=1;
-        check(Pipelines.decode(file,shaders)==null,"Damaged pipeline cache");
+        check(!Pipelines.pending() && Pipelines.status()==null, "No startup gate without a Vulkan worker");
+        try (var stack=MemoryStack.stackPush()) {
+            var device=VkPhysicalDeviceProperties.calloc(stack);
+            device.pipelineCacheUUID().put(0,(byte)17);
+            byte[] shaders=new byte[32], other=new byte[32];
+            other[5]=1;
+            byte[] data=ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(VkPipelineCacheHeaderVersionOne.SIZEOF).putInt(VK10.VK_PIPELINE_CACHE_HEADER_VERSION_ONE)
+                    .putInt(device.vendorID()).putInt(device.deviceID()).put(device.pipelineCacheUUID()).putInt(101).array();
+            byte[] file=Pipelines.encode(data,shaders);
+            var seed=Pipelines.decode(file,shaders,device);
+            check(seed.samePrograms() && Arrays.equals(seed.data(),data),"Pipeline cache round trip");
+            var previous=Pipelines.decode(file,other,device);
+            check(!previous.samePrograms() && Arrays.equals(previous.data(),data),"Reuse compatible driver data across shader builds");
+            check(Pipelines.decode(Arrays.copyOf(file,file.length-1),shaders,device)==null
+                    && Pipelines.decode(new byte[0],shaders,device)==null,"Truncated pipeline cache");
+            file[file.length-1]^=1;
+            check(Pipelines.decode(file,shaders,device)==null,"Damaged pipeline cache");
+            for (int at : new int[]{0,4,8,12,16}) {
+                data[at]^=1;
+                check(Pipelines.decode(Pipelines.encode(data,shaders),shaders,device)==null,"Incompatible Vulkan cache header");
+                data[at]^=1;
+            }
+        }
     }
     private static void testSkyOcclusion() {
         var field=new SkyOcclusion();

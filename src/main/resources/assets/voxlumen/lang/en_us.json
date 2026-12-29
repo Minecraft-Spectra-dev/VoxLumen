@@ -271,7 +271,7 @@
   "voxlumen.lib.dialog.pickerFailed": "Picker failed. Drop files or press Ctrl+V.",
   "voxlumen.lib.dialog.folderFailed": "Could not open .fabric/voxlumen/libs.",
   "voxlumen.lib.dialog.importedOne": "1 file imported",
-  "voxlumen.shaders.preparing": "Preparing ray tracing shaders (%s/%s). This takes a moment after installing or updating.",
+  "voxlumen.shaders.preparing": "Preparing ray tracing shaders (%s/%s)",
   "voxlumen.terrainMiB": "Terrain memory",
   "voxlumen.dynamicQuads": "Dynamic quad limit",
   "voxlumen.adaptiveRendering": "Adaptive sampling",

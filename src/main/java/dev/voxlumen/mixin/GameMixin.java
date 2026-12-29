@@ -44,7 +44,7 @@ abstract class GameMixin {
                             +(!caps.VK_KHR_acceleration_structure ? "\nVK_KHR_acceleration_structure" : "");
                 } else {
                     if (!Pipelines.ready(device)) {
-                        // Without a world frame the vanilla loading screen stays open.
+                        // Fallback for clients that bypass the normal startup overlay.
                         ((LevelBridge)level).vl$updateSections();
                         var status=Pipelines.status();
                         if (status!=null && minecraft.gui.screen()==null)
@@ -79,10 +79,11 @@ abstract class GameMixin {
                 target.getColorTexture(),new org.joml.Vector4f(0,0,0,1),target.getDepthTexture(),0);
     }
 
-    // Leave the resource loading screen its CPU time, then use the time spent in the menus.
-    @Inject(method="render",at=@At("RETURN"))
+    // The Vulkan device is ready here, before the initial resource reload
+    // and any title screen, Quick Play or server connection.
+    @Inject(method="<init>",at=@At("RETURN"))
     private void vl$prepareShaders(CallbackInfo ci) {
-        if (minecraft.gui.overlay()!=null || !(RenderSystem.getDevice() instanceof DeviceAccess front)
+        if (!(RenderSystem.getDevice() instanceof DeviceAccess front)
                 || !(front.vl$backend() instanceof VulkanDevice device)) return;
         var caps=device.vkDevice().getCapabilities();
         if (caps.VK_KHR_ray_query && caps.VK_KHR_acceleration_structure) Pipelines.start(device);

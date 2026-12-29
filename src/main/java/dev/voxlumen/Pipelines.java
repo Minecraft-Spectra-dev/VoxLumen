@@ -8,6 +8,7 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.*;
 import java.security.*;
 import java.util.List;
@@ -15,8 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.lwjgl.vulkan.VK12.*;
 
 /**
- * Compiles the world programs away from the render thread. A cold driver needs many seconds for
- * them. The finished programs live in a Vulkan pipeline cache, so creating them again is immediate.
+ * Prepare world pipelines on a worker, concurrently with the initial resource reload.
+ * The first renderer takes ownership of the handles. Later worlds use the Vulkan cache.
  */
 public final class Pipelines {
     /** The slowest program comes last, so the progress moves early on. */
@@ -31,6 +32,7 @@ public final class Pipelines {
     private final VkDevice d;
     private final Path file;
     private final AtomicInteger done = new AtomicInteger();
+    private final long[] handles = new long[PROGRAMS.size()];
     private final Thread worker;
     private volatile long cache;
     private volatile boolean cancelled, finished;
@@ -54,6 +56,7 @@ public final class Pipelines {
             new Gpu(device.vkDevice(), device.graphicsQueue().queueFamilyIndex(), null, null);
         } catch (UnsupportedOperationException unsupported) {
             // The renderer repeats this check when a world opens and tells the player why.
+            shutdown();
             var idle = new Pipelines(device.vkDevice(), null);
             idle.finished = true;
             current = idle;
@@ -66,13 +69,23 @@ public final class Pipelines {
         shutdown();
         var next = new Pipelines(device, file);
         current = next;
-        next.worker.start();
+        try {
+            next.worker.start();
+        } catch (RuntimeException unavailable) {
+            next.finished = true;
+            Config.LOG.warn("VoxLumen could not start the shader compiler", unavailable);
+        }
     }
 
     /** True once creating the renderer no longer has to wait for the shader compiler. */
     public static boolean ready(VulkanDevice device) {
         start(device);
         return current.finished;
+    }
+
+    public static boolean pending() {
+        var active = current;
+        return active != null && !active.finished;
     }
 
     static void await() throws InterruptedException {
@@ -87,6 +100,19 @@ public final class Pipelines {
         var active = current;
         return active == null || active.finished ? null
                 : Component.translatable("voxlumen.shaders.preparing", active.done.get(), PROGRAMS.size());
+    }
+
+    // Both this worker and Kernels use Kernels.pipelineLayout(). Only the
+    // named world programs have that layout. Upscalers and presentation
+    // create their pipelines with different layouts and never claim these.
+    static long take(VkDevice device, String name) {
+        var active = current;
+        if (active == null || active.d != device || !active.finished) return VK_NULL_HANDLE;
+        int i = PROGRAMS.indexOf(name);
+        if (i < 0) return VK_NULL_HANDLE;
+        long handle = active.handles[i];
+        active.handles[i] = VK_NULL_HANDLE;
+        return handle;
     }
 
     static long cache(VkDevice device) {
@@ -106,6 +132,8 @@ public final class Pipelines {
         }
         if (interrupted) Thread.currentThread().interrupt();
         current = null;
+        // Exiting from the title screen or during startup leaves unclaimed handles.
+        for (long handle : old.handles) if (handle != VK_NULL_HANDLE) vkDestroyPipeline(old.d, handle, null);
         if (old.cache == VK_NULL_HANDLE) return;
         // Upscaling and frame generation add their own programs after the first save.
         old.save();
@@ -120,7 +148,7 @@ public final class Pipelines {
             cache = open();
             descriptors = Kernels.descriptorLayout(d);
             layout = Kernels.pipelineLayout(d, descriptors);
-            for (var name : PROGRAMS) compile(layout, name);
+            for (int i = 0; i < PROGRAMS.size() && !cancelled; i++) compile(layout, i);
             if (!cancelled) {
                 save();
                 Config.LOG.info("VoxLumen prepared {} of {} shader programs in {} ms", done.get(), PROGRAMS.size(),
@@ -136,11 +164,10 @@ public final class Pipelines {
         }
     }
 
-    private void compile(long layout, String name) {
-        if (cancelled) return;
+    private void compile(long layout, int i) {
+        String name = PROGRAMS.get(i);
         try {
-            // Only the cached result is needed.
-            vkDestroyPipeline(d, Gpu.pipeline(d, cache, layout, name), null);
+            handles[i] = Gpu.pipeline(d, cache, layout, name);
             done.incrementAndGet();
         } catch (RuntimeException e) {
             Config.LOG.warn("VoxLumen could not prepare shader {}", name, e);
@@ -158,14 +185,27 @@ public final class Pipelines {
         return digest.digest();
     }
 
-    /** Drivers only check the header of cache data, so damaged content is rejected here. */
-    static byte[] decode(byte[] raw, byte[] programs) {
-        if (raw.length <= HEADER) return null;
+    record Seed(byte[] data, boolean samePrograms) {}
+
+    // This file is only a driver hint. Even after a shader edit, Vulkan can
+    // reuse unaffected entries when creating pipelines from the current SPIR-V.
+    static Seed decode(byte[] raw, byte[] programs, VkPhysicalDeviceProperties device) {
+        if (raw.length < HEADER + VkPipelineCacheHeaderVersionOne.SIZEOF || raw.length > MAX_BYTES) return null;
         var in = ByteBuffer.wrap(raw);
         if (in.getInt() != MAGIC) return null;
-        byte[] shaders = new byte[HASH], hash = new byte[HASH], data = new byte[raw.length - HEADER];
-        in.get(shaders).get(hash).get(data);
-        return MessageDigest.isEqual(shaders, programs) && MessageDigest.isEqual(hash, sha256().digest(data)) ? data : null;
+        byte[] shaders = new byte[HASH], hash = new byte[HASH];
+        in.get(shaders).get(hash);
+        boolean same = MessageDigest.isEqual(shaders, programs);
+        // Periodically shed stale entries rather than accumulating every past build.
+        if (!same && raw.length > MAX_BYTES / 2) return null;
+        var header = in.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if (header.getInt() != VkPipelineCacheHeaderVersionOne.SIZEOF
+                || header.getInt() != VK_PIPELINE_CACHE_HEADER_VERSION_ONE
+                || header.getInt() != device.vendorID() || header.getInt() != device.deviceID()
+                || !header.slice(16, VK_UUID_SIZE).equals(device.pipelineCacheUUID())) return null;
+        byte[] data = new byte[in.remaining()];
+        in.get(data);
+        return MessageDigest.isEqual(hash, sha256().digest(data)) ? new Seed(data, same) : null;
     }
 
     static byte[] encode(byte[] data, byte[] programs) {
@@ -174,19 +214,30 @@ public final class Pipelines {
     }
 
     private long open() {
-        byte[] data = null;
-        try {
-            if (Files.isRegularFile(file) && Files.size(file) <= MAX_BYTES) data = decode(Files.readAllBytes(file), programs);
-        } catch (IOException e) {
-            Config.LOG.warn("VoxLumen could not read {}", file, e);
-        }
-        ByteBuffer initial = data == null ? null : MemoryUtil.memAlloc(data.length).put(data).flip();
+        ByteBuffer initial = null;
         try (var s = MemoryStack.stackPush()) {
+            try {
+                if (Files.isRegularFile(file) && Files.size(file) <= MAX_BYTES) {
+                    var device = VkPhysicalDeviceProperties.malloc(s);
+                    vkGetPhysicalDeviceProperties(d.getPhysicalDevice(), device);
+                    var seed = decode(Files.readAllBytes(file), programs, device);
+                    if (seed != null) {
+                        initial = MemoryUtil.memAlloc(seed.data.length).put(seed.data).flip();
+                        if (seed.samePrograms) savedBytes = seed.data.length;
+                    }
+                }
+            } catch (IOException e) {
+                Config.LOG.warn("VoxLumen could not read {}", file, e);
+            }
             var out = s.callocLong(1);
-            // A driver ignores data written by another driver version or GPU.
-            Gpu.check(vkCreatePipelineCache(d, VkPipelineCacheCreateInfo.calloc(s).sType$Default().pInitialData(initial),
-                    null, out), "pipeline cache");
-            savedBytes = data == null ? 0 : data.length;
+            var info = VkPipelineCacheCreateInfo.calloc(s).sType$Default().pInitialData(initial);
+            int result = vkCreatePipelineCache(d, info, null, out);
+            if (result != VK_SUCCESS && initial != null) {
+                Config.LOG.warn("VoxLumen driver rejected its pipeline cache ({}), retrying without it", result);
+                savedBytes = 0;
+                result = vkCreatePipelineCache(d, info.pInitialData(null), null, out);
+            }
+            Gpu.check(result, "pipeline cache");
             return out.get(0);
         } finally {
             if (initial != null) MemoryUtil.memFree(initial);

@@ -10,7 +10,7 @@
     "BuilderMixin", "MeshMixin", "CompiledMixin", "RenderSectionMixin",
     "SectionLightsMixin", "ResultLightsMixin", "LightOnlyMixin", "ClientLevelMixin", "LightningBoltMixin",
     "RenderTypeAccess", "RenderSetupAccess", "BindingAccess", "FlameAccess", "DripAccess", "ParticleMixin", "ExtractorMixin", "CameraMediumMixin",
-    "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin", "LoadingScreenMixin",
+    "AnimationAccess", "FrameAccess", "SpriteMixin", "AtlasMixin", "VideoSettingsMixin", "LoadingOverlayMixin", "LoadingScreenMixin",
     "SurfaceMixin", "PresentQueueMixin", "QueueSubmitMixin", "MinecraftFpsMixin"
   ],
   "injectors": { "defaultRequire": 1 }
