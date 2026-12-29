@@ -153,6 +153,17 @@ final class SgHeightChecks {
             long page = cell(grid, -29_999_999 >> 5, 29_999_999 >> 5);
             if ((page & 255) != 25 || (page >>> 32) != (DistantHeights.MASK + 1) * 4 + 4 + 256 * 256 * 2)
                 throw new AssertionError("Late SGVK window retained the old page offset");
+            // An aligned root spans the entire window. A single finer tile
+            // must then split only its ancestors, including the last rows.
+            grid = lookup.updateWindow(-4096, 4096, false);
+            long root = (page & ~0xff00L) | 8 << 8;
+            if (cell(grid, -256, 0) != root || cell(grid, -1, 255) != root)
+                throw new AssertionError("Incomplete expansion of the SGVK shadow window");
+            late.edit(DistantHeights.key(-256, 0, 0))[0] = 80;
+            grid = lookup.updateWindow(-4096, 4096, late.rebuild());
+            if ((short) (cell(grid, -256, 0) >> 16) != 80 || (cell(grid, -255, 1) & 0xff00) != 0
+                    || (cell(grid, -249, 7) & 0xff00) != 2 << 8 || (cell(grid, -1, 255) & 0xff00) != 7 << 8)
+                throw new AssertionError("A finer caster changed neighbouring SGVK spans");
         }
     }
 

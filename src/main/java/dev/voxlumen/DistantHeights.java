@@ -187,6 +187,7 @@ final class DistantHeights implements AutoCloseable {
         // quadrants point to the same page. Preserve coarse skips at long
         // distances without crossing a finer child or an unloaded quadrant.
         private void coalesce(int x, int z) {
+            boolean deferred = false;
             for (int span = 2, level = 1; span <= SIDE; span *= 2, level++) {
                 int half = span / 2, down = half * SIDE;
                 for (int v = -z & (span - 1); v <= SIDE - span; v += span) {
@@ -195,9 +196,26 @@ final class DistantHeights implements AutoCloseable {
                         long p = scratch[at];
                         if (((p >>> 8) & 255) != level - 1 || scratch[at + half] != p
                                 || scratch[at + down] != p || scratch[at + down + half] != p) continue;
-                        for (int row = 0; row < span; row++, at += SIDE)
-                            Arrays.fill(scratch, at, at + span, p + 256);
+                        // Larger parents only inspect child origins. Finish 2x2 cells here
+                        // so isolated merges need no additional traversal.
+                        scratch[at] = p + 256;
+                        if (span == 2) scratch[at + 1] = scratch[at + SIDE] = scratch[at + SIDE + 1] = p + 256;
+                        else deferred = true;
                     }
+                }
+            }
+            if (!deferred) return;
+            // Expand each maximal square once, in row order. Its covered
+            // children inherit the larger span and skip the remaining rows.
+            for (int v = -z & 3; v <= SIDE - 4; v += 4) {
+                for (int u = -x & 3; u <= SIDE - 4;) {
+                    int at = 2 + v * SIDE + u;
+                    long p = scratch[at];
+                    int span = 1 << ((int) (p >>> 8) & 255);
+                    if (span >= 4 && ((v + z) & (span - 1)) == 0)
+                        for (int row = 0; row < span; row++, at += SIDE)
+                            Arrays.fill(scratch, at, at + span, p);
+                    u += Math.max(4, span);
                 }
             }
         }
