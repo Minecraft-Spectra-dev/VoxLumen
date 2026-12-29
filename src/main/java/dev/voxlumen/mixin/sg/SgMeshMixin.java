@@ -1,6 +1,12 @@
 package dev.voxlumen.mixin.sg;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import dev.voxlumen.SeedGenVulkanite;
 import dev.voxlumen.SgHeightApi;
 import dev.voxlumen.SgMaterials;
@@ -32,6 +38,21 @@ abstract class SgMeshMixin {
             index = 3, require = 0)
     private float vl$tileTransition(float clock) {
         return SgMaterials.transitionClock(clock);
+    }
+
+    // The direct model loop (four words per quad) binds the same arena
+    // for consecutive runs. Each setUniform dirties the full descriptor set.
+    // Keep the binding local to this list and preserve every indexed draw.
+    @WrapWithCondition(method = "drawList(Lcom/mojang/renderpearl/api/commands/RenderPass;Ljava/util/List;"
+            + "Lcom/mojang/renderpearl/api/buffers/GpuBuffer;[[II)V", require = 0,
+            at = @At(value = "INVOKE", ordinal = 2, target = "Lcom/mojang/renderpearl/api/commands/RenderPass;"
+                    + "setUniform(Ljava/lang/String;Lcom/mojang/renderpearl/api/buffers/GpuBuffer;)V"))
+    private boolean vl$bindQuads(RenderPass pass, String name, GpuBuffer buffer,
+                                 @Local(argsOnly = true) int words, @Share("vl$quads") LocalRef<GpuBuffer> previous) {
+        if (words != 4 || !"Quads".equals(name) || !SgMaterials.materialPass()) return true;
+        if (buffer != null && buffer == previous.get()) return false;
+        previous.set(buffer);
+        return true;
     }
 
     // The experimental water and model mesh programs bypass PipelineBuilder.
