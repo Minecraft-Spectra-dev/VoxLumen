@@ -176,7 +176,12 @@ final class Frame implements AutoCloseable {
         int id=count();
         if (id>=MAX_INSTANCES || sceneUpload.mapped.position()!=HEADER+id*16)
             throw new IllegalStateException("Instance table overflow or misaligned header");
-        if ((mask&16)!=0) sceneUpload.mapped.putInt(EFFECTS,sceneUpload.mapped.getInt(EFFECTS)|SELF_SHADOW);
+        if ((mask&16)!=0) {
+            sceneUpload.mapped.putInt(EFFECTS,sceneUpload.mapped.getInt(EFFECTS)|SELF_SHADOW);
+            // A hidden avatar has no static light owners. Distinguish its
+            // body from ordinary actors (all bits set) during ray queries.
+            opaqueOwners=0;
+        }
         Accel.writeInstance(instances.mapped,id,mask,blas.address,x,y,z);
         sceneUpload.mapped.putLong(vertices).putInt(opaque).putInt(opaqueOwners);
     }

@@ -242,6 +242,14 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     Vertex a,b,c;
     triangle(id,group,prim,a,b,c);
     bool grass=pairedGrass(a.material);
+#ifdef LOD_DIFFUSE
+    // A seated player's hands and legs can enclose a paddle or the deck.
+    // Let diffuse rays leave those boxes, preserving exterior shadows,
+    // occlusion from the entry faces and the player's reflection.
+    if(!shadow && (material&(DYNAMIC|WATER_BODY))==(DYNAMIC|WATER_BODY)
+            && scene.objects[id].w==0u && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
+        return false;
+#endif
     // A grate is a single outward-facing cutout shell. Testing its far
     // face a second time would close most holes, including in shadows.
     if(!grass && portal==GRATE && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
