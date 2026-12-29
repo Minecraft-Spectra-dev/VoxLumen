@@ -43,7 +43,7 @@ bool ordinary(Surface s) {
 
 bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
     Surface s;
-    bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,s);
+    bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,false,travel,s);
     if(needsFullTrace)return false;
     if(!found) {
         color=reachesSky(origin,d,max(.01,scene.forwardFar.w-travel))?skyLight(d,true,true):vec3(0);
@@ -98,7 +98,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 origin=p-n*eps,d=normalize(transmitted);
     float maxBed=waterHorizon(weight);
     Surface bed;
-    bool found=maxBed>eps*.25 && traceSurface(origin,d,lodMask(WORLD_MASK),eps*.25,maxBed,true,false,true,bed);
+    bool found=maxBed>eps*.25 && traceSurface(origin,d,lodMask(WORLD_MASK),eps*.25,maxBed,true,false,true,depth,bed);
     found=lodBed(origin,d,eps*.25,maxBed,found,bed);
     if(needsFullTrace || (found && !ordinary(bed)))return false;
     float top=scene.tide.z+p.y;

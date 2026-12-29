@@ -66,7 +66,7 @@ struct Surface {
 #endif
 };
 #ifdef LAB_PBR
-void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,inout vec2 uv,inout Surface hit);
+void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,float pixelWidth,inout vec2 uv,inout Surface hit);
 #endif
 const uint NO_OWNER=0x3ffffffu;
 #ifdef LOD_PATHS
@@ -371,7 +371,7 @@ float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
             ? limit : rayQueryGetIntersectionTEXT(q,true);
 }
 
-bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,bool waterSun,out Surface hit) {
+bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,bool waterSun,float travel,out Surface hit) {
     rayQueryEXT q;
     Flame front,back;
     front.entry=back.entry=maxT;
@@ -550,7 +550,19 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
             hit.waterline=abs(n.y)>.5?0.:float(fill)/63.-localY;
         }
     }
-    float footprint=32.0*scene.upY.w*hit.distance/float(scene.dims.y);
+    float pixelWidth=2.*scene.upY.w*hit.distance/float(scene.dims.y);
+    float footprint=16.*pixelWidth;
+    // A pixel subtends a solid angle proportional to cos(view)^3. Project
+    // that area onto the face, using the output grid of a working upscaler.
+    // Carry the cone through the interface instead of restarting at the bed.
+    // Negative travel denotes an independent diffuse bounce.
+    if(travel>=0. && (hit.flags&(DYNAMIC|GLASS|WATER|CUTOUT|ICE))==0u) {
+        float cosine=travel>0. ? dot(p,scene.forwardFar.xyz)/travel : dot(d,scene.forwardFar.xyz);
+        cosine=clamp(cosine,.125,1.);
+        float rows=scene.oldForward.w>0. ? float(scene.dims.w) : float(scene.dims.y);
+        pixelWidth=2.*scene.upY.w*(travel+hit.distance)*cosine*sqrt(cosine)/rows;
+        footprint=16.*pixelWidth*inversesqrt(max(.05,-dot(d,hit.face)));
+    }
     float lod=(hit.flags&DYNAMIC)!=0u ? 0.0 : clamp(log2(max(.6,footprint)),0.0,4.0);
     bool banner=(hit.flags&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|OVERLAY_MASK);
     vec4 tint=banner ? unpackUnorm4x8(a.color) :
@@ -569,7 +581,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     }
 #ifdef LAB_PBR
     if(!banner && !signInk(hit.flags) && !beaconBeam(hit.flags) && !nameLabel(hit.flags))
-        labSurface(a,b,c,d,primary,waterSun,uv,hit);
+        labSurface(a,b,c,d,primary,waterSun,pixelWidth,uv,hit);
 #endif
     vec4 albedo=(hit.flags&WATER)!=0u?tint:texel(hit.flags,uv,lod)*tint;
     if(beaconBeam(hit.flags)) {
@@ -611,11 +623,11 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     return true;
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,bool volumes,out Surface hit) {
-    return traceSurface(p,d,mask,minT,maxT,primary,volumes,false,hit);
+    return traceSurface(p,d,mask,minT,maxT,primary,volumes,false,0.,hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out Surface hit) {
-    return traceSurface(p,d,mask,minT,maxT,primary,true,false,hit);
+    return traceSurface(p,d,mask,minT,maxT,primary,true,false,0.,hit);
 }
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
-    return traceSurface(p,d,mask,BIAS,maxT,false,false,hit);
+    return traceSurface(p,d,mask,BIAS,maxT,false,false,false,-1.,hit);
 }

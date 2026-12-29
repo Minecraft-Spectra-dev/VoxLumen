@@ -130,7 +130,7 @@ bool labIntersect(LabMaps maps,LabGrid grid,bool linear,vec2 uv,vec2 travel,
 
 // Use the actual UV derivatives, including mirrored faces. V increases down
 // the PNG, matching the green channel of a DirectX normal map.
-void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,inout vec2 uv,inout Surface hit) {
+void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,float pixelWidth,inout vec2 uv,inout Surface hit) {
     uint slot=(hit.flags&DYNAMIC)!=0u?(hit.flags>>17)&127u:0u;
     if(slot>=64u || (hit.flags&(WATER|ICE|LAVA))!=0u || (hit.flags&PORTAL_KIND)==NETHER_PORTAL ||
        (hit.flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE))return;
@@ -157,7 +157,6 @@ void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,i
     vec3 e1=positionOf(b)-positionOf(a),e2=positionOf(c)-positionOf(a);
     float det=ab.x*ac.y-ab.y*ac.x;
     float facing=max(.00001,-dot(hit.face,ray));
-    float pixelWidth=2.*scene.upY.w*hit.distance/float(scene.dims.y);
     float footprint=pixelWidth;
     if(abs(det)>1e-12) {
         vec3 t=(e1*ac.y-e2*ab.y)/det;

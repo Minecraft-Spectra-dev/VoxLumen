@@ -104,7 +104,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,uint pixel,uint medium,float top,
     for(int hop=0;hop<5;hop++) {
         Surface s;
         bool wet=medium==IN_WATER;
-        bool found=traceSurface(p,d,lodMask(mask),minT,lodReflectionRange(travel),false,s);
+        bool found=traceSurface(p,d,lodMask(mask),minT,lodReflectionRange(travel),false,true,false,travel,s);
         accum+=atten*s.glow.rgb;
         atten*=1.-s.glow.a;
         if(scene.strikeCount!=0u && medium==IN_AIR)
@@ -266,7 +266,7 @@ void main() {
                 if(medium==IN_AIR)maxDist=lodReflectionRange(travel);
             }
             if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
-                    true,true,underwater && top!=DRY,hit);
+                    true,true,underwater && top!=DRY,travel,hit);
             else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
             if(!found && cameraRay && !underwater && !ice && lodCamera(pixel,origin,direction,hit)) {
                 found=true;
