@@ -12,7 +12,7 @@ import java.util.*;
 public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      FrameGen.Backend frameGen, int frameGenMultiplier, Reflex.Mode reflex,
                      int denoise, int samples, int bounces,
-                     int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean leafCulling,
+                     int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean stageDebug, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
                      boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava, boolean labPbr,
@@ -150,7 +150,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         return new Config(upscaler,mode,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
             number(p,"bounces",1,5),number(p,"sectionsPerFrame",1,32),
             number(p,"terrainMiB",128,4096),
-            number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"),
+            number(p,"dynamicQuads",1024,131072), enabled(p,"diagnostics"), enabled(p,"stageDebug"),
             enabled(p,"leafCulling"),
             enabled(p,"stainedGlassTexture"),
             enabled(p,"handLighting"),
@@ -239,6 +239,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     terrainMiB=%d
                     dynamicQuads=%d
                     diagnostics=%s
+                    stageDebug=%s
                     leafCulling=%s
                     stainedGlassTexture=%s
                     handLighting=%s
@@ -344,7 +345,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     blueGain=%d
                     """, upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,memoryMiB,dynamicQuads,
-                            diagnostics,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,labPbr,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,

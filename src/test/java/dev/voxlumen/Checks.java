@@ -816,6 +816,9 @@ public final class Checks {
         ao.setProperty("aoRadius","300");
         View.writeEffects(aoView.clear(),Config.parse(ao));
         check(aoView.getInt(0)==(base|(100<<16)|(250<<23)),"RTAO range overlaps material flags");
+        ao.setProperty("stageDebug","true");
+        View.writeEffects(aoView.clear(),Config.parse(ao));
+        check(aoView.getInt(0)==(base|(100<<16)|(250<<23)|Frame.STAGE_DEBUG), "Debug flag overlaps RTAO");
         for(String key:List.of("rtao","aoStrength","fillLightStrength","bounces")) {
             var disabled=cfg.properties();
             disabled.setProperty(key,key.equals("rtao")?"false":key.equals("bounces")?"1":"0");
@@ -889,7 +892,8 @@ public final class Checks {
         oldProfile.clear();
         oldProfile.setProperty("reconstruction", "BALANCED");
         check(Config.parse(oldProfile).upscaler() == Upscaler.Backend.DLSS, "Legacy preset-only profile");
-        check(!cfg.diagnostics() && cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
+        check(!cfg.stageDebug() && !cfg.diagnostics(), "Diagnostics default to off");
+        check(cfg.water().equals(new Config.Water(true,107,130,100,2,209,85,100)), "Wave defaults");
         var stillWater=new Properties();
         stillWater.setProperty("waterWaves","false");
         stillWater.setProperty("vanillaWater","true");
@@ -1013,7 +1017,7 @@ public final class Checks {
                 var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
                 int mult = 2 + (type.ordinal() % 3);
                 var reflex = Reflex.Mode.values()[type.ordinal() % Reflex.Mode.values().length];
-                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true,
+                var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, (type.ordinal() & 1) != 0,
@@ -1548,7 +1552,7 @@ public final class Checks {
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "indirect", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
                 "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
-                "upscale", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
+                "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_normals", "water_light", "water_focus", "water_filter", "water_volume")) {
             byte[] bytes;
             try (var stream = Checks.class.getResourceAsStream("/voxlumen/" + name + ".spv")) {
@@ -1603,6 +1607,7 @@ public final class Checks {
                 case "glare" -> Set.of(1, 4, 13);
                 case "exposure" -> Set.of(1, 4, 6, 8, 12);
                 case "upscale" -> Set.of(1, 4, 6, 7, 8, 13);
+                case "stage_debug" -> Set.of(1, 4, 6, 7, 8, 12);
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);

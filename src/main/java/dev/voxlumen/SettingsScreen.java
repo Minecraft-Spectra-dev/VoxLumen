@@ -61,11 +61,14 @@ public final class SettingsScreen extends OptionsSubScreen {
         return result;
     }
 
-    static Component text(String key, Object... args) {
+    static String fallback(String key, boolean chinese) {
         String full = "voxlumen." + key;
+        return (chinese ? ZH : EN).getOrDefault(full, EN.getOrDefault(full, key));
+    }
+
+    static Component text(String key, Object... args) {
         var lang = Minecraft.getInstance().getLanguageManager().getSelected();
-        String fallback = (lang.startsWith("zh_") ? ZH : EN).getOrDefault(full, EN.getOrDefault(full, key));
-        return Component.translatableWithFallback(full, fallback, args);
+        return Component.translatableWithFallback("voxlumen." + key, fallback(key, lang.startsWith("zh_")), args);
     }
     static Component hint(String key) { return text("hint." + key); }
     public static Component titleText() { return text("title"); }
@@ -357,6 +360,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("dynamicQuads", 1024, 131072, 1024, "");
                 toggle("leafCulling");
                 toggle("diagnostics");
+                toggle("stageDebug");
             }
             case "shadows" -> {
                 list.addHeader(text("section.shadowEdges"));

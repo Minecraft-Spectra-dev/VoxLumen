@@ -109,24 +109,27 @@ public final class PathRenderer implements AutoCloseable {
             previous = null;
         }
         var size = images.input;
+        if (config.stageDebug()) images.debugChinese = minecraft.getLanguageManager().getSelected().startsWith("zh_");
 
         // Async FG owns stable snapshots. A single-queue context references the upscaler's
         // depth and motion directly and must release its views before those images retire.
-        boolean fgChanged = config.frameGen() != lastFgRequest
+        // The full-screen motion and depth guides do not describe a tiled debug view.
+        var requestedFg = config.stageDebug() ? FrameGen.Backend.OFF : config.frameGen();
+        boolean fgChanged = requestedFg != lastFgRequest
                 || (frameGen != null && !frameGen.asyncCompute && images != previousImages)
                 || (frameGen != null && (frameGen.width != width || frameGen.height != height
                     || frameGen.renderW != size.width() || frameGen.renderH != size.height()))
-                || (frameGen == null && config.frameGen() != FrameGen.Backend.OFF && lastFgLibGen != libGen);
+                || (frameGen == null && requestedFg != FrameGen.Backend.OFF && lastFgLibGen != libGen);
         if (fgChanged) {
             retireFrameGen();
-            lastFgRequest = config.frameGen();
+            lastFgRequest = requestedFg;
             lastFgLibGen = libGen;
-            if (config.frameGen() != FrameGen.Backend.OFF) {
+            if (requestedFg != FrameGen.Backend.OFF) {
                 try {
-                    frameGen = new FrameGen.Session(gpu, config.frameGen(), width, height,
+                    frameGen = new FrameGen.Session(gpu, requestedFg, width, height,
                             size.width(), size.height(), VK_FORMAT_R8G8B8A8_UNORM);
                 } catch (java.io.IOException | RuntimeException | LinkageError e) {
-                    Config.LOG.warn("{} unavailable: {}", config.frameGen().label, e.toString());
+                    Config.LOG.warn("{} unavailable: {}", requestedFg.label, e.toString());
                 }
             }
         }
@@ -211,6 +214,7 @@ public final class PathRenderer implements AutoCloseable {
 
     private String fgModeLabel() {
         if (config.frameGen() == FrameGen.Backend.OFF) return "Off";
+        if (config.stageDebug()) return "Paused (stage debug)";
         if (frameGen == null || !frameGen.available()) return config.frameGen().label + " (unavailable)";
         int mult = Math.min(config.frameGenMultiplier(), frameGen.maxMultiFrame + 1);
         return frameGen.backend.label + " " + mult + "x";

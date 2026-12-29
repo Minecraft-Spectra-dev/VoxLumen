@@ -428,7 +428,7 @@ public final class MenuChecks {
                         "Unknown or duplicate setting " + prop + " on " + id);
             }
         }
-        require(widgets.size() == 107 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
+        require(widgets.size() == 108 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
@@ -440,7 +440,7 @@ public final class MenuChecks {
         }
         var bound = new HashSet<String>();
         for (var menu : menus) checkSchemaPage(menu.getAsJsonObject(), widgets, bound);
-        require(bound.size() == 107 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 108 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -578,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 11, 12, 10, 7, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {5, 12, 12, 10, 7, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -601,6 +601,7 @@ public final class MenuChecks {
                 require((saved.upscaler() == Upscaler.Backend.NATIVE) == (saved.reconstruction() == Reconstruction.NATIVE),
                         "Method and preset must agree");
                 require(saved.frameGen() != original.frameGen() && saved.reflex() != original.reflex(), "frame gen and reflex");
+                require(saved.stageDebug() != original.stageDebug(), "Render stage debug toggle");
                 if (saved.frameGen() == FrameGen.Backend.FSR_FG)
                     require(saved.frameGenMultiplier()==2, "FSR multiplier fixed to 2");
                 if (saved.frameGen() == FrameGen.Backend.DLSS_FG)
@@ -747,7 +748,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 107 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 108 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

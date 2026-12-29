@@ -13,6 +13,7 @@ final class Kernels implements AutoCloseable {
     private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive;
+    private long stageDebug;
     private long autofocus, dofReduce, dofBlur, dofFinish;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
@@ -186,12 +187,32 @@ final class Kernels implements AutoCloseable {
         final long libraryGeneration;
         Upscaler upscaler;
         private NativeGuides nativeGuides;
+        private StageDebug debug;
+        boolean debugChinese;
+        private boolean debugFailed;
         private Nrd nrd;
         final DirectReservoirs direct;
         final IndirectReservoirs gi;
         private int failedDenoiser, activeDenoiser = -1;
 
         int denoiser() { return activeDenoiser; }
+
+        private void planDebug(boolean enabled) {
+            if (!enabled) {
+                if (debug != null) gpu.later(debug::close);
+                debug = null;
+                debugFailed = false;
+            } else if (!debugFailed && (debug == null || debug.chinese != debugChinese)) {
+                try {
+                    if (stageDebug == 0) stageDebug = gpu.pipeline(layout, "stage_debug");
+                    if (debug == null) debug = new StageDebug(gpu, width, height, input, debugChinese);
+                    else debug.updateLabels(gpu, debugChinese);
+                } catch (RuntimeException | LinkageError ex) {
+                    debugFailed = true;
+                    Config.LOG.warn("Render stage view unavailable, keeping the full image", ex);
+                }
+            }
+        }
 
         String denoiserName() {
             if (isRayReconstruction()) return "DLSS-RR";
@@ -480,6 +501,7 @@ final class Kernels implements AutoCloseable {
             direct.close();
             gi.close();
             if (nativeGuides != null) nativeGuides.close();
+            if (debug != null) debug.close();
             samples.close();
             guides.close();
             historyA.close();
@@ -608,6 +630,7 @@ final class Kernels implements AutoCloseable {
             if (old != null) gpu.later(old::close);
         }
         boolean bounce = view.getInt(Frame.PATH_DEPTH_OFFSET) > 1;
+        images.planDebug((view.getInt(Frame.EFFECTS) & Frame.STAGE_DEBUG) != 0);
         images.planDenoiser(view, bounce, reset, now);
         images.direct.plan(view, reset);
         int radius = (int) view.getFloat(Frame.WEATHER_OFFSET + 12);
@@ -680,6 +703,10 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.TRACE);
         long indirectProgram = images.gi.program(layout, view, indirect);
         if (bounce) {
+            try (var s = MemoryStack.stackPush()) {
+                long ao = images.debug == null ? 0 : images.debug.aoAddress();
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(ao));
+            }
             paths(cmd, indirectProgram, images, reuse);
             next(cmd);
         }
@@ -753,9 +780,15 @@ final class Kernels implements AutoCloseable {
         }
         if (dof) images.defocus(cmd, frame);
         frame.mark(cmd, FrameStats.Stage.RECONSTRUCT);
+        if (images.debug != null) {
+            next(cmd);
+            images.debug.record(cmd, frame.set, layout, stageDebug);
+        }
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-        try (var s = MemoryStack.stackPush()) {
+        if (images.debug != null) {
+            images.debug.copy(cmd, target);
+        } else try (var s = MemoryStack.stackPush()) {
             var region = VkImageCopy.calloc(1, s);
             region.srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
             region.dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
@@ -769,6 +802,7 @@ final class Kernels implements AutoCloseable {
     @Override
     public void close() {
         water.close();
+        if (stageDebug != 0) vkDestroyPipeline(gpu.d, stageDebug, null);
         if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
         if (autofocus != 0) vkDestroyPipeline(gpu.d, autofocus, null);
         if (dofReduce != 0) vkDestroyPipeline(gpu.d, dofReduce, null);

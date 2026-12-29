@@ -1,0 +1,124 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#include "reconstruct.glsl"
+#include "output.glsl"
+#include "water.glsl"
+#include "optics.glsl"
+#include "water_resolve.glsl"
+#include "path.glsl"
+
+layout(set=0,binding=7,r32ui) uniform readonly uimage2D outputColor;
+layout(buffer_reference,std430,buffer_reference_align=4) buffer Grid { uint pixels[]; };
+layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Captions {
+    uint stride,rows,width[14],coverage[];
+};
+layout(push_constant) uniform DebugView { uvec2 grid,labels; } pc;
+
+const uint FINAL=0u, RAW=1u, FILTERED=2u, PRIMARY=3u, AO=4u, PCF=5u, RESPONSE=6u, NORMAL=7u,
+           DEPTH=8u, FLAGS=9u, CONTRIBUTION=10u, COMPOSITE=11u, RR_INPUT=12u, ACCUMULATED=13u;
+const vec3 NO_SAMPLE=vec3(.085,.105,.125);
+
+uint stageFor(uint cell,bool rr) {
+    if(cell==FILTERED) {
+        if(rr) return RR_INPUT;
+        if(progressiveRendering()) return ACCUMULATED;
+        if((scene.mode.z&255u)==0u || (scene.mode.y<2u && !(scene.lightCount>0 && scene.shadow.x>0)))
+            return COMPOSITE;
+    }
+    if(cell==AO && (aoStrength()==0. || scene.mode.y<2u || scene.mode.w!=IN_AIR || scene.sky.w<.5))
+        return FLAGS;
+    if(cell==PCF && (rr || !usePcf() || scene.mode.w==IN_WATER)) return CONTRIBUTION;
+    return cell;
+}
+
+// Use the same fixed curve on both sides of the denoiser. No exposure, grading or bloom.
+vec3 lightPreview(vec3 x) {
+    x=max(vec3(0),x);
+    return sqrt(x/(1.+x));
+}
+
+vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
+    if(stage==FINAL) {
+        // Resolve exact half-texel ties in screen space before flipping Y.
+        uvec2 at=(2u*local+1u)*scene.dims.zw/(2u*span);
+        at.y=scene.dims.w-1u-at.y;
+        return unpackUnorm4x8(imageLoad(outputColor,ivec2(at)).x).rgb;
+    }
+    vec2 source=(vec2(local)+.5)*vec2(scene.dims.xy)/vec2(span)-scene.jitter.xy*vec2(1,-1);
+    ivec2 p=clamp(ivec2(floor(source)),ivec2(0),ivec2(scene.dims.xy)-1);
+    p.y=int(scene.dims.y)-1-p.y;
+    uint i=addressOf(p);
+    Sample raw=decodeSample(meterSource.data[i]);
+    uint flags=geometryOf(raw.packed);
+    bool sky=(flags&SKY_BIT)!=0u;
+    if(stage==DEPTH) return vec3(sky?0.:1.-log2(1.+max(0.,raw.depth))/log2(1.+max(1.,scene.forwardFar.w)));
+    if(stage==NORMAL) return sky?NO_SAMPLE:.5+.5*normalOf(flags);
+    if(stage==FLAGS) {
+        if(sky) return vec3(.24,.55,.95);
+        if((flags&HAND_BIT)!=0u) return vec3(1.,.82,.24);
+        if((flags&MOVING_BIT)!=0u) return vec3(1.,.37,.18);
+        if((flags&SPEC_BIT)!=0u) return vec3(.2,.85,.78);
+        return vec3(.46);
+    }
+    if(stage==PCF) return raw.age<0.?NO_SAMPLE:shadowRGB(raw.age);
+    if(stage==AO) {
+        float factor=uintBitsToFloat(Grid(pc.grid).pixels[scene.dims.z*scene.dims.w+i]);
+        return factor<0.?NO_SAMPLE:vec3(factor);
+    }
+    // RR skips resolve. With offline accumulation it keeps the original sample in
+    // filtered and replaces the noisy RGB with the mean before preparing RR.
+    if(stage==RAW) {
+        if(rr && progressiveRendering()) raw=decodeSample(filtered.data[i]);
+        return raw.rgb.r<0.?NO_SAMPLE:lightPreview(raw.rgb);
+    }
+    if(stage==FILTERED || stage==ACCUMULATED) return lightPreview(decodeSample(filtered.data[i]).rgb);
+    uvec4 guide=guides.data[i];
+    if(rr && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
+            (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(p,guide);
+    vec3 direct,response;
+    unpackGuide(guide,direct,response);
+    if(stage==PRIMARY) return lightPreview(direct);
+    if(stage==RESPONSE) return sqrt(max(vec3(0),response));
+    if(stage==RR_INPUT) return lightPreview(direct+response*raw.rgb);
+    if(stage==CONTRIBUTION) {
+        vec3 light=rr?raw.rgb:decodeSample(filtered.data[i]).rgb;
+        return lightPreview(response*light);
+    }
+    return lightPreview(composeLight(p,filtered.data[i],guide));
+}
+
+vec3 caption(vec3 color,uint stage,uvec2 local,uvec2 span) {
+    Captions labels=Captions(pc.labels);
+    uint pad=max(2u,labels.rows/5u);
+    uvec2 q=local-pad;
+    uvec2 size=uvec2(labels.width[stage],labels.rows);
+    if(any(greaterThanEqual(q,size+pad*2u)) || any(greaterThan(size+pad*4u,span))) return color;
+    vec3 bg=mix(vec3(.025,.04,.055),color,.17);
+    if(q.x<max(2u,pad/2u)) return vec3(.27,.87,.79);
+    q-=pad;
+    if(any(greaterThanEqual(q,size))) return bg;
+    uint offset=(stage*labels.rows+q.y)*labels.stride+q.x;
+    float mask=unpackUnorm4x8(labels.coverage[offset>>2])[offset&3u];
+    return mix(bg,vec3(.97,.985,1.),mask);
+}
+
+void main() {
+    uvec2 p=gl_GlobalInvocationID.xy,dims=scene.dims.zw;
+    if(any(greaterThanEqual(p,dims))) return;
+    // UI coordinates run from the top left, while both render targets start at the bottom.
+    uvec2 screen=uvec2(p.x,dims.y-1u-p.y);
+    // A single segment with no emitters has no noisy or filtered light to compare.
+    uint side=scene.mode.y<2u && scene.lightCount==0.?2u:3u;
+    uvec2 tile=screen*side/dims;
+    uvec2 start=(tile*dims+side-1u)/side,span=((tile+1u)*dims+side-1u)/side-start;
+    uvec2 local=screen-start;
+    bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+    const uint compact[4]=uint[](FINAL,RESPONSE,NORMAL,DEPTH);
+    uint cell=tile.y*side+tile.x;
+    uint stage=side==2u?compact[cell]:stageFor(cell,rr);
+    vec3 color=caption(preview(stage,local,span,rr),stage,local,span);
+    if((tile.x!=0u && local.x==0u) || (tile.y!=0u && local.y==0u)) color=vec3(.09,.12,.15);
+    Grid(pc.grid).pixels[p.y*dims.x+p.x]=packUnorm4x8(vec4(color,1));
+}

@@ -48,6 +48,7 @@
         {"id": "effects.restirGI", "property": "restirGI", "type": "toggle", "label": "voxlumen.restirGI", "hint": "voxlumen.hint.restirGI", "preview": true},
         {"id": "sectionsPerFrame", "property": "sectionsPerFrame", "type": "slider", "label": "voxlumen.sectionsPerFrame", "hint": "voxlumen.hint.sectionsPerFrame", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
         {"id": "diagnostics", "property": "diagnostics", "type": "toggle", "label": "voxlumen.diagnostics", "hint": "voxlumen.hint.diagnostics", "preview": true},
+        {"id": "stageDebug", "property": "stageDebug", "type": "toggle", "label": "voxlumen.stageDebug", "hint": "voxlumen.hint.stageDebug", "preview": true},
         {"id": "leafCulling", "property": "leafCulling", "type": "toggle", "label": "voxlumen.leafCulling", "hint": "voxlumen.hint.leafCulling", "preview": true},
         {"id": "memoryMiB", "property": "terrainMiB", "type": "slider", "label": "voxlumen.terrainMiB", "hint": "voxlumen.hint.terrainMiB", "preview": true, "min": 128, "max": 4096, "step": 128, "unit": " MiB"},
         {"id": "dynamicQuads", "property": "dynamicQuads", "type": "slider", "label": "voxlumen.dynamicQuads", "hint": "voxlumen.hint.dynamicQuads", "preview": true, "min": 1024, "max": 131072, "step": 1024, "unit": ""},

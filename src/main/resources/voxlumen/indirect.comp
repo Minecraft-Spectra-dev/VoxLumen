@@ -16,6 +16,8 @@ layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
 layout(set=0,binding=13,std430) readonly buffer PathNormal { vec4 data[]; } normals;
+layout(buffer_reference,std430,buffer_reference_align=4) writeonly buffer DebugAO { float data[]; };
+layout(push_constant) uniform Capture { uvec2 ao; } capture;
 #include "cloud_map.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
@@ -333,7 +335,11 @@ void traceIndirect() {
     uint index=addressOf(pixel);
     uvec4 origin=origins.data[index];
     uint flags=origin.w;
-    if ((flags&PATH_ACTIVE)==0u) return;
+    bool captureAO=any(notEqual(capture.ao,uvec2(0)));
+    if ((flags&PATH_ACTIVE)==0u) {
+        if(captureAO) DebugAO(capture.ao).data[index]=-1.;
+        return;
+    }
 
     vec4 receiver=normals.data[index];
     vec3 offset=uintBitsToFloat(origin.xyz), n=receiver.xyz;
@@ -349,6 +355,7 @@ void traceIndirect() {
             // Never introduce a second copy of the same sample into the filter.
             // The primary albedo, depth, visibility and normal all stay per pixel.
             noisy.data[index].x=packHalf2x16(vec2(-1,0));
+            if(captureAO) DebugAO(capture.ao).data[index]=-1.;
             return;
         }
         // Permute only the angular strata. All sixteen are covered in four
@@ -438,9 +445,11 @@ void traceIndirect() {
 #endif
     // Use every original cosine sample, never a resampled GI winner. Filter
     // the positive fill alongside indirect light, leaving actual paths intact.
+    float ao=-1.;
     if(ambient) {
         vec3 geometric=(flags&PATH_MAPPED)!=0u?face:n;
-        indirect+=ambientIrradiance(offset,geometric,access)*(1.-aoStrength()*occlusion/float(paths));
+        ao=1.-aoStrength()*occlusion/float(paths);
+        indirect+=ambientIrradiance(offset,geometric,access)*ao;
     }
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
@@ -459,6 +468,7 @@ void traceIndirect() {
     uint b=packHalf2x16(vec2(indirect.b,0));
     for(int k=0;k<(merged?4:1);k++){
         uint id=merged?(originPixel.y+uint(k>>1))*scene.dims.x+originPixel.x+uint(k&1):index;
+        if(captureAO) DebugAO(capture.ao).data[id]=ao;
         uvec4 raw=noisy.data[id];
         if(planar && !defer && scene.lightCount>0 && ((!rrMode && quality!=0u) || progressiveRendering()))
             raw.w=withLight(raw.w,n,nearby);

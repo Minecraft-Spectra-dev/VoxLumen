@@ -192,6 +192,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (!e.atmosphere()) flags |= Frame.SIMPLE_SKY;
         if (e.progressive()) flags |= Frame.PROGRESSIVE;
         if (e.restirGI()) flags |= Frame.RESTIR_GI;
+        if (cfg.stageDebug()) flags |= Frame.STAGE_DEBUG;
         // The high bits are unused by material controls. Zero keeps the baked fill path.
         if (e.rtao() && e.aoStrength()>0 && e.fillLightStrength()>0 && cfg.bounces()>=2)
             flags |= (e.aoStrength()<<Frame.AO_STRENGTH_SHIFT) | (e.aoRadius()<<Frame.AO_RADIUS_SHIFT);

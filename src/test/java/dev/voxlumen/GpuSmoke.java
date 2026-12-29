@@ -17,7 +17,7 @@ import static dev.voxlumen.Gpu.check;
 public final class GpuSmoke {
     private static int errors;
     private static boolean progressive, tiles, shore, vanillaWater, quality, denoise, nrd, ice, lightning, storm, exposure, glare, dof;
-    private static boolean restir, gi, giEdge, ao;
+    private static boolean restir, gi, giEdge, ao, stages;
     private static boolean grass, lamp, pipelines, lighting, weather, atmosphere, blockClouds, orbit, water, caustics, volumetric, heat, emission, portal, labPbr;
     private static Upscaler.Backend upscalerBackend = Upscaler.Backend.NATIVE;
     private static Reconstruction mode = Reconstruction.NATIVE;
@@ -41,7 +41,7 @@ public final class GpuSmoke {
     }
 
     private static float cameraX(int index, float step) {
-        if (tiles || progressive || glare || dof || shore || vanillaWater || ao) return 0;
+        if (tiles || progressive || glare || dof || shore || vanillaWater || ao || stages) return 0;
         if (quality) return QualityScene.camera(index);
         return fgBench ? .36f * (float) Math.sin(index * .04) : index * step;
     }
@@ -99,7 +99,7 @@ public final class GpuSmoke {
         var aoProbe = ao ? new AoProbe() : null;
         var tileProbe = tiles ? new TileProbe() : null;
         var shoreProbe = shore ? new ShoreProbe() : null;
-        var tileCache = tiles ? tileProbe.tiles : (gi || ao || glare || dof) && !sr ? new NativeTiles() : null;
+        var tileCache = tiles ? tileProbe.tiles : (gi || ao || glare || dof || stages) && !sr ? new NativeTiles() : null;
         var lens = dof ? new DofProbe() : null;
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
@@ -123,6 +123,7 @@ public final class GpuSmoke {
              var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
              var readback = gpu.upload(fullImage() ? w * h * 4 : exposure ? 16 : 12, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+             var original = stages ? gpu.upload(w * h * 4, Gpu.COPY) : null;
              var motion = useFg ? new FrameGenerationProbe(gpu, w, h, fgMultiplier) : null;
              var fg = useFg ? new FrameGen.Session(gpu, fgBackend, w, h, image.input.width(), image.input.height(),
                      VK_FORMAT_R8G8B8A8_UNORM) : null) {
@@ -192,6 +193,8 @@ public final class GpuSmoke {
                 } else if (ice) {
                     quads = IceProbe.mesh(frame, f, liquid, size);
                     x = 0;
+                } else if (stages) {
+                    quads = StageDebugProbe.mesh(frame, image, f);
                 } else if (ao) {
                     quads = aoProbe.mesh(frame, f);
                     self = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads;
@@ -305,7 +308,7 @@ public final class GpuSmoke {
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
-                boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ao || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
+                boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ao || stages || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
                 int genCount = 0;
@@ -349,6 +352,7 @@ public final class GpuSmoke {
                     r.imageExtent().set(1, 1, 1);
                 }
                 vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_GENERAL, readback.handle, copy);
+                if (stages) vkCmdCopyImageToBuffer(cmd, image.output.image, VK_IMAGE_LAYOUT_GENERAL, original.handle, copy);
                 if (motion != null) motion.copy(cmd, output.image, fg.generated, genCount);
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
@@ -362,6 +366,11 @@ public final class GpuSmoke {
                 } finally { vkDestroyFence(d, fence.get(0), null); }
                 retired.forEach(Runnable::run); retired.clear();
                 prevView = currentView;
+                if (stages) {
+                    require(!sr || image.upscaler.active(), "No upscaler in render stage test");
+                    StageDebugProbe.verify(frame, image, readback.mapped, original.mapped, f);
+                    continue;
+                }
                 if (ao) {
                     aoProbe.verify(frame, image, readback.mapped, f, mode);
                     continue;
@@ -896,7 +905,7 @@ public final class GpuSmoke {
     }
 
     private static boolean fullImage() {
-        return ao || gi || restir || tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
+        return stages || ao || gi || restir || tiles || shore || vanillaWater || glare || dof || quality || grass || lamp || lighting || weather || atmosphere || orbit || denoise || nrd || water || ice || storm || lightning || caustics || volumetric || heat || portal;
     }
 
     private static boolean deviceSupportsExtension(VkPhysicalDevice pd, String ext) {
@@ -1046,6 +1055,7 @@ public final class GpuSmoke {
                 "denoise", "dlss-denoise", "ice", "dlss-ice",
                 "nrd", "dlss-nrd", "fsr-nrd", "rr-nrd",
                 "restir-di", "restir-gi", "restir-gi-edge", "rtao", "dlss-rtao",
+                "native-stages", "dlss-stages", "rr-stages", "fsr-stages",
                 "exposure", "dlss-exposure", "dlaa-exposure", "rr-exposure", "fsr-exposure",
                 "glare", "dlss-glare", "rr-glare", "fsr-glare",
                 "dof", "native-hd-dof", "dlss-dof", "rr-dof", "fsr-dof",
@@ -1084,6 +1094,7 @@ public final class GpuSmoke {
         nrd = c.endsWith("nrd");
         restir = c.equals("restir-di");
         ao = c.endsWith("rtao");
+        stages = c.endsWith("stages");
         giEdge = c.equals("restir-gi-edge");
         gi = giEdge || c.equals("restir-gi");
         blockClouds = c.equals("block-clouds");
@@ -1108,9 +1119,9 @@ public final class GpuSmoke {
         boolean full = c.equals("4k");
 
         switch (c) {
-            case "dlss-nrd", "dlss-rtao" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
-            case "fsr-nrd" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
-            case "rr-nrd" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
+            case "dlss-nrd", "dlss-rtao", "dlss-stages" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
+            case "fsr-nrd", "fsr-stages" -> { upscalerBackend = Upscaler.Backend.FSR; mode = Reconstruction.QUALITY; }
+            case "rr-nrd", "rr-stages" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
             case "dlss-rr", "rr-orbit", "rr-heat", "rr-storm", "rr-lightning", "rr-exposure", "rr-glare", "rr-dof" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.QUALITY; }
             case "rr-ultra-storm" -> { upscalerBackend = Upscaler.Backend.DLSS_RR; mode = Reconstruction.ULTRA_PERFORMANCE; }
             case "dlss-orbit", "dlss-heat", "dlss-exposure", "dlss-storm", "dlss-lightning", "dlss-caustics", "dlss-volumetric", "dlss-glare", "dlss-dof" -> { upscalerBackend = Upscaler.Backend.DLSS; mode = Reconstruction.QUALITY; }
@@ -1197,6 +1208,7 @@ public final class GpuSmoke {
                 else if (nrd) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, NrdProbe.FRAMES);
                 else if (restir) device(instance, selected, false, DirectProbe.W, DirectProbe.H, DirectProbe.FRAMES);
                 else if (ao) device(instance, selected, sr, StormProbe.W, StormProbe.H, AoProbe.FRAMES);
+                else if (stages) device(instance, selected, sr, StormProbe.W, StormProbe.H, StageDebugProbe.FRAMES);
                 else if (giEdge) device(instance, selected, false, IndirectProbe.W+2, IndirectProbe.H+2, IndirectProbe.EDGE_FRAMES);
                 else if (gi) device(instance, selected, false, IndirectProbe.W, IndirectProbe.H, IndirectProbe.FRAMES);
                 else if (orbit) device(instance, selected, sr, OrbitProbe.W, OrbitProbe.H, OrbitProbe.FRAMES);

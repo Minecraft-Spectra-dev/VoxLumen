@@ -183,7 +183,10 @@ public final class MockVk {
                 cleared=true;
             }
             case "vkCmdPushConstants" -> {
-                if(a[4] instanceof java.nio.IntBuffer addresses) {
+                if(a[4] instanceof LongBuffer capture) {
+                    require((copies==1 && phase==3 || copies==2 && phase==4) &&
+                            capture.remaining()==1 && capture.get(0)==0, "Unexpected AO capture outside stage debug");
+                } else if(a[4] instanceof IntBuffer addresses) {
                     require(copies==2 && phase==5 && addresses.remaining()==4,"Local light constants");
                     for(int i=0;i<4;i++)require(addresses.get(i)==0,"Unexpected reservoir on eight lights");
                 } else require(copies==2 && ((FloatBuffer)a[4]).get(0)<0,"New exposure history must not be read");
