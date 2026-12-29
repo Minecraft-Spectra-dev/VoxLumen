@@ -1,8 +1,16 @@
 package dev.voxlumen;
 
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.file.*;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Queue;
+import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.lwjgl.system.MemoryUtil;
@@ -11,56 +19,80 @@ import static org.lwjgl.util.shaderc.Shaderc.*;
 public final class Spirv {
     private static final Pattern INCLUDE=Pattern.compile("(?m)^\\h*#include\\h+\"([\\w.-]+\\.glsl)\"\\h*$");
 
+    private record Shader(String name, String source, String define) {}
+
     public static void main(String[] args) throws Exception {
         Path src = Path.of(args[0]), out = Files.createDirectories(Path.of(args[1]));
-        long compiler = shaderc_compiler_initialize(), options = shaderc_compile_options_initialize();
-        if (compiler == 0 || options == 0) throw new IllegalStateException("Shaderc unavailable");
-        try {
-            shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
-            shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
-            shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
-            shaderc_compile_options_set_warnings_as_errors(options);
-            var headers=new HashMap<String,String>();
-            try(var inputs=Files.newDirectoryStream(src,"*.glsl")) {
-                for(Path input:inputs)headers.put(input.getFileName().toString(),Files.readString(input));
-            }
-            var programs=new java.util.ArrayList<Path>();
-            try(var inputs=Files.newDirectoryStream(src,"*.comp")) {
-                inputs.forEach(programs::add);
-            }
-            for(Path input:programs.stream().sorted().toList()) {
-                String shader=input.getFileName().toString().replaceFirst("\\.comp$","");
-                String source=INCLUDE.matcher(Files.readString(input)).replaceAll(match -> {
-                    String header=headers.get(match.group(1));
-                    if(header==null)throw new IllegalArgumentException(input+" missing "+match.group(1));
+        var headers = new HashMap<String, String>();
+        try (var inputs = Files.newDirectoryStream(src, "*.glsl")) {
+            for (Path input : inputs) headers.put(input.getFileName().toString(), Files.readString(input));
+        }
+        var jobs = new ConcurrentLinkedDeque<Shader>();
+        try (var inputs = Files.list(src)) {
+            for (Path input : inputs.filter(p -> p.toString().endsWith(".comp")).sorted().toList()) {
+                String name = input.getFileName().toString().replaceFirst("\\.comp$", "");
+                String source = INCLUDE.matcher(Files.readString(input)).replaceAll(match -> {
+                    String header = headers.get(match.group(1));
+                    if (header == null) throw new IllegalArgumentException(input + " missing " + match.group(1));
                     return Matcher.quoteReplacement(header);
                 });
-                compile(compiler, options, shader, source, out);
-                if (shader.equals("indirect")) {
-                    long gi = shaderc_compile_options_clone(options);
-                    if (gi == 0) throw new IllegalStateException("Unable to clone shaderc options");
-                    try {
-                        shaderc_compile_options_add_macro_definition(gi, "RESTIR_GI", "1");
-                        compile(compiler, gi, "indirect_gi", source, out);
-                    } finally { shaderc_compile_options_release(gi); }
-                }
-                // Keep the larger procedural sky out of the everyday ground-level pipeline.
-                if (shader.equals("trace")) {
-                    long orbit = shaderc_compile_options_clone(options);
-                    if (orbit == 0) throw new IllegalStateException("Unable to clone shaderc options");
-                    try {
-                        shaderc_compile_options_add_macro_definition(orbit, "ORBITAL_SKY", "1");
-                        compile(compiler, orbit, "trace_orbit", source, out);
-                    } finally { shaderc_compile_options_release(orbit); }
+                // Start the two large shaders together. Both use the same expanded source.
+                if (name.equals("trace")) {
+                    jobs.addFirst(new Shader("trace", source, null));
+                    jobs.addFirst(new Shader("trace_orbit", source, "ORBITAL_SKY"));
+                } else {
+                    jobs.addLast(new Shader(name, source, null));
+                    if (name.equals("indirect"))
+                        jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
                 }
             }
-        } finally {
-            shaderc_compile_options_release(options);
-            shaderc_compiler_release(compiler);
+        }
+        // Each optimizer owns a large native working set. Limit the number of
+        // compilers and publish results in stable order only after both succeed.
+        var binaries = new TreeMap<String, byte[]>();
+        int count = ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os
+                && os.getFreeMemorySize() < (6L << 30) ? 1 : 2;
+        try (var workers = Executors.newFixedThreadPool(count)) {
+            Callable<Map<String, byte[]>> worker = () -> compile(jobs);
+            for (var batch : workers.invokeAll(Collections.nCopies(count, worker))) binaries.putAll(batch.get());
+        }
+        for (var shader : binaries.entrySet()) {
+            Files.write(out.resolve(shader.getKey() + ".spv"), shader.getValue());
+            System.out.println(shader.getKey() + "  " + shader.getValue().length + " bytes SPIR-V");
         }
     }
 
-    private static void compile(long compiler, long options, String shader, String source, Path out) throws java.io.IOException {
+    private static Map<String, byte[]> compile(Queue<Shader> jobs) {
+        long compiler = shaderc_compiler_initialize();
+        if (compiler == 0) throw new IllegalStateException("Shaderc unavailable");
+        var binaries = new HashMap<String, byte[]>();
+        try {
+            for (Shader shader; (shader = jobs.poll()) != null;) {
+                long options = shaderc_compile_options_initialize();
+                if (options == 0) throw new IllegalStateException("Shaderc options unavailable");
+                try {
+                    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
+                    shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_5);
+                    // Avoid expanding the same material and light queries at each call
+                    // site. Leave these large modules for the device compiler to optimize.
+                    int optimization = switch (shader.name) {
+                        case "trace", "trace_orbit", "shore" -> shaderc_optimization_level_zero;
+                        default -> shaderc_optimization_level_performance;
+                    };
+                    shaderc_compile_options_set_optimization_level(options, optimization);
+                    shaderc_compile_options_set_warnings_as_errors(options);
+                    if (shader.define != null) shaderc_compile_options_add_macro_definition(options, shader.define, "1");
+                    binaries.put(shader.name, compile(compiler, options, shader.name, shader.source));
+                } finally { shaderc_compile_options_release(options); }
+            }
+            return binaries;
+        } catch (RuntimeException | Error e) {
+            jobs.clear();
+            throw e;
+        } finally { shaderc_compiler_release(compiler); }
+    }
+
+    private static byte[] compile(long compiler, long options, String shader, String source) {
         ByteBuffer srcBuf = MemoryUtil.memUTF8(source, false);
         ByteBuffer nameBuf = MemoryUtil.memUTF8(shader, true);
         ByteBuffer entryBuf = MemoryUtil.memUTF8("main", true);
@@ -79,8 +111,7 @@ public final class Spirv {
             ByteBuffer buffer = shaderc_result_get_bytes(result);
             byte[] bytes = new byte[buffer.remaining()];
             buffer.get(bytes);
-            Files.write(out.resolve(shader + ".spv"), bytes);
-            System.out.println(shader + "  " + bytes.length + " bytes SPIR-V");
+            return bytes;
         } finally { shaderc_result_release(result); }
     }
 }
