@@ -26,6 +26,7 @@ final class DistantFaces {
     // traced tiles until other *traced* geometry replaces them. Walking the
     // whole LOD draw list must not evict the wall we just looked at.
     private final Long2ObjectLinkedOpenHashMap<Entry> traced = new Long2ObjectLinkedOpenHashMap<>();
+    private final Scratch scratch = new Scratch();
     private final int capacity;
     private int bytes, tracedBytes;
     private long list;
@@ -146,11 +147,18 @@ final class DistantFaces {
         int bytes() { return 4 * (records.length + (mesh == null ? 0 : mesh.words())); }
     }
 
+    // The render thread finishes both passes before constructing the next
+    // tile. Only the final faces and column offsets escape into the cache.
+    static final class Scratch {
+        final IntArrayList clipped = new IntArrayList();
+        final int[] sizes = new int[1024];
+    }
+
     // An SGVK parent may be drawn in just one or two quadrants. Split merged
     // rectangles at child edges, preserving vertical wall heights in blocks.
-    static int[] clip(int[] records, int mask) {
-        if (mask == 0) return records;
-        IntArrayList result = new IntArrayList(records.length);
+    static void clip(int[] records, int mask, IntArrayList result) {
+        result.clear();
+        result.ensureCapacity(records.length);
         for (int i = 0; i < records.length; i += 3) {
             int p = records[i], span = records[i + 2], face = p >>> 24;
             int x = p & 31, z = p >>> 5 & 31;
@@ -167,22 +175,27 @@ final class DistantFaces {
                 }
             }
         }
-        return result.toIntArray();
     }
 
     static final class Tile {
         final int x, z, level, mask;
         final int[] faces, columns;
 
-        Tile(int x, int z, int level, int mask, int[] records) {
+        Tile(int x, int z, int level, int mask, int[] records, Scratch scratch) {
             this.x = x;
             this.z = z;
             this.level = level;
             this.mask = mask;
-            records = clip(records, mask);
-            int[] sizes = new int[1024];
-            faces = new int[records.length / 3 * 4];
-            for (int i = 0, j = 0; i < records.length; i += 3, j += 4) {
+            int length = records.length;
+            if (mask != 0) {
+                clip(records, mask, scratch.clipped);
+                length = scratch.clipped.size();
+                records = scratch.clipped.elements();
+            }
+            int[] sizes = scratch.sizes;
+            Arrays.fill(sizes, 0);
+            faces = new int[length / 3 * 4];
+            for (int i = 0, j = 0; i < length; i += 3, j += 4) {
                 int p = records[i], span = records[i + 2], face = p >>> 24;
                 faces[j] = ((x << 5) + (p & 31)) << level;
                 faces[j + 1] = ((z << 5) + (p >>> 5 & 31)) << level;
@@ -201,7 +214,7 @@ final class DistantFaces {
             }
             columns = Arrays.copyOf(sizes, total);
             columns[1024] = total;
-            for (int i = 0; i < records.length; i += 3) {
+            for (int i = 0; i < length; i += 3) {
                 int p = records[i], span = records[i + 2], face = p >>> 24;
                 int w = face < 4 ? (span & 31) + 1 : 1;
                 int h = face < 2 ? (span >>> 5) + 1 : face < 4 ? 1 : (span & 31) + 1;
@@ -287,7 +300,7 @@ final class DistantFaces {
                 if (entry.mesh == null || entry.mesh.mask != mask) {
                     if (source.traced.remove(entry.key()) != null) source.tracedBytes -= entry.bytes();
                     source.bytes -= entry.bytes();
-                    entry.mesh = new Tile(entry.x, entry.z, entry.level, mask, entry.records);
+                    entry.mesh = new Tile(entry.x, entry.z, entry.level, mask, entry.records, source.scratch);
                     source.bytes += entry.bytes();
                 }
                 Tile tile = entry.mesh;

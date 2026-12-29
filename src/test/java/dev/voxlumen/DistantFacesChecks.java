@@ -14,7 +14,8 @@ final class DistantFacesChecks {
         int top = 1 << 24 | 4094 << 10, east = 5 << 24 | 4091 << 10, south = 3 << 24 | 4089 << 10;
         int[] records = {top | 30 << 5 | 30, 0x39aabbcc, 33,
                 east | 30 << 5 | 31, 0x3d334455, 65, south | 31 << 5 | 30, 0x3b112233, 129};
-        var tile = new DistantFaces.Tile(-1, -1, 0, 0, records);
+        var scratch = new DistantFaces.Scratch();
+        var tile = new DistantFaces.Tile(-1, -1, 0, 0, records, scratch);
         check(tile.faces.length == 12, "Merged wall bounds");
         check(tile.faces[0] == -2 && tile.faces[1] == -2 && tile.faces[2] == (top | 33)
                 && tile.faces[3] == records[1], "Negative tile origin and packed span");
@@ -65,7 +66,11 @@ final class DistantFacesChecks {
         // both seams, the Z and X walls each cross one. Wall heights stay unscaled.
         int[] parent = {top | 14 << 5 | 14, 1, 99, south | 13 << 5 | 14, 2, 131, east | 14 << 5 | 17, 3, 163};
         int[] clipped = {top | 14 << 5 | 16, 1, 33, south | 13 << 5 | 16, 2, 129, east | 14 << 5 | 17, 3, 161};
-        check(Arrays.equals(DistantFaces.clip(parent, 13), clipped), "Child cuts through a merged parent");
+        DistantFaces.clip(parent, 13, scratch.clipped);
+        check(Arrays.equals(scratch.clipped.toIntArray(), clipped), "Child cuts through a merged parent");
+        var hidden = new DistantFaces.Tile(-1, -1, 1, 15, parent, scratch);
+        check(hidden.faces.length == 0 && hidden.columns.length == 1025 && hidden.columns[0] == 1025
+                && tile.columns[1024] == 1033, "Reused scratch drops stale faces and preserves cached columns");
         source.put(-1, -1, 1, parent);
         source.beginList();
         check(frame.plan(source, view, 192) == 0, "Resident but unpublished tile");
