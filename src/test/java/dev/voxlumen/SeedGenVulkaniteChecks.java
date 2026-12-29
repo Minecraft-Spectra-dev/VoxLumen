@@ -45,7 +45,8 @@ final class SeedGenVulkaniteChecks {
 
         public static void viewIn() { events.append("in "); }
         public static void viewOut() {
-            if (sample() != MAIN) throw new AssertionError("SGVK depth binding survived drawLods");
+            if (sample() != MAIN || SeedGenVulkanite.consumeClear(MAIN))
+                throw new AssertionError("SGVK depth binding survived drawLods");
             events.append("out");
         }
         public static org.joml.Matrix4fc renderProjection() { return uncached ? null : cached; }
@@ -75,6 +76,9 @@ final class SeedGenVulkaniteChecks {
                 throw new AssertionError("SGVK depth substitution affected an unrelated binding");
             if (active && CompletableFuture.supplyAsync(SeedGenVulkaniteChecks::sample).join() != MAIN)
                 throw new AssertionError("SGVK depth binding escaped the render thread");
+            if (SeedGenVulkanite.consumeClear(OTHER) || SeedGenVulkanite.consumeClear(MAIN) != active
+                    || SeedGenVulkanite.consumeClear(MAIN))
+                throw new AssertionError("Only the first seam pass may rely on the matching depth clear");
             events.append("draw ");
             RenderSystem.setShaderFog(slice);
             if (fail) throw new IllegalStateException("simulated failure");

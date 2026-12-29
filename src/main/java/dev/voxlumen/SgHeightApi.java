@@ -8,7 +8,10 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 
 import static org.objectweb.asm.Opcodes.ACC_PUBLIC;
@@ -20,6 +23,7 @@ import static org.objectweb.asm.Opcodes.DMUL;
 public final class SgHeightApi {
     public static final String MESH = "mobius.sgvulkanite.p9fa5ddee.CfMlcocLai$NGEunKHWwz";
     public static final String RENDERER = "mobius.sgvulkanite.pecf44813.CjoUiwEvio";
+    public static final String SEAM = "mobius.sgvulkanite.pecf44813.CQqBiivJAe";
     public static final String ATLAS = "mobius.sgvulkanite.pecf44813.FaceAtlas";
     public static final String RUN = RENDERER + "$NVcurQHKBi";
     public static final String DRAW = "draw(Lmobius/sgvulkanite/pecf44813/CjoUiwEvio$NblnKZCGxc;"
@@ -40,6 +44,19 @@ public final class SgHeightApi {
     public static final int PROJECTED_WIDTH = 26;
 
     private SgHeightApi() {}
+
+    // The seam hook relies on draw ordering as well as the signature. Limit
+    // it to the inspected 0.1.0 class, even if another build reuses its name.
+    static boolean knownSeam(ModContainer mod) {
+        var file = mod.findPath(SEAM.replace('.', '/') + ".class");
+        if (file.isEmpty()) return false;
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file.get()));
+            return HexFormat.of().formatHex(hash).equals("e3dfba78a2d5c629b29040f2bd3c50dbf081bcaf8f9e7c7b0e41afa3550c4ad1");
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException ignored) {
+            return false;
+        }
+    }
 
     // Probe class resources before Mixin loads its targets. Other builds still use the public draw API.
     static boolean supports(ModContainer mod) {

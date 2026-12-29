@@ -130,6 +130,13 @@ public final class SeedGenVulkanite implements AutoCloseable {
         return new Depth(depth, emptyDepth);
     }
 
+    static boolean consumeClear(GpuTextureView depth) {
+        var active = ACTIVE.get();
+        if (active == null || !active.cleared || active.depth.target != depth) return false;
+        active.cleared = false;
+        return true;
+    }
+
     public static GpuTextureView sampledDepth(String pipeline, String uniform, GpuTextureView view,
                                               List<GpuTextureView> attachments) {
         if (!SgMaterials.composite(pipeline)) return view;
@@ -180,7 +187,7 @@ public final class SeedGenVulkanite implements AutoCloseable {
         private final Method enter, exit, otherLevel, active, draw, projection, setProjection;
         private final Matrix4f saved = new Matrix4f(), far = new Matrix4f();
         private Depth depth;
-        private boolean separateUpload;
+        private boolean separateUpload, cleared;
         private float m22, m32;
         private final Integer radiusOverride = Integer.getInteger("sgvulkanite.curvature");
         private Method config;
@@ -279,6 +286,7 @@ public final class SeedGenVulkanite implements AutoCloseable {
                         return false;
                     }
                     depth = prepare.get();
+                    cleared = FAR_DEPTH == 0f;
                     far.set(raster).mul(state.cameraRenderState.viewRotationMatrix);
                     ACTIVE.set(this);
                     if (separateUpload) draw.invoke(null, state, fog);

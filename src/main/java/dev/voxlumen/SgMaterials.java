@@ -23,6 +23,7 @@ public final class SgMaterials implements AutoCloseable {
     private static final List<GpuFormat> TARGETS = List.of(GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
     private static final List<GpuFormat> COLOR_ONLY = List.of(GpuFormat.RGBA8_UNORM);
     private static final String PREFIX = "voxlumen:sgvulkanite/";
+    private static volatile boolean emptySeam;
     private final SgMaterials previous = CURRENT.get();
     private final VulkanGpuTextureView color, depth;
     private final DistantOpaque opaque;
@@ -149,8 +150,18 @@ public final class SgMaterials implements AutoCloseable {
     // Compilation can happen on a worker. Only the new descriptor identifies
     // a material shader. The ordinary SGVK program is never patched in place.
     public static String shader(RenderPipeline pipeline, ShaderType type, String text) {
+        // Check the loaded fragment shader too. Resource packs can replace it.
+        if (type == ShaderType.FRAGMENT && pipeline.getLocation().getPath().equals("pipeline/lod_seam_vanilla")
+                && pipeline.getLocation().getNamespace().equals("sgvulkanite")) {
+            emptySeam = text != null && text.replaceAll("\\s+", "").endsWith(
+                    "voidmain(){#ifdefVANILLAif(texelFetch(VanillaDepth,ivec2(gl_FragCoord.xy),0).r==0.0){discard;}gl_FragDepth=0.0;#endif}");
+        }
         return text != null && pipeline instanceof MaterialPipeline material
                 ? material.shader.adapt(text, type) : text;
+    }
+
+    public static boolean skipVanillaSeam(GpuTextureView depth) {
+        return SeedGenVulkanite.consumeClear(depth) && emptySeam && materialPass();
     }
 
     public static CompiledRenderPipeline select(CompiledRenderPipeline original) {
