@@ -13,12 +13,19 @@ uint queueIndex() {
     return tileIndex(uvec2(0u,(scene.dims.y+7u)/8u));
 }
 #ifdef WRITE_TILE_QUEUE
-void appendTile(uvec2 tile) {
+// When native reuse is off, its metadata can hold an independent water
+// list. Put only its four-word dispatch header after the lens history.
+uint shoreIndex() { return queueIndex()+1u+queueIndex()-tileIndex(uvec2(0)); }
+uint reserveTile(uint queue) {
     // Keep the X dimension of the indirect dispatch below the device
     // limit, even when every pixel needs the full optical path.
-    uint queue=queueIndex();
     uint slot=atomicAdd(noisy.data[queue].w,1u);
     if((slot&31u)==0u)atomicAdd(noisy.data[queue].x,1u);
+    return slot;
+}
+void appendTile(uvec2 tile) {
+    uint queue=queueIndex();
+    uint slot=reserveTile(queue);
     noisy.data[queue+1u+slot].xy=tile;
 }
 #endif

@@ -181,7 +181,7 @@ public final class Checks {
         for(int i=0;i<4;i++)plan.plan(scene,Integer.MAX_VALUE);
         plan.plan(scene.putInt(152,7680),Integer.MAX_VALUE);
         check(scene.getInt(Frame.FLAGS_OFFSET)==source,"Spatial fallback must not reuse smaller tile metadata");
-        check(NativeTiles.metadataBytes(383,215)==16+32*48*27,"Partial tile allocation");
+        check(NativeTiles.metadataBytes(383,215)==32+32*48*27,"Partial tile allocation");
     }
     private static void testAirPrimary() {
         var view=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());

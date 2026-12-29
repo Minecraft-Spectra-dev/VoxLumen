@@ -10,8 +10,8 @@
 #include "water.glsl"
 #include "block_clouds.glsl"
 #include "cloud_density.glsl"
+#define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
-#define SHORE_PASS
 bool needsFullTrace=false;
 #define LAB_PBR
 #define LOD_PATHS
@@ -23,11 +23,13 @@ layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=6,std430) buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
 layout(set=0,binding=13,std430) buffer PathNormal { vec4 data[]; } normals;
+#define WRITE_TILE_QUEUE
 #include "cache.glsl"
 #include "cloud_map.glsl"
 #include "air.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
+#include "local_light.glsl"
 #include "lightning.glsl"
 #include "radiance.glsl"
 #include "distant.glsl"
@@ -41,7 +43,7 @@ bool ordinary(Surface s) {
     return !s.animated && !labMirror(s) && labScatter(s)==0. && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
 }
 
-bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
+bool reflection(vec3 origin,vec3 d,float travel,float minT,uint index,out vec3 color) {
     Surface s;
     bool found=traceSurface(origin,d,lodMask(SCENE_MASK),minT,lodReflectionRange(travel),false,false,false,travel,s);
     if(needsFullTrace)return false;
@@ -52,8 +54,13 @@ bool reflection(vec3 origin,vec3 d,float travel,float minT,out vec3 color) {
     }
     if(!ordinary(s))return false;
     vec3 point=origin+d*s.distance;
+    if(scene.oldForward.w>0. && scene.cloudShape.z>0. &&
+            scene.cloudOrigin.z+point.y>=scene.cloudLayer.x)return false;
     vec3 offset=point+s.face*surfaceBias(point);
-    color=reflectedDiffuse(s,directSun(offset,s.normal,false)+lodLamp(s),travel+s.distance,d);
+    // Use the original pixel index and the same unfiltered light samples
+    // as the first reflected hop in trace.comp.
+    vec3 lit=directSun(offset,s.normal,false)+localLight(offset,s.normal,index,false)+lodLamp(s);
+    color=reflectedDiffuse(s,lit,travel+s.distance,d);
     float visibility=segmentVisibility(travel,s.distance,s.skyAccess);
     if(visibility<1.)color=mix(skyLight(d,false),color,visibility);
     if(lodEnabled() && travel+s.distance>scene.forwardFar.w) {
@@ -70,9 +77,13 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 optical=waveHit(p,ray,n,depth,speed,farFoam);
     float crest=0.;
     if(vanillaWater()) {
-        vec2 surface=unpackHalf2x16(floatBitsToUint(material.w));
-        material.w=surface.x;
-        crest=surface.y;
+        if(scene.oldForward.w>0. && (scene.mode.z&AIR_PRIMARY)!=0u)
+            crest=uintBitsToFloat(noisy.data[index].x);
+        else {
+            vec2 surface=unpackHalf2x16(floatBitsToUint(material.w));
+            material.w=surface.x;
+            crest=surface.y;
+        }
     }
     float visibility=segmentVisibility(0.,depth,material.w);
     if(visibility<=0.)return false;
@@ -90,7 +101,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 transmitted=transmittedRay(ray,n,optical,ETA);
     if(dot(transmitted,transmitted)<.01)return false;
     vec3 reflected;
-    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,reflected))return false;
+    if(!reflection(p+eps*n,reflect(ray,optical),depth,eps*.25,index,reflected))return false;
     float f=fresnel(ray,transmitted,optical,ETA);
     direct+=weight*f*reflected;
     weight*=1.-f;
@@ -98,12 +109,12 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     weight*=mix(vec3(1),sqrt(material.rgb),.09);
 
     vec3 origin=p-n*eps,d=normalize(transmitted);
-    float maxBed=waterHorizon(weight);
+    float maxBed=waterHorizon(weight*(d.y>0.?4.:1.));
     Surface bed;
     uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
     bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,bed);
     found=lodBed(origin,d,eps*.25,maxBed,found,bed);
-    if(needsFullTrace || (found && !ordinary(bed)))return false;
+    if(needsFullTrace || (found && (!ordinary(bed) || bed.lab.g>=230.)))return false;
     float top=scene.tide.z+p.y;
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
     vec2 wet=vec2(0);
@@ -118,10 +129,12 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         vec3 offset=point+surfaceBias(point)*bed.face;
         direct+=weight*emitted(bed);
         response=weight*labResponse(bed,d);
-        // Only shade a real bed hit, after traversing the wet segment.
-        direct+=response*(surfaceSun(offset,bed.normal,true,top)*bed.reliefSun+shadowFill(bed,depth+bed.distance)+lodLamp(bed));
+        // As in trace's transmitted segment, indirect.comp evaluates the
+        // bed's local lights once. It is never a deferred primary plane.
+        direct+=response*(shadowFill(bed,depth+bed.distance)+lodLamp(bed));
+        direct+=response*surfaceSun(offset,bed.normal,true,top)*bed.reliefSun;
         if(!adaptiveWater() || scene.lightCount>0. || max(response.r,max(response.g,response.b))>=.0025) {
-            continuation=uvec4(floatBitsToUint(offset),PATH_ACTIVE|IN_WATER|
+            continuation=uvec4(floatBitsToUint(offset),PATH_ACTIVE|IN_WATER|diffuseFace(bed.face,bed.normal)|
                     ((bed.flags&PARTICLE)!=0u?PATH_PARTICLE:0u));
             normals.data[index]=vec4(bed.normal,-1.);
         }
@@ -138,8 +151,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     return true;
 }
 
-void main() {
-    ivec2 pixel=ivec2(queuedPixel());
+void shadePixel(ivec2 pixel) {
     if(any(greaterThanEqual(pixel,ivec2(scene.dims.xy))))return;
     uint index=addressOf(pixel);
     vec3 ray=rayDirection(pixel);
@@ -162,4 +174,28 @@ void main() {
         material=waterMaterial(hit);
     }
     if(!shadeWater(pixel,index,ray,face,material))noisy.data[index].w=RETRY_PRIMARY;
+}
+
+shared uint pending;
+void main() {
+    bool compact=(scene.mode.z&CACHE_TILES)==0u;
+    uvec2 tile;
+    ivec2 p;
+    if(compact) {
+        uint slot=gl_WorkGroupID.x*gl_NumWorkGroups.y+gl_WorkGroupID.y;
+        if(slot>=noisy.data[shoreIndex()].w)return;
+        tile=noisy.data[tileIndex(uvec2(0))+slot].xy;
+        p=ivec2(tile*8u+gl_LocalInvocationID.xy);
+        if(gl_LocalInvocationIndex==0u)pending=0u;
+        barrier();
+    } else p=ivec2(queuedPixel());
+
+    // Keep a single inlined copy of the optical path for both queues.
+    shadePixel(p);
+    if(!compact)return;
+    // Include complex pixels that shared a tile with the water.
+    if(all(lessThan(p,ivec2(scene.dims.xy))) && noisy.data[addressOf(p)].w==RETRY_PRIMARY)
+        atomicOr(pending,1u);
+    barrier();
+    if(gl_LocalInvocationIndex==0u && pending!=0u)appendTile(tile);
 }

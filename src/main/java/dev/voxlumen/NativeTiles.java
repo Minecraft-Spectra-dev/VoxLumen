@@ -2,8 +2,7 @@ package dev.voxlumen;
 
 import java.nio.ByteBuffer;
 
-/** Validity of the native, unjittered per-pixel radiance cache.
- * The GPU records which tiles include moving geometry or animated materials. */
+/** Routes complex primary rays and tracks the native, unjittered radiance cache. */
 final class NativeTiles {
     static final int TRACK=1<<11, REUSE=1<<12, SEED=1<<13, AIR_PRIMARY=1<<20, SHORE=1<<21;
     private static final int OLD_UPSCALING=92, EYE=96, VALID=108, DIMENSIONS=Frame.DIMENSIONS;
@@ -15,9 +14,9 @@ final class NativeTiles {
     private int skyPeriod=8;
 
     static long metadataBytes(int w,int h) {
-        // Tile state, indirect dispatch header, and a work list. Each uvec4
-        // holds an address in xy and screen-ordered lens history in zw.
-        return 16L + 32L*Math.ceilDiv(w,8)*Math.ceilDiv(h,8);
+        // Two dispatch headers. SR uses the inactive native tile state as
+        // its water work list. The normal list keeps lens history in zw.
+        return 32L + 32L*Math.ceilDiv(w,8)*Math.ceilDiv(h,8);
     }
 
     void reset() { age=0; revision++; }
@@ -38,22 +37,36 @@ final class NativeTiles {
         return Math.max(Math.abs(base+.5f*thickness-y),.25f*thickness);
     }
 
-    private static boolean clearAir(ByteBuffer view) {
-        // The End, spectator cutaway and progressive rendering use the full shader.
+    private static boolean clearAir(ByteBuffer view, boolean sr) {
+        // Outdoors the spectator cutaway and the regular sky test agree.
+        // Preserve the native cache's original eligibility rules.
+        int effects=view.getInt(Frame.EFFECTS);
         if (view.getInt(MEDIUM)!=CameraMedium.AIR.ordinal()
                 || view.getFloat(Frame.SKY_OFFSET+12)<.5f || view.getFloat(Frame.ORBIT+12)!=0
-                || (view.getInt(Frame.EFFECTS)&(Frame.NO_ADAPTIVE|Frame.SPECTATOR|Frame.PROGRESSIVE))!=0
-                || view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0
+                || ((effects&Frame.SPECTATOR)!=0 && (!sr || view.getFloat(SkyOcclusion.INDEX)!=0))
+                || (!sr && (view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0))
                 || view.getFloat(Frame.WEATHER_OFFSET+12)!=0 || view.getInt(PuddleMap.META)!=0
                 || view.getFloat(Frame.SHADOW_OFFSET+12)<=0) return false;
         if(view.getFloat(Frame.VIEW_BYTES-24)==0)return true;
         // Include the displacement allowed by waveHit at the far end.
         float altitude=view.getFloat(Frame.VIEW_BYTES-56), far=view.getFloat(44)+1;
         float bottom=view.getFloat(Frame.VIEW_BYTES-48);
+        // The SR queue may also hit terrain beyond the vanilla sphere.
+        if(sr)return Math.max(384,altitude+far+28)<bottom;
         float top=view.getFloat(Frame.HIGH_CLOUD+12)>0
                 ? view.getFloat(Frame.HIGH_CLOUD+16)+view.getFloat(Frame.HIGH_CLOUD+20)
                 : bottom+view.getFloat(Frame.VIEW_BYTES-44);
         return altitude+far<bottom || altitude-far>top;
+    }
+
+    private static int primary(ByteBuffer view,int flags,boolean sr) {
+        if((flags&SEED)!=0 || !clearAir(view,sr))return flags;
+        // At rest the native refresh pass already queues visible water.
+        if((flags&REUSE)==0)flags|=AIR_PRIMARY;
+        int water=view.getInt(Frame.WATER_OFFSET);
+        if((water&WaterPass.LOCAL)!=0 && (sr || (view.getFloat(Frame.VIEW_BYTES-4)==0 && (water&WaterPass.BOATS)==0)))
+            flags|=SHORE;
+        return flags;
     }
 
     void plan(ByteBuffer view,int maxStorage) {
@@ -66,16 +79,24 @@ final class NativeTiles {
             return;
         }
         int w=view.getInt(DIMENSIONS),h=view.getInt(DIMENSIONS+4);
-        // A failed SR evaluation leaves the smaller input allocated for spatial
-        // reconstruction. Output workgroups cannot index that input's tile list.
         // Indirect dispatch emits batches of 32 within the guaranteed X limit.
-        if((view.getInt(Frame.EFFECTS)&Frame.NO_ADAPTIVE)!=0 || w<=0 || h<=0 || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12) ||
+        if((view.getInt(Frame.EFFECTS)&Frame.NO_ADAPTIVE)!=0 || w<=0 || h<=0 ||
                 (long)Math.ceilDiv(w,8)*Math.ceilDiv(h,8)>65535L*32 ||
-                view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() || view.getFloat(OLD_UPSCALING)!=0 ||
+                view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() ||
                 (flags&255)!=2 || view.getInt(Frame.PATH_DEPTH_OFFSET)<2 ||
                 (flags&View.RR_MODE_BIT)!=0 || view.getInt(Lightning.COUNT)!=0 ||
                 16L*w*h+16+metadataBytes(w,h)>maxStorage) {
             reset();
+            view.putInt(Frame.FLAGS_OFFSET,flags);
+            return;
+        }
+        boolean sr=view.getFloat(OLD_UPSCALING)!=0;
+        if(sr || w!=view.getInt(DIMENSIONS+8) || h!=view.getInt(DIMENSIONS+12)) {
+            // SR rebuilds its input-sized queue and shades every pixel every
+            // frame. Never let a spatial fallback index it at output size.
+            reset();
+            if(sr && (view.getInt(Frame.EFFECTS)&DistantTerrain.RAY_MESH)!=0)
+                flags=primary(view,flags,true);
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;
         }
@@ -140,15 +161,7 @@ final class NativeTiles {
         if(age>=3)flags|=REUSE;
         else if(age==2)flags|=SEED;
         if(age<3)age++;
-        if((flags&SEED)==0 && clearAir(view)) {
-            // Moving views build a work list in air_primary. At rest the
-            // refresh pass already lists every visible free water surface.
-            if((flags&REUSE)==0)flags|=AIR_PRIMARY;
-            if(view.getFloat(Frame.VIEW_BYTES-4)==0 &&
-                    (view.getInt(Frame.WATER_OFFSET)&(WaterPass.LOCAL|WaterPass.BOATS))==WaterPass.LOCAL)
-                flags|=SHORE;
-        }
-        view.putInt(Frame.FLAGS_OFFSET,flags|TRACK);
+        view.putInt(Frame.FLAGS_OFFSET,primary(view,flags,false)|TRACK);
     }
 
     private boolean unchanged(ByteBuffer view,int from,int end) {

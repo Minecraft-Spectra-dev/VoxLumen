@@ -89,6 +89,7 @@ final class SeedGenVulkaniteChecks {
         checkJitter();
         checkFootprint();
         checkMeshBounds();
+        checkScaledPrimary();
         float distance = DistantTerrain.nearRange(128, 98);
         if (distance < Math.hypot(128, 98) || distance > 182
                 || DistantTerrain.nearRange(128, 143) < Math.hypot(128, 143)
@@ -176,6 +177,48 @@ final class SeedGenVulkaniteChecks {
             if (radius > 128 * (1 - span - (1 + span) * Math.hypot(dx, dy)))
                 throw new AssertionError("LOD bounds would cull a valid corner");
         }
+    }
+
+    private static void checkScaledPrimary() {
+        var view = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        int lod = DistantTerrain.ENABLED | DistantTerrain.RAY_MESH;
+        int source = 2 | 1 << 8;
+        view.putInt(Frame.DIMENSIONS, 2560).putInt(Frame.DIMENSIONS + 4, 1440)
+                .putInt(Frame.DIMENSIONS + 8, 3840).putInt(Frame.DIMENSIONS + 12, 2160);
+        view.putFloat(92, 1).putInt(Frame.EFFECTS, lod).putInt(Frame.FLAGS_OFFSET, source)
+                .putInt(Frame.PATH_DEPTH_OFFSET, 2).putFloat(Frame.SHADOW_OFFSET + 12, 1)
+                .putFloat(Frame.SKY_OFFSET + 12, 1).putInt(Frame.WATER_OFFSET, WaterPass.LOCAL)
+                .putFloat(Frame.VIEW_BYTES - 4, 16).putInt(Frame.VIEW_BYTES - 8, 1);
+        var tiles = new NativeTiles();
+        for (int i = 0; i < 5; i++) {
+            tiles.plan(view.putFloat(176, dev.voxlumen.View.halton(i + 1, 2) - .5f), Integer.MAX_VALUE);
+            if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+                throw new AssertionError("Jittered LOD must retrace each pixel and light the shore");
+        }
+        tiles.plan(view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL | WaterPass.BOATS), Integer.MAX_VALUE);
+        if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+            throw new AssertionError("Boats must not send the entire ocean through the full shader");
+        view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL);
+        tiles.plan(view.putFloat(Frame.VIEW_BYTES - 4, 0).putInt(Frame.VIEW_BYTES - 8, 0), Integer.MAX_VALUE);
+        if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+            throw new AssertionError("SR open water must use the input queue");
+        tiles.plan(view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL | WaterPass.BOATS), Integer.MAX_VALUE);
+        if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY | NativeTiles.SHORE))
+            throw new AssertionError("SR boat clipping must also work with no lights");
+        tiles.plan(view.putInt(Frame.WATER_OFFSET, WaterPass.BOATS), Integer.MAX_VALUE);
+        if (view.getInt(Frame.FLAGS_OFFSET) != (source | NativeTiles.AIR_PRIMARY))
+            throw new AssertionError("Shore needs a local water grid");
+        view.putInt(Frame.WATER_OFFSET, WaterPass.LOCAL);
+        for (int[] change : new int[][]{{92, 0}, {Frame.FLAGS_OFFSET, source | dev.voxlumen.View.RR_MODE_BIT},
+                {Frame.EFFECTS, lod | Frame.NO_ADAPTIVE}, {Frame.EFFECTS, 0}, {Frame.PATH_DEPTH_OFFSET, 1}}) {
+            int old = view.getInt(change[0]);
+            tiles.plan(view.putInt(change[0], change[1]), Integer.MAX_VALUE);
+            if ((view.getInt(Frame.FLAGS_OFFSET) & ~(source | dev.voxlumen.View.RR_MODE_BIT)) != 0)
+                throw new AssertionError("Invalid SR queue after transition at " + change[0]);
+            view.putInt(change[0], old);
+        }
+        tiles.plan(view, 16 * 2560 * 1440 + 16);
+        if (view.getInt(Frame.FLAGS_OFFSET) != source) throw new AssertionError("Undersized SR queue");
     }
 
     private static void checkFootprint() {

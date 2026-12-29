@@ -179,7 +179,7 @@ final class Kernels implements AutoCloseable {
         private ProgressiveHistory integration;
         private boolean allocationFailed;
         private final int glareBytes, layerBytes;
-        final int width, height, pixelBytes, exposureOffset, queueOffset;
+        final int width, height, pixelBytes, exposureOffset, queueOffset, shoreOffset;
         private long lastExposureNanos, lastFocusNanos;
         private boolean lensAllocationFailed;
         private int lastExposureMode;
@@ -306,12 +306,13 @@ final class Kernels implements AutoCloseable {
             glareBytes = 8 * Math.ceilDiv(input.width(), 8) * Math.ceilDiv(input.height(), 8);
             layerBytes = outBytes + glareBytes <= gpu.maxStorage ? pixelBytes + glareBytes : pixelBytes;
             // Per-pixel samples, exposure meter, tile metadata, indirect dispatch
-            // command and work list. Devices near their SSBO limit keep the
+            // command, work list and shore command. Devices near their SSBO limit keep the
             // original allocation and use the full-frame path instead.
             exposureOffset = (int) frameBytes;
             int meterEnd = exposureOffset + 16;
             boolean fits = meterEnd + extra <= gpu.maxStorage;
-            queueOffset = fits ? meterEnd + (int) ((extra - 16) / 2) : 0;
+            queueOffset = fits ? meterEnd + (int) ((extra - 32) / 2) : 0;
+            shoreOffset = fits ? meterEnd + (int) extra - 16 : 0;
             samples = gpu.buffer(fits ? meterEnd + (int) extra : meterEnd,
                     Gpu.STORAGE | Gpu.UPLOAD | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
             guides = gpu.buffer((int) frameBytes, Gpu.STORAGE | Gpu.UPLOAD);
@@ -737,8 +738,15 @@ final class Kernels implements AutoCloseable {
         // indirect lighting still runs on every pixel, including fast hits.
         boolean reuse = (flags & NativeTiles.REUSE) != 0;
         if ((flags & NativeTiles.SHORE) != 0) {
-            paths(cmd, shore, images, true);
-            next(cmd);
+            if ((flags & NativeTiles.TRACK) == 0) {
+                // Only unresolved SR tiles continue to the full optical pass.
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shore);
+                vkCmdDispatchIndirect(cmd, images.samples.handle, images.shoreOffset);
+                queueReady(cmd);
+            } else {
+                paths(cmd, shore, images, true);
+                next(cmd);
+            }
         }
         paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
         next(cmd);

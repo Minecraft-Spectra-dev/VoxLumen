@@ -8,6 +8,7 @@
 #include "atmosphere.glsl"
 #include "weather.glsl"
 #include "water.glsl"
+#define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
 #define LAB_PBR
@@ -32,9 +33,8 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "path.glsl"
 #include "primary.glsl"
 
-// NativeTiles.clearAir excludes dense lighting, rain, lightning and
-// intersections with the cloud layer. A static first hit with bounces
-// evaluates its sparse local lights in indirect.comp, as in trace.comp.
+// NativeTiles.clearAir excludes rain, lightning and cloud intersections.
+// Match trace.comp's hand-off to indirect.comp and the dense local pass.
 // Keep the optical stack out of this shader to save registers.
 uint shadeAir(ivec2 pixel,uint index) {
     if(handPixel(pixel))return RETRY_PRIMARY;
@@ -43,13 +43,21 @@ uint shadeAir(ivec2 pixel,uint index) {
     bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),cameraRange(),true,false,hit);
     if(needsFullTrace)return RETRY_PRIMARY;
     found=lodCamera(pixel,vec3(0),ray,found,hit) || found;
+    // Negative curvature and custom build heights can lift a distant
+    // receiver into the cloud layer even when the near sphere is clear.
+    if(found && scene.oldForward.w>0. && scene.cloudShape.z>0. &&
+            scene.cloudOrigin.z+ray.y*hit.distance>=scene.cloudLayer.x)return RETRY_PRIMARY;
     if(found && (scene.mode.z&SHORE)!=0u && openSurface(hit)) {
-        // The continuation slots are unused until the bed is shaded.
-        origins.data[index]=floatBitsToUint(waterMaterial(hit));
+        // SR can preserve both the sky level and sprite crest in FP32.
+        // Only the retry tag in noisy.w is live until shore shades the bed.
+        if(scene.oldForward.w>0. && vanillaWater()) {
+            origins.data[index]=floatBitsToUint(vec4(hit.base,hit.skyAccess));
+            noisy.data[index].x=floatBitsToUint(hit.shade);
+        } else origins.data[index]=floatBitsToUint(waterMaterial(hit));
         normals.data[index]=vec4(hit.normal,hit.distance);
         return WATER_HIT;
     }
-    if(found && (hit.animated || labMirror(hit) || labScatter(hit)>0. || (hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
+    if(found && (hit.animated || labMirror(hit) || labFilteredReflection(hit) || labScatter(hit)>0. || (hit.flags&(GLASS|LAVA|METAL|DYNAMIC))!=0u ||
                  (hit.flags&PORTAL_KIND)==NETHER_PORTAL))return RETRY_PRIMARY;
 
     float distanceToHit=found?hit.distance:scene.forwardFar.w;
@@ -71,16 +79,20 @@ uint shadeAir(ivec2 pixel,uint index) {
             packed=encodeNormal(n);
             if(outline(p))packed|=EDGE_BIT;
             weight*=visibility;
-            distantHaze(ray,0.,depth,direct,weight);
+            distantHaze(ray,0.,distanceToHit,direct,weight);
             direct+=weight*emitted(hit);
             response=weight*labResponse(hit,ray);
             uint ambient=ambientPath(hit);
-            if(ambient==0u)direct+=response*(.13*diffuseDaylight(hit.skyAccess,n.y)+shadowFill(hit,depth));
-            direct+=response*lodLamp(hit);
+            vec3 fill=ambient==0u ? shadowFill(hit,distanceToHit)+lodLamp(hit)+.13*diffuseDaylight(hit.skyAccess,n.y)
+                                  : lodLamp(hit);
+            direct+=response*fill;
             vec3 offset=p+hit.face*surfaceBias(p);
             comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
             irradiance*=hit.reliefSun;
-            uint flags=PATH_ACTIVE|ambient|(hit.relief==0. && axisAligned(packed)?PATH_PLANAR:0u)
+            bool planar=hit.relief==0. && axisAligned(packed);
+            bool defer=planar && scene.denseLighting!=0u;
+            if(defer)packed|=LOCAL_MASK;
+            uint flags=PATH_ACTIVE|ambient|(planar?PATH_PLANAR:0u)|(defer?PATH_DEFERRED:0u)
                     |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
             origin=uvec4(floatBitsToUint(offset),flags|diffuseFace(hit.face,n));
             normals.data[index]=vec4(n,hit.skyAccess);
@@ -106,9 +118,14 @@ void main() {
         uint retry=shadeAir(pixel,index);
         if(retry!=0u) {
             noisy.data[index].w=retry;
-            atomicOr(retryTile,1u);
+            atomicOr(retryTile,retry==WATER_HIT?2u:1u);
         }
     }
     barrier();
-    if(gl_LocalInvocationIndex==0u && retryTile!=0u)appendTile(gl_WorkGroupID.xy);
+    if(gl_LocalInvocationIndex==0u && retryTile!=0u) {
+        if((scene.mode.z&CACHE_TILES)==0u && (retryTile&2u)!=0u) {
+            uint slot=reserveTile(shoreIndex());
+            noisy.data[tileIndex(uvec2(0))+slot].xy=gl_WorkGroupID.xy;
+        } else appendTile(gl_WorkGroupID.xy);
+    }
 }

@@ -67,7 +67,10 @@ uint diffusePeriod(uvec2 tile,uint key) {
 }
 void main(){
     if(pc.mode==2u){
-        if(gl_LocalInvocationIndex==0u)noisy.data[queueIndex()]=uvec4(0,32,1,0);
+        if(gl_LocalInvocationIndex==0u) {
+            noisy.data[queueIndex()]=uvec4(0,32,1,0);
+            if((scene.mode.z&CACHE_TILES)==0u)noisy.data[shoreIndex()]=uvec4(0,32,1,0);
+        }
         return;
     }
     if(pc.mode==0u) { projectActor(); return; }

@@ -146,9 +146,7 @@ void aeration(vec3 p,vec3 n,uint pixel,float access,float farFoam,inout vec3 dir
     if(fade>0.)sky=mix(sky,surfaceSky(local,y),farFoam>0.?fade:1.);
     vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
-#ifndef SHORE_PASS
     if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;
-#endif
     float surfaceRatio=whiteFoam/max(.001,whiteFoam+subsurface);
     vec3 tint=mix(vec3(.58,.86,.92),vec3(.96,.99,1.),surfaceRatio);
     direct+=weight*amount*tint*light;
