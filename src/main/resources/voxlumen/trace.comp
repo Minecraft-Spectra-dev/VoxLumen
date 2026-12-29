@@ -559,9 +559,9 @@ void main() {
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
     uvec4 guide=primaryGuide(direct,response,packed);
-    // RR needs guide.w for hit distance and roughness, so use its otherwise
-    // unused FP16 visibility lane for the depth behind a clear pane.
-    if(rrMode && scene.weather.w>0.) comparison=throughPane;
+    // Wet guides carry the water path instead of the reflection distance.
+    // Rain never passes a wet guide, so only dry panes need throughPane here.
+    if(rrMode) comparison=waterSurface || wetGuide.x>0. ? clamp(specHitDist,0.,65000.) : throughPane;
     guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed)
             : (rrMode ? packHalf2x16(vec2(clamp(specHitDist,0.,65000.),roughness)) : floatBitsToUint(max(irradiance,throughPane)));
     // Keep water and reflective surface guides intact. A diffuse RR

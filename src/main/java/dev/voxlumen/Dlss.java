@@ -101,6 +101,7 @@ final class Dlss implements Upscaler {
     @Override public boolean available() { return !failed && handle != 0; }
     @Override public StorageImage depthImage() { return resources[1]; }
     @Override public StorageImage motionImage() { return resources[2]; }
+    StorageImage specularDistance() { return rayReconstruction ? resources[7] : null; }
 
     @Override
     public String label() {

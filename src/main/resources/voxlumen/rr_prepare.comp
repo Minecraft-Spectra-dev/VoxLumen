@@ -17,7 +17,7 @@ void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
     uint idx=addressOf(p);
-    // RR consumes current radiance, depth and geometry. The temporal age field is unused.
+    // Wet rays keep their primary reflection distance in the raw FP16 age lane.
     Sample s=decodeSample(noisy.data[idx]);
     uvec4 guide=guides.data[idx];
     if ((scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
@@ -31,7 +31,7 @@ void main() {
     float rough=0.90;
     if ((guide.w&WET_GUIDE)!=0u) {
         rough=(guide.w&WATER_SURFACE)!=0u ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
-        hitDist=0.0;
+        hitDist=max(0.,s.age);
     } else if(!fireMotion) {
         vec2 aux=unpackHalf2x16(guide.w);
         hitDist=aux.x;

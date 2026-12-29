@@ -24,6 +24,20 @@ final class StormProbe {
     private static final int AIR_FRAMES=Shot.values().length;
     static final int W=1280,H=720,FRAMES=AIR_FRAMES+PuddleProbe.FRAMES;
     private static final EnumMap<Shot,int[]> captures=new EnumMap<>(Shot.class);
+    static boolean lake(int f) { return f==Shot.LAKE.ordinal() || f==Shot.WET_LAKE.ordinal(); }
+
+    static void reflections(ByteBuffer guides,ByteBuffer distances) {
+        int count=0, near=0;
+        for(int i=0;i<distances.capacity()/2;i++) {
+            if((guides.getInt(16*i+12)&0xc0000000)!=0xc0000000)continue;
+            float t=Float.float16ToFloat(distances.getShort(2*i));
+            check(Float.isFinite(t) && t>0,"RR lost water reflection distance");
+            if(t<32)near++;
+            count++;
+        }
+        System.out.printf("RR lake hits %d, reflected posts %d%n",count,near);
+        check(near>100 && count>near,"RR failed to distinguish reflected posts from sky");
+    }
     static void quad(ByteBuffer b,int color,int flags,float... xyz) {
         for(int i=0;i<4;i++) b.putFloat(xyz[3*i]).putFloat(xyz[3*i+1]).putFloat(xyz[3*i+2])
                 .putFloat(0).putFloat(0).putInt(color).putInt(flags);
