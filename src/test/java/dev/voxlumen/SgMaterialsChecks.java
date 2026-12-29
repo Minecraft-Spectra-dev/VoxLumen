@@ -27,6 +27,7 @@ final class SgMaterialsChecks {
     }
 
     static void run() {
+        terrainFilter();
         var pass = RenderPassLayout.simple("SGVK", GpuFormat.RGBA8_UNORM, 1, GpuFormat.D32_FLOAT).subpass(0);
         var opaque = descriptor("lod_opaque");
         SgMaterials.remember(opaque);
@@ -35,6 +36,9 @@ final class SgMaterialsChecks {
         var onlyColor = RenderPassLayout.simple("shade", GpuFormat.RGBA8_UNORM, 1).subpass(0);
         SgMaterials.remember(shade);
         try (var scope = SgMaterials.begin(null, null, new DistantOpaque(), true)) {
+            if (SgMaterials.detailScale(.51) != 1.
+                    || CompletableFuture.supplyAsync(() -> SgMaterials.detailScale(.51)).join() != .51)
+                throw new AssertionError("SGVK detail correction escaped the material pass");
             if (SgMaterials.meshShading(true) || SgMaterials.meshShading(false)
                     || !CompletableFuture.supplyAsync(() -> SgMaterials.meshShading(true)).join())
                 throw new AssertionError("SGVK mesh selection must stay local to this material draw");
@@ -63,6 +67,10 @@ final class SgMaterialsChecks {
         }
         if (!SgMaterials.meshShading(true) || SgMaterials.meshShading(false))
             throw new AssertionError("SGVK mesh preference changed after material draw");
+        if (SgMaterials.detailScale(.51) != .51) throw new AssertionError("SGVK detail override survived draw");
+        try (var ignored = SgMaterials.begin(null, null, new DistantOpaque(), false)) {
+            if (SgMaterials.detailScale(.51) != .51) throw new AssertionError("SGVK fallback detail changed");
+        }
         var model = SgShader.MODEL.adapt("void main() {fragColor = apply_fog(color);}", ShaderType.FRAGMENT);
         if (!model.contains("uint vlEmission = (modelBits.y >> 12u) & 15u;")
                 || !model.contains("vlEmission << 3u"))
@@ -105,5 +113,28 @@ final class SgMaterialsChecks {
             }
             if (SgMaterials.select(original) != original) throw new AssertionError("SGVK scope leaked");
         }
+    }
+
+    private static void terrainFilter() {
+        var source = """
+                float taps = clamp(min(ceil(major / max(minor, 1.0e-4)), floor(major)), 1.0, max(LodTexture.x, 1.0));
+                uint meta = face;
+                float lod = float(id.y);
+                uint flags = m2.y;
+                vec3 normal = face < 2u ? vec3(0, 1, 0) : vec3(1, 0, 0);
+                if (LodTexture.x > 1.5) {
+                    footprint(relativePos, tu, tv, dx, dy);
+                }
+                color.rgb *= vertexColor;
+                """;
+        var filtered = SgShader.SHADE.adapt(source, ShaderType.FRAGMENT);
+        if (!filtered.contains("LodTexture.x > 1.5 || (vlSolid && lod >= 1.0")
+                || !filtered.contains("LodTexture.x > 1.5 ? LodTexture.x :")
+                || !filtered.contains("major < 32.0 ? 2.0 : 1.0"))
+            throw new AssertionError("SGVK solid terrain filter lost its tap limit or user preference");
+        var variant = SgShader.SHADE.adapt(source.replace("footprint(", "other("), ShaderType.FRAGMENT);
+        if (variant.contains("vlSolid") || !variant.contains("max(LodTexture.x, 1.0)")
+                || !variant.contains("uint vlFace = face;"))
+            throw new AssertionError("Unknown SGVK sampling path must keep material output unchanged");
     }
 }

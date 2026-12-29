@@ -53,11 +53,15 @@ public final class RendererPlugin implements IMixinConfigPlugin {
             mixins.add("VulkaniteDepthMixin");
             mixins.add("sg.SgPipelineMixin");
             mixins.add("sg.SgPassMixin");
-            if (LOADER.getModContainer("sgvulkanite").filter(SgHeightApi::supports).isPresent()) {
+            LOADER.getModContainer("sgvulkanite").filter(SgHeightApi::supports).ifPresent(mod -> {
                 mixins.add("sg.SgTileDataMixin");
                 mixins.add("sg.SgMeshMixin");
                 mixins.add("sg.SgTileLifeMixin");
-            }
+                if (System.getProperty("sgvulkanite.detailheight") == null
+                        && System.getProperty("sgvulkanite.detailppd") == null
+                        && mod.findPath(SgHeightApi.DETAIL.replace('.', '/') + ".class").isPresent())
+                    mixins.add("sg.SgDetailMixin");
+            });
         }
         if (LOADER.getModContainer("distanthorizons")
                 .filter(mod -> "3.5.0".equals(mod.getMetadata().getVersion().getFriendlyString())).isPresent()) {

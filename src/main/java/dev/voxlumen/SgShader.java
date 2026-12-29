@@ -68,10 +68,37 @@ enum SgShader {
         if (type != ShaderType.FRAGMENT || this == POST) return text;
         if (this == COMPOSITE) return composite(text);
         if (this == MODEL) return before(text, "fragColor = apply_fog(", MODEL_FACE + OUTPUT);
+        if (this == SHADE) text = terrainFilter(text);
         // Both paths have finished applying their biome tint at this point.
         // Returning here lets the compiler eliminate lightmap and fog work.
         return before(text, this == SHADE ? "color.rgb *= vertexColor" : "vec3 lit = vertexColor",
                 (this == SHADE ? VISIBILITY : DIRECT) + OUTPUT);
+    }
+
+    // SGVK's ID pass chooses one mip for both axes. Reuse its directional
+    // sampler on oblique solid faces, including the matching tint samples.
+    private static String terrainFilter(String text) {
+        String gate = "if (LodTexture.x > 1.5) {";
+        String limit = "max(LodTexture.x, 1.0)";
+        int at = text.indexOf(gate);
+        if (at < 0 || at != text.lastIndexOf(gate) || text.indexOf(limit) != text.lastIndexOf(limit)
+                || !text.contains("max(minor, 1.0e-4)), floor(major)), 1.0, " + limit)
+                || !text.contains("uint meta = face") || !text.contains("float lod = float(id.y")
+                || !text.contains("uint flags = m2.y;") || !text.contains("vec3 normal = face < 2u")
+                || !text.contains("footprint(relativePos, tu, tv, dx, dy);"))
+            return text;
+
+        // Cutouts and leaves use separate coverage rules. Keep shaded
+        // faces (bit 3) and exclude crossed quads, vegetation and fluids.
+        // At 32 texels even two taps would still read the atlas's 1x1 mip.
+        return text.replace(gate, """
+                float vlFacing = dot(normal, relativePos);
+                bool vlSolid = (meta & ((1u << 21) | (1u << 24))) == 0u
+                            && (flags & (8u | 32u | 64u | 128u | 4096u)) == 8u;
+                if (LodTexture.x > 1.5 || (vlSolid && lod >= 1.0
+                        && 2.0 * vlFacing * vlFacing < dot(relativePos, relativePos))) {
+                """).replace(limit, "(LodTexture.x > 1.5 ? LodTexture.x : "
+                        + "(major >= 1.5 * minor && major < 32.0 ? 2.0 : 1.0))");
     }
 
     private static String model(String text) {

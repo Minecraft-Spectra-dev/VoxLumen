@@ -48,6 +48,15 @@ public final class SgMaterials implements AutoCloseable {
     boolean failed() { return failed; }
     boolean materials() { return materials; }
 
+    // SGVK normally reduces geometry detail based on the monitor's angular
+    // resolution. The material pass supplies depth and normals to secondary
+    // rays and temporal reconstruction, so use the output grid for selection.
+    // SGVK still applies its own detailPixels and render-distance settings.
+    public static double detailScale(double original) {
+        var scope = CURRENT.get();
+        return scope != null && scope.enabled && !scope.failed ? 1.0 : original;
+    }
+
     public static boolean meshShading(boolean enabled) {
         if (!enabled) return false;
         var scope = CURRENT.get();

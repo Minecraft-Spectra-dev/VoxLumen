@@ -17,6 +17,8 @@ public final class SgHeightApi {
     public static final String MESH = "mobius.sgvulkanite.p9fa5ddee.CfMlcocLai$NGEunKHWwz";
     public static final String RENDERER = "mobius.sgvulkanite.pecf44813.CjoUiwEvio";
 
+    public static final String DETAIL = "mobius.sgvulkanite.pecf44813.CeqVIzJzNk";
+
     private SgHeightApi() {}
 
     // Probe class resources before Mixin loads its targets. Other builds still use the public draw API.
