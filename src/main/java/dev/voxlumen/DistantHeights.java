@@ -1,9 +1,11 @@
 package dev.voxlumen;
 
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -17,9 +19,11 @@ import static org.lwjgl.vulkan.VK12.*;
 final class DistantHeights implements AutoCloseable {
     // 16 MiB of columns, 1 MiB of 4x4 maxima and 1 MiB of sea-surface coverage.
     static final int CAPACITY = 8192, MASK = CAPACITY * 2 - 1;
+    static final int MAX_LEVEL = 25; // 32 << level still fits a positive signed block width
     private static final int SIZE = 32 * 32, GROUPS = 8 * 8, SEA = 32 * 2, BYTES = (SIZE + GROUPS + SEA) * Short.BYTES;
     private static final short[] DRY = new short[SEA];
     private static final int INDEX = (MASK + 1) * 16;
+    private static final int SIDE = 256, DESCRIPTOR = 16, WINDOW = DESCRIPTOR + SIDE * SIDE * Long.BYTES;
     private final Long2IntLinkedOpenHashMap slots = new Long2IntLinkedOpenHashMap();
     private final BitSet used = new BitSet(), dirty = new BitSet();
     private short[][] pages, water;
@@ -86,19 +90,36 @@ final class DistantHeights implements AutoCloseable {
         private final Long2ObjectLinkedOpenHashMap<Saved> saved = new Long2ObjectLinkedOpenHashMap<>();
         private final LongOpenHashSet visible = new LongOpenHashSet();
         private final LongArrayList missing = new LongArrayList();
+        private Long2ByteOpenHashMap coverage = new Long2ByteOpenHashMap(), incoming = new Long2ByteOpenHashMap();
+        private boolean coverageChanged;
         private int bytes, next;
+        private final LongArrayList[] layers = new LongArrayList[MAX_LEVEL + 1];
+        private long[] window, scratch, background;
 
         void beginList() {
             visible.clear();
             missing.clear();
+            incoming.clear();
             next = 0;
         }
 
-        void show(long key) {
+        void show(long key, int mask) {
+            // Record even a page with no cached tops. A visible hole must not
+            // cast the shadow of an unrelated, still-resident level.
+            byte value = (byte) (mask + 1);
+            incoming.put(key, value);
+            if (!coverageChanged && coverage.get(key) != value) coverageChanged = true;
             // Reserve space for hidden casters and incoming uploads even if
             // the provider's draw list exceeds the entire GPU cache.
-            if (visible.size() >= CAPACITY * 3 / 4 || !visible.add(key)) return;
+            if (mask == 15 || visible.size() >= CAPACITY * 3 / 4 || !visible.add(key)) return;
             if (slots.getAndMoveToLast(key) < 0 && saved.getAndMoveToLast(key) != null) missing.add(key);
+        }
+
+        void endList() {
+            if (coverage.size() != incoming.size()) coverageChanged = true;
+            var old = coverage;
+            coverage = incoming;
+            incoming = old;
         }
 
         private Saved forget(long key) {
@@ -130,10 +151,121 @@ final class DistantHeights implements AutoCloseable {
                 water[slots.get(key)] = page.sea;
             }
         }
+
+        // ivec4 origin/side/reserved follows the hash, then a row-major
+        // uvec2 per 32-block tile. Rasterize rectangles instead of probing
+        // every available LOD for each of the 65,536 cells.
+        long[] updateWindow(int blockX, int blockZ, boolean reindexed) {
+            int x = (blockX >> 5) - SIDE / 2, z = (blockZ >> 5) - SIDE / 2;
+            long origin = Integer.toUnsignedLong(x) | (long) z << 32;
+            if (window == null) {
+                window = new long[WINDOW / Long.BYTES];
+                scratch = new long[window.length];
+                background = new long[SIDE * SIDE];
+                reindexed = true;
+            } else if (!reindexed && !coverageChanged && window[0] == origin) return null;
+            coverageChanged = false;
+            scratch[0] = origin;
+            scratch[1] = SIDE;
+            // A turn changes the selected layers, not the off-screen casters.
+            if (reindexed || window[0] != origin) {
+                Arrays.fill(scratch, 2, scratch.length, 0);
+                paint(slots.keySet(), x, z, false);
+                System.arraycopy(scratch, 2, background, 0, background.length);
+            } else System.arraycopy(background, 0, scratch, 2, background.length);
+            // The selected surface wins even over a finer, hidden resident.
+            paint(coverage.keySet(), x, z, true);
+            coalesce(x, z);
+            if (Arrays.equals(window, scratch)) return null;
+            long[] old = window;
+            window = scratch;
+            scratch = old;
+            return window;
+        }
+
+        // A DDA step may span multiple cells only if all four aligned
+        // quadrants point to the same page. Preserve coarse skips at long
+        // distances without crossing a finer child or an unloaded quadrant.
+        private void coalesce(int x, int z) {
+            for (int span = 2, level = 1; span <= SIDE; span *= 2, level++) {
+                int half = span / 2, down = half * SIDE;
+                for (int v = -z & (span - 1); v <= SIDE - span; v += span) {
+                    for (int u = -x & (span - 1); u <= SIDE - span; u += span) {
+                        int at = 2 + v * SIDE + u;
+                        long p = scratch[at];
+                        if (((p >>> 8) & 255) != level - 1 || scratch[at + half] != p
+                                || scratch[at + down] != p || scratch[at + down + half] != p) continue;
+                        for (int row = 0; row < span; row++, at += SIDE)
+                            Arrays.fill(scratch, at, at + span, p + 256);
+                    }
+                }
+            }
+        }
+
+        private void paint(LongSet keys, int x, int z, boolean drawn) {
+            var it = keys.iterator();
+            while (it.hasNext()) {
+                long key = it.nextLong();
+                int level = (int) (key >>> 58);
+                if (layers[level] == null) layers[level] = new LongArrayList();
+                layers[level].add(key);
+            }
+            for (int level = layers.length - 1; level >= 0; level--) {
+                var layer = layers[level];
+                if (layer == null) continue;
+                int size = 1 << level;
+                for (int i = 0; i < layer.size(); i++) {
+                    long key = layer.getLong(i);
+                    long u = ((key << 6 >> 35) << level) - x;
+                    long v = ((key << 35 >> 35) << level) - z;
+                    if (u >= SIDE || v >= SIDE || u + size <= 0 || v + size <= 0) continue;
+                    int mask = drawn ? coverage.get(key) - 1 : 0;
+                    // Recompute safe skips from the final raster coverage.
+                    long page = page(slots.get(key), level) & ~0xff00L;
+                    if (mask == 0) fill(u, v, size, page, -1);
+                    else if (level == 0) fill(u, v, size, 0, -1);
+                    else for (int q = 0; q < 4; q++) {
+                        int half = size / 2;
+                        fill(u + (q & 1) * half, v + (q >> 1) * half, half, page,
+                                (mask & 1 << q) != 0 ? level : -1);
+                    }
+                }
+                layer.clear();
+            }
+        }
+
+        private void fill(long x, long z, int span, long page, int hiddenLevel) {
+            if (span == 1 && hiddenLevel < 0) {
+                if (x >= 0 && z >= 0 && x < SIDE && z < SIDE) scratch[2 + (int) z * SIDE + (int) x] = page;
+                return;
+            }
+            int left = Math.clamp(x, 0, SIDE), right = Math.clamp(x + span, 0, SIDE);
+            if (right <= left) return;
+            int top = Math.clamp(z, 0, SIDE), bottom = Math.clamp(z + span, 0, SIDE);
+            for (int row = top; row < bottom; row++) {
+                int base = 2 + row * SIDE;
+                if (hiddenLevel < 0) Arrays.fill(scratch, base + left, base + right, page);
+                // A clipped parent cannot stand in for an absent child.
+                // An overlapping ancestor may already have overwritten this cell.
+                else for (int i = base + left; i < base + right; i++) {
+                    long finer = background[i - 2];
+                    scratch[i] = (finer & 255) < hiddenLevel ? finer : 0;
+                }
+            }
+        }
     }
 
     Residency retainVisible() {
-        if (residency == null) residency = new Residency();
+        if (residency == null) {
+            residency = new Residency();
+            // Enabling the window changes the base address of every page.
+            if (mirror != null) {
+                device.later(mirror::close);
+                mirror = null;
+            }
+            dirty.or(used);
+            changed = true;
+        }
         return residency;
     }
 
@@ -186,6 +318,7 @@ final class DistantHeights implements AutoCloseable {
     void clear() {
         if (residency != null) {
             residency.beginList();
+            residency.endList();
             residency.saved.clear();
             residency.bytes = 0;
         }
@@ -223,13 +356,31 @@ final class DistantHeights implements AutoCloseable {
         }
     }
 
-    // Match terrainPage in shadow.glsl. A zero word offset denotes an empty bucket.
-    private void rebuild() {
+    // Only height maxima and page membership affect the lookup tables. A
+    // changed sea mask or a lower column needs just the page upload.
+    boolean rebuild() {
         if (index == null) {
             index = new int[INDEX / 4];
             tops = new short[CAPACITY];
             maxima = new short[CAPACITY * GROUPS];
-        } else Arrays.fill(index, 0);
+        }
+        boolean refresh = changed;
+        for (int slot = dirty.nextSetBit(0); slot >= 0; slot = dirty.nextSetBit(slot + 1)) {
+            int start = slot * GROUPS;
+            Arrays.fill(maxima, start, start + GROUPS, Short.MIN_VALUE);
+            short top = Short.MIN_VALUE;
+            short[] page = pages[slot];
+            for (int pos = 0; pos < SIZE; pos++) {
+                short y = page[pos];
+                int group = start + (pos >> 7) * 8 + ((pos >> 2) & 7);
+                if (y > maxima[group]) maxima[group] = y;
+                if (y > top) top = y;
+            }
+            refresh |= tops[slot] != top;
+            tops[slot] = top;
+        }
+        if (!refresh) return false;
+        Arrays.fill(index, 0);
         highest = Short.MIN_VALUE;
         if (changed) hierarchy();
         var it = slots.long2IntEntrySet().fastIterator();
@@ -243,44 +394,53 @@ final class DistantHeights implements AutoCloseable {
             index[i] = x;
             index[i + 1] = z;
             int slot = entry.getIntValue();
-            if (dirty.get(slot)) {
-                int start = slot * GROUPS;
-                Arrays.fill(maxima, start, start + GROUPS, Short.MIN_VALUE);
-                short top = Short.MIN_VALUE;
-                short[] page = pages[slot];
-                for (int pos = 0; pos < SIZE; pos++) {
-                    short y = page[pos];
-                    int group = start + (pos >> 7) * 8 + ((pos >> 2) & 7);
-                    if (y > maxima[group]) maxima[group] = y;
-                    if (y > top) top = y;
-                }
-                tops[slot] = top;
-            }
             highest = Math.max(highest, tops[slot]);
-            index[i + 2] = level | finest[slot] << 8 | tops[slot] << 16;
-            index[i + 3] = (INDEX + slot * BYTES) / 4;
+            long page = page(slot, level);
+            index[i + 2] = (int) page;
+            index[i + 3] = (int) (page >>> 32);
         }
+        return true;
+    }
+
+    private int dataStart() { return INDEX + (residency == null ? DESCRIPTOR : WINDOW); }
+
+    // Same z,w words for a hashed terrainPage and a directly indexed cell.
+    private long page(int slot, int level) {
+        if (slot < 0) return 0;
+        int z = level | finest[slot] << 8 | tops[slot] << 16;
+        return Integer.toUnsignedLong(z) | (long) ((dataStart() + slot * BYTES) / 4) << 32;
     }
 
     void write(Frame frame, VkCommandBuffer cmd) {
         if (slots.isEmpty()) return;
+        var header = frame.sceneUpload.mapped;
+        int base = dataStart();
         if (mirror == null) {
             device = frame.gpu;
-            mirror = device.buffer(INDEX + CAPACITY * BYTES, Gpu.COPY | Gpu.STORAGE);
+            mirror = device.buffer(base + CAPACITY * BYTES, Gpu.COPY | Gpu.STORAGE);
             Config.LOG.info("VoxLumen | LOD terrain shadows | first {} height tiles", slots.size());
         }
-        if (changed || !dirty.isEmpty()) {
-            var upload = frame.heightStaging(INDEX + dirty.cardinality() * BYTES);
+        boolean reindexed = (changed || !dirty.isEmpty()) && rebuild();
+        long[] window = residency == null ? null : residency.updateWindow(header.getInt(Frame.WEATHER_OFFSET + 16),
+                header.getInt(Frame.WEATHER_OFFSET + 20), reindexed);
+        if (reindexed || window != null || !dirty.isEmpty()) {
+            int prefix = reindexed ? INDEX : 0;
+            if (window != null) prefix += WINDOW;
+            else if (residency == null && reindexed) prefix += DESCRIPTOR;
+            var upload = frame.heightStaging(prefix + dirty.cardinality() * BYTES);
             Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            rebuild();
-            upload.mapped.asIntBuffer().put(index);
+            if (reindexed) {
+                upload.mapped.asIntBuffer().put(index);
+                if (residency == null) upload.mapped.putLong(INDEX, 0).putLong(INDEX + 8, 0);
+            }
+            if (window != null) upload.mapped.asLongBuffer().position(reindexed ? INDEX / 8 : 0).put(window);
             // Scattered replacements are common during flight. Pack the changed
             // pages tightly and submit their disjoint ranges together.
             try (var stack = MemoryStack.stackPush()) {
                 var copies = VkBufferCopy.malloc(64, stack);
-                copies.get(0).srcOffset(0).dstOffset(0).size(INDEX);
-                int count = 1, offset = INDEX;
+                int count = 0, offset = prefix;
+                if (prefix > 0) copies.get(count++).srcOffset(0).dstOffset(reindexed ? 0 : INDEX).size(prefix);
                 var data = upload.mapped.asShortBuffer();
                 for (int start = dirty.nextSetBit(0); start >= 0;) {
                     if (count == copies.capacity()) {
@@ -292,7 +452,7 @@ final class DistantHeights implements AutoCloseable {
                     for (int i = start; i < end; i++)
                         data.put(pages[i]).put(maxima, i * GROUPS, GROUPS).put(water[i] == null ? DRY : water[i]);
                     int bytes = (end - start) * BYTES;
-                    copies.get(count++).srcOffset(offset).dstOffset(INDEX + start * BYTES).size(bytes);
+                    copies.get(count++).srcOffset(offset).dstOffset(base + start * BYTES).size(bytes);
                     offset += bytes;
                     start = dirty.nextSetBit(end);
                 }
@@ -302,7 +462,6 @@ final class DistantHeights implements AutoCloseable {
             changed = false;
             dirty.clear();
         }
-        var header = frame.sceneUpload.mapped;
         header.putLong(Frame.HEIGHTS, mirror.address).putInt(Frame.HEIGHTS + 8, MASK | highest << 16)
                 .putInt(Frame.HEIGHTS + 12, levels);
     }
@@ -315,5 +474,6 @@ final class DistantHeights implements AutoCloseable {
         index = null;
         tops = maxima = null;
         finest = null;
+        if (residency != null) residency.window = residency.scratch = residency.background = null;
     }
 }

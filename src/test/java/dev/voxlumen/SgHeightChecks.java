@@ -21,6 +21,7 @@ final class SgHeightChecks {
     static void run() {
         seaSurface();
         residency();
+        shadowWindow();
         var cache = new DistantHeights();
         Object world = new Object(), renderer = new Object();
         int tx = -19, tz = 7, level = 3;
@@ -80,6 +81,79 @@ final class SgHeightChecks {
         SgHeightTiles.note(packed, false);
         if (cache.get(key) != null || SgHeightTiles.upload(renderer, id, true) != null)
             throw new AssertionError("SGVK observer escaped draw scope");
+    }
+
+    private static long cell(long[] grid, int x, int z) {
+        int u = x - (int) grid[0], v = z - (int) (grid[0] >> 32);
+        return grid[2 + u + v * (int) grid[1]];
+    }
+
+    private static void shadowWindow() {
+        var cache = new DistantHeights();
+        var renderer = new Object();
+        var ghost = new Object();
+        try (var tiles = new SgHeightTiles(cache)) {
+            tiles.begin(new Object());
+            SgHeightTiles.models(renderer, new Object());
+            var lookup = cache.retainVisible();
+            long parent = DistantHeights.key(-1, -1, 1), child = DistantHeights.key(-2, -2, 0);
+            cache.edit(parent)[0] = 72;
+            cache.edit(child)[0] = 90;
+            cache.edit(DistantHeights.key(-1, -2, 0))[0] = 130; // resident, currently hidden
+            cache.edit(DistantHeights.key(2, 0, 1))[0] = 95;
+            cache.edit(DistantHeights.key(4, 0, 0))[0] = 127; // off-screen caster
+            Run coarse = new Run(-64, -64, 64, new Object());
+            Run visible = new Run(-64, -64, 32, new Object());
+            Run missing = new Run(-64, -32, 32, new Object());
+            Run retired = new Run(-32, -64, 32, ghost);
+            var masks = new Long2IntOpenHashMap();
+            masks.put(parent, 1 | 4 << 4);
+            SgHeightTiles.masks(renderer, masks);
+            var runs = java.util.List.of(visible, missing, retired, coarse);
+            SgHeightTiles.visible(renderer, runs, 1, ghost);
+            long[] grid = lookup.updateWindow(-1, 0, cache.rebuild());
+            int base = (DistantHeights.MASK + 1) * 4 + 4 + 256 * 256 * 2;
+            long p = cell(grid, -1, -2);
+            if (grid[1] != 256 || (int) grid[0] != -129 || (int) (grid[0] >> 32) != -128
+                    || (p >>> 32) != base || (p & 255) != 1 || (short) (p >> 16) != 72
+                    || (short) (cell(grid, -2, -2) >> 16) != 90 || cell(grid, -2, -1) != 0
+                    || cell(grid, -1, -1) != p || (short) (cell(grid, 4, 0) >> 16) != 127
+                    || (short) (cell(grid, 5, 0) >> 16) != 95 || (cell(grid, 3, 0) >>> 32) != 0 || (cell(grid, 3, 0) & 0xff00) == 0)
+                throw new AssertionError("SGVK shadow coverage, hidden detail or off-screen caster");
+            SgHeightTiles.visible(renderer, runs.reversed(), 2, ghost);
+            if (lookup.updateWindow(-32, 31, false) != null)
+                throw new AssertionError("Equivalent list or sub-tile movement refreshed SGVK shadows");
+            SgHeightTiles.masks(renderer, new Long2IntOpenHashMap());
+            SgHeightTiles.visible(renderer, java.util.List.of(coarse), 3, ghost);
+            grid = lookup.updateWindow(-1, 0, false);
+            if ((p & 0xff00) != 0 || cell(grid, -2, -2) != (p | 256) || cell(grid, -2, -1) != (p | 256))
+                throw new AssertionError("Hidden SGVK child overrode the drawn parent");
+            cache.edit(parent)[0] = 81;
+            grid = lookup.updateWindow(-1, 0, cache.rebuild());
+            if ((short) (cell(grid, -2, -2) >> 16) != 81)
+                throw new AssertionError("Stale maximum in SGVK shadow window");
+            // An ancestor can still overlap a partially selected page during a hand-off.
+            cache.edit(DistantHeights.key(-1, -1, 2))[0] = 61;
+            SgHeightTiles.masks(renderer, masks);
+            SgHeightTiles.visible(renderer, java.util.List.of(coarse, new Run(-128, -128, 128, new Object())), 4, ghost);
+            grid = lookup.updateWindow(-1, 0, cache.rebuild());
+            if ((short) (cell(grid, -2, -2) >> 16) != 90 || cell(grid, -2, -1) != 0)
+                throw new AssertionError("Overlapping parent lost a finer caster or filled an empty quadrant");
+            int x = 29_999_999, z = -29_999_999;
+            cache.edit(DistantHeights.key(x >> 5, z >> 5, 0))[0] = -17;
+            grid = lookup.updateWindow(x, z, cache.rebuild());
+            if ((short) (cell(grid, x >> 5, z >> 5) >> 16) != -17)
+                throw new AssertionError("Signed SGVK shadow window at world border");
+        }
+        try (var late = new DistantHeights()) {
+            late.edit(DistantHeights.key(-1, 0, 25))[0] = 200;
+            late.rebuild();
+            var lookup = late.retainVisible();
+            var grid = lookup.updateWindow(-29_999_999, 29_999_999, late.rebuild());
+            long page = cell(grid, -29_999_999 >> 5, 29_999_999 >> 5);
+            if ((page & 255) != 25 || (page >>> 32) != (DistantHeights.MASK + 1) * 4 + 4 + 256 * 256 * 2)
+                throw new AssertionError("Late SGVK window retained the old page offset");
+        }
     }
 
     private static void residency() {

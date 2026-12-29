@@ -66,7 +66,8 @@ final class LodProbe implements AutoCloseable {
             Arrays.fill(heights.edit(DistantHeights.key(2, -2, 2)), (short) 0);
             Arrays.fill(heights.edit(LEFT), (short) 100);
             Arrays.fill(heights.edit(RIGHT), (short) 100);
-        } else if (f == 2) heights.remove(LEFT);
+        } else if (f == 1) heights.retainVisible();
+        else if (f == 2) heights.remove(LEFT);
         heights.write(frame, cmd);
         if (f >= 3) {
             // Two 3x1 ledges at y=-4, x=[-4,-1] project to 0.13 pixels

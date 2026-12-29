@@ -33,6 +33,9 @@ int terrainTop(uint start,int index) {
 
 bool terrainShadow(vec3 p,vec3 l) {
     if(scene.heights.w==0u)return false;
+#ifdef LOD_PATHS
+    vec3 start=p,direction=l;
+#endif
     float height=scene.cloudOrigin.z+p.y;
     if(scene.curve.x!=0.) {
         vec4 basis=terrainFrame(p);
@@ -72,21 +75,45 @@ bool terrainShadow(vec3 p,vec3 l) {
     ivec2 previous=ivec2(-2147483647);
     int level=0, tileShift=5;
     uvec4 page=uvec4(0);
+    // The provider's active level can differ from the finest cached
+    // level. A dense window also avoids a hash probe per level and tile.
+    uint base=(scene.heights.z&65535u)+1u;
+    ivec3 window=ivec3(TerrainIndex(scene.heights.xy).entries[base].xyz);
+    // A coarse hash page can straddle the window. Visit its entrance
+    // once, even if the next page boundary would be far beyond it.
+    float entry=-1.;
+    if(window.z>0) {
+        vec2 center=vec2(((window.xy+window.z/2)<<5)-origin)-sub;
+        vec2 toward=mix(-center,center,greaterThanEqual(l.xz,vec2(0)));
+        vec2 first=(toward-float(window.z*16))*inv;
+        vec2 last=(toward+float(window.z*16))*inv;
+        if(max(first.x,first.y)<min(last.x,last.y))entry=max(first.x,first.y);
+    }
     for(int step=0;step<56;step++) {
         float y=height+t*l.y+.055;
         if(y>=high)break;
         vec2 local=sub+l.xz*t;
         ivec2 b=origin+ivec2(floor(local));
         if(any(notEqual(previous,b>>tileShift))) {
-            uint levels=scene.heights.w;
-            do {
-                level=findLSB(levels);
-                page=terrainPage(b,level);
-                if(page.w!=0u)break;
-                levels&=levels-1u;
-            } while(levels!=0u);
-            // A resident child may start before the next coarse tile boundary.
-            tileShift=5+(page.w==0u ? findLSB(scene.heights.w) : int((page.z>>8)&255u));
+            uvec2 tile=uvec2((b>>5)-window.xy);
+            if(all(lessThan(tile,uvec2(window.z)))) {
+                uint at=(base+1u)*4u+2u*(tile.y*uint(window.z)+tile.x);
+                TerrainColumns columns=TerrainColumns(scene.heights.xy);
+                page.z=columns.words[at];
+                page.w=columns.words[at+1u];
+                level=int(page.z&255u);
+                tileShift=5+int((page.z>>8)&255u);
+            } else {
+                uint levels=scene.heights.w;
+                do {
+                    level=findLSB(levels);
+                    page=terrainPage(b,level);
+                    if(page.w!=0u)break;
+                    levels&=levels-1u;
+                } while(levels!=0u);
+                // A resident child may start before the next coarse tile boundary.
+                tileShift=5+(page.w==0u ? findLSB(scene.heights.w) : int((page.z>>8)&255u));
+            }
             previous=b>>tileShift;
         }
         // Cross empty tiles in one step, otherwise visit exact cell faces.
@@ -94,7 +121,15 @@ bool terrainShadow(vec3 p,vec3 l) {
         if(page.w!=0u && float(int(page.z)>>16)>y) {
             ivec2 cell=(b>>level)&31;
             if(float(terrainTop(page.w+512u,(cell.y>>2)*8+(cell.x>>2)))>y) {
-                if(float(terrainTop(page.w,cell.y*32+cell.x))>y)return true;
+                if(float(terrainTop(page.w,cell.y*32+cell.x))>y) {
+#ifdef LOD_PATHS
+                    // Height columns are solid down to the ground. Visible
+                    // air below a canopy or a cliff is evidence to the contrary.
+                    if(!lodMesh() || !lodVisibleAir(start+t*direction,false))return true;
+#else
+                    return true;
+#endif
+                }
                 shift=min(shift,level);
             } else shift=min(shift,level+2);
         }
@@ -105,6 +140,10 @@ bool terrainShadow(vec3 p,vec3 l) {
         // large distances a fixed epsilon may be smaller than a float step.
         next=mix(next,vec2(1.e30),equal(l.xz,vec2(0)));
         float edge=t+min(next.x,next.y);
+        if(t<entry && entry<=edge) {
+            edge=entry;
+            previous=ivec2(-2147483647);
+        }
         t=max(edge+.002,uintBitsToFloat(floatBitsToUint(edge)+1u));
     }
     return false;

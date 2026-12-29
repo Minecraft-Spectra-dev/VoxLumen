@@ -132,7 +132,7 @@ public final class SgHeightTiles implements AutoCloseable {
     // list and its four-bit masks describe which surfaces the camera can see.
     public static void masks(Object source, Long2IntMap masks) {
         var draw = DRAW.get();
-        if (draw == null || draw.renderer != source) return;
+        if (draw == null || draw.renderer != source || draw.masks.equals(masks)) return;
         draw.published = null;
         draw.masks.clear();
         draw.masks.putAll(masks);
@@ -152,15 +152,16 @@ public final class SgHeightTiles implements AutoCloseable {
                 previous = owner;
                 int width = run.width();
                 int level = Integer.numberOfTrailingZeros(width) - 5;
-                if (level < 0 || level > 25 || width != 32 << level) continue;
+                if (level < 0 || level > DistantHeights.MAX_LEVEL || width != 32 << level) continue;
                 long key = DistantHeights.key(run.ox() >> (5 + level), run.oz() >> (5 + level), level);
                 // transitionClock advances to the end of the fade, so outgoing
                 // quadrants in bits 4..7 are already absent from the raster.
                 int bits = draw.masks.get(key);
                 int mask = (bits | bits >>> 4) & 15;
-                if (mask != 15) draw.residency.show(key);
+                draw.residency.show(key, mask);
                 if (level <= DistantFaces.MAX_LEVEL) draw.faces.show(key, mask);
             }
+            draw.residency.endList();
             draw.published = opaque;
             draw.version = version;
         }
@@ -211,7 +212,7 @@ public final class SgHeightTiles implements AutoCloseable {
         // Opaque faces are grouped by direction. Culling metadata can follow the last quad.
         if (counts == null || counts.length < 2 || counts[0] < 0 || counts[1] <= 0 || data == null
                 || ((long) counts[0] + counts[1]) * (packed ? 2 : 4) > data.length
-                || level > 25 || packed && shift > 14) {
+                || level > DistantHeights.MAX_LEVEL || packed && shift > 14) {
             cache.remove(key);
             return;
         }

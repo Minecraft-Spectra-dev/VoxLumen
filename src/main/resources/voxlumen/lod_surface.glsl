@@ -69,6 +69,25 @@ bool lodProject(vec3 p,ivec2 size,out ivec2 coord) {
     return true;
 }
 
+// A coarse patch extrapolated across a silhouette can float in front
+// of the actual terrain. Discard just those intersections, then continue
+// traversal to the next blocker. Hidden and off-screen casters stay valid.
+bool lodVisibleAir(vec3 p,bool patchHit) {
+    ivec2 size=lodSize(true),q;
+    if(!lodProject(p,size,q))return false;
+    float z=lodZ(q,true);
+    if(z<=0.)return patchHit;
+    float view=dot(p,scene.forwardFar.xyz);
+    float epsilon=max(.012,view*1.e-6);
+    if(z-view<=epsilon+view*scene.upY.w/float(size.y))return false;
+    // At grazing incidence two points on the same face can have very
+    // different depths. Compare in the surface normal's direction instead.
+    uint tag=lodData(lodTexel(q,true))&7u;
+    if(tag>=6u)return tag!=6u;
+    vec3 b=distantPoint(q,size,z);
+    return abs(dot(p-b,lodFace(tag,b)))>epsilon;
+}
+
 // The acceleration mesh chooses the visible plane. Mirror rays can then
 // read its finer albedo without sampling the other side of a silhouette.
 vec4 lodDetail(vec3 p,vec4 coarse,float footprint) {
