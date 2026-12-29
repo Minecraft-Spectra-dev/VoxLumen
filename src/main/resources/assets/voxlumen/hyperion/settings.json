@@ -78,7 +78,11 @@
         {"id": "volumes.cloudShadows", "property": "volumeCloudShadows", "type": "slider", "label": "voxlumen.volumeCloudShadows", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
         {"id": "volumetricFire", "property": "volumetricFire", "type": "toggle", "label": "voxlumen.volumetricFire", "preview": true},
         {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "preview": true},
-        {"id": "labPbr", "property": "labPbr", "type": "toggle", "label": "voxlumen.labPbr", "preview": true},
+        {"id": "materialMode", "property": "materialMode", "type": "choice", "label": "voxlumen.materialMode", "preview": true, "values": [
+          {"value": "INTEGRATED", "label": "voxlumen.materialMode.integrated"},
+          {"value": "LAB_PBR", "label": "voxlumen.materialMode.lab_pbr"}
+        ]},
+        {"id": "effects.oreGlow", "property": "oreGlow", "type": "slider", "label": "voxlumen.oreGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "parallaxMode", "property": "parallaxMode", "type": "choice", "label": "voxlumen.parallaxMode", "preview": true, "values": [{"value": 0, "label": "voxlumen.parallaxMode.0"}, {"value": 1, "label": "voxlumen.parallaxMode.1"}]},
         {"id": "parallaxDepth", "property": "parallaxDepth", "type": "slider", "label": "voxlumen.parallaxDepth", "preview": true, "min": 0, "max": 50, "step": 1, "unit": "%"},
         {"id": "effects.lightning", "property": "lightning", "type": "toggle", "label": "voxlumen.lightning", "preview": true},
@@ -89,7 +93,6 @@
         {"id": "effects.aoStrength", "property": "aoStrength", "type": "slider", "label": "voxlumen.aoStrength", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
         {"id": "effects.aoRadius", "property": "aoRadius", "type": "slider", "label": "voxlumen.aoRadius", "preview": true, "min": 25, "max": 250, "step": 1, "unit": " cm"},
         {"id": "effects.glassTintStrength", "property": "glassTintStrength", "type": "slider", "label": "voxlumen.glassTintStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
-        {"id": "effects.oreGlow", "property": "oreGlow", "type": "slider", "label": "voxlumen.oreGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "effects.particleGlow", "property": "particleGlow", "type": "slider", "label": "voxlumen.particleGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"},
         {"id": "effects.portalGlow", "property": "portalGlow", "type": "slider", "label": "voxlumen.portalGlow", "preview": true, "min": 0, "max": 300, "step": 1, "unit": "%"}
       ]}

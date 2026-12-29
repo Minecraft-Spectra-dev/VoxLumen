@@ -227,8 +227,9 @@ public final class ArchiveVerifier {
                     "Missing rain puddle defaults");
             require(defaultSet.contains("volumetricFire=false") && defaultSet.contains("enhancedLava=false"),
                     "Missing saved fire and lava defaults");
-            require(defaultSet.containsAll(Set.of("labPbr=true","parallaxMode=0","parallaxDepth=30")),
-                    "Missing LabPBR material or relief defaults");
+            require(names.contains("dev/voxlumen/Config$MaterialMode.class")
+                    && defaultSet.containsAll(Set.of("materialMode=INTEGRATED","parallaxMode=0","parallaxDepth=30")),
+                    "Missing material mode or relief defaults");
             require(defaultSet.containsAll(Set.of("volumetricLighting=true","volumeQuality=0","volumeDistance=64",
                     "volumeDensity=100","volumeAnisotropy=55","volumeSun=100","volumeMoon=156","volumeLocal=145",
                     "volumeLightning=100","volumeCloudShadows=100","volumeWater=100")), "Missing saved volumetric defaults");

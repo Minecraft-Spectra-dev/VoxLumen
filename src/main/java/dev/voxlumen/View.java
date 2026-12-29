@@ -195,12 +195,13 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (cfg.stageDebug()) flags |= Frame.STAGE_DEBUG;
         if (cfg.water().vanilla()) flags |= Frame.VANILLA_WATER;
         // Bits 4..5 carry the sky occlusion level. Keep these in the cached view.
-        flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);
+        if (cfg.labPbr()) flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);
         out.putInt(flags).putFloat((e.fogDensity()-100)*.01f).putFloat((e.skySaturation()-100)*.01f)
            .putFloat((cfg.volumes().density()-100)*.01f);
         out.putFloat((e.sunHalo()-100)*.01f).putFloat((e.nightBrightness()-100)*.01f)
            .putFloat((e.lensFlare()-100)*.01f).putFloat((e.bloomStrength()-100)*.01f);
-        out.putFloat((e.oreGlow()-100)*.01f).putFloat((e.particleGlow()-100)*.01f)
+        // Material packs supply their own emission. Keep the integrated gain in the saved settings.
+        out.putFloat(cfg.labPbr() ? -1 : (e.oreGlow()-100)*.01f).putFloat((e.particleGlow()-100)*.01f)
            .putFloat((e.portalGlow()-100)*.01f).putFloat((e.glassTintStrength()-100)*.01f);
         out.putFloat((e.endSkyDetail()-100)*.01f).putFloat(0).putFloat((e.fillLightStrength()-100)*.01f).putFloat(0);
         var lens=cfg.lens();

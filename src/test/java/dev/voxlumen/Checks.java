@@ -891,16 +891,30 @@ public final class Checks {
         check(defaults.equals(cfg.properties()),"Bundled settings disagree with reset");
         check(cfg.rainPuddles() && cfg.puddleDistance()==32,"Puddles in legacy configs");
         check(!cfg.volumetricFire() && !cfg.enhancedLava(),"Current fire and lava defaults");
-        check(cfg.labPbr(),"LabPBR enabled for new and existing profiles");
+        check(cfg.materialMode()==Config.MaterialMode.INTEGRATED && !cfg.labPbr(),"Integrated material defaults");
         check(cfg.parallaxMode()==0 && cfg.parallaxDepth()==30,"Sharp relief by default");
         var relief=new Properties();
+        relief.setProperty("labPbr","true");
+        check(Config.parse(relief).labPbr(),"Legacy LabPBR enabled");
+        relief.setProperty("labPbr","false");
+        check(!Config.parse(relief).labPbr(),"Legacy LabPBR disabled");
+        relief.setProperty("materialMode","LAB_PBR");
         relief.setProperty("parallaxDepth","-1");
         check(Config.parse(relief).parallaxDepth()==0,"Disable parallax without disabling materials");
         relief.setProperty("parallaxMode","3");
         relief.setProperty("parallaxDepth","75");
+        relief.setProperty("oreGlow","200");
         var reliefView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
-        View.writeEffects(reliefView,Config.parse(relief));
-        check(((reliefView.getInt(0)>>>6)&127)==(1|(50<<1)),"Clamped smooth relief and depth in the GPU view");
+        var lab=Config.parse(relief);
+        check(lab.labPbr() && !lab.properties().containsKey("labPbr"), "Material mode supersedes the old switch");
+        View.writeEffects(reliefView,lab);
+        check(((reliefView.getInt(0)>>>6)&127)==(1|(50<<1)) && reliefView.getFloat(32)==-1,
+                "LabPBR uses clamped relief without integrated ore glow");
+        relief.setProperty("materialMode","INTEGRATED");
+        var integrated=Config.parse(relief);
+        View.writeEffects(reliefView.clear(),integrated);
+        check(((reliefView.getInt(0)>>>6)&127)==0 && reliefView.getFloat(32)==1 && integrated.parallaxDepth()==50,
+                "Integrated PBR uses ore glow and retains the saved relief depth");
         check(cfg.frameGen()==FrameGen.Backend.OFF && cfg.frameGenMultiplier()==2
                 && cfg.reflex()==Reflex.Mode.OFF && cfg.samples()==2 && RuntimeLibraries.requiredFor(cfg).isEmpty()
                 && cfg.upscaler()==Upscaler.Backend.NATIVE && cfg.reconstruction()==Reconstruction.NATIVE,
@@ -1039,7 +1053,7 @@ public final class Checks {
                 var setting = new Config(upscaler, type, fg, mult, reflex, 1, 4, 3, 5, 512, 4096, true, true,
                         (type.ordinal() & 1) != 0, true, false,
                         (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
-                        (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, (type.ordinal() & 1) != 0,
+                        (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, Config.MaterialMode.values()[type.ordinal() & 1],
                         type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139,true),

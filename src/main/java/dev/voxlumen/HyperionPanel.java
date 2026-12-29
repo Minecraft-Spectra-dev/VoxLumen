@@ -27,6 +27,8 @@ public final class HyperionPanel {
     private final Map<?, ?> initial;
     private final Field rowField, part, tab;
     private final Object algorithmField, presetField, generatorField, multiplierField;
+    private Object glowField, reliefStyleField, reliefDepthField;
+    private boolean resetting;
     private final Method preview, apply;
     private final Object aaChoice;
     private QualityDraft selection;
@@ -103,6 +105,9 @@ public final class HyperionPanel {
                 case "reconstruction" -> preset = entry;
                 case "frameGen" -> gen = entry;
                 case "frameGenMultiplier" -> mult = entry;
+                case "effects.oreGlow" -> glowField = entry;
+                case "parallaxMode" -> reliefStyleField = entry;
+                case "parallaxDepth" -> reliefDepthField = entry;
             }
         }
         if (up == null || preset == null || gen == null || mult == null) throw new NoSuchFieldException("Quality settings");
@@ -164,7 +169,8 @@ public final class HyperionPanel {
 
     public void activating(Object control) {
         try {
-            if (tab.getInt(owner) == 0 && ((Enum<?>)part.get(control)).name().equals("RESET")) {
+            resetting = ((Enum<?>)part.get(control)).name().equals("RESET");
+            if (resetting && tab.getInt(owner) == 0) {
                 // The host skips locked controls when resetting a tab. Clear the remembered
                 // multiplier too, so selecting DLSS again starts at the actual default.
                 selection = new QualityDraft(Config.defaults());
@@ -174,6 +180,8 @@ public final class HyperionPanel {
             disable(failure);
         }
     }
+
+    public void activated() { resetting = false; }
 
     public void startPreview() {
         changed();
@@ -246,6 +254,11 @@ public final class HyperionPanel {
     }
 
     public boolean locked(Object field) {
+        // Keep inactive material values in the draft and let a full tab reset restore both modes.
+        if (!resetting && field != null && draft.get("materialMode") instanceof Config.MaterialMode mode) {
+            if (field == glowField) return mode != Config.MaterialMode.INTEGRATED;
+            if (field == reliefStyleField || field == reliefDepthField) return mode != Config.MaterialMode.LAB_PBR;
+        }
         // While the host composes its preview, keep the applied settings for incomplete
         // feature pairs. The draft remains editable and is still used by Apply.
         if (previewing && !missing.isEmpty()) {

@@ -304,7 +304,7 @@ public final class MenuChecks {
         public AbstractSliderButton(int x, int y, int w, int h, Component c, double v) { value = v; }
         protected abstract void updateMessage();
         protected abstract void applyValue();
-        void move(double v) { value = v; applyValue(); updateMessage(); }
+        void move(double v) { if (active) { value = v; applyValue(); updateMessage(); } }
     }
     public static class OptionsList {
         List<AbstractWidget> controls = new ArrayList<>();
@@ -418,6 +418,18 @@ public final class MenuChecks {
         require(widgets.size() == 108 && widgets.keySet().equals(defaultProps.stringPropertyNames()),
                 "Every editable setting appears once");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
+        var material = (CycleButton)widgets.get("materialMode");
+        var glow = widgets.get("oreGlow");
+        var style = widgets.get("parallaxMode");
+        var depth = widgets.get("parallaxDepth");
+        require(material.value == Config.MaterialMode.INTEGRATED && glow.active && !style.active && !depth.active,
+                "Integrated PBR controls");
+        material.next();
+        require(material.value == Config.MaterialMode.LAB_PBR && !glow.active && style.active && depth.active,
+                "LabPBR controls update in the open menu");
+        material.next();
+        require(material.value == Config.MaterialMode.INTEGRATED && glow.active && !style.active && !depth.active,
+                "Cycle back to integrated PBR");
         JsonArray menus;
         try (var stream = MenuChecks.class.getResourceAsStream("/assets/voxlumen/hyperion/settings.json")) {
             require(stream != null,"Missing Hyperion menu");
@@ -566,7 +578,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {5, 12, 12, 10, 7, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {5, 12, 11, 10, 8, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -600,9 +612,12 @@ public final class MenuChecks {
                 require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
                 require(saved.effects().rtao()!=original.effects().rtao() && saved.effects().aoStrength()==20*i
                         && saved.effects().aoRadius()==25+45*i, "Ambient occlusion controls");
-                require(saved.labPbr()!=original.labPbr(), "LabPBR toggle");
-                require(saved.parallaxMode()==1-original.parallaxMode() && saved.parallaxDepth()==10*i,
-                        "Parallax style and depth");
+                require(saved.materialMode()!=original.materialMode(), "Material mode cycle");
+                require(saved.effects().oreGlow()==(saved.labPbr() ? original.effects().oreGlow() : 60*i),
+                        "Ore glow only changes in integrated PBR");
+                require(saved.parallaxMode()==(saved.labPbr() ? 1-original.parallaxMode() : original.parallaxMode())
+                        && saved.parallaxDepth()==(saved.labPbr() ? 10*i : original.parallaxDepth()),
+                        "Relief only changes in LabPBR");
                 require(saved.volumetricFire()!=original.volumetricFire() && saved.enhancedLava()!=original.enhancedLava(),
                         "Toggle both heat settings");
                 require(saved.rainPuddles() != original.rainPuddles() && saved.puddleDistance() == 1 + Math.round(31 * i / 5.0),
@@ -654,8 +669,11 @@ public final class MenuChecks {
                 var materials = page(second, "materials").list.controls;
                 var sky = page(second, "sky").list.controls;
                 var volumes = page(second, "volumes").list.controls;
-                require(materials.get(1) instanceof CycleButton style && style.value.equals(saved.parallaxMode())
-                        && materials.get(2).text.endsWith(saved.parallaxDepth()+"%"), "reopen relief settings");
+                require(((CycleButton)materials.get(0)).value == saved.materialMode()
+                        && materials.get(1).active != saved.labPbr() && materials.get(1).text.endsWith(saved.effects().oreGlow()+"%")
+                        && materials.get(2) instanceof CycleButton relief && relief.value.equals(saved.parallaxMode())
+                        && relief.active == saved.labPbr() && materials.get(3).active == saved.labPbr()
+                        && materials.get(3).text.endsWith(saved.parallaxDepth()+"%"), "Reopen material settings");
                 require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth() + "%"), "reopen width");
                 require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing() + "%"), "reopen PCF");
                 require(((CycleButton)lighting.get(3)).value.equals(saved.effects().rtao())
@@ -704,7 +722,9 @@ public final class MenuChecks {
                 require(((CycleButton) defaultSky.get(7)).value.equals(true)
                         && ((AbstractSliderButton) defaultSky.get(8)).value == 1, "reset puddles");
                 var heat = page(second, "materials").list.controls;
-                require(((CycleButton)heat.get(5)).value.equals(false) && ((CycleButton)heat.get(6)).value.equals(false),
+                require(((CycleButton)heat.get(0)).value == Config.MaterialMode.INTEGRATED && heat.get(1).active
+                        && !heat.get(2).active && !heat.get(3).active, "Reset materials");
+                require(((CycleButton)heat.get(6)).value.equals(false) && ((CycleButton)heat.get(7)).value.equals(false),
                         "Reset fire and lava");
                 var defaultsWater = page(second, "waves").list.controls;
                 require(((CycleButton)defaultsWater.get(2)).value.equals(false), "reset vanilla water");
@@ -825,8 +845,8 @@ public final class MenuChecks {
             root.addOptions();root.addFooter();
             var before=saved;
             var page=page(root, "materials");
-            var fire=(CycleButton)page.list.controls.get(5);
-            var lava=(CycleButton)page.list.controls.get(6);
+            var fire=(CycleButton)page.list.controls.get(6);
+            var lava=(CycleButton)page.list.controls.get(7);
             require(fire.value.equals(before.volumetricFire()) && lava.value.equals(before.enhancedLava()),
                     "Reopen fire and lava toggles");
             boolean wantFire=(mask&1)==0,wantLava=(mask&2)==0;
@@ -835,8 +855,8 @@ public final class MenuChecks {
             page.onClose();
             require(saved==before,"Back applied heat settings");
             var pending=page(root, "materials");
-            require(((CycleButton)pending.list.controls.get(5)).value.equals(wantFire) &&
-                    ((CycleButton)pending.list.controls.get(6)).value.equals(wantLava),"Lost heat draft");
+            require(((CycleButton)pending.list.controls.get(6)).value.equals(wantFire) &&
+                    ((CycleButton)pending.list.controls.get(7)).value.equals(wantLava),"Lost heat draft");
             pending.onClose();
             root.layout.footer.buttons.getLast().press();
             require(saved.volumetricFire()==wantFire && saved.enhancedLava()==wantLava,"Apply heat combination "+mask);
@@ -949,6 +969,16 @@ public final class MenuChecks {
                 && PresetFormat.decode(sample, customLens).lens().equals(customLens.lens())
                 && PresetFormat.decode(PresetFormat.encode(customLens), loaded).equals(customLens), "Lens preset compatibility");
         var actual = loaded.properties();
+        require("false".equals(expected.remove("labPbr")) && !loaded.labPbr() && !actual.containsKey("labPbr"),
+                "Frozen v1 switch migrates to integrated PBR");
+        var lab = PresetFormat.decode("voxlumen.presetVersion=1\nlabPbr=true", loaded);
+        require(lab.labPbr() && PresetFormat.decode("labPbr=false", lab).equals(loaded), "Legacy partial material presets");
+        require(PresetFormat.decode("labPbr=false\nmaterialMode=LAB_PBR", loaded).equals(lab),
+                "Explicit material mode takes priority");
+        try {
+            PresetFormat.decode("labPbr=typo", loaded);
+            throw new AssertionError("Invalid legacy material switch accepted");
+        } catch (IllegalArgumentException rejected) { /* Import remains strict. */ }
         for (String key : expected.stringPropertyNames())
             require(expected.getProperty(key).equals(actual.getProperty(key)), "Lost v1 value " + key);
         var locale = Locale.getDefault(Locale.Category.FORMAT);
@@ -1024,6 +1054,7 @@ public final class MenuChecks {
                 var loaded = Config.parse(draft);
                 require(loaded.equals(preset.load()) && loaded.samples() == (preset == BuiltinPreset.HIGH ? 2 : 1)
                         && !loaded.effects().restirGI()
+                        && loaded.materialMode() == Config.MaterialMode.INTEGRATED
                         && loaded.effects().cloudResolution() == (preset == BuiltinPreset.HIGH ? 150 : 90)
                         && saved == original, "Read-only presets load from the JAR into the draft");
             }

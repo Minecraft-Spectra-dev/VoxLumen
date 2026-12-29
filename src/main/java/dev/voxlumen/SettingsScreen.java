@@ -18,6 +18,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Strictly two-level settings menu using only standard toggles, sliders and cycle buttons
@@ -273,6 +274,28 @@ public final class SettingsScreen extends OptionsSubScreen {
                 .withValues(values)
                 .create(0,0,310,20,text(key),(button,v)->draft.setProperty(key,v.name())));
     }
+    private void materialControls() {
+        var mode = Config.MaterialMode.read(draft);
+        var glow = sliderButton("oreGlow", 0, 300, 1, "%");
+        var style = choiceButton("parallaxMode", "parallaxMode", 0, 1);
+        var depth = sliderButton("parallaxDepth", 0, 50, 1, "%");
+        Consumer<Config.MaterialMode> update = selected -> {
+            glow.active = selected == Config.MaterialMode.INTEGRATED;
+            style.active = depth.active = selected == Config.MaterialMode.LAB_PBR;
+        };
+        update.accept(mode);
+        list.addBig(CycleButton.<Config.MaterialMode>builder(
+                        m -> text("materialMode." + m.name().toLowerCase(Locale.ROOT)), mode)
+                .withValues(Config.MaterialMode.values())
+                .create(0, 0, 310, 20, text("materialMode"), (button, selected) -> {
+                    draft.setProperty("materialMode", selected.name());
+                    update.accept(selected);
+                }));
+        list.addBig(glow);
+        list.addBig(style);
+        list.addBig(depth);
+    }
+
     @Override protected void addOptions() {
         switch (page) {
             case "" -> {
@@ -330,7 +353,6 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("nightBrightness", 0, 200, 1, "%");
                 toggle("handLighting");
                 toggle("firstPersonPlayer");
-                slider("oreGlow", 0, 300, 1, "%");
                 slider("particleGlow", 0, 300, 1, "%");
                 slider("portalGlow", 0, 300, 1, "%");
             }
@@ -347,9 +369,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("volumeLightning", 0, 300, 1, "%");
             }
             case "materials" -> {
-                toggle("labPbr");
-                choice("parallaxMode", "parallaxMode", 0, 1);
-                slider("parallaxDepth", 0, 50, 1, "%");
+                materialControls();
                 toggle("stainedGlassTexture");
                 slider("glassTintStrength", 0, 200, 1, "%");
                 pair(toggleButton("volumetricFire"), toggleButton("enhancedLava"));

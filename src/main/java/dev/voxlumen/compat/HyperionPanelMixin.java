@@ -33,6 +33,11 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
         if (vl$managesLibraries()) vl$ui.activating(control);
     }
 
+    @Inject(method = "activate", at = @At("RETURN"), require = 0)
+    private void vl$resetDone(@Coerce Object control, CallbackInfo ci) {
+        if (vl$ui != null) vl$ui.activated();
+    }
+
     @Inject(method = "preview()V", at = @At("HEAD"), require = 0)
     private void vl$linkChoices(CallbackInfo ci) {
         if (vl$managesLibraries()) vl$ui.startPreview();
@@ -72,7 +77,7 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
     }
 
     @Inject(method = "locked", at = @At("HEAD"), cancellable = true, require = 0)
-    private void vl$lockMultiplier(@Coerce Object field, CallbackInfoReturnable<Boolean> ci) {
+    private void vl$lockSetting(@Coerce Object field, CallbackInfoReturnable<Boolean> ci) {
         if (vl$managesLibraries() && vl$ui.locked(field)) ci.setReturnValue(true);
     }
 

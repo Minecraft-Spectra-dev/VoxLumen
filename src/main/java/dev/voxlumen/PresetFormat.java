@@ -71,11 +71,14 @@ final class PresetFormat {
                 if ("true".equalsIgnoreCase(metering) || "false".equalsIgnoreCase(metering))
                     input.setProperty("autoExposure", Config.AutoExposure.parse(metering).name());
             }
-            case "1" -> { /* v1 uses the current setting names and units. */ }
+            case "1" -> {}
             default -> {
                 if (!version.matches("[1-9][0-9]*")) throw new IllegalArgumentException("Invalid preset version");
                 throw new UnsupportedVersion();
             }
         }
+        String lab = (String)input.remove("labPbr");
+        if (lab != null && !input.containsKey("materialMode"))
+            input.setProperty("materialMode", Config.MaterialMode.legacy(lab).name());
     }
 }

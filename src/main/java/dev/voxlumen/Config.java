@@ -15,7 +15,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean stageDebug, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
                      int shadowWidth, int sunShadowSmoothing, int celestialTilt,
-                     boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava, boolean labPbr,
+                     boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava, MaterialMode materialMode,
                      int parallaxMode, int parallaxDepth,
                      Volumes volumes, Water water, Clouds clouds, Effects effects, Lens lens, Grading grading) {
     public record Lens(boolean depthOfField, boolean autoFocus, int focusDistance, int dofStrength,
@@ -27,6 +27,27 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                           int glassTintStrength,
                           int oreGlow, int particleGlow, int portalGlow, boolean progressive,
                           int lensFlare, int bloomStrength) {}
+    public enum MaterialMode {
+        INTEGRATED, LAB_PBR;
+
+        static MaterialMode legacy(String value) {
+            return switch (value.strip().toLowerCase(Locale.ROOT)) {
+                case "true" -> LAB_PBR;
+                case "false" -> INTEGRATED;
+                default -> throw new IllegalArgumentException("Invalid labPbr");
+            };
+        }
+
+        static MaterialMode read(Properties p) {
+            try {
+                if (!p.containsKey("materialMode") && p.containsKey("labPbr"))
+                    return legacy(p.getProperty("labPbr"));
+                return valueOf(value(p,"materialMode").strip().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ex) { return INTEGRATED; }
+        }
+    }
+    public boolean labPbr() { return materialMode == MaterialMode.LAB_PBR; }
+
     public enum ToneMap {
         ACES, AGX, REINHARD, LINEAR;
         static ToneMap parse(String name) {
@@ -160,7 +181,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             number(p,"puddleDistance",1,32),
             enabled(p,"volumetricFire"),
             enabled(p,"enhancedLava"),
-            enabled(p,"labPbr"),
+            MaterialMode.read(p),
             number(p,"parallaxMode",0,1),number(p,"parallaxDepth",0,50),
             new Volumes(enabled(p,"volumetricLighting"),
                     number(p,"volumeQuality",0,2),number(p,"volumeDistance",8,192),
@@ -252,7 +273,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     puddleDistance=%d
                     volumetricFire=%s
                     enhancedLava=%s
-                    labPbr=%s
+                    # INTEGRATED, LAB_PBR
+                    materialMode=%s
                     # 0 sharp, 1 smooth. Maximum relief depth as a percentage of the sprite width.
                     parallaxMode=%d
                     parallaxDepth=%d
@@ -346,7 +368,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     """, upscaler,reconstruction,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,sectionsPerFrame,memoryMiB,dynamicQuads,
                             diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
-                            rainPuddles,puddleDistance,volumetricFire,enhancedLava,labPbr,parallaxMode,parallaxDepth,
+                            rainPuddles,puddleDistance,volumetricFire,enhancedLava,materialMode,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,
                             water.enabled,water.vanilla,water.strength,water.interactionStrength,water.scale,water.speed,water.detail,
