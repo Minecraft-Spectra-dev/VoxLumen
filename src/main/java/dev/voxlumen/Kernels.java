@@ -439,7 +439,7 @@ final class Kernels implements AutoCloseable {
                         integration = new ProgressiveHistory();
                     }
                     return separate ? pathNormals : scratch;
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | LinkageError ex) {
                     if (means != null) gpu.later(means::close);
                     means = null;
                     integration = null;
@@ -607,9 +607,13 @@ final class Kernels implements AutoCloseable {
             writes.get(11).pImageInfo(VkDescriptorImageInfo.calloc(1, s).sampler(noiseSampler)).descriptorCount(1);
             writeBuffer(s, writes.get(12), frame.water == null ? emptyWater : frame.water.field());
             var scratch = images.scratch(bounce, wet, previousHistory);
-            boolean integrate = (frame.sceneUpload.mapped.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0;
+            var view = frame.sceneUpload.mapped;
+            int effects = view.getInt(Frame.EFFECTS);
+            boolean integrate = (effects & Frame.PROGRESSIVE) != 0;
             scratch = images.enableProgressive(integrate, bounce, scratch, previousHistory);
-            scratch = images.lensScratch(scratch, wet, frame.sceneUpload.mapped.getFloat(Frame.LENS) > 0);
+            // Without accumulation, RR never replaces path origins with raw samples in binding 6.
+            if (integrate && images.means == null) view.putInt(Frame.EFFECTS, effects & ~Frame.PROGRESSIVE);
+            scratch = images.lensScratch(scratch, wet, view.getFloat(Frame.LENS) > 0);
             writeBuffer(s, writes.get(13), scratch);
             vkUpdateDescriptorSets(gpu.d, writes, null);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, s.longs(frame.set), null);
@@ -870,6 +874,8 @@ final class Kernels implements AutoCloseable {
         if (dof) images.defocus(cmd, frame);
         frame.mark(cmd, FrameStats.Stage.RECONSTRUCT);
         if (images.debug != null) {
+            // The first failed RR evaluation already ran resolve on these guides.
+            if (rr && !sr) view.putInt(Frame.EFFECTS, view.getInt(Frame.EFFECTS) | Frame.DEBUG_RR_FALLBACK);
             next(cmd);
             images.debug.record(cmd, frame.set, layout, stageDebug);
         }

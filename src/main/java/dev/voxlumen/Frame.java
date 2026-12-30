@@ -15,7 +15,7 @@ final class Frame implements AutoCloseable {
     static final int EFFECTS=WATER_OFFSET+WATER_BYTES, LENS=EFFECTS+64, AO=LENS+16, EFFECT_BYTES=96;
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
     // DistantTerrain reserves bits 15..18 for the active layer and mesh.
-    static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<19, STAGE_DEBUG=1<<31;
+    static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<19, DEBUG_RR_FALLBACK=1<<20, STAGE_DEBUG=1<<31;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;

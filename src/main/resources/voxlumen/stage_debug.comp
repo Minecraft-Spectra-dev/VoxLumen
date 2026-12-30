@@ -20,7 +20,15 @@ const uint FINAL=0u, RAW=1u, FILTERED=2u, PRIMARY=3u, AO=4u, PCF=5u, RESPONSE=6u
            DEPTH=8u, FLAGS=9u, CONTRIBUTION=10u, COMPOSITE=11u, RR_INPUT=12u, ACCUMULATED=13u;
 const vec3 NO_SAMPLE=vec3(.085,.105,.125);
 
+// The fallback resolve keeps RR's packed noisy normals but replaces binding 6
+// with its display sample and adds water scattering to the guides in place.
+bool resolvedRR() { return (scene.effects&(1u<<20))!=0u; }
+
 uint stageFor(uint cell,bool rr) {
+    if(rr && resolvedRR()) {
+        if(cell==FILTERED) return COMPOSITE;
+        if(cell==RAW && progressiveRendering()) return ACCUMULATED;
+    }
     if(cell==FILTERED) {
         if(rr) return RR_INPUT;
         if(progressiveRendering()) return ACCUMULATED;
@@ -80,7 +88,7 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
     }
     if(stage==FILTERED || stage==ACCUMULATED) return lightPreview(decodeSample(filtered.data[i]).rgb);
     uvec4 guide=guides.data[i];
-    if(rr && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
+    if(rr && !resolvedRR() && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
             (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(p,guide);
     vec3 direct,response;
     unpackGuide(guide,direct,response);
