@@ -192,8 +192,9 @@ public final class MockVk {
                     require(copies>0 && cloud.remaining()==1 && cloud.get(0)==0,
                             "Cloud hemisphere must start at the world map");
                 } else if (a[4] instanceof IntBuffer volume && copies==2 && phase==2) {
-                    require((int)a[3]==0 && volume.remaining()==3 && volume.get(0)==0 &&
-                            volume.get(1)==0 && volume.get(2)==0, "Unindexed volume must have no batch");
+                    require((int)a[3]==0 && volume.remaining()==4 && volume.get(0)==0 &&
+                            volume.get(1)==0 && volume.get(2)==0 && volume.get(3)==0,
+                            "Unindexed volume must have no batch or light exclusion radius");
                     inlineVolumes++;
                 } else if (a[4] instanceof IntBuffer reflection && phase==new int[]{0,2,3}[copies]) {
                     require((int)a[3]==0 && reflection.remaining()==4 && reflection.get(0)==0 && reflection.get(1)==0 &&

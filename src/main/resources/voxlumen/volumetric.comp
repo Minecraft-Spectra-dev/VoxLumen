@@ -106,9 +106,12 @@ void main() {
     shaftBoost=mix(shaftBoost,openSky+.16,outdoor*smoothstep(.48,.94,mu));
     float shaft=dark*11./(1.+2.*forwardScatter);
     bool celestial=any(greaterThan(beam,vec3(.00001)));
-    bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
+    // The last sample is clamped to the wall. A column entirely inside
+    // the lamp-free sphere still integrates sunlight, weather and bolts.
+    bool lamps=stop>=batch.unlit;
+    bool localGrid=lamps && scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
     Sources sources=Sources(uvec2(0),uvec2(0),0,1);
-    if(!localGrid)sources=sourcesAlong(vec3(0),d,stop);
+    if(lamps && !localGrid)sources=sourcesAlong(vec3(0),d,stop);
     // Logarithmic boundaries put the most detail near hands and windows.
     // Store cumulative in-scattered radiance and optical depth, not the color
     // of a particular surface. The primary ray supplies the exact endpoints.
@@ -161,7 +164,9 @@ void main() {
         t+=ds;
         k++;
     }
-    work.entries[column]=uvec4(floatBitsToUint(d),pairs);
+    // Cull the column once, outside the march. Its visibility masks
+    // remain live in the integrator even when it has no local-light work.
+    work.entries[column]=uvec4(floatBitsToUint(d),lamps?pairs:0u);
     work.entries[column+stride]=clear;
     work.entries[column+2u*stride]=blockedMask;
 #else

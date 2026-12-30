@@ -1856,6 +1856,18 @@ public final class Checks {
         for (int i = 0; i < Frame.LIGHTS; i++) check(buffer.getFloat(Frame.VIEW_BYTES + i * 32) <= Frame.LIGHTS * .25f, "Not nearest light");
         lights.reset(); lights.write(buffer);
         check(buffer.getFloat(Frame.VIEW_BYTES - 4) == 0, "Stale light");
+        check(LightingWork.unlitRadius(buffer)==0, "Empty light list retained an exclusion radius");
+        // A late emitter must shrink the unlit sphere even after filling
+        // the fixed list. Cross the 15-block falloff and a 64-block volume.
+        for (float distance : new float[]{80, 36, 15.02f, 14}) {
+            lights.reset();
+            for (int i=0;i<Frame.LIGHTS;i++)
+                lights.add(new Geometry.Light(0,0,0,3,1,1,1,0),0,-100-i,0);
+            lights.add(new Geometry.Light(0,0,0,3,1,1,1,0),0,-distance,0);
+            lights.write(buffer);
+            float radius=LightingWork.unlitRadius(buffer);
+            check(Math.abs(radius-Math.max(0,distance-15.05f))<.0001f, "Incorrect unlit radius "+distance);
+        }
         for (int quality = 0; quality <= 2; quality++) for (int n : new int[]{7, 8, 64})
             for (float radius : new float[]{0, .029f, .03f, .15f}) {
                 buffer.putInt(168, quality | (4 << 8)).putFloat(264, radius);

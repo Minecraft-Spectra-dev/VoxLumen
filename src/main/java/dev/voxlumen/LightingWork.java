@@ -154,6 +154,21 @@ final class LightingWork implements AutoCloseable {
         return Math.clamp(MAX_BYTES / (16 * columns) - PLANES, 0, MAX_PAIRS);
     }
 
+    // LightSet keeps the nearest emitters in the fixed array even when
+    // the grid overflows it. scatteredLocal has a hard 15-block radius.
+    // Leave a margin for float rounding in both distance calculations.
+    static float unlitRadius(ByteBuffer view) {
+        if (view.getFloat(Frame.VIEW_BYTES - 4) != Frame.LIGHTS) return 0;
+        float nearest = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < Frame.LIGHTS; i++) {
+            int offset = Frame.VIEW_BYTES + 32 * i;
+            float x = view.getFloat(offset), y = view.getFloat(offset + 4), z = view.getFloat(offset + 8);
+            nearest = Math.min(nearest, x*x + y*y + z*z);
+            if (nearest <= 225) return 0;
+        }
+        return Float.isFinite(nearest) ? Math.max(0, (float)Math.sqrt(nearest) - 15.05f) : 0;
+    }
+
     int prepare(VkCommandBuffer cmd, Frame frame, View camera) {
         ByteBuffer view = frame.sceneUpload.mapped;
         RenderSize size = camera.size();
@@ -162,6 +177,8 @@ final class LightingWork implements AutoCloseable {
         boolean queue = cells || dense && frame.water != null && broadWater(frame.water.map, camera);
         int bytes = queue ? reflectionBytes(size, cells, !limited && view.getFloat(Frame.LENS+12) >= 2) : 0;
         int pairs = enabled ? volumePairs(view, dense) : 0;
+        float unlit = pairs > 0 ? unlitRadius(view) : 0;
+        if (unlit > view.getFloat(Volumetrics.AIR + 4)) pairs = 0;
         int width = view.getInt(Volumetrics.GRID), height = view.getInt(Volumetrics.GRID + 4);
         int planeBytes = 16 * width * height;
         // The volume integrator finishes before trace starts writing the
@@ -175,7 +192,7 @@ final class LightingWork implements AutoCloseable {
             try (var s = MemoryStack.stackPush()) {
                 long address = pairs == 0 ? 0 : scratch.address;
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                        s.ints((int) address, (int) (address >>> 32), pairs));
+                        s.ints((int) address, (int) (address >>> 32), pairs, Float.floatToRawIntBits(unlit)));
             }
             if (pairs > 0) {
                 int x = Math.ceilDiv(width, 8), y = Math.ceilDiv(height, 8);
