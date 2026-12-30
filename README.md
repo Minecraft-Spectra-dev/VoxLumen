@@ -1,6 +1,6 @@
 # ![VoxLumen — Minecraft 实时路径追踪](https://github.com/user-attachments/assets/12d3d7ed-fcec-4cdb-bd4e-c6756222fd55)
 
-VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径追踪渲染游戏世界，保留原版界面。支持 **NVIDIA DLSS**、**DLAA** 和 **AMD FSR**，也可在原生分辨率下单独开启帧生成。
+VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径追踪渲染游戏世界，保留原版游戏内界面。支持 **NVIDIA DLSS**、**DLAA** 和 **AMD FSR**，也可在原生分辨率下单独开启帧生成。
 
 [**下载最新版**](https://github.com/Minecraft-Spectra-dev/VoxLumen/releases/latest) · [反馈问题](https://github.com/Minecraft-Spectra-dev/VoxLumen/issues)
 
@@ -13,6 +13,8 @@ VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径
 1. 从发布页的 **Assets** 下载 `.jar` 文件，放入游戏实例的 `mods/` 目录。升级时移除旧版。
 2. 打开 **选项 → 视频设置**，确认渲染后端为 **Vulkan**。如果切换了后端，请重启游戏。
 3. 在 **视频设置 → VoxLumen 光线追踪** 中调整画质，选择 **应用并返回** 保存。
+
+开发版启动时会显示着色器编译进度。命中缓存时，着色器可能很快就绪，游戏仍会继续加载资源。
 
 已在 Windows x64 上使用 NVIDIA RTX 显卡测试。AMD 显卡尚未实测。
 

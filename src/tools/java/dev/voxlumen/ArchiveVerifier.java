@@ -180,12 +180,18 @@ public final class ArchiveVerifier {
             require(iconW == iconH && iconW >= 64, "Invalid mod icon dimensions");
             System.out.println("Fabric icon " + iconW + " px, SHA-256 " + sha256(icon));
 
+            byte[] splash = entries.get("assets/voxlumen/textures/gui/loading.png");
+            require(splash != null && splash.length >= 24
+                    && Arrays.equals(splash, 0, PNG_IHDR.length, PNG_IHDR, 0, PNG_IHDR.length)
+                    && ByteBuffer.wrap(splash).getInt(16) == 2048 && ByteBuffer.wrap(splash).getInt(20) == 512,
+                    "Invalid startup texture atlas");
+
             for (String legacy : List.of("dev/voxlumen/Hud.class", "voxlumen/hud.spv")) {
                 require(!names.contains(legacy), "Legacy HUD included");
             }
             require(names.contains("dev/voxlumen/SettingsScreen.class"), "Missing settings screen");
 
-            for (String name : List.of("BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
+            for (String name : List.of("LoadingSplash", "BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
                     "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx", "Nrd",
                     "DirectReservoirs", "IndirectReservoirs", "StageDebug", "OfflineRender", "OfflineTextures", "OfflineWorld", "OfflineProgress",

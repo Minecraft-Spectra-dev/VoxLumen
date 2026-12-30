@@ -94,7 +94,10 @@ public final class Pipelines {
         if (active != null) active.worker.join();
     }
 
-    static int prepared() { return current == null ? 0 : current.done.get(); }
+    static int prepared() {
+        var active = current;
+        return active == null ? 0 : active.done.get();
+    }
 
     // Vulkan 1.2 devices without maintenance4 can require the original
     // layout for the lifetime of the pipelines. Transfer it to the first renderer.
