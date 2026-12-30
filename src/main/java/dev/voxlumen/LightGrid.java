@@ -176,6 +176,16 @@ final class LightGrid {
         return data.getInt(Frame.HEADER + 16*data.getInt(Frame.LIGHT_GRID) - Integer.BYTES);
     }
 
+    // Match lightRange(vec3(0)) in common.glsl. The largest cell in the
+    // entire level can belong to a distant cave, irrelevant to this view.
+    static int eyeCount(ByteBuffer data) {
+        int table = Frame.HEADER + 16*data.getInt(Frame.LIGHT_GRID);
+        int x = (int)Math.floor(data.getFloat(table-16)/16);
+        int y = (int)Math.floor(data.getFloat(table-12)/16);
+        int z = (int)Math.floor(data.getFloat(table-8)/16);
+        return data.getInt(table + 4*cell(x,y,z)) & 255;
+    }
+
     void append(ByteBuffer data) {
         if (dirty || indexedCount != count) rebuild();
         int start = (data.position()-Frame.HEADER)/16;

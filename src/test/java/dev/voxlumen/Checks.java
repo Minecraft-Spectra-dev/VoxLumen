@@ -1603,6 +1603,19 @@ public final class Checks {
                     .pAccelerationStructures(stack.longs(0x1000));
             check(desc.accelerationStructureCount() == 1, "AS descriptor count");
             expectFailure(() -> new Accel.Inputs(stack, false, 1, 2, false, indices));
+            var boxes = new Accel.Inputs(stack, false, 17, 0, true, 0, false, LightVisibility.STRIDE);
+            boxes.input(vertices);
+            var bounds = boxes.descriptors.get(0).pGeometries().get(0);
+            check(bounds.geometryType() == KHRAccelerationStructure.VK_GEOMETRY_TYPE_AABBS_KHR &&
+                    bounds.geometry().aabbs().stride() == 32 && bounds.geometry().aabbs().data().deviceAddress() == vertices &&
+                    boxes.counts.get(0) == 17 && boxes.ranges.get(0).primitiveCount() == 17, "Shadow AABB layout");
+            expectFailure(() -> new Accel.Inputs(stack, false, 1, 0, true, 0, false, 16));
+            expectFailure(() -> new Accel.Inputs(stack, false, 1, 0, true, 0, false, 28));
+            var data = ByteBuffer.allocate(2 * Geometry.QUAD);
+            data.putFloat(0, 64).putFloat(Geometry.QUAD + Geometry.STRIDE * 3 + 8, -3);
+            float r = LightVisibility.radius(data, Geometry.QUAD, 1);
+            check(r == 11 && LightVisibility.nearby(0, 0, 35, r) && !LightVisibility.nearby(0, 0, 35.1f, r),
+                    "Section bounds must include overhanging faces");
         }
     }
     static void testStatistics() {
@@ -1656,6 +1669,7 @@ public final class Checks {
             int sources=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+4);
             int indices=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+8);
             check(sources==start && data.position()%16==0 && data.position()<=start+LightGrid.MAX_BYTES,"Light index boundaries");
+            check(LightGrid.eyeCount(data)==80,"Eye section count at a wrapped negative coordinate");
             // A negative-coordinate corner straddles three section planes. One remote
             // source must reach all eight neighbors even with 80 closer emitters.
             for(int x=-9;x<=-8;x++)for(int y=3;y<=4;y++)for(int z=-7;z<=-6;z++) {
@@ -1679,6 +1693,7 @@ public final class Checks {
                         i<near?0:64+32*(i%9),0,i<near?0:64+32*(i/9));
             cellIds(lights,data,0);
             check(LightGrid.largestCell(data)==near,"Incorrect peak receiver count for direct reuse");
+            check(LightGrid.eyeCount(data)==near,"Stale or nonlocal light count for shadow acceleration");
             check(LightingWork.dense(data)==(near>=24),"Distant emitters must not start the reflection queue");
         }
         testCrowdedLights(lights,data);
@@ -2022,6 +2037,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2058,7 +2074,10 @@ public final class Checks {
                 });
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
-            check(ray == Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "reflection_light", "torch",
+                    "shadow_visibility", "indirect_cells", "reflection_cells", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local",
+                    "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact")
+                    .contains(name) && traceOp == ray, "Missing or misplaced hardware ray query in " + name);
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
@@ -2069,12 +2088,15 @@ public final class Checks {
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary", "air_primary_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
-                case "indirect_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
+                case "indirect_rr", "indirect_cells" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect_native" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
-                case "reflection_light" -> Set.of(0, 1, 2, 3, 8);
+                case "reflection_light", "reflection_cells" -> Set.of(0, 1, 2, 3, 8);
+                case "shadow_bounds" -> Set.of();
+                case "shadow_mark" -> Set.of(1, 6, 13);
+                case "shadow_visibility" -> Set.of(1);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
@@ -2118,7 +2140,9 @@ public final class Checks {
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.WAKE_OFFSET,
                     WaterPass.WAKE_OFFSET+WakeAtlas.TOPS, WaterPass.WAKE_OFFSET+WakeAtlas.KICKS,
                     WaterPass.WAKE_OFFSET+WakeAtlas.STATE, WaterPass.WAKE_OFFSET+WakeAtlas.TILT, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
-            if (ray) check(stride && offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
+            if (name.equals("shadow_bounds") || ray && !name.equals("shadow_visibility"))
+                check(stride, name + " vertex stride");
+            if (ray || name.equals("shadow_mark")) check(offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
                     && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
                     && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);
         }

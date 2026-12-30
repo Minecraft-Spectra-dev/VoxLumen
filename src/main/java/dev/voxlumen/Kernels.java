@@ -691,7 +691,7 @@ final class Kernels implements AutoCloseable {
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
 
-    private static void queueReady(VkCommandBuffer cmd) {
+    static void queueReady(VkCommandBuffer cmd) {
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
@@ -825,7 +825,7 @@ final class Kernels implements AutoCloseable {
         paths(cmd, orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         if (reflectionCapacity > 0) {
             queueReady(cmd);
-            lighting.finishReflections(cmd);
+            indirectProgram = lighting.finishReflections(cmd,frame.visibility,size,reflectionCapacity,indirectProgram);
         } else next(cmd);
         if (frame.torchCount != 0) {
             try (var s = MemoryStack.stackPush()) {

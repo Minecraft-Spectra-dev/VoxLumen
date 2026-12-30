@@ -43,8 +43,9 @@ final class Accel implements AutoCloseable {
         int alignment = gpu.scratchAlignment;
         long required = Math.max(size,256)+alignment;
         if (scratch==null || scratch.bytes<required) {
+            var larger=gpu.buffer(Math.toIntExact(Math.max(required,8L<<20)),Gpu.STORAGE);
             if (scratch!=null) gpu.later(scratch::close);
-            scratch=gpu.buffer(Math.toIntExact(Math.max(required,8L<<20)),Gpu.STORAGE);
+            scratch=larger;
             scratchCursor=0;
         }
         long ptr=align(scratch.address+scratchCursor,alignment);
@@ -109,9 +110,14 @@ final class Accel implements AutoCloseable {
             this(stack,top,quads,solid,fastBuild,indices,false);
         }
         Inputs(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long indices,boolean classified) {
-            if (quads<0 || solid<0 || solid>quads || (!top && (quads==0 || indices==0)))
+            this(stack,top,quads,solid,fastBuild,indices,classified,0);
+        }
+        Inputs(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long indices,boolean classified,int boxStride) {
+            if (quads<0 || solid<0 || solid>quads || (!top && (quads==0 || (indices==0 && boxStride==0))))
                 throw new IllegalArgumentException("Bad AS geometry counts");
             if (classified && (top || solid!=0)) throw new IllegalArgumentException("Expected unsorted actor quads");
+            if (boxStride!=0 && (top || solid!=0 || classified || boxStride<24 || boxStride%8!=0))
+                throw new IllegalArgumentException("Bad AABB geometry");
             this.top=top;
             int groups=classified || (!top && solid>0 && solid<quads) ? 2 : 1;
             var geometries=VkAccelerationStructureGeometryKHR.calloc(groups,stack);
@@ -124,6 +130,10 @@ final class Accel implements AutoCloseable {
                     count=quads; // Here "quads" is the instance count. An empty TLAS is valid.
                     g.geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR);
                     g.geometry().instances().sType$Default().arrayOfPointers(false);
+                } else if (boxStride!=0) {
+                    count=quads;
+                    g.geometryType(VK_GEOMETRY_TYPE_AABBS_KHR);
+                    g.geometry().aabbs().sType$Default().stride(boxStride);
                 } else {
                     // Classified lists share the full vertex range. Keep the original
                     // primitive ID in both groups so the material lookup needs no remap.
@@ -155,6 +165,8 @@ final class Accel implements AutoCloseable {
             for (int i=0;i<desc.geometryCount();i++) {
                 var geometry=geometries.get(i).geometry();
                 if (top) geometry.instances().data().deviceAddress(address);
+                else if (geometries.get(i).geometryType()==VK_GEOMETRY_TYPE_AABBS_KHR)
+                    geometry.aabbs().data().deviceAddress(address);
                 else geometry.triangles().vertexData().deviceAddress(address);
             }
         }
@@ -169,8 +181,15 @@ final class Accel implements AutoCloseable {
             this(stack,top,quads,solid,fastBuild,classifiedIndices,false);
         }
         Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long classifiedIndices,boolean updatable) {
-            super(stack,top,quads,solid,fastBuild,top ? 0 : classifiedIndices!=0 ? classifiedIndices : index.address,
-                    classifiedIndices!=0);
+            this(stack,top,quads,solid,fastBuild,classifiedIndices,updatable,0);
+        }
+        Build(MemoryStack stack,int boxes,int stride) {
+            this(stack,false,boxes,0,true,0,false,stride);
+        }
+        private Build(MemoryStack stack,boolean top,int quads,int solid,boolean fastBuild,long classifiedIndices,
+                      boolean updatable,int boxStride) {
+            super(stack,top,quads,solid,fastBuild,top || boxStride!=0 ? 0 : classifiedIndices!=0 ? classifiedIndices : index.address,
+                    classifiedIndices!=0,boxStride);
             var desc=descriptors.get(0);
             if (updatable) desc.flags(desc.flags()|VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR);
             var size=VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();

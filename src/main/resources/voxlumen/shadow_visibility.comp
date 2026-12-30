@@ -1,0 +1,115 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#define VERTICES_ONLY
+#include "hit.glsl"
+#include "shadow_cells.glsl"
+struct SurfaceBox { float ax,ay,az,bx,by,bz; uint owner; int plane; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Boxes { SurfaceBox data[]; };
+layout(push_constant) uniform RegionInfo { uvec2 data; uvec2 tlas; } region;
+
+// Bound the entire family of segments joining p +/- r to p+d +/- s.
+// At the center ray's plane intersection t, endpoints can perturb the
+// crossing by at most dt. Stay strictly inside the rectangle in both
+// transverse axes and clear of the ray origin and endpoint biases.
+bool blockedPlane(vec3 a,vec3 b,vec3 p,vec3 d,vec3 r,float s,int k) {
+    float z=(a[k]-p[k])*sign(d[k]),dz=abs(d[k]);
+    if(z<=r[k]+.002 || dz-z<=s+.002)return false;
+    float t=z/dz;
+    float dt=mix(r[k],s,t)/(dz-r[k]-s);
+    vec3 mid=p+t*d;
+    vec3 margin=mix(r,vec3(s),t)+dt*(abs(d)+r+s)+.00025;
+    vec3 edge=min(mid-a,b-mid);
+    edge[k]=100.;
+    return all(greaterThan(edge,margin));
+}
+
+// Intersect the possible parameter intervals of the swept segment on
+// each axis. Retain ambiguous, grazing and nearly stationary axes.
+bool touches(vec3 a,vec3 b,vec3 p,vec3 l,vec3 d,vec3 r,float s,vec3 fwd,vec3 rev) {
+    if(any(lessThan(max(p+r,l+s),a))||any(greaterThan(min(p-r,l-s),b)))return false;
+    bvec3 moving=greaterThan(abs(d),r+s);
+    vec3 start=(mix(b,a,greaterThan(d,vec3(0)))-(p+sign(d)*r))*fwd;
+    vec3 finish=(mix(a,b,greaterThan(d,vec3(0)))-(p-sign(d)*r))*rev;
+    start=mix(vec3(0),start,moving);finish=mix(vec3(1),finish,moving);
+    return max(0.,max(start.x,max(start.y,start.z)))<=min(1.,min(finish.x,min(finish.y,finish.z)))+.00001;
+}
+
+const int BLOCKED=0, UNRESOLVED=1, CLEAR=2;
+int classify(vec3 center,vec3 r,Emitter source) {
+    vec3 l=source.centerPower.xyz;
+    vec3 delta=l-center;
+    float d2=dot(delta,delta);
+    // 15 blocks plus the half diagonal of a quarter-block cell.
+    if(d2>15.23*15.23)return BLOCKED;
+    if((source.tag&63u)!=0u || d2<.05)return UNRESOLVED;
+    float s=scene.shadow.z+.0004;
+    if(s>.155)return UNRESOLVED;
+    uint owner=source.tag>>6;
+    vec3 d=delta;
+    bvec3 moving=greaterThan(abs(d),r+s);
+    vec3 fwd=1./mix(vec3(1),d+(s-r)*sign(d),moving);
+    vec3 rev=1./mix(vec3(1),d-(s-r)*sign(d),moving);
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,accelerationStructureEXT(region.tlas),gl_RayFlagsNoneEXT,1u,center,0.,d,1.);
+    // A candidate can rule out a clear path even when it cannot prove
+    // full occlusion. Query only the independent, padded AABB hierarchy.
+    int state=CLEAR;
+    while(rayQueryProceedEXT(q)) {
+        uint id=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        SurfaceBox box=Boxes(region.data).data[id];
+        if(owner!=NO_OWNER && owner==box.owner)continue;
+        vec3 a=vec3(box.ax,box.ay,box.az)+.16;
+        vec3 b=vec3(box.bx,box.by,box.bz)-.16;
+        if(box.plane>=0 && blockedPlane(a,b,center,d,r,s,box.plane))return BLOCKED;
+        if(state==CLEAR && touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev))state=UNRESOLVED;
+    }
+    return state;
+}
+
+shared uint alive[2],clear[2];
+void main() {
+    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    uint slot=gl_WorkGroupID.x;
+    uint key=grid.cells[slot].key;
+    uint lane=gl_LocalInvocationIndex;
+    vec3 p=(vec3(uvec3(key,key>>7u,key>>14u)&127u)-63.5)*.25-faceShift();
+    vec3 r=vec3(.12525);
+    uint side=key>>21u;
+    if(side!=0u) {
+        uint k=(side-1u)>>1u;
+        r[k]=.00155;
+        p[k]+=(side&1u)==0u?.123:-.123;
+    }
+    uvec2 range=lightRange(p);
+    if(lane<2u){alive[lane]=0u;clear[lane]=0u;}
+    barrier();
+    uint part=gl_WorkGroupID.y;
+    uint i=part*64u+lane;
+    if(i<range.y) {
+        Emitter lamp=lightAt(lightId(range,int(i)));
+        bool front=true;
+        if(side!=0u) {
+            uint axis=(side-1u)>>1u;
+            float proj=lamp.centerPower[axis]-p[axis];
+            front=((side&1u)==0u?-proj:proj)>-r[axis];
+        }
+        int state=front?classify(p,r,lamp):BLOCKED;
+        if(state!=BLOCKED)atomicOr(alive[lane>>5],1u<<(lane&31u));
+        if(state==CLEAR)atomicOr(clear[lane>>5],1u<<(lane&31u));
+    }
+    barrier();
+    if(lane==0u) {
+        if(part==0u) {
+            grid.cells[slot].start=range.x;
+            grid.cells[slot].count=range.y;
+            grid.cells[slot].liveA=uvec2(alive[0],alive[1]);
+            grid.cells[slot].clearA=uvec2(clear[0],clear[1]);
+        } else {
+            grid.cells[slot].liveB=uvec2(alive[0],alive[1]);
+            grid.cells[slot].clearB=uvec2(clear[0],clear[1]);
+        }
+    }
+}

@@ -177,6 +177,7 @@ public final class GpuSmoke {
                     quads = VanillaWaterProbe.mesh(frame,f,liquid,size);
                 } else if (shore) {
                     quads = shoreProbe.mesh(frame, f, liquid, size);
+                    if (f == ShoreProbe.RR || f == ShoreProbe.RR + 1) opaque = 2;
                     self = 1;
                     hands = ShoreProbe.holding(f) ? 1 : 0;
                 } else if (portal) {
@@ -285,11 +286,10 @@ public final class GpuSmoke {
                 // Lighting includes transparent, opaque and particle actors on a
                 // white atlas. Exercise both index lists even on this small fixture.
                 Accel.Structure blas;
-                var batch = shore && (f & 1) == 0 ? accel.new Batch(s) : null;
                 // Classified actor lists share IDs from zero. Terrain with a fixed
                 // opaque prefix needs the regular BLAS and its original group offsets.
+                var batch = shore && opaque == 0 && (f & 1) == 0 ? accel.new Batch(s) : null;
                 if (batch != null) {
-                    require(opaque == 0, "Shore batch requires unclassified geometry");
                     blas = batch.add(frame.actors, quads, frame.dynamic.address, 0);
                 } else if ((lighting || emission) && opaque == 0) {
                     long indices = kernels.classifyActors(cmd, frame, textures, quads);
@@ -338,6 +338,14 @@ public final class GpuSmoke {
                 Accel.uploadsReady(cmd);
                 if (lodBuild != null) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
                 if (lod) LodProbe.checkBuild(lodBuild, f);
+                if (shore && f == ShoreProbe.RR + 1) {
+                    if (!kernels.lighting.useVisibility(frame, currentView))
+                        throw new AssertionError("Missing dense shore shadow path");
+                    frame.visibility.begin(gpu);
+                    if (!frame.visibility.add(frame.dynamic.address, 0, quads + self, opaque, x, y, z))
+                        throw new AssertionError("Missing shore shadow geometry");
+                    frame.visibility.build(cmd, gpu, accel, kernels.layout, kernels.lighting.shadowBounds);
+                }
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
@@ -356,6 +364,8 @@ public final class GpuSmoke {
                 } else if (progressive && f == ProgressiveProbe.RETURN) reset = true;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
+                if (shore && (scene.getLong(Frame.AO + 8) != 0) != (f == ShoreProbe.RR + 1))
+                    throw new AssertionError("Unexpected shadow cell buffer on frame " + f);
                 int genCount = 0;
                 if (fg != null) {
                     fg.captureWorld(cmd, output.image, image.depthImage(), image.motionImage(), currentView, prevView, reset);

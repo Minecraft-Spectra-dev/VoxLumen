@@ -7,6 +7,9 @@
 #include "common.glsl"
 #include "hit.glsl"
 #include "shadow.glsl"
+#ifdef SHADOW_CELLS
+#include "shadow_cells.glsl"
+#endif
 #include "local_light.glsl"
 #include "reflection_queue.glsl"
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;

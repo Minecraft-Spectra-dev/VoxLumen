@@ -4,6 +4,9 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef SHADOW_CELLS
+#define INTEGRATED_RR
+#endif
 #include "common.glsl"
 #include "atmosphere.glsl"
 
@@ -31,6 +34,9 @@ layout(push_constant) uniform Capture { uvec2 ao; } capture;
 #include "cloud_map.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
+#ifdef SHADOW_CELLS
+#include "shadow_cells.glsl"
+#endif
 #include "local_light.glsl"
 #include "lightning.glsl"
 #include "radiance.glsl"

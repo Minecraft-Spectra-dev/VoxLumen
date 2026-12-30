@@ -27,7 +27,7 @@ final class Scene implements AutoCloseable {
     private record Candidate(TerrainSection section, Geometry.SectionLink mesh, Geometry.Terrain terrain, double score) {}
     private record Upload(Entry entry, Accel.Build build) {}
     private record Entry(long node, Geometry.SectionLink source, Arena.Slice slice, Accel.Structure blas,
-                         Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners) {
+                         Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners,float radius) {
         void free() { blas.close(); slice.release(); }
     }
     Scene(Gpu gpu, Accel accel, Config config) {
@@ -84,7 +84,7 @@ final class Scene implements AutoCloseable {
                 // replacement already checked the section node. Keep the BLAS,
                 // water map and accumulated light when only the snapshot changed.
                 if(entry.terrain.sameRendering(desired))
-                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water,entry.opaqueOwners));
+                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water,entry.opaqueOwners,entry.radius));
                 else queue(section,mesh,desired,d);
             }
         }
@@ -170,7 +170,8 @@ final class Scene implements AutoCloseable {
             boolean reuseWater=old!=null && old.source==c.mesh;
             if(!reuseWater && old!=null && old.water!=null)water.map.remove(old.node);
             var tile=reuseWater?old.water:water.map.insert(node,t.translucent());
-            var entry=new Entry(node,c.mesh,slice,blas,t,tile,t.opaqueOwners());
+            float radius=LightVisibility.radius(staging.mapped,offset,t.quads());
+            var entry=new Entry(node,c.mesh,slice,blas,t,tile,t.opaqueOwners(),radius);
             resident.put(c.section,entry);
             if(old!=null)gpu.later(old::free);
             tiles.reset();
@@ -261,10 +262,37 @@ final class Scene implements AutoCloseable {
             Accel.uploadsReady(cmd);
             if(build!=null)frame.distant.record(cmd,frame,kernels,geometry.views(),build);
         }
+        if (lodQuads==0 && kernels.lighting.useVisibility(frame,view)) {
+            try {
+                buildVisibility(cmd,frame,eye,actors+self,kernels);
+            } catch (IllegalStateException failed) {
+                kernels.lighting.disableVisibility(failed);
+            }
+        } else frame.visibility.skip();
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
         Accel.topReady(cmd);
         return tlas;
+    }
+    private void buildVisibility(VkCommandBuffer cmd,Frame frame,Vec3 eye,int moving,Kernels kernels) {
+        var visibility=frame.visibility;
+        visibility.begin(gpu);
+        // Match the instance numbers above, including sections outside the
+        // working set. A light's owner is part of the shadow intersection test.
+        int id=0;
+        for (var e:resident.values()) {
+            if (!Float.isFinite(e.radius) || e.radius>128) return;
+            float x=(float)((SectionPos.x(e.node)<<4)-eye.x);
+            float y=(float)((SectionPos.y(e.node)<<4)-eye.y);
+            float z=(float)((SectionPos.z(e.node)<<4)-eye.z);
+            if (LightVisibility.nearby(x,y,z,e.radius) &&
+                    !visibility.add(e.slice.address(),id,e.terrain.quads(),e.terrain.opaque(),x,y,z)) return;
+            id++;
+        }
+        // Include the hidden avatar as well. A held lamp may ignore it but
+        // we never certify a clear path through a potentially visible actor.
+        if (!visibility.add(frame.dynamic.address,id,moving,0,0,0,0)) return;
+        visibility.build(cmd,gpu,accel,kernels.layout,kernels.lighting.shadowBounds);
     }
     int size() { return resident.size(); }
     boolean readyForStill() { return !resident.isEmpty() && buildList.isEmpty(); }

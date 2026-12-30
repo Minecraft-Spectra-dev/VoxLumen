@@ -34,8 +34,8 @@ final class ShoreProbe {
         float sheet=-(float)eye.y;
         float floor=deep?-28:-3.25f;
         quad(out,0xff9bc8df,0,-99,floor,-99,-99,floor,4,99,floor,4,99,floor,-99);
-        quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,sheet,-96,-96,sheet,3,96,sheet,3,96,sheet,-96);
         quad(out,0xff4a8e69,240<<12,1,-3,-9,4,-3,-9,4,2,-9,1,2,-9);
+        quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,sheet,-96,-96,sheet,3,96,sheet,3,96,sheet,-96);
         quad(out,0xff654abf,GLASS|(15<<GLASS_COLOR),-3,-3.2f,-5,-1,-3.2f,-5,-1,-1.6f,-5,-3,-1.6f,-5);
         if(wet)quad(out,0xffede0aa,METAL,.5f,-2,-4,1.6f,-2,-4,1.6f,-.5f,-4,.5f,-.5f,-4);
         int world=out.position()/QUAD;

@@ -1,7 +1,3 @@
-layout(set=0,binding=0) uniform accelerationStructureEXT world;
-layout(set=0,binding=2) uniform texture2D images[64];
-layout(set=0,binding=3) uniform sampler pixelSampler;
-
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
 const uint FRONT_ONLY=HAND; // Static cutouts with a matching back face.
 const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SELF_MASK;
@@ -99,6 +95,18 @@ uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
     return (instance<<12)|((flags>>12)&4095u);
 }
+vec3 positionOf(Vertex a) { return vec3(a.x,a.y,a.z); }
+bool pairedGrass(uint material) { return (material&(DYNAMIC|GRASS_PAIR))==GRASS_PAIR; }
+uint shadowDye(uint material) {
+    if((material&(GLASS|DYNAMIC|ICE|WATER|SEALED))!=GLASS)return 0u;
+    uint dye=material>>24;
+    return dye<=17u?dye:0u;
+}
+
+#ifndef VERTICES_ONLY
+layout(set=0,binding=0) uniform accelerationStructureEXT world;
+layout(set=0,binding=2) uniform texture2D images[64];
+layout(set=0,binding=3) uniform sampler pixelSampler;
 // The linear step alone leaves visible screen-space bands when a sampler
 // consumes only a few bits. Use the PCG output permutation for both paths.
 uint randomBits(inout uint state) {
@@ -119,7 +127,6 @@ vec3 cosineSample(vec3 n) {
     vec3 d=n+sphere();
     return dot(d,d)<.00001 ? n : normalize(d);
 }
-vec3 positionOf(Vertex a) { return vec3(a.x,a.y,a.z); }
 vec4 texel(uint material,vec2 uv,float lod) {
     uint slot=(material&DYNAMIC)!=0u ? (material>>17)&127u : 0u;
     if (slot>=64u) return vec4(1);
@@ -149,7 +156,6 @@ void triangle(uint id,uint group,uint primitive,out Vertex a,out Vertex b,out Ve
 vec2 interpUv(Vertex a,Vertex b,Vertex c,vec2 bc) {
     return vec2(a.u,a.v)*(1-bc.x-bc.y)+vec2(b.u,b.v)*bc.x+vec2(c.u,c.v)*bc.y;
 }
-bool pairedGrass(uint material) { return (material&(DYNAMIC|GRASS_PAIR))==GRASS_PAIR; }
 // Match OverlayTexture's RGBA8 texels. Alpha is the fraction of the texture to keep.
 vec4 entityOverlay(uint material) {
     uint code=(material&OVERLAY_MASK)>>12;
@@ -331,11 +337,6 @@ bool acceptShadow(uint material,uint id,uint group,uint prim,vec2 bary,vec3 ray)
     return acceptMaterial(material,id,group,prim,bary,true,false,vec3(0),ray,0.,density,fire);
 }
 
-uint shadowDye(uint material) {
-    if((material&(GLASS|DYNAMIC|ICE|WATER|SEALED))!=GLASS)return 0u;
-    uint dye=material>>24;
-    return dye<=17u?dye:0u;
-}
 // Unlike exposed faces, a glass-to-glass join has no change of IOR.
 // One quad represents both half layers, independent of ray direction.
 bool glassJoin(uint material) {
@@ -762,3 +763,4 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,out
 bool traceSurface(vec3 p,vec3 d,uint mask,float maxT,out Surface hit) {
     return traceSurface(p,d,mask,BIAS,maxT,false,false,false,-1.,1.,hit);
 }
+#endif

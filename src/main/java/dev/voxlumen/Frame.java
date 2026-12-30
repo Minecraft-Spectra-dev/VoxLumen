@@ -36,6 +36,7 @@ final class Frame implements AutoCloseable {
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
+    final LightVisibility visibility;
     final DistantMesh distant;
     final long set, coverageSet, distantSet, pool, timestamps;
     int worldQuads, skyPeriod, sceneRevision;
@@ -62,6 +63,7 @@ final class Frame implements AutoCloseable {
         self=accel.new Reusable();
         hands=accel.new Reusable();
         tlas=accel.new Reusable();
+        visibility=new LightVisibility(accel);
         distant=new DistantMesh(accel);
         try (var s=MemoryStack.stackPush()) {
             var sizes=RayLayout.pool(s);
@@ -96,6 +98,7 @@ final class Frame implements AutoCloseable {
         torchCount=0;
         finishOffline=false;
         water=null;
+        visibility.root=0;
         skyOcclusion=null;
         lightning=null;
         puddles=null;
@@ -134,7 +137,7 @@ final class Frame implements AutoCloseable {
     Gpu.Buffer staging(int bytes) {
         if (staging==null || staging.bytes<bytes) {
             if (staging!=null) staging.close();
-            staging=gpu.upload(Math.max(1<<20,FreeList.padded(bytes)),Gpu.UPLOAD);
+            staging=gpu.frameUpload(Math.max(1<<20,FreeList.padded(bytes)));
         }
         staging.mapped.clear();
         return staging;
@@ -194,6 +197,7 @@ final class Frame implements AutoCloseable {
         if (timestamps!=0) vkDestroyQueryPool(gpu.d,timestamps,null);
         vkDestroyDescriptorPool(gpu.d,pool,null);
         tlas.close(); actors.close(); self.close(); hands.close(); distant.close();
+        visibility.close();
         if (heightStaging!=null) heightStaging.close();
         if (staging!=null) staging.close();
         if (actorIndices!=null) actorIndices.close();

@@ -62,7 +62,7 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     return power*visible/max(total,1e-9);
 }
 
-vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool knownClear) {
     if(id<0) return vec3(0);
     Emitter light=lightAt(id);
     vec4 emitter=light.centerPower;
@@ -99,7 +99,8 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         }
         int samples=single?1:taps;
         vec3 visible=vec3(0);
-        for(int k=0;k<samples;k++) {
+        if(knownClear)visible=vec3(samples);
+        else for(int k=0;k<samples;k++) {
             vec3 ray=taps==1 ? delta : delta+diskOffset(dir,first+k,taps,radius);
             float dist=length(ray);
             if(!single)dist=max(.0001,dist);
@@ -115,6 +116,10 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         sum+=faceLight(p,n,delta,face,pixel,temporal,rayMask);
     }
     return color.rgb*(energy*.76*sum);
+}
+
+vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
+    return illuminate(p,n,id,pixel,temporal,rayMask,false);
 }
 
 // Select one emitter per stratum. The weighted path represents the entire
@@ -147,11 +152,40 @@ int chooseLight(vec3 p,vec3 n,uvec2 range,int begin,int end,inout float phase,ou
     return chosen;
 }
 
+bool contributes(vec3 p,vec3 n,int id) {
+    vec4 source=lightAt(id).centerPower;
+    vec3 diff=source.xyz-p;
+    float d2=dot(diff,diff);
+    float cosine=dot(n,diff);
+    if(d2>=225 || cosine<=0)return false;
+    float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
+    return w>=.0001;
+}
+
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     if(scene.lightCount==0.) return vec3(0);
     uvec2 range=lightRange(p);
     int count=int(range.y);
     if(count==0) return vec3(0);
+    vec3 sum=vec3(0);
+#ifdef SHADOW_CELLS
+    // RR only. Keep the original list order and disk sequence. Neither the
+    // weight nor the shading normal is shared between receivers.
+    bool temporal=filtered && (scene.mode.z&255u)!=0u;
+    uvec4 clearMask;
+    uvec4 alive=coveredLights(p,n,range,clearMask);
+    for(int base=0;base<count;base+=32) {
+        uint live=alive[base>>5] & (~0u>>(32-min(count-base,32)));
+        while(live!=0u) {
+            int k=findLSB(live);
+            live&=live-1u;
+            int id=lightId(range,base+k);
+            if(!contributes(p,n,id))continue;
+            bool knownClear=(clearMask[base>>5]&(1u<<k))!=0u;
+            sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask,knownClear);
+        }
+    }
+#else
 #ifdef INTEGRATED_RR
     bool gather=false;
 #else
@@ -164,7 +198,6 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         phase=fract(float(h&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
     }
     bool temporal=filtered && (gather || (scene.mode.z&255u)!=0u || progressiveRendering());
-    vec3 sum=vec3(0);
 #if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
     // Test consecutive emitters first. Walking the surviving bits low
     // to high preserves both the exact list order and sample identities.
@@ -173,13 +206,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         int end=min(count-base,32);
         for(int i=0;i<end;i++) {
             int id=lightId(range,base+i);
-            vec4 source=lightAt(id).centerPower;
-            vec3 diff=source.xyz-p;
-            float d2=dot(diff,diff);
-            float cosine=dot(n,diff);
-            if(d2>=225 || cosine<=0)continue;
-            float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
-            if(w<.0001)continue;
+            if(!contributes(p,n,id))continue;
             live|=1u<<i;
         }
         while(live!=0u) {
@@ -197,16 +224,11 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
             if(id<0)continue;
         } else {
             id=lightId(range,first);
-            vec4 source=lightAt(id).centerPower;
-            vec3 diff=source.xyz-p;
-            float d2=dot(diff,diff);
-            float cosine=dot(n,diff);
-            if(d2>=225 || cosine<=0)continue;
-            float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
-            if(w<.0001)continue;
+            if(!contributes(p,n,id))continue;
         }
         sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask)*scale;
     }
+#endif
 #endif
     return sum;
 }

@@ -51,6 +51,9 @@ public final class Spirv {
                     }
                     if (name.equals("indirect"))
                         jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
+                    if (name.equals("indirect") || name.equals("reflection_light"))
+                        jobs.addLast(new Shader(name.equals("indirect") ? "indirect_cells" : "reflection_cells",
+                                source, "SHADOW_CELLS"));
                     if (name.equals("water_volume"))
                         jobs.addLast(new Shader("water_volume_grid", source, "WATER_VOLUME_GRID"));
                     if (name.equals("volumetric"))

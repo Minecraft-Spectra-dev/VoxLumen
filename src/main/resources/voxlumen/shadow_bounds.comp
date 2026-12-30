@@ -1,0 +1,61 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#define VERTICES_ONLY
+#include "hit.glsl"
+
+struct Batch { uvec2 vertices; uint first; uint instanceCount; vec3 shift; uint opaque; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Batches { Batch list[]; };
+layout(buffer_reference,std430,buffer_reference_align=16) writeonly buffer Bounds { uvec4 data[]; };
+layout(push_constant) uniform Geometry { uvec2 batches; uvec2 boxes; } geometry;
+
+// Only a complete axis-aligned rectangle can certify occlusion. A cutout,
+// moving object, partial triangle or tinted pane can still prevent a clear ray.
+int planeAxis(vec3 a,vec3 b,vec3 c,vec3 d) {
+    int axis=a.x==c.x?0:a.y==c.y?1:a.z==c.z?2:-1;
+    if(axis<0 || b[axis]!=a[axis] || d[axis]!=a[axis])return -1;
+    int u=(axis+1)%3,v=(axis+2)%3;
+    if(a[u]==c[u] || a[v]==c[v])return -1;
+    if((a[u]==b[u] && a[v]==d[v] && c[u]==d[u] && c[v]==b[v]) ||
+       (a[u]==d[u] && a[v]==b[v] && c[u]==b[u] && c[v]==d[v]))return axis;
+    return -1;
+}
+
+bool transparent(uint flags) {
+    if((flags&GLASS)!=0u)return shadowDye(flags)==0u;
+    return (flags&(DYNAMIC|PARTICLE))==(DYNAMIC|PARTICLE) ||
+           ((flags&SEALED)!=0u && !pairedGrass(flags));
+}
+
+void main() {
+    Batch chunk=Batches(geometry.batches).list[gl_WorkGroupID.x];
+    uint lane=gl_LocalInvocationIndex;
+    if(lane>=(chunk.instanceCount&255u))return;
+    Vertices verts=Vertices(chunk.vertices);
+    uint base=4u*lane;
+    Vertex a=verts.v[base],c=verts.v[base+2u];
+    uint id=chunk.instanceCount>>8;
+    uint owner=ownerOf(id,a.material);
+    if(owner!=ownerOf(id,c.material))owner=NO_OWNER;
+    int plane=-1;
+    // The entire swept segment lies inside [-32,32]. Park faces that do
+    // not cast shadows outside that volume without changing primitive IDs.
+    vec3 lo=vec3(34),hi=lo;
+    if(lane<chunk.opaque || !transparent(a.material) || !transparent(c.material)) {
+        vec3 p=positionOf(a),q=positionOf(verts.v[base+1u]);
+        vec3 r=positionOf(c),s=positionOf(verts.v[base+3u]);
+        lo=min(min(p,q),min(r,s))+chunk.shift;
+        hi=max(max(p,q),max(r,s))+chunk.shift;
+        uint flags=a.material|c.material;
+        if(lane<chunk.opaque && (flags&(CUTOUT|GLASS|DYNAMIC|SEALED|(15u<<8)|GRASS_PAIR))==0u &&
+                (flags&PORTAL_KIND)!=NETHER_PORTAL && (flags&PORTAL_KIND)!=END_PORTAL)
+            plane=planeAxis(p,q,r,s);
+    }
+    // VkAabbPositionsKHR followed by the owner and the plane axis. Pad
+    // by the larger of the patch half-width and the maximum shadow radius.
+    Bounds boxes=Bounds(geometry.boxes);
+    uint dst=2u*(chunk.first+lane);
+    boxes.data[dst]=floatBitsToUint(vec4(lo-.16,hi.x+.16));
+    boxes.data[dst+1u]=uvec4(floatBitsToUint(hi.yz+.16),owner,uint(plane));
+}

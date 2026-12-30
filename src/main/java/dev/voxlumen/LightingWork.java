@@ -9,13 +9,18 @@ import static org.lwjgl.vulkan.VK12.*;
 final class LightingWork implements AutoCloseable {
     private static final int MAX_BYTES = 64 << 20;
     private static final int HEADER = 16, SITE_BYTES = 64;
+    // Header, 2^18 hash slots and at most 65535 records of 48 bytes.
+    private static final int CELL_BYTES = 4 << 20, TABLE_BYTES = 4 << 18;
     // Three vec4s per ray for the header and two 128-bit visibility masks.
     private static final int PLANES = 3, MAX_PAIRS = 64;
     private final Gpu gpu;
     private final long layout, reflectionLight, volumeSites, volumeLight;
+    long shadowBounds;
+    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection;
+    private int cellOffset;
     private Gpu.Buffer scratch;
     private int idle;
-    private boolean failed;
+    private boolean failed, visibilityFailed;
     boolean enabled = true;
 
     LightingWork(Gpu gpu, long layout) {
@@ -24,6 +29,29 @@ final class LightingWork implements AutoCloseable {
         reflectionLight = gpu.pipeline(layout, "reflection_light");
         volumeSites = gpu.pipeline(layout, "volume_sites");
         volumeLight = gpu.pipeline(layout, "volume_light");
+        try {
+            shadowBounds = gpu.pipeline(layout, "shadow_bounds");
+            shadowMark = gpu.pipeline(layout, "shadow_mark");
+            shadowVisibility = gpu.pipeline(layout, "shadow_visibility");
+            shadowIndirect = gpu.pipeline(layout, "indirect_cells");
+            shadowReflection = gpu.pipeline(layout, "reflection_cells");
+        } catch (RuntimeException ex) {
+            disableVisibility(ex);
+        }
+    }
+
+    void disableVisibility(RuntimeException ex) {
+        visibilityFailed = true;
+        Config.LOG.warn("Local shadow acceleration unavailable, tracing individual shadows", ex);
+    }
+
+    boolean useVisibility(Frame frame, View camera) {
+        ByteBuffer view = frame.sceneUpload.mapped;
+        int flags = view.getInt(Frame.FLAGS_OFFSET);
+        return enabled && !failed && !visibilityFailed && frame.water != null
+                && (view.getInt(Frame.EFFECTS) & DistantTerrain.ENABLED) == 0
+                && view.getInt(Frame.LIGHT_GRID) != 0 && (flags & 255) == 2 && LightGrid.eyeCount(view) >= 64
+                && Kernels.diffuseRr(view,flags) && dense(view) && broadWater(frame.water.map,camera);
     }
 
     static boolean dense(ByteBuffer view) {
@@ -102,14 +130,19 @@ final class LightingWork implements AutoCloseable {
         ByteBuffer view = frame.sceneUpload.mapped;
         RenderSize size = camera.size();
         boolean dense = enabled && dense(view);
-        boolean queue = dense && frame.water != null && broadWater(frame.water.map, camera);
-        int bytes = queue ? (int)Math.min(MAX_BYTES, HEADER + (long)size.width()*size.height()*SITE_BYTES) : 0;
+        boolean cells = dense && frame.visibility.root != 0 && frame.replaySource == null;
+        boolean queue = cells || dense && frame.water != null && broadWater(frame.water.map, camera);
+        int bytes = queue ? (int)Math.min(MAX_BYTES, HEADER + (cells ? CELL_BYTES : 0)
+                + (long)size.width()*size.height()*SITE_BYTES) : 0;
         int pairs = enabled ? volumePairs(view, dense) : 0;
         int width = view.getInt(Volumetrics.GRID), height = view.getInt(Volumetrics.GRID + 4);
         int planeBytes = 16 * width * height;
         // The volume integrator finishes before trace starts writing the
         // reflection queue, so both workloads can use the same allocation.
         reserve(Math.max(bytes, pairs == 0 ? 0 : (pairs + PLANES) * planeBytes));
+        cellOffset = cells && scratch != null && scratch.bytes >= bytes ? scratch.bytes - CELL_BYTES : 0;
+        // The header is still host-owned until the command buffer is submitted.
+        if (cellOffset != 0) view.putLong(Frame.AO+8, scratch.address+cellOffset);
         if (width > 0) {
             if (scratch == null || scratch.bytes < (pairs + PLANES) * planeBytes) pairs = 0;
             try (var s = MemoryStack.stackPush()) {
@@ -127,7 +160,7 @@ final class LightingWork implements AutoCloseable {
                 Kernels.next(cmd);
             }
         }
-        return !queue || scratch == null ? 0 : (scratch.bytes - HEADER) / SITE_BYTES;
+        return !queue || scratch == null ? 0 : ((cellOffset == 0 ? scratch.bytes : cellOffset) - HEADER) / SITE_BYTES;
     }
 
     void beginReflections(VkCommandBuffer cmd, int capacity) {
@@ -140,6 +173,10 @@ final class LightingWork implements AutoCloseable {
                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
                 // One X group per 1024 receivers (16 groups of 64 threads).
                 vkCmdUpdateBuffer(cmd, scratch.handle, 0, s.ints(0, 16, 1, 0));
+                if (cellOffset != 0) {
+                    vkCmdUpdateBuffer(cmd, scratch.handle, cellOffset, s.ints(0, 2, 1, 0));
+                    vkCmdFillBuffer(cmd, scratch.handle, cellOffset+HEADER, TABLE_BYTES, 0);
+                }
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
@@ -151,8 +188,24 @@ final class LightingWork implements AutoCloseable {
         }
     }
 
-    void finishReflections(VkCommandBuffer cmd) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, reflectionLight);
+    long finishReflections(VkCommandBuffer cmd, LightVisibility visibility, RenderSize size, int capacity, long indirect) {
+        if (cellOffset != 0) {
+            // The sparse pass only chooses where to cache proofs. Every pixel
+            // still evaluates its own light samples, including cache misses.
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowMark);
+            vkCmdDispatch(cmd, Math.ceilDiv(size.width(),32), Math.ceilDiv(size.height(),32), 1);
+            Kernels.queueReady(cmd);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowVisibility);
+            try (var s = MemoryStack.stackPush()) {
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(visibility.address(),visibility.root));
+                vkCmdDispatchIndirect(cmd, scratch.handle, cellOffset);
+                long ptr = scratch.address;
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints((int)ptr,(int)(ptr>>>32),capacity,0));
+            }
+            Kernels.next(cmd);
+            indirect = shadowIndirect;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cellOffset != 0 ? shadowReflection : reflectionLight);
         vkCmdDispatchIndirect(cmd, scratch.handle, 0);
         Kernels.next(cmd);
         try (var s = MemoryStack.stackPush()) {
@@ -160,10 +213,16 @@ final class LightingWork implements AutoCloseable {
         }
         vkCmdDispatchIndirect(cmd, scratch.handle, 0);
         Kernels.next(cmd);
+        return indirect;
     }
 
     @Override public void close() {
         if (scratch != null) scratch.close();
+        if (shadowReflection != 0) vkDestroyPipeline(gpu.d, shadowReflection, null);
+        if (shadowIndirect != 0) vkDestroyPipeline(gpu.d, shadowIndirect, null);
+        if (shadowVisibility != 0) vkDestroyPipeline(gpu.d, shadowVisibility, null);
+        if (shadowMark != 0) vkDestroyPipeline(gpu.d, shadowMark, null);
+        if (shadowBounds != 0) vkDestroyPipeline(gpu.d, shadowBounds, null);
         vkDestroyPipeline(gpu.d, volumeLight, null);
         vkDestroyPipeline(gpu.d, volumeSites, null);
         vkDestroyPipeline(gpu.d, reflectionLight, null);

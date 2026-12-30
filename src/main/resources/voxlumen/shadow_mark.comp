@@ -1,0 +1,39 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#include "path.glsl"
+#include "shadow_cells.glsl"
+#include "reflection_queue.glsl"
+layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=13,std430) readonly buffer PathNormals { vec4 data[]; } normals;
+
+// Reserve a slot only for the first claimant. Collisions simply use the
+// normal per-ray fallback. No other workgroup reads these cells in this pass.
+void note(vec3 pos,vec3 n) {
+    uint cell=patchKey(pos,n);
+    uint key=patchHash(cell);
+    if(cell==~0u)return;
+    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    if(atomicCompSwap(grid.lookup[key],0u,~0u)!=0u)return;
+    uint slot=atomicAdd(grid.total,1u);
+    if(slot>=65535u)return;
+    grid.cells[slot].key=cell;
+    atomicExchange(grid.lookup[key],slot+1u);
+    atomicAdd(grid.x,1u);
+}
+
+void main() {
+    // Subsample only *which cells to build*, never the lighting itself.
+    uvec2 p=gl_GlobalInvocationID.xy*4u;
+    if(any(greaterThanEqual(p,scene.dims.xy)))return;
+    uint pixel=p.y*scene.dims.x+p.x;
+    uvec4 orig=origins.data[pixel];
+    if((orig.w&(PATH_ACTIVE|PATH_DEFERRED|PATH_DYNAMIC))==PATH_ACTIVE)
+        note(uintBitsToFloat(orig.xyz),normals.data[pixel].xyz);
+    if(reflections.capacity!=0u) {
+        ReflectionQueue queue=ReflectionQueue(reflections.address);
+        uint i=(gl_GlobalInvocationID.y*gl_NumWorkGroups.x*8u+gl_GlobalInvocationID.x)*16u;
+        if(i<min(queue.count,reflections.capacity))note(queue.sites[i].position,queue.sites[i].normal);
+    }
+}
