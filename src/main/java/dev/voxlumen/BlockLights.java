@@ -157,8 +157,21 @@ public final class BlockLights {
                 out.addAll(emitters[k].tips);
                 continue;
             }
-            var light=emitters[k].finish(k);
-            if(light!=null) out.add(light);
+            var emitter=emitters[k];
+            var light=emitter.finish(k);
+            if(light==null)continue;
+            if(emitter.partial && (emitter.id.equals("cave_vines") || emitter.id.equals("cave_vines_plant"))) {
+                // A point on the shared axis of the crossed quads is tangent
+                // to every leaf on the vine. Use the centres of the two halves
+                // of the fruit cluster, preserving its power and block owner.
+                float dx=Math.min((emitter.x1-emitter.x0)*.25f,.46f-Math.abs(light.x()-(k&15)-.5f));
+                if(dx>0) {
+                    out.add(new Light(light.x()-dx,light.y(),light.z(),light.intensity()*.5f,light.r(),light.g(),light.b(),0));
+                    out.add(new Light(light.x()+dx,light.y(),light.z(),light.intensity()*.5f,light.r(),light.g(),light.b(),0));
+                    continue;
+                }
+            }
+            out.add(light);
         }
         return List.copyOf(out);
     }

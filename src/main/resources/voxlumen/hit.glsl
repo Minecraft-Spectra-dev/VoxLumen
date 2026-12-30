@@ -24,6 +24,11 @@ const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
 const uint SOUL=1u<<27, COPPER=1u<<28;
 const uint LICHEN=30u<<24, BERRIES=31u<<24;
+// Static berry quads with opaque vertex tint reuse its alpha for corner
+// light. Cutout coverage still comes from the atlas, including in shadows.
+bool vineLight(uint flags) {
+    return (flags&(0xff000000u|DYNAMIC|GLASS|GRASS_PAIR))==(BERRIES|0x80u);
+}
 const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|FINISH|(31u<<24);
 const uint END_PORTAL=DYNAMIC|(1u<<27), NETHER_PORTAL=2u<<27;
 #ifdef TRACE_PORTALS
@@ -53,6 +58,9 @@ int visibleFaces(vec3 fromLight,uint exposed) {
     return mask & int(exposed);
 }
 struct Vertex { float x,y,z,u,v; uint color,material; };
+float vertexCoverage(Vertex a) {
+    return vineLight(a.material)?1.:unpackUnorm4x8(a.color).a;
+}
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Vertices { Vertex v[]; };
 struct Surface {
     vec3 normal; vec3 base; uint flags; float alpha; float distance; uint owner; float waterline;
@@ -256,7 +264,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     if((material&DYNAMIC)==0u && !pairedGrass(material) && !grate) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
-        return texel(0u,interpUv(x,y,z,bary),0).a*unpackUnorm4x8(x.color).a>=.28;
+        return texel(0u,interpUv(x,y,z,bary),0).a*vertexCoverage(x)>=.28;
     }
 #endif
 #ifdef SHORE_RECEIVER
@@ -304,7 +312,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
         return false;
     }
 #endif
-    float alpha=texel(grass?0u:a.material,uv,0).a*unpackUnorm4x8(a.color).a;
+    float alpha=texel(grass?0u:a.material,uv,0).a*vertexCoverage(a);
     if (grass && alpha<.28) {
         float unused;
         alpha=max(alpha,grassLayer(id,prim,a.material,vec3(1.-bary.x-bary.y,bary),0.,unused).a);
@@ -580,7 +588,8 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.shade=0.;
     uint mediumFlags=hit.flags&(GLASS|WATER);
     bool litOre=(hit.flags&(DYNAMIC|GLASS|CUTOUT|(31u<<24)))==(3u<<27) && (hit.flags&(15u<<8))!=0u;
-    if(litOre) {
+    bool packedLight=litOre || vineLight(hit.flags);
+    if(packedLight) {
         // Geometry.cornerTint keeps light ownership in the material word.
         uvec3 levels=uvec3(a.color,b.color,c.color)>>24;
         hit.skyAccess=dot(weights,vec3(levels>>4))*(1./15.);
@@ -664,7 +673,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     bool banner=(hit.flags&(DYNAMIC|OVERLAY_MASK))==(DYNAMIC|OVERLAY_MASK);
     vec4 tint=banner ? unpackUnorm4x8(a.color) :
         unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
-    if(litOre)tint.a=1.;
+    if(packedLight)tint.a=1.;
     // Keep the biome colour independent of the animated atlas and its alpha.
     vec2 uv=interpUv(a,b,c,bc);
     if(primary && vanillaWater() && (hit.flags&(WATER|SEALED|DYNAMIC))==WATER && hit.face.y>.72) {

@@ -44,6 +44,9 @@ public final class Geometry {
     // Non-glass, non-flame faces share this tag. PARTICLE distinguishes
     // luminous sprites from mineral veins, including ores held in the hand.
     static final int GLOW=3<<27, LICHEN=30<<24, BERRIES=31<<24;
+    // A single grass bit is free on a static fruit-bearing vine. The other
+    // bit stays clear so this can never be mistaken for a paired grass face.
+    static final int VINE_LIGHT=1<<7;
     // Position word only. WaterBoundary.JOIN owns this bit on glass interfaces.
     static final int LICHEN_INSTANCE=1<<29;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
@@ -196,10 +199,16 @@ public final class Geometry {
     static int shade(int brightness,int access) {
         return (brightness*15*(64-access)+255*32)/(255*64);
     }
-    // Opaque active ore needs all twelve owner bits. Pack both four-bit
-    // lighting levels in the otherwise constant alpha of its vertex tint.
+    static boolean litVine(int flags) {
+        return (flags&(0xff000000|DYNAMIC|GLASS|GRASS_BASE|GRASS_OVERLAY))==BERRIES &&
+                (flags&(15<<EMISSION))!=0;
+    }
+    // Active ore and fruit need all twelve owner bits. Pack both four-bit
+    // lighting levels in the otherwise constant alpha of their vertex tint.
     static int cornerTint(int tint,int flags,int sky,int shade,int corner) {
-        if ((flags&(DYNAMIC|GLASS|CUTOUT|63<<24))!=GLOW || (flags&(15<<EMISSION))==0) return tint;
+        if ((flags&(15<<EMISSION))==0) return tint;
+        if ((flags&(DYNAMIC|GLASS|CUTOUT|63<<24))!=GLOW &&
+                (flags&(DYNAMIC|GLASS|GRASS_BASE|VINE_LIGHT|0xff000000))!=(BERRIES|VINE_LIGHT)) return tint;
         int daylight=Math.min(15,(((sky>>>(8*corner))&255)+8)/16);
         return (tint&0xffffff)|(daylight<<28)|(((shade>>>(4*corner))&15)<<24);
     }
@@ -231,6 +240,7 @@ public final class Geometry {
             int tint=faces[i+1]|0xff000000;
             BakedQuad quad=models[index];
             int flags=instanceMaterial(materials[index],p);
+            if(litVine(flags))flags|=VINE_LIGHT;
             int sky=skylight==null ? 0 : skylight[number];
             int ambient=shade==null ? 0 : shade[number];
             for(int k=0;k<4;k++) {

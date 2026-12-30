@@ -61,6 +61,12 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, int[] skylight, 
         int i=number*3,pos=faces[i],tint=faces[i+1],model=faces[i+2];
         float x=channel(pos),y=channel(pos>>>8),z=channel(pos>>>16);
         int flags=instanceMaterial(materials[model],pos);
+        if(litVine(flags)) {
+            // Custom packed models can carry real vertex transparency.
+            int alpha=tint;
+            for(int k=0;k<4;k++)alpha&=corners[(model*4+k)*WORDS+5];
+            if((alpha>>>24)==255)flags|=VINE_LIGHT;
+        }
         int sky=skylight==null ? 0 : skylight[number];
         int ambient=shade==null ? 0 : shade[number];
         for (int k=0;k<4;k++) {

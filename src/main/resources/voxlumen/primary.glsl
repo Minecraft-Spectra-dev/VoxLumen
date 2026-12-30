@@ -13,10 +13,11 @@ float cameraMinT(vec3 ray) {
     return abs(delta)<=BIAS && delta*ray.y>=0.?0.:BIAS;
 }
 // A zero corner weight is valid terrain. Select receivers by material only.
-// Emissive fixtures do not carry ordinary terrain sky or shade data.
+// Fruit is emissive, but its leaves receive the same fill as a bare vine.
 uint ambientPath(Surface hit) {
     if(aoStrength()==0. || scene.mode.y<2u || scene.mode.w!=IN_AIR || scene.sky.w<.5 ||
-       (hit.flags&(DYNAMIC|HAND|GLASS|METAL|PARTICLE|LAVA|(15u<<8)))!=0u ||
+       (hit.flags&(DYNAMIC|HAND|GLASS|METAL|PARTICLE|LAVA))!=0u ||
+       ((hit.flags&(15u<<8))!=0u && !vineLight(hit.flags)) ||
        hit.lab.g>=230. || (hit.flags&PORTAL_KIND)==NETHER_PORTAL)return 0u;
     return PATH_RTAO;
 }

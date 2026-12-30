@@ -105,6 +105,8 @@ final class EmissionProbe {
             if(f==FRUIT) {
                 slot=7+Math.min(i,4);
                 flags=material(CUTOUT|(i==2 || i==5?DYNAMIC:0),SPRITES[slot],i>=4?7:i==2?8:14);
+                // Zero packed corner light must not make the fruit transparent.
+                if(litVine(flags)) flags|=VINE_LIGHT;
                 if(i==3)flags=instanceMaterial(flags,0x80070707);
             }
             for(int k=0;k<4;k++) {

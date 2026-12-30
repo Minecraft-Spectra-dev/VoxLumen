@@ -1867,6 +1867,38 @@ public final class Checks {
         check(Geometry.instanceMaterial(model, layer.faces()[3]) == Geometry.CUTOUT, "Stale emission after off");
         check(new BlockLights.Emitter("light", 7, false).finish(0) != null, "Invisible light");
         check(new BlockLights.Emitter("glowstone", 15, true).finish(0) == null, "Fully buried light");
+        // A fruit-bearing face still needs both its light owner and the
+        // foliage's corner lighting. An unlit instance can share its model.
+        var leaves=corners.clone();
+        for(int k=0;k<4;k++) {
+            leaves[6*k+2]=leaves[6*k];
+            leaves[6*k+5]=0xff643219;
+        }
+        for(String name:List.of("cave_vines","cave_vines_plant")) {
+            int fruit=Geometry.material(Geometry.CUTOUT,"block/"+name+"_lit",0);
+            var vines=new PackedQuads(layer.faces().clone(),leaves.clone(),new int[]{fruit},
+                    new int[]{0,0xf0a05000},new short[]{0,0x369c});
+            var states=new BlockLights.Emitter[4096];
+            states[4095]=new BlockLights.Emitter(name,14,false);
+            BlockLights.bind(states,vines);
+            var pair=BlockLights.finish(states);
+            var center=states[4095].finish(4095);
+            check(pair.size()==2 && pair.getFirst().x()<center.x() && pair.getLast().x()>center.x()
+                    && (int)pair.getFirst().x()==15 && (int)pair.getLast().x()==15
+                    && pair.getFirst().intensity()+pair.getLast().intensity()==center.intensity(),"Vine light coverage");
+            var quad=ByteBuffer.allocate(2*Geometry.QUAD);
+            vines.write(quad);
+            check(quad.getInt(24)==Geometry.CUTOUT,"Bare vine inherited fruit light");
+            for(int k=0;k<4;k++) {
+                int offset=Geometry.QUAD+k*Geometry.STRIDE;
+                check(quad.getInt(offset+24)==(fruit|Geometry.VINE_LIGHT|14<<8|4095<<12) &&
+                        quad.getInt(offset+20)==(0x643219|(5*k<<28)|((12-3*k)<<24)),"Fruit corner light and owner");
+            }
+            vines.corners()[5]=0x80643219;
+            vines.writeQuad(quad.clear(),1,Geometry.IDENTITY);
+            check(quad.getInt(20)==0x80643219 && (quad.getInt(24)&Geometry.VINE_LIGHT)==0,
+                    "Custom vine alpha must retain coverage");
+        }
         // A pack can share the same sprite between ordinary foliage and a luminous patch.
         var lichen=new BlockLights.Emitter[4096];
         lichen[4095]=new BlockLights.Emitter("glow_lichen",7,false);
