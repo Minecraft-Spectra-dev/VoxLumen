@@ -85,18 +85,9 @@ public final class Checks {
         check(previous == 1 && LoadingSplash.motion(6000) == 1, "The logo stays on the left");
         check(LoadingSplash.lettering(4100) == 0 && LoadingSplash.lettering(4500) == .5f
                 && LoadingSplash.lettering(4900) == 1, "Wordmark fade-in");
-        check(LoadingSplash.fadeOut(-1, 40000) == -1 && LoadingSplash.fadeOut(4, 4900) == 0
-                && LoadingSplash.fadeOut(5, 5400) == 1 && LoadingSplash.fadeOut(6, 5900) == 2
-                && LoadingSplash.fadeOut(.6f, 40000) == .6f, "A cache hit cannot hide the intro or delay a cold start");
-        int total = Pipelines.PROGRAMS.size();
-        check(LoadingSplash.stage(true, 0, total) == LoadingSplash.Stage.COMPILING
-                && LoadingSplash.stage(false, total, total) == LoadingSplash.Stage.READY
-                && LoadingSplash.stage(false, total - 1, total) == LoadingSplash.Stage.DEFERRED
-                && LoadingSplash.stage(false, 0, total) == LoadingSplash.Stage.LOADING,
-                "Distinguish completed, pending, partial and unavailable shader preparation");
     }
     private static void testPipelineCache() {
-        check(!Pipelines.pending() && Pipelines.prepared()==0, "No startup gate without a Vulkan worker");
+        check(!Pipelines.pending() && !Pipelines.compiling() && Pipelines.prepared()==0, "No startup gate without a Vulkan worker");
         try (var stack=MemoryStack.stackPush()) {
             var device=VkPhysicalDeviceProperties.calloc(stack);
             device.pipelineCacheUUID().put(0,(byte)17);

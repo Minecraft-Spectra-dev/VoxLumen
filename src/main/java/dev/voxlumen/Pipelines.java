@@ -33,6 +33,7 @@ public final class Pipelines {
     private final VkDevice d;
     private final Path file;
     private final AtomicInteger done = new AtomicInteger();
+    private final AtomicInteger compiling = new AtomicInteger();
     private final long[] handles = new long[PROGRAMS.size()];
     private final Thread worker;
     private volatile long cache;
@@ -87,6 +88,12 @@ public final class Pipelines {
     public static boolean pending() {
         var active = current;
         return active != null && !active.finished;
+    }
+
+    /** Cache reads, pipeline reuse and final serialization must not claim the loading screen. */
+    public static boolean compiling() {
+        var active = current;
+        return active != null && !active.cancelled && !active.finished && active.compiling.get() != 0;
     }
 
     static void await() throws InterruptedException {
@@ -177,8 +184,9 @@ public final class Pipelines {
 
     private void compile(byte[][] code) {
         int workers = Math.clamp(Runtime.getRuntime().availableProcessors() - 1, 1, 3);
-        if (savedBytes > 0 || workers == 1 || !d.getCapabilities().VK_EXT_pipeline_creation_cache_control) {
-            for (int i = 0; i < code.length && !cancelled; i++) compile(i, code[i], false);
+        boolean probe = d.getCapabilities().VK_EXT_pipeline_creation_cache_control;
+        if (savedBytes > 0 || workers == 1 || !probe) {
+            for (int i = 0; i < code.length && !cancelled; i++) prepare(i, code[i], probe);
             return;
         }
 
@@ -191,7 +199,7 @@ public final class Pipelines {
         int remaining = order.length;
         while (remaining > 0 && !cancelled) {
             int i = order[--remaining];
-            if (!compile(i, code[i], true) && !cancelled && compile(i, code[i], false)) break;
+            if (prepare(i, code[i], true)) break;
         }
         if (remaining == 0 || cancelled) return;
 
@@ -200,8 +208,23 @@ public final class Pipelines {
         try (var pool = Executors.newFixedThreadPool(workers, factory)) {
             for (int j = 0; j < remaining; j++) {
                 int i = order[j];
-                pool.execute(() -> { if (!cancelled) compile(i, code[i], false); });
+                pool.execute(() -> { if (!cancelled) prepare(i, code[i], true); });
             }
+        }
+    }
+
+    // Only a successful cache miss initializes the driver for parallel
+    // compilation. A valid on-disk cache can contain just part of the set.
+    private boolean prepare(int i, byte[] code, boolean probe) {
+        if (probe && compile(i, code, true)) return false;
+        if (cancelled) return false;
+        // Without cache control the driver cannot report individual misses.
+        boolean cold = probe || savedBytes == 0;
+        if (cold) compiling.incrementAndGet();
+        try {
+            return compile(i, code, false);
+        } finally {
+            if (cold) compiling.decrementAndGet();
         }
     }
 
