@@ -127,6 +127,7 @@ bool progressiveRendering() { return false; }
 bool progressiveRendering() { return (scene.effects&8u)!=0u; }
 #endif
 bool spectatorView() { return (scene.effects&4u)!=0u; }
+bool frozenScene() { return (scene.effects&(1u<<21))!=0u; }
 bool vanillaWater() { return (scene.effects&(1u<<14))!=0u; }
 bool spatialGI() { return (scene.effects&(1u<<19))!=0u; }
 float lensFlare() { return 1.+scene.opticsGain.z; }

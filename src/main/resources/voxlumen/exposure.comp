@@ -61,7 +61,7 @@ void main() {
         if(rr && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
            (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(pixel,guide);
         unpackGuide(guide,direct,response);
-        vec3 rgb=direct+response*s.rgb;
+        vec3 rgb=frozenScene()?s.rgb:direct+response*s.rgb;
         // Meter the same reference island before and after the fight.
         // Undo only the deliberate lighting change for these meter samples,
         // never for the displayed pixels. Keep unlit emitters at their own level.

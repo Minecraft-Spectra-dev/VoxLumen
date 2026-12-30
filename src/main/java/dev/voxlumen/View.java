@@ -217,6 +217,14 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
 
     boolean underWater() { return medium == CameraMedium.WATER; }
 
+    // Compare with the start of this exposure, never just the last frame. Ignore sample jitter.
+    boolean sameCamera(View other) {
+        return other != null && size.equals(other.size) && medium == other.medium
+                && eye.distanceToSqr(other.eye) < 1e-12
+                && right.distanceSquared(other.right) < 1e-12f && up.distanceSquared(other.up) < 1e-12f
+                && Math.abs(tanX - other.tanX) < 1e-6f && Math.abs(tanY - other.tanY) < 1e-6f;
+    }
+
     boolean accepts(View previous) {
         // A time jump changes indirect skylight even when an icy wall stays in
         // exactly the same place. Normal day/night drift and angle wrap are safe.

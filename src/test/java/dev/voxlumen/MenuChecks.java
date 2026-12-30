@@ -464,7 +464,7 @@ public final class MenuChecks {
             }
             pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
-        require(widgets.size() == 112 && new HashSet<>(widgets.values()).size() == 110
+        require(widgets.size() == 113 && new HashSet<>(widgets.values()).size() == 111
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
@@ -502,7 +502,7 @@ public final class MenuChecks {
             require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
             checkSchemaPage(menu, widgets, bound);
         }
-        require(bound.size() == 112 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 113 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -640,7 +640,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 13, 11, 10, 8, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {6, 14, 11, 10, 8, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -664,6 +664,8 @@ public final class MenuChecks {
                         "Method and preset must agree");
                 require(saved.frameGen() != original.frameGen() && saved.reflex() != original.reflex(), "frame gen and reflex");
                 require(saved.stageDebug() != original.stageDebug(), "Render stage debug toggle");
+                require(saved.effects().progressive() != original.effects().progressive(), "Offline rendering toggle");
+                require(saved.effects().offlineSamples() == 64 * (1 + Math.round(63*i/5.)), "Offline sample budget");
                 if (saved.frameGen() == FrameGen.Backend.FSR_FG)
                     require(saved.frameGenMultiplier()==2, "FSR multiplier fixed to 2");
                 if (saved.frameGen() == FrameGen.Backend.DLSS_FG)
@@ -828,7 +830,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 110 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 111 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
@@ -1076,6 +1078,9 @@ public final class MenuChecks {
                 && PresetFormat.decode(sample,ao).equals(ao)
                 && PresetFormat.decode(PresetFormat.encode(ao),loaded).equals(ao), "RTAO preset compatibility");
         var mirrors = PresetFormat.decode("specularBounces=6", loaded);
+        var offline = PresetFormat.decode("progressive=true", loaded);
+        require(offline.effects().progressive() && offline.effects().offlineSamples()==1024,
+                "Older presets inherit the offline sample budget");
         require(loaded.specularBounces()==3 && mirrors.specularBounces()==6 && mirrors.bounces()==loaded.bounces()
                 && PresetFormat.decode(sample, mirrors).equals(mirrors)
                 && PresetFormat.decode(PresetFormat.encode(mirrors), loaded).equals(mirrors), "Reflection preset compatibility");

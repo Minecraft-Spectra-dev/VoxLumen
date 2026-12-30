@@ -16,6 +16,7 @@ final class Frame implements AutoCloseable {
     static final int SIMPLE_SKY=1, NO_ADAPTIVE=2, SPECTATOR=4, PROGRESSIVE=8, SELF_SHADOW=1<<13;
     // DistantTerrain reserves bits 15..18 for the active layer and mesh.
     static final int VANILLA_WATER=1<<14, RESTIR_GI=1<<19, DEBUG_RR_FALLBACK=1<<20, STAGE_DEBUG=1<<31;
+    static final int FROZEN=1<<21, SAMPLE_INDEX=10*16, JITTER=11*16;
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
     static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
@@ -38,6 +39,8 @@ final class Frame implements AutoCloseable {
     final DistantMesh distant;
     final long set, coverageSet, distantSet, pool, timestamps;
     int worldQuads, skyPeriod, sceneRevision;
+    Object replaySource;
+    boolean finishOffline;
     int torchOffset, torchCount;
     float exportFrameMillis;
     private int queryCount,generation;
@@ -91,6 +94,7 @@ final class Frame implements AutoCloseable {
         sceneUpload.mapped.putLong(CURVE,0).putLong(CURVE+8,0);
         sceneUpload.mapped.putLong(LOD_SHIFT,0).putLong(LOD_SHIFT+8,0);
         torchCount=0;
+        finishOffline=false;
         water=null;
         skyOcclusion=null;
         lightning=null;
@@ -146,6 +150,7 @@ final class Frame implements AutoCloseable {
     int count() { return instances.mapped.position()/64; }
     void uploadScene(VkCommandBuffer cmd) { uploadScene(cmd,null); }
     void uploadScene(VkCommandBuffer cmd, NativeTiles cache) {
+        replaySource=null;
         var data=sceneUpload.mapped;
         // Keep the ordinary path flags identical when the camera or filter bypasses GI.
         if((data.getInt(EFFECTS)&RESTIR_GI)!=0 && !IndirectReservoirs.requested(data))

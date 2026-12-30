@@ -4,8 +4,10 @@ import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.backend.vulkan.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.LevelLoadingScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ViewArea;
+import net.minecraft.world.item.ItemStack;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import static org.lwjgl.vulkan.VK12.VK_FORMAT_R8G8B8A8_UNORM;
@@ -27,6 +29,14 @@ public final class PathRenderer implements AutoCloseable {
     private ClientLevel world;
     private ViewArea area;
     private Kernels.Images images;
+    private final OfflineTextures stillTextures = new OfflineTextures();
+    private final OfflineWorld offlineWorld = new OfflineWorld();
+    private OfflineRender still;
+    private View composition;
+    private boolean firstPerson;
+    private ItemStack mainHand = ItemStack.EMPTY, offHand = ItemStack.EMPTY;
+    private int stationaryFrames;
+    private boolean captureFailed;
     private FrameGen.Session frameGen;
     private FrameGen.Backend lastFgRequest = FrameGen.Backend.OFF;
     private long lastFgLibGen = -1L;
@@ -68,6 +78,7 @@ public final class PathRenderer implements AutoCloseable {
             if (scene != null) scene.settings(updated);
             config = updated;
             previous = null;
+            captureFailed = false;
         }
         // A live slider preview must not rebuild the world or reallocate in-flight buffers.
         boolean resizeTerrain = false;
@@ -92,9 +103,39 @@ public final class PathRenderer implements AutoCloseable {
             area = level.viewArea();
             if (scene != null) gpu.later(scene::close);
             scene = new Scene(gpu, accel, config);
+            captureFailed = false;
             if (images != null) images.resetExposure();
             previous = null;
         }
+        if (materials.refresh(gpu, config.labPbr())) previous = null;
+        boolean offline = config.effects().progressive() && !captureFailed
+                && (flashback == null || flashback.frameMillis() == 0)
+                && !state.levelRenderState.cameraRenderState.isPanoramicMode;
+        // Only an applied setting can pause a private server. A live preview remains visual.
+        boolean frozen = offlineWorld.update(minecraft, offline && Config.isApplied(config));
+        if (offline) {
+            var current = View.of(state.levelRenderState, new RenderSize(width, height), 0, Reconstruction.NATIVE);
+            var player = minecraft.player;
+            var main = player == null ? ItemStack.EMPTY : player.getMainHandItem();
+            var off = player == null ? ItemStack.EMPTY : player.getOffhandItem();
+            boolean first = state.levelRenderState.cameraRenderState.isFirstPerson;
+            if (previous == null || !frozen || !current.sameCamera(composition) || firstPerson != first
+                    || !ItemStack.isSameItemSameComponents(main, mainHand) || !ItemStack.isSameItemSameComponents(off, offHand)) {
+                composition = current;
+                firstPerson = first;
+                mainHand = main.copy();
+                offHand = off.copy();
+                stationaryFrames = 0;
+            } else if (stationaryFrames < 90) stationaryFrames++;
+        } else {
+            composition = null;
+            if (captureFailed) OfflineProgress.show("failed", 0, 1, false);
+            else OfflineProgress.hide();
+        }
+        if (still != null && (!offline || !frozen || stationaryFrames == 0 || !stillTextures.valid())) releaseStill();
+        if (offline && still == null)
+            OfflineProgress.show(stationaryFrames < 3 ? "moving" : "prepare", 0,
+                    config.effects().offlineSamples(), offlineWorld.localOnly());
         // Only retired slots are eligible for replacement. A GPU submission can still
         // refer to other entries in frames until the encoder returns them to available.
         while (!available.isEmpty() && available.getFirst().dynamicUpload.bytes != dynamicBudget * Geometry.QUAD) {
@@ -109,24 +150,32 @@ public final class PathRenderer implements AutoCloseable {
             available.add(frame);
         }
         var frame = available.removeFirst();
-        boolean visible = showOutline && !state.guiRenderState.isHudHidden
+        if (still != null) {
+            renderStill(minecraft, color, frame);
+            return;
+        }
+        boolean visible = !offline && showOutline && !state.guiRenderState.isHudHidden
                 && !state.levelRenderState.cameraRenderState.isPanoramicMode;
 
         long libGen = RuntimeLibraries.generation();
-        var dlssPreset = switch (config.upscaler()) {
+        // A still integrates at display resolution. Never feed jittered, temporally
+        // reconstructed or generated frames back to the film.
+        var backend = offline ? Upscaler.Backend.NATIVE : config.upscaler();
+        var reconstruction = offline ? Reconstruction.NATIVE : config.reconstruction();
+        var dlssPreset = switch (backend) {
             case DLSS -> config.dlssPreset();
             case DLSS_RR -> config.rrPreset();
             default -> DlssPreset.AUTO;
         };
-        var fsrVersion = config.upscaler() == Upscaler.Backend.FSR ? config.fsrVersion() : FsrVersion.AUTO;
+        var fsrVersion = backend == Upscaler.Backend.FSR ? config.fsrVersion() : FsrVersion.AUTO;
         var previousImages = images;
         if (images == null || images.width != width || images.height != height
-                || images.requestedBackend != config.upscaler()
-                || images.request != config.reconstruction()
+                || images.requestedBackend != backend
+                || images.request != reconstruction
                 || images.dlssPreset != dlssPreset || images.fsrVersion != fsrVersion
-                || (images.upscaler == null && config.upscaler() != Upscaler.Backend.NATIVE
-                    && config.reconstruction() != Reconstruction.NATIVE && images.libraryGeneration != libGen)) {
-            images = kernels.new Images(width, height, config.upscaler(), config.reconstruction(), false,
+                || (images.upscaler == null && backend != Upscaler.Backend.NATIVE
+                    && reconstruction != Reconstruction.NATIVE && images.libraryGeneration != libGen)) {
+            images = kernels.new Images(width, height, backend, reconstruction, false,
                     dlssPreset, fsrVersion);
             previous = null;
         }
@@ -135,7 +184,6 @@ public final class PathRenderer implements AutoCloseable {
         distant.projection(view, width, height);
         var layer = distant.collect(minecraft, fog);
         dynamic.collect(minecraft, frame.dynamicUpload.mapped, config, layer);
-        if (materials.refresh(gpu, config.labPbr())) previous=null;
         if (config.stageDebug()) images.debugChinese = minecraft.getLanguageManager().getSelected().startsWith("zh_");
 
         // Async FG owns stable snapshots. A single-queue context references the upscaler's
@@ -143,7 +191,7 @@ public final class PathRenderer implements AutoCloseable {
         // The editor composites a separate viewport. Exports never present
         // their captured frames through the swapchain.
         // Full-screen motion and depth guides cannot describe a tiled debug view.
-        var requestedFg = direct || config.stageDebug() ? FrameGen.Backend.OFF : config.frameGen();
+        var requestedFg = direct || config.stageDebug() || offline ? FrameGen.Backend.OFF : config.frameGen();
         boolean fgChanged = requestedFg != lastFgRequest
                 || (frameGen != null && !frameGen.asyncCompute && images != previousImages)
                 || (frameGen != null && (frameGen.width != width || frameGen.height != height
@@ -179,6 +227,23 @@ public final class PathRenderer implements AutoCloseable {
             FrameGen.attach(null, 2);
         }
 
+        // On world entry, let section uploads and the first LabPBR jobs finish.
+        // Bound the wait for void worlds and continually changing terrain.
+        boolean capture = offline && frozen && stationaryFrames >= 3 && !(minecraft.gui.screen() instanceof LevelLoadingScreen)
+                && minecraft.gui.overlay() == null && (scene.readyForStill() && materials.readyForStill() || stationaryFrames >= 90);
+        if (capture) {
+            try {
+                stillTextures.capture(dynamic, layer);
+                previous = null;
+                images.resetExposure();
+            } catch (RuntimeException | LinkageError e) {
+                stillTextures.close();
+                offlineWorld.close();
+                captureFailed = true;
+                capture = false;
+                Config.LOG.warn("Could not freeze scene textures, keeping live rendering", e);
+            }
+        }
         var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
         Gpu.sync(cmd);
         frame.start(cmd, stats, config.diagnostics());
@@ -203,6 +268,11 @@ public final class PathRenderer implements AutoCloseable {
         if (seek) scene.resetTimeline(contacts);
         double seconds = (state3d.gameTime + (double) state3d.worldPartialTicks) / 20;
         var header = frame.sceneUpload.mapped;
+        if (capture) {
+            OfflineRender.prepare(header);
+        } else if (frame.exportFrameMillis == 0) {
+            header.putInt(Frame.EFFECTS, header.getInt(Frame.EFFECTS) & ~Frame.PROGRESSIVE);
+        }
         if (layer != null) distant.write(minecraft, layer, frame, cmd);
         if (!reset) header.putInt(Frame.FLAGS_OFFSET, header.getInt(Frame.FLAGS_OFFSET) | View.fireDelta(seconds - previousSeconds));
         previousSeconds = seconds;
@@ -211,8 +281,17 @@ public final class PathRenderer implements AutoCloseable {
         long exposureTime = frame.exportFrameMillis > 0 ? flashback.outputNanos() : System.nanoTime();
         // Keep metering the first frame while terrain arrives during export warmup.
         if (frame.exportFrameMillis > 0 && exposureTime == 0) images.resetExposure();
-        kernels.record(cmd, frame, tlas, dynamic.views(), images, size, (number & 1) != 0,
+        kernels.record(cmd, frame, tlas, capture ? stillTextures.views : dynamic.views(), images, size, (number & 1) != 0,
                 color.vkImage(), view, reset, exposureTime);
+        if (capture) {
+            if (images.means != null) {
+                still = new OfflineRender(frame, view, tlas, stillTextures.views, config.effects().offlineSamples());
+                still.progress(offlineWorld.localOnly());
+            } else {
+                captureFailed = true;
+                offlineWorld.close();
+            }
+        }
         // Absorption is now integrated along the ray. Preserve all other vanilla HUD effects.
         if (view.underWater()) state3d.playerRenderState.waterOverlay = null;
         // A provider can fail during record(). Its depth and motion then describe an
@@ -233,10 +312,56 @@ public final class PathRenderer implements AutoCloseable {
         // outstanding image and checks queue, backend and swapchain support.
         FrameGen.nativeWorld(!direct && !reset && config.denoise() == 2 &&
                 config.effects().adaptiveRendering() && !config.effects().progressive(), images.isUpscaling());
-        gpu.later(() -> { if (!closed) available.addLast(frame); });
+        if (still == null) {
+            if (capture) stillTextures.close();
+            recycle(frame);
+        } else still.submitted(gpu);
         previous = view;
         number++;
         if (config.diagnostics()) diagnostics(size, minecraft.gui.screen() == null && minecraft.gui.overlay() == null);
+    }
+
+    private void recycle(Frame frame) {
+        gpu.later(() -> { if (!closed) available.addLast(frame); });
+    }
+
+    private void releaseStill() {
+        recycle(still.capture);
+        stillTextures.close();
+        still = null;
+        previous = null;
+        images.resetExposure();
+    }
+
+    private void renderStill(Minecraft minecraft, VulkanGpuTexture color, Frame frame) {
+        var state = minecraft.gameRenderer.gameRenderState().levelRenderState;
+        ((LevelBridge) minecraft.levelRenderer).vl$updateSections();
+        state.entityRenderStates.clear();
+        state.blockEntityRenderStates.clear();
+        frame.exportFrameMillis = 0;
+        var cmd = gpu.encoder.allocateAndBeginTransientCommandBuffer();
+        Gpu.sync(cmd);
+        boolean sample = !still.finished();
+        frame.start(cmd, stats, sample && config.diagnostics());
+        if (sample) {
+            still.replay(cmd, frame);
+            frame.mark(cmd, FrameStats.Stage.SCENE);
+            kernels.record(cmd, frame, still.tlas, still.textures, images, images.input, (number & 1) != 0,
+                    color.vkImage(), still.view, false, System.nanoTime());
+        } else {
+            kernels.present(cmd, images, color.vkImage());
+        }
+        if (still.view.underWater()) state.playerRenderState.waterOverlay = null;
+        frame.end(cmd);
+        Gpu.check(vkEndCommandBuffer(cmd), "finish offline sample");
+        gpu.encoder.execute(cmd);
+        if (sample) still.submitted(gpu);
+        still.progress(offlineWorld.localOnly());
+        if (flashback != null) flashback.renderEditor(minecraft.gameRenderer.mainRenderTarget(), state.cameraRenderState);
+        FrameGen.nativeWorld(false, false);
+        recycle(frame);
+        number++;
+        if (config.diagnostics()) diagnostics(images.input, minecraft.gui.screen() == null && minecraft.gui.overlay() == null);
     }
 
     private void retireFrameGen() {
@@ -251,6 +376,7 @@ public final class PathRenderer implements AutoCloseable {
 
     private String fgModeLabel() {
         if (config.frameGen() == FrameGen.Backend.OFF) return "Off";
+        if (still != null) return "Paused (offline)";
         if (config.stageDebug()) return "Paused (stage debug)";
         if (lastFgRequest == FrameGen.Backend.OFF) return "Off (Flashback)";
         if (frameGen == null || !frameGen.available()) return config.frameGen().label + " (unavailable)";
@@ -275,6 +401,9 @@ public final class PathRenderer implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
+        offlineWorld.close();
+        OfflineProgress.hide();
+        stillTextures.close();
         distant.close();
         var fg = frameGen;
         frameGen = null;

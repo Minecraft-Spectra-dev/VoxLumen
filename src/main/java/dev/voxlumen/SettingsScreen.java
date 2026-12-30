@@ -405,6 +405,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("restirGI");
                 toggle("adaptiveRendering");
                 toggle("progressive");
+                slider("offlineSamples", 64, 4096, 64, "");
                 slider("sectionsPerFrame", 1, 32, 1, "");
                 slider("terrainMiB", 128, 4096, 128, " MiB");
                 slider("dynamicQuads", 1024, 131072, 1024, "");

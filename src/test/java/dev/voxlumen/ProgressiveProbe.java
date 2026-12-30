@@ -11,7 +11,7 @@ import static org.lwjgl.vulkan.VK12.*;
  * samples. Probe the center ray and a static ray outside a moving occluder. */
 final class ProgressiveProbe implements AutoCloseable {
     static final int W=81, H=49, STILL=192, SHADOW=STILL+16, REVEAL=SHADOW+STILL,
-            MOVE=REVEAL+STILL, DIRECT=MOVE+4, FRAMES=DIRECT+4;
+            MOVE=REVEAL+STILL, DIRECT=MOVE+4, FROZEN=DIRECT+4, RETURN=FROZEN+STILL, FRAMES=RETURN+1;
     private static final int CENTER=(H/2*W+W/2)*16;
     final NativeTiles tiles=new NativeTiles();
     private final Gpu.Buffer read;
@@ -20,7 +20,10 @@ final class ProgressiveProbe implements AutoCloseable {
     private double partialSum;
     private int darkSamples,litSamples,first,second,frameIndex;
 
-    ProgressiveProbe(Gpu gpu) { read=gpu.upload(80,Gpu.COPY); }
+    OfflineRender still;
+    private double linearSum, minimum=Double.POSITIVE_INFINITY, maximum;
+
+    ProgressiveProbe(Gpu gpu) { read=gpu.upload(96,Gpu.COPY); }
 
     private static void quad(ByteBuffer out,float x0,float x1,float y,float z,int color,int flags) {
         for(int i=0;i<4;i++)out.putFloat(i==0 || i==3?x0:x1).putFloat(i<2?-y:y).putFloat(z)
@@ -33,6 +36,20 @@ final class ProgressiveProbe implements AutoCloseable {
         var view=frame.sceneUpload.mapped;
         if(phase!=12 && phase!=13) view.putInt(Frame.EFFECTS,Frame.PROGRESSIVE);
         view.putFloat(Frame.EFFECTS+4,-1).putFloat(Frame.EFFECTS+24,-1).putFloat(Frame.EFFECTS+28,-1);
+        if(f==FROZEN) {
+            view.putInt(Frame.EFFECTS,Frame.PROGRESSIVE|Frame.FROZEN);
+            view.putInt(Frame.SAMPLE_INDEX,0).putFloat(108,0).putFloat(Frame.SUN_OFFSET+8,-.8f);
+            var out=frame.dynamicUpload.mapped.clear();
+            quad(out,-9,9,6,-4,0xffbdbdbd,DYNAMIC|CUTOUT);
+            quad(out,1.4f,3.5f,1,-2,0xff0000ff,15<<EMISSION);
+            return out.position()/QUAD;
+        }
+        if(f>FROZEN) {
+            view.putInt(Frame.EFFECTS,0).putFloat(96,5).putFloat(108,0);
+            var out=frame.dynamicUpload.mapped.clear();
+            quad(out,-9,9,6,-1,0xff00ff00,15<<EMISSION);
+            return out.position()/QUAD;
+        }
         if(f>=SHADOW)return shadowScene(frame,f);
         // Sun behind the diffuse receiver, no direct light on the center ray.
         view.putFloat(Frame.SUN_OFFSET+8,-.8f);
@@ -83,12 +100,19 @@ final class ProgressiveProbe implements AutoCloseable {
         Gpu.copy(cmd,image.means,CENTER-24*16,read,16,16);
         Gpu.copy(cmd,image.samples,CENTER,read,32,16);
         if(frameIndex>=SHADOW) {
+            if(frameIndex>=FROZEN) Gpu.copy(cmd,image.guides,CENTER,read,80,16);
             Gpu.copy(cmd,image.samples,CENTER-24*16,read,48,16);
             Gpu.copy(cmd,(frameIndex&1)!=0?image.historyA:image.historyB,CENTER,read,64,16);
         }
     }
 
     void verify(Frame frame,Kernels.Images image,int f,ByteBuffer pixels) {
+        if(f==RETURN) {
+            if(image.means!=null || frame.replaySource!=null || (pixels.getInt(0)>>8&255)<160)
+                throw new AssertionError("Live frame did not resume after offline rendering");
+            System.out.println("Offline PASS: 192 subpixel samples, final resolve and clean exit");
+            return;
+        }
         int phase=f-STILL;
         boolean off=phase==12 || phase==13;
         if((image.means==null)!=off)throw new AssertionError("Progressive allocation at "+f);
@@ -96,6 +120,30 @@ final class ProgressiveProbe implements AutoCloseable {
         if((frame.sceneUpload.mapped.getInt(Frame.FLAGS_OFFSET)&(NativeTiles.TRACK|NativeTiles.REUSE|NativeTiles.SEED))!=0)
             throw new AssertionError("Progressive sample reused a tile");
         var b=read.mapped;
+        if(f>=FROZEN) {
+            int n=f-FROZEN+1;
+            var header=frame.sceneUpload.mapped;
+            if(still.finished()!=(n==STILL) || frame.finishOffline!=(n==STILL))
+                throw new AssertionError("Incorrect final sample at "+n);
+            if(n>1 && n<STILL && (header.getFloat(Frame.JITTER)!=View.halton(n-1,2)-.5f ||
+                    header.getFloat(Frame.JITTER+4)!=View.halton(n-1,3)-.5f))
+                throw new AssertionError("Missing subpixel jitter at "+n);
+            if(n==STILL && (header.getLong(Frame.JITTER)!=0 || !Float.isFinite(Float.float16ToFloat(b.getShort(64)))))
+                throw new AssertionError("Invalid centred final sample");
+            if(b.getInt(12)!=n || frame.sceneUpload.mapped.getInt(Frame.SAMPLE_INDEX)!=n-1 ||
+                    frame.sceneUpload.mapped.getFloat(96)!=0 || (b.getInt(44)&(1<<25))==0)
+                throw new AssertionError("Lost offline capture at sample "+n);
+            double x=Float.float16ToFloat(b.getShort(80))+
+                    Float.float16ToFloat(b.getShort(86))*Float.float16ToFloat(b.getShort(32));
+            linearSum+=x;
+            maximum=Math.max(maximum,x);
+            minimum=Math.min(minimum,x);
+            if(Math.abs(b.getFloat(0)-linearSum/n)>.00002)
+                throw new AssertionError("Offline film included a different frame at sample "+n);
+            if(n==STILL && maximum-minimum<.01)
+                throw new AssertionError("Offline sampler repeated the same ray");
+            return;
+        }
         if(f>=SHADOW) {
             verifyShadows(f,b,pixels.getInt(0)&255);
             return;
@@ -144,7 +192,7 @@ final class ProgressiveProbe implements AutoCloseable {
         if(f==REVEAL+1)second=red;
         if(f==MOVE-1 && (Math.abs(red-first)>6 || Math.abs(red-second)>6 || darkSamples<32 || litSamples<32))
             throw new AssertionError("Fading shadow or missing penumbra: "+first+", "+second+", "+red+" / "+darkSamples+", "+litSamples);
-        if(f==FRAMES-1)System.out.println("Progressive PASS: FP32 mean, skyless history, material, motion, lamp occlusion, static penumbra and mode changes");
+        if(f==FROZEN-1)System.out.println("Progressive PASS: FP32 mean, skyless history, material, motion, lamp occlusion, static penumbra and mode changes");
     }
 
     @Override public void close() { read.close(); }

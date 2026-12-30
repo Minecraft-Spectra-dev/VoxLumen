@@ -90,6 +90,8 @@ public final class LabPbr implements AutoCloseable {
         }
     }
 
+    boolean readyForStill() { return pending.isEmpty(); }
+
     private void discardPending() {
         for(var job:pending.values())job.discard();
         pending.clear();

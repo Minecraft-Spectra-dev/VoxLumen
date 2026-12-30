@@ -26,7 +26,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
                           int nightBrightness, int fillLightStrength, boolean rtao, int aoStrength, int aoRadius,
                           int glassTintStrength,
-                          int oreGlow, int particleGlow, int portalGlow, boolean progressive,
+                          int oreGlow, int particleGlow, int portalGlow, boolean progressive, int offlineSamples,
                           int lensFlare, int bloomStrength) {}
     public enum MaterialMode {
         INTEGRATED, LAB_PBR;
@@ -218,7 +218,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                         enabled(p,"rtao"),number(p,"aoStrength",0,100),number(p,"aoRadius",25,250),
                         number(p,"glassTintStrength",0,200),number(p,"oreGlow",0,300),
                         number(p,"particleGlow",0,300),number(p,"portalGlow",0,300),
-                        enabled(p,"progressive"),number(p,"lensFlare",0,200),
+                        enabled(p,"progressive"),number(p,"offlineSamples",64,4096),number(p,"lensFlare",0,200),
                         number(p,"bloomStrength",0,200)),
             new Lens(enabled(p,"depthOfField"),enabled(p,"autoFocus"),number(p,"focusDistance",1,128),
                      number(p,"dofStrength",0,200),enabled(p,"catEye"),number(p,"catEyeStrength",0,100)),
@@ -356,6 +356,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     particleGlow=%d
                     portalGlow=%d
                     progressive=%s
+                    offlineSamples=%d
                     lensFlare=%d
                     bloomStrength=%d
                     # Focus distance in blocks, blur and cat-eye strengths in percent.
@@ -400,7 +401,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
                             effects.rtao,effects.aoStrength,effects.aoRadius,
                             effects.glassTintStrength,effects.oreGlow,effects.particleGlow,
-                            effects.portalGlow,effects.progressive,effects.lensFlare,effects.bloomStrength,
+                            effects.portalGlow,effects.progressive,effects.offlineSamples,effects.lensFlare,effects.bloomStrength,
                             lens.depthOfField,lens.autoFocus,lens.focusDistance,lens.dofStrength,lens.catEye,lens.catEyeStrength,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,
                             grading.shadows,grading.highlights,grading.temperature,grading.tint,grading.hue,

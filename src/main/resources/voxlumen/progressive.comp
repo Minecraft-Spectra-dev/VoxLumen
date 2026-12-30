@@ -8,6 +8,7 @@ layout(set=0,binding=5,std430) readonly buffer History { uvec4 data[]; } history
 layout(set=0,binding=6,std430) buffer Filtered { uvec4 data[]; } filtered;
 layout(set=0,binding=8,std430) readonly buffer Guides { uvec4 data[]; } guides;
 layout(buffer_reference,std430,buffer_reference_align=16) buffer Means { uvec4 data[]; };
+layout(buffer_reference,std430,buffer_reference_align=16) buffer Moments { float data[]; };
 layout(push_constant) uniform Integration { uvec2 address; uint clear; } pc;
 
 // A reconstruction jitter changes depth even on a stationary sloping face.
@@ -55,6 +56,33 @@ void main() {
     uint i=addressOf(p);
     Means film=Means(pc.address);
     uvec4 raw=noisy.data[i];
+    if(frozenScene()) {
+        // All paths belong to the same exposure. Integrate linear radiance after
+        // shadow and water resolve, before grading, without reprojecting the film.
+        uvec4 g=guides.data[i];
+        vec2 br=unpackHalf2x16(g.y);
+        vec3 direct=vec3(unpackHalf2x16(g.x),br.x);
+        vec3 response=vec3(br.y,unpackHalf2x16(g.z));
+        vec3 x=direct+response*decodeSample(raw).rgb;
+        uvec4 prior=pc.clear!=0u ? uvec4(0) : film.data[i];
+        uint age=prior.w;
+        vec3 mean=uintBitsToFloat(prior.xyz);
+        Moments moments=Moments(pc.address);
+        uint offset=4u*scene.dims.x*scene.dims.y+i;
+        float m2=age==0u ? 0. : moments.data[offset];
+        if(!any(isnan(x)) && !any(isinf(x))) {
+            age=min(age+1u,0xffffffu);
+            float delta=luma(x-mean);
+            mean+=(x-mean)/float(age);
+            m2+=delta*luma(x-mean);
+            film.data[i]=uvec4(floatBitsToUint(mean),age);
+        } else if(pc.clear!=0u) film.data[i]=uvec4(0);
+        moments.data[offset]=m2;
+        // The history age lane is unused for stills. Carry the standard error in linear light.
+        float error=sqrt(max(0.,m2)/max(1.,float(age)*(float(age)-1.)));
+        filtered.data[i]=encodeSample(Sample(min(mean,vec3(65504.)),min(error,65504.),uintBitsToFloat(raw.z),raw.w));
+        return;
+    }
     bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
     // RR otherwise skips resolve. Preserve depth and geometry for the next frame.
     if(rr) filtered.data[i]=raw;

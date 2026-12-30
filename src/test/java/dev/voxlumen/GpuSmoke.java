@@ -102,7 +102,9 @@ public final class GpuSmoke {
         var lens = dof ? new DofProbe() : null;
         boolean useFg = fgBackend != FrameGen.Backend.OFF;
         try (var accel = new Accel(gpu); var kernels = new Kernels(gpu);
-             var frame = new Frame(gpu, accel, kernels.descriptors, 1024);
+             var live = new Frame(gpu, accel, kernels.descriptors, 1024);
+             var capture = progressive ? new Frame(gpu, accel, kernels.descriptors, 1024) : null;
+             var replay = progressive ? new Frame(gpu, accel, kernels.descriptors, 1024) : null;
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
              var accumulation = progressive ? new ProgressiveProbe(gpu) : null;
              var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater ? new WaterPass(gpu) : null;
@@ -157,6 +159,7 @@ public final class GpuSmoke {
                     terrainLayer.upload(gpu, cmd, textures, f);
                 if (lod && f == LodProbe.BED) terrainLayer.uploadBed(gpu, cmd, textures);
                 Gpu.sync(cmd);
+                var frame = progressive && f == ProgressiveProbe.FROZEN ? capture : live;
                 frame.start(cmd, stats, nrd || restir || gi || ao);
                 if (shore && f == ShoreProbe.RR) image.upscaler = new ShoreProbe.Input(image, shoreInputs);
                 View currentView = header(frame, w, h, size, f, image.jitterPhases(), image.isRayReconstruction(), cameraStep());
@@ -329,6 +332,18 @@ public final class GpuSmoke {
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
                 Accel.topReady(cmd);
                 boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ao || stages || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare) && scene.getFloat(108) == 0;
+                if (progressive && f == ProgressiveProbe.FROZEN) {
+                    accumulation.still = new OfflineRender(frame, currentView, tlas, textures, ProgressiveProbe.STILL);
+                    reset = true;
+                } else if (progressive && f > ProgressiveProbe.FROZEN && f < ProgressiveProbe.RETURN) {
+                    // The live scene above keeps moving while a different slot renders the captured TLAS.
+                    frame.end(cmd);
+                    frame = replay;
+                    frame.start(cmd, stats);
+                    accumulation.still.replay(cmd, frame);
+                    tlas = accumulation.still.tlas;
+                    currentView = accumulation.still.view;
+                } else if (progressive && f == ProgressiveProbe.RETURN) reset = true;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
                 int genCount = 0;

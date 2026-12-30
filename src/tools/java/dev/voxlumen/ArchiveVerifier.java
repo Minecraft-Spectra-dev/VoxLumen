@@ -33,7 +33,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "exposure", "precipitation",
+            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "offline_resolve", "exposure", "precipitation",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
             "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
             "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid");
@@ -188,7 +188,7 @@ public final class ArchiveVerifier {
             for (String name : List.of("BuiltinPreset", "PresetFormat", "PresetPicker", "PresetPicker$Dialog", "PresetTransfer", "PresetTransfer$Result",
                     "LibraryDownloadScreen", "LibraryLayout", "QualityDraft", "LibraryPrompts", "RuntimeLibraries",
                     "FrameGen", "FrameGenPacer", "FrameGenSurface", "Reflex", "Ngx", "Ffx", "Nrd",
-                    "DirectReservoirs", "IndirectReservoirs", "StageDebug",
+                    "DirectReservoirs", "IndirectReservoirs", "StageDebug", "OfflineRender", "OfflineTextures", "OfflineWorld", "OfflineProgress",
                     "SodiumMenu", "SodiumTerrain", "SodiumQuads", "TerrainSection")) {
                 require(names.contains("dev/voxlumen/" + name + ".class"), "Missing component " + name);
             }
@@ -215,7 +215,7 @@ public final class ArchiveVerifier {
                     "dlssPreset=AUTO","rrPreset=AUTO","fsrVersion=AUTO",
                     "frameGenMultiplier=2","reflex=OFF",
                     "denoise=2","samples=2","bounces=2","specularBounces=3","diagnostics=false","stageDebug=false",
-                    "shadowWidth=4","celestialTilt=9",
+                    "shadowWidth=4","celestialTilt=9","progressive=false","offlineSamples=1024",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
@@ -280,7 +280,7 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 112 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 113 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",

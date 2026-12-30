@@ -13,7 +13,7 @@ final class Kernels implements AutoCloseable {
     private int weatherBytes;
     private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, torch, lodMesh, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
-    private long progressive;
+    private long progressive, offlineResolve;
     private long stageDebug;
     private long autofocus, dofReduce, dofBlur, dofFinish;
     private final Gpu.Buffer emptyWater;
@@ -226,7 +226,7 @@ final class Kernels implements AutoCloseable {
 
         String denoiserName() {
             if (isRayReconstruction()) return "DLSS-RR";
-            if (means != null) return "Offline accumulation";
+            if (means != null) return "Offline rendering";
             if (nrd != null) return nrd.name();
             return switch (activeDenoiser) {
                 case 0 -> "Off";
@@ -420,7 +420,9 @@ final class Kernels implements AutoCloseable {
 
         // Only the optional integration path pays for FP32 history and its pipeline.
         // A buffer device address keeps the real-time descriptor limits unchanged.
-        private Gpu.Buffer enableProgressive(boolean enabled, boolean bounce, Gpu.Buffer scratch, Gpu.Buffer previous) {
+        private Gpu.Buffer enableProgressive(int effects, boolean bounce, Gpu.Buffer scratch, Gpu.Buffer previous) {
+            boolean enabled = (effects & Frame.PROGRESSIVE) != 0;
+            boolean offline = (effects & Frame.FROZEN) != 0;
             // RR normally overwrites the previous history with path normals.
             // The integrator needs its depth and geometry until after resolve.
             boolean separate = bounce && scratch == previous;
@@ -433,9 +435,14 @@ final class Kernels implements AutoCloseable {
             } else if (!allocationFailed) {
                 try {
                     if (progressive == 0) progressive = gpu.pipeline(layout, "progressive");
+                    if (offline && offlineResolve == 0) offlineResolve = gpu.pipeline(layout, "offline_resolve");
                     if (separate) normals();
-                    if (means == null) {
-                        means = gpu.buffer(exposureOffset, Gpu.STORAGE | Gpu.UPLOAD);
+                    // Offline film appends one FP32 luminance moment after the RGBA mean plane.
+                    int bytes = offline ? Math.addExact(exposureOffset, exposureOffset / 4) : exposureOffset;
+                    if (means == null || means.bytes != bytes) {
+                        var old = means;
+                        means = gpu.buffer(bytes, Gpu.STORAGE | Gpu.UPLOAD);
+                        if (old != null) gpu.later(old::close);
                         integration = new ProgressiveHistory();
                     }
                     return separate ? pathNormals : scratch;
@@ -455,7 +462,10 @@ final class Kernels implements AutoCloseable {
         }
 
         private void accumulate(VkCommandBuffer cmd, Frame frame, boolean reset) {
-            boolean clear = integration.restart(frame.sceneUpload.mapped, frame.sceneRevision, reset);
+            var view = frame.sceneUpload.mapped;
+            // A frozen flash, moving actor or held light belongs to every sample of this still.
+            boolean clear = (view.getInt(Frame.EFFECTS) & Frame.FROZEN) != 0
+                    ? reset : integration.restart(view, frame.sceneRevision, reset);
             try (var s = MemoryStack.stackPush()) {
                 long p = means.address;
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
@@ -463,6 +473,18 @@ final class Kernels implements AutoCloseable {
             }
             dispatch(cmd, progressive, input.width(), input.height());
             next(cmd);
+            if (frame.finishOffline) {
+                // Both real-time history planes are free. Even pass count returns to binding 6.
+                try (var s = MemoryStack.stackPush()) {
+                    var pass = s.ints(0);
+                    for (int level = 0; level < 4; level++) {
+                        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, pass.put(0, level));
+                        dispatch(cmd, offlineResolve, input.width(), input.height());
+                        next(cmd);
+                    }
+                }
+                resetExposure();
+            }
         }
 
         void resetExposure() { lastExposureMode = 0; }
@@ -610,9 +632,9 @@ final class Kernels implements AutoCloseable {
             var view = frame.sceneUpload.mapped;
             int effects = view.getInt(Frame.EFFECTS);
             boolean integrate = (effects & Frame.PROGRESSIVE) != 0;
-            scratch = images.enableProgressive(integrate, bounce, scratch, previousHistory);
+            scratch = images.enableProgressive(effects, bounce, scratch, previousHistory);
             // Without accumulation, RR never replaces path origins with raw samples in binding 6.
-            if (integrate && images.means == null) view.putInt(Frame.EFFECTS, effects & ~Frame.PROGRESSIVE);
+            if (integrate && images.means == null) view.putInt(Frame.EFFECTS, effects & ~(Frame.PROGRESSIVE | Frame.FROZEN));
             scratch = images.lensScratch(scratch, wet, view.getFloat(Frame.LENS) > 0);
             writeBuffer(s, writes.get(13), scratch);
             vkUpdateDescriptorSets(gpu.d, writes, null);
@@ -724,7 +746,7 @@ final class Kernels implements AutoCloseable {
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.CLOUDS);
-        if (frame.water != null) frame.water.record(cmd, water, layout);
+        if (frame.water != null && frame.replaySource == null) frame.water.record(cmd, water, layout);
         frame.mark(cmd, FrameStats.Stage.WAVES);
         int flags = view.getInt(Frame.FLAGS_OFFSET);
         boolean integratedRr = diffuseRr(view, flags);
@@ -828,7 +850,7 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.RESOLVE);
         images.meter(cmd, (view.getInt(Frame.FLAGS_OFFSET) >>> Frame.EXPOSURE_SHIFT) & 7, now);
         boolean dof = view.getFloat(Frame.LENS) > 0 && scratch.bytes >= images.lensBytes(radius > 0);
-        images.focus(cmd, dof && view.getFloat(Frame.LENS + 4) == 0, reset, now);
+        images.focus(cmd, dof && view.getFloat(Frame.LENS + 4) == 0, reset || frame.finishOffline, now);
         if (radius > 0) {
             Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -879,6 +901,11 @@ final class Kernels implements AutoCloseable {
             next(cmd);
             images.debug.record(cmd, frame.set, layout, stageDebug);
         }
+        present(cmd, images, target);
+        frame.mark(cmd, FrameStats.Stage.COPY);
+    }
+
+    void present(VkCommandBuffer cmd, Images images, long target) {
         Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         if (images.debug != null) {
@@ -891,7 +918,6 @@ final class Kernels implements AutoCloseable {
             vkCmdCopyImage(cmd, images.output.image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_GENERAL, region);
         }
         Gpu.sync(cmd);
-        frame.mark(cmd, FrameStats.Stage.COPY);
     }
 
     @Override
@@ -899,6 +925,7 @@ final class Kernels implements AutoCloseable {
         water.close();
         if (stageDebug != 0) vkDestroyPipeline(gpu.d, stageDebug, null);
         if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
+        if (offlineResolve != 0) vkDestroyPipeline(gpu.d, offlineResolve, null);
         if (autofocus != 0) vkDestroyPipeline(gpu.d, autofocus, null);
         if (dofReduce != 0) vkDestroyPipeline(gpu.d, dofReduce, null);
         if (dofBlur != 0) vkDestroyPipeline(gpu.d, dofBlur, null);

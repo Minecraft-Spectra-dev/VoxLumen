@@ -69,6 +69,7 @@
         {"id": "effects.restirGI", "property": "restirGI", "type": "toggle", "label": "voxlumen.restirGI", "preview": true},
         {"id": "effects.adaptiveRendering", "property": "adaptiveRendering", "type": "toggle", "label": "voxlumen.adaptiveRendering", "preview": true},
         {"id": "effects.progressive", "property": "progressive", "type": "toggle", "label": "voxlumen.progressive", "preview": true},
+        {"id": "effects.offlineSamples", "property": "offlineSamples", "type": "slider", "label": "voxlumen.offlineSamples", "preview": true, "min": 64, "max": 4096, "step": 64, "unit": ""},
         {"id": "sectionsPerFrame", "property": "sectionsPerFrame", "type": "slider", "label": "voxlumen.sectionsPerFrame", "preview": true, "min": 1, "max": 32, "step": 1, "unit": ""},
         {"id": "memoryMiB", "property": "terrainMiB", "type": "slider", "label": "voxlumen.terrainMiB", "preview": true, "min": 128, "max": 4096, "step": 128, "unit": " MiB"},
         {"id": "dynamicQuads", "property": "dynamicQuads", "type": "slider", "label": "voxlumen.dynamicQuads", "preview": true, "min": 1024, "max": 131072, "step": 1024, "unit": ""},

@@ -10,6 +10,7 @@ void unpackGuide(uvec4 g,out vec3 direct,out vec3 response) {
 // Snow, thin ice and newly visible skyless surfaces reveal small errors in
 // indirect lighting. Never feed the second ring back into temporal history.
 vec3 composeLight(ivec2 p,uvec4 raw,uvec4 g) {
+    if(frozenScene()) return decodeSample(raw).rgb;
     vec3 direct,response;
     unpackGuide(g,direct,response);
     Sample center=decodeSample(raw);

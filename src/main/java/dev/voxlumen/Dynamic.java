@@ -41,6 +41,7 @@ public final class Dynamic implements VertexConsumer {
     public static final int TEXTURES = 64, WHITE = TEXTURES;
     private static final Direction[] SIDES = Direction.values();
     private final long[] views = new long[TEXTURES];
+    private final VulkanGpuTextureView[] sources = new VulkanGpuTextureView[TEXTURES];
     private int textureLimit = TEXTURES;
     private final Map<Identifier,Integer> slots = new HashMap<>();
     private final Map<RenderType,Integer> typeSlots = new IdentityHashMap<>();
@@ -65,6 +66,7 @@ public final class Dynamic implements VertexConsumer {
     void addLights(LightSet lights) { held.addTo(lights); }
     public Dynamic(int maxQuads) { limit = maxQuads; }
     public long[] views() { return views; }
+    VulkanGpuTextureView source(int slot) { return sources[slot]; }
     Map<Identifier,Integer> textureSlots() { return slots; }
     public int worldQuads() { return worldQuads; }
     public int selfQuads() { return selfQuads; }
@@ -332,6 +334,7 @@ public final class Dynamic implements VertexConsumer {
             return WHITE;
         int index = slots.size();
         views[index] = vk.vkImageView();
+        sources[index] = vk;
         slots.put(id,index);
         return index;
     }

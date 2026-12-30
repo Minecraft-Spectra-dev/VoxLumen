@@ -106,8 +106,12 @@ abstract class GameMixin {
     @Inject(method="applyPostEffects", at=@At("HEAD"), cancellable=true)
     private void vl$noScenePost(CallbackInfo ci) { ci.cancel(); }
 
+    @Inject(method="extract",at=@At("HEAD"))
+    private void vl$beginGui(CallbackInfo ci) { OfflineProgress.beginExtraction(); }
+
     @Inject(method="render",at=@At("RETURN"))
     private void vl$levelExit(CallbackInfo ci) {
+        OfflineProgress.afterRender(minecraft);
         var state = ((GameRenderer)(Object)this).gameRenderState();
         if (minecraft.level == null) vl$unsupported=false;
         if (!state.shouldRenderLevel && minecraft.level == null && vl$renderer != null) {

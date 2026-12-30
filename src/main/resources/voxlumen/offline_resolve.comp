@@ -1,0 +1,65 @@
+#version 460
+#include "common.glsl"
+
+// A-trous reconstruction of the completed HDR film. Read the centre ray's
+// geometry and material, never the current random lighting as an edge guide.
+layout(set=0,binding=5,std430) buffer A { uvec4 data[]; } a;
+layout(set=0,binding=6,std430) buffer B { uvec4 data[]; } b;
+layout(set=0,binding=8,std430) readonly buffer Guides { uvec4 data[]; } guides;
+layout(push_constant) uniform Finish { uint level; } pc;
+
+Sample readPixel(uint i) {
+    return decodeSample((pc.level&1u)==0u ? b.data[i] : a.data[i]);
+}
+vec3 response(uint i) {
+    uvec4 g=guides.data[i];
+    return vec3(unpackHalf2x16(g.y).y,unpackHalf2x16(g.z));
+}
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
+    uint i=addressOf(p);
+    Sample c=readPixel(i);
+    float sigma=c.age;
+    float y=max(luma(c.rgb),0.);
+    float mixWeight=smoothstep(.00004+.0007*y,.0004+.004*y,sigma);
+    if(mixWeight>0.) {
+        int stride=1<<int(pc.level);
+        vec3 albedo=response(i);
+        vec3 n=normalOf(geometryOf(c.packed));
+        vec3 hit=rayDirection(p)*c.depth;
+        vec3 total=c.rgb;
+        float weight=1., variance=sigma*sigma;
+        const float kernel[3]=float[](1.,4./6.,1./6.);
+        for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++) {
+            if(dx==0 && dy==0) continue;
+            ivec2 q=p+ivec2(dx,dy)*stride;
+            if(any(greaterThanEqual(uvec2(q),scene.dims.xy)))continue;
+            uint j=addressOf(q);
+            Sample s=readPixel(j);
+            if(((c.packed^s.packed)&(SKY_BIT|MOVING_BIT|HAND_BIT|SPEC_BIT))!=0u) continue;
+            float w=kernel[abs(dx)]*kernel[abs(dy)];
+            if((c.packed&SKY_BIT)==0u) {
+                float alignment=dot(n,normalOf(geometryOf(s.packed)));
+                if(alignment<.9)continue;
+                float plane=abs(dot(hit-rayDirection(q)*s.depth,n));
+                w*=smoothstep(.9,.995,alignment)*exp2(-plane/(.001+.0004*abs(c.depth)));
+            }
+            vec3 d=response(j)-albedo;
+            w*=exp2(-90.*dot(d,d));
+            float v=s.age*s.age;
+            vec3 delta=c.rgb-s.rgb;
+            float noise2=sigma*sigma+v;
+            float floorY=.0001+.0015*y;
+            w*=exp2(-dot(delta,delta)/(16.*noise2+floorY*floorY));
+            total+=w*s.rgb;
+            variance+=w*w*v;
+            weight+=w;
+        }
+        c.rgb=mix(c.rgb,total/weight,mixWeight);
+        c.age=mix(sigma,max(.4*sigma,sqrt(variance)/weight),mixWeight);
+    }
+    if((pc.level&1u)==0u) a.data[i]=encodeSample(c);
+    else b.data[i]=encodeSample(c);
+}

@@ -1725,6 +1725,11 @@ public final class Checks {
         }
     }
     static void testView() {
+        var hud = new OfflineProgress("done", 1024, 1024, false, 0);
+        check(hud.opacity(1_000_000_000L)==1 && Math.abs(hud.opacity(1_400_000_000L)-.5)<1e-5
+                && hud.opacity(1_800_000_000L)==0, "Completed render fades with wall time");
+        check(new OfflineProgress("trace",2,64,false,0).opacity(10_000_000_000L)==1,
+                "In-progress render stays visible");
         var out = ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder()).position(Frame.HEADER);
         var data = ByteBuffer.allocate(3 * Geometry.QUAD).order(ByteOrder.nativeOrder());
         int start = Geometry.QUAD, addr = Frame.VIEW_BYTES - 16;
@@ -1734,7 +1739,14 @@ public final class Checks {
         for (var medium : CameraMedium.values()) for (float angle : new float[]{.001f, (float) Math.PI, (float) (2 * Math.PI)}) {
             var other = new View(view.eye(), view.right(), view.up(), view.forward(), 1, .8f, 0, 0, view.size(), medium, angle);
             check(view.accepts(other) == (medium == CameraMedium.AIR && angle != (float) Math.PI), "Medium or time change");
+            check(view.sameCamera(other) == (medium == CameraMedium.AIR), "Offline camera ignores sampling jitter");
         }
+        check(!view.sameCamera(new View(view.eye().add(.0002,0,0), view.right(), view.up(), view.forward(),
+                1, .8f, 0, 0, view.size(), view.medium(), 0)), "Offline camera translation");
+        check(!view.sameCamera(new View(view.eye(), view.right(), view.up(), view.forward(),
+                1, .801f, 0, 0, view.size(), view.medium(), 0)), "Offline camera zoom");
+        check(!view.sameCamera(new View(view.eye(), new org.joml.Vector3f(view.right()).rotateY(.0001f),
+                view.up(), view.forward(), 1, .8f, 0, 0, view.size(), view.medium(), 0)), "Offline camera rotation");
         data.position(start);
         for (int i = 0; i < 8; i++) {
             float d = 1 + (i & 1);
@@ -1864,7 +1876,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
-                "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
+                "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
             byte[] bytes;
@@ -1932,7 +1944,8 @@ public final class Checks {
                 case "native_finish" -> Set.of(1, 2, 4, 6, 7, 8, 13);
                 case "fg_flip" -> Set.of(0, 1);
                 case "precipitation" -> Set.of(1, 4, 6, 8, 13);
-                case "glare_source" -> Set.of(1, 4, 8, 13);
+                case "offline_resolve" -> Set.of(1, 5, 6, 8);
+                case "glare_source" -> Set.of(1, 4, 6, 8, 13);
                 case "glare" -> Set.of(1, 4, 13);
                 case "exposure" -> Set.of(1, 4, 6, 8, 12);
                 case "upscale" -> Set.of(1, 4, 6, 7, 8, 13);

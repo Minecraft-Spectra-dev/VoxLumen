@@ -263,6 +263,7 @@ final class Scene implements AutoCloseable {
         return tlas;
     }
     int size() { return resident.size(); }
+    boolean readyForStill() { return !resident.isEmpty() && buildList.isEmpty(); }
     void settings(Config next) { config=next; tiles.reset(); }
     void resetTimeline(WaterContacts.Snapshot contacts) {
         tiles.reset();

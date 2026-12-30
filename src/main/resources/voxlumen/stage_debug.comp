@@ -96,7 +96,7 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
     if(stage==RESPONSE) return sqrt(max(vec3(0),response));
     if(stage==RR_INPUT) return lightPreview(direct+response*raw.rgb);
     if(stage==CONTRIBUTION) {
-        vec3 light=rr?raw.rgb:decodeSample(filtered.data[i]).rgb;
+        vec3 light=(rr || frozenScene())?raw.rgb:decodeSample(filtered.data[i]).rgb;
         return lightPreview(response*light);
     }
     return lightPreview(composeLight(p,filtered.data[i],guide));
