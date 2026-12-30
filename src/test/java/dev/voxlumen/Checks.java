@@ -251,7 +251,7 @@ public final class Checks {
                 !Kernels.diffuseRr(view,rr&~View.RR_MODE_BIT),"Native path dispatch");
         check(!Kernels.diffuseRr(view.putLong(Frame.LIGHT_GRID-8,1),rr),"Entity material needs the full path");
         view.putLong(Frame.LIGHT_GRID-8,0);
-        check(!Kernels.diffuseRr(view.putFloat(SkyOcclusion.INDEX,1),rr),"Preserve sky grid checks");
+        check(Kernels.diffuseRr(view.putFloat(SkyOcclusion.INDEX,1),rr),"The RR kernels support the sky grid");
         view.putFloat(SkyOcclusion.INDEX,0);
         check(!Kernels.diffuseRr(view.putInt(Frame.PATH_DEPTH_OFFSET,3),rr),"Preserve every diffuse continuation");
         view.putInt(Frame.PATH_DEPTH_OFFSET,2);

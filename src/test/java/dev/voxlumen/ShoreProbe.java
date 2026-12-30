@@ -92,6 +92,15 @@ final class ShoreProbe {
             if(f==RR || f==RR+1) {
                 // Compare inline and batched shadows on the same sheet, pane,
                 // reflected actor and indexed, coloured volume light field.
+                // Simulate an unsubmitted roof on one side of the water.
+                var roof=new SkyOcclusion();
+                roof.locate(EYE);
+                for(int j=0;j<SkyOcclusion.AREA;j++) {
+                    roof.lowest[j]=roof.highest[j]=48;
+                    if(j%SkyOcclusion.SIDE>=SkyOcclusion.RADIUS)roof.solid[j]=1<<(SkyOcclusion.RADIUS+1);
+                }
+                frame.skyOcclusion=roof;
+                java.util.Arrays.fill(frame.readySections,0);
                 for(int i=0;i<64;i++)
                     lights.add(new Light(i%8-3.5f,(i>>3)*.75f-2,-4,.12f,.1f,.4f,1,0),0,0,0);
                 view.putFloat(Volumetrics.AIR,.2f).putFloat(Volumetrics.AIR+4,48)

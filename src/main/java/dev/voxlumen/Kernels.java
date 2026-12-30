@@ -654,7 +654,7 @@ final class Kernels implements AutoCloseable {
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
     }
 
-    // Check the live material bindings, including textures owned by entities.
+    // RR uses the actual sky grid even when the camera is under a roof.
     static boolean diffuseRr(java.nio.ByteBuffer view, int flags) {
         return (flags & (View.RR_MODE_BIT | NativeTiles.TRACK | NativeTiles.REUSE)) == View.RR_MODE_BIT
                 && view.getInt(Frame.MEDIUM_OFFSET) == CameraMedium.AIR.ordinal() && integratedPair(view);
@@ -666,12 +666,11 @@ final class Kernels implements AutoCloseable {
                 && (view.getInt(Frame.EFFECTS) & (Frame.RESTIR_GI | Frame.NO_ADAPTIVE |
                     DistantTerrain.ENABLED | DistantTerrain.RAY_MESH | DistantTerrain.OPAQUE)) == 0
                 && view.getInt(Frame.HEIGHTS + 12) == 0 && view.getInt(Frame.DISTANT + 12) == 0
-                && integratedPair(view);
+                && view.getFloat(SkyOcclusion.INDEX) == 0 && integratedPair(view);
     }
 
     private static boolean integratedPair(java.nio.ByteBuffer view) {
-        if (view.getInt(Frame.PATH_DEPTH_OFFSET) != 2 || (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0
-                || view.getFloat(SkyOcclusion.INDEX) != 0)
+        if (view.getInt(Frame.PATH_DEPTH_OFFSET) != 2 || (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0)
             return false;
         for (int i = Frame.MATERIALS; i < Frame.LIGHT_GRID; i += Long.BYTES)
             if (view.getLong(i) != 0) return false;

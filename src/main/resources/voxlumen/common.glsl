@@ -145,7 +145,7 @@ float endDragonDarkening() { return scene.environmentGain.y; }
 // before its end. Each 16x16 column tests all crossed vertical sections
 // with one bit mask. The outdoor path never reads this optional table.
 bool reachesSky(vec3 p,vec3 d,float limit) {
-#if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
+#ifdef INTEGRATED_NATIVE
     return true; // Kernels only selects this variant without a sky occlusion grid.
 #endif
     if(scene.environmentGain.w==0.)return true;
