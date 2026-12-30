@@ -330,7 +330,7 @@ public final class GpuSmoke {
                 }
                 // Isolate the optical controls from probes with exact radiance or colour targets.
                 if (!glare && !quality) scene.putFloat(Frame.EFFECTS + 24, -1).putFloat(Frame.EFFECTS + 28, -1);
-                if (shore) shoreProbe.schedule(frame, f);
+                if (shore) shoreProbe.schedule(frame, f, kernels.lighting);
                 if (lighting) LightingProbe.rangeLights(frame, currentView, f);
                 if (restir) directProbe.append(frame, f);
                 var lodBuild = terrainLayer != null ? frame.distant.attach(frame, s) : null;

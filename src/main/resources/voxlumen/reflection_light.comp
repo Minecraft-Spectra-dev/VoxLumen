@@ -1,0 +1,43 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "shadow.glsl"
+#include "local_light.glsl"
+#include "reflection_queue.glsl"
+layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
+
+void main() {
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationIndex;
+    if(i>=min(queue.count,reflections.capacity))return;
+    ReflectionSite site=queue.sites[i];
+    if(reflections.combine==0u) {
+        // The unfiltered sequence is independent of the pixel. Evaluate every
+        // receiver once, with the same lights and disk taps as the inline path.
+        vec3 light=site.gain*localLight(site.position,site.normal,0u,false);
+        if(site.target==0u || site.previous!=0u) {
+            queue.sites[i].position=light;
+            return;
+        }
+        site.direct+=light;
+    } else {
+        // Only the head writes its pixel. Single hits finished in the first
+        // dispatch. After the barrier the other positions hold weighted RGB.
+        if(site.target==0u || site.previous==0u)return;
+        site.direct+=site.position;
+        while(site.previous!=0u) {
+            uint prev=site.previous-1u;
+            site.direct+=queue.sites[prev].position;
+            site.previous=queue.sites[prev].previous;
+        }
+    }
+    uint pixel=site.target-1u;
+    vec3 direct=primaryRadiance(site.direct,site.flags);
+    uint response=guides.data[pixel].y&0xffff0000u;
+    guides.data[pixel].xy=uvec2(packHalf2x16(direct.rg),response|packHalf2x16(vec2(direct.b,0)));
+}

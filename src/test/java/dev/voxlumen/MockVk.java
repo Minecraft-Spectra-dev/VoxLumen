@@ -20,6 +20,7 @@ public final class MockVk {
     /** Public because the mock class loader puts its caller in another runtime package. */
     public static int programCount() { return programs.size(); }
     private static int phase,queryCount,queryIndex;
+    private static int inlineReflections,inlineVolumes;
     private static long bound;
     private static long expectedImageAllocation, weatherScratch;
     private static boolean computeBarrier, copyBarrier, clearReady, cleared, dropletsReady;
@@ -32,6 +33,7 @@ public final class MockVk {
         require(handles.isEmpty() && mapped.isEmpty(),"Leaked handles or mapped buffers "+handles);
         require(dispatches==23 && builds==8 && copies==3 && sets==3 && noiseUploads==1 && cleared,"Bad frame command count");
         require(queryIndex==2 && queryCount==2,"Timing remained enabled after closing diagnostics");
+        require(inlineReflections==3 && inlineVolumes==1,"Missing lighting fallback constants");
         System.out.println("  CPU mock recorder: "+calls+" calls, "+builds+" AS builds, "+dispatches+" compute dispatches, no live handles");
     }
     public static long observe(String name,Object[] a) {
@@ -189,6 +191,14 @@ public final class MockVk {
                 } else if (a[4] instanceof IntBuffer cloud && phase==1) {
                     require(copies>0 && cloud.remaining()==1 && cloud.get(0)==0,
                             "Cloud hemisphere must start at the world map");
+                } else if (a[4] instanceof IntBuffer volume && copies==2 && phase==2) {
+                    require((int)a[3]==0 && volume.remaining()==3 && volume.get(0)==0 &&
+                            volume.get(1)==0 && volume.get(2)==0, "Unindexed volume must have no batch");
+                    inlineVolumes++;
+                } else if (a[4] instanceof IntBuffer reflection && phase==new int[]{0,2,3}[copies]) {
+                    require((int)a[3]==0 && reflection.remaining()==4 && reflection.get(0)==0 && reflection.get(1)==0 &&
+                            reflection.get(2)==0 && reflection.get(3)==0, "Unexpected reflection queue on sparse lights");
+                    inlineReflections++;
                 } else if (a[4] instanceof IntBuffer addresses) {
                     require(copies==2 && phase==5 && addresses.remaining()==4,"Local light constants");
                     for(int i=0;i<4;i++)require(addresses.get(i)==0,"Unexpected reservoir on eight lights");

@@ -52,10 +52,12 @@ vec3 reflectionLighting(Surface hit,vec3 lit,float travel) {
     if(access>0.)lit+=skyLight(hit.normal,false)*(access*(.06+.18*max(hit.normal.y,0)));
     return lit+shadowFill(hit,travel);
 }
-vec3 reflectedDiffuse(Surface hit,vec3 lit,float travel,vec3 ray) {
+vec3 reflectedResponse(Surface hit,vec3 ray) {
     // A terminal conductor has no further specular ray.
-    vec3 response=hit.lab.g>=230.?labFresnel(hit,ray)*hit.ao:labResponse(hit,ray);
-    return emitted(hit)+response*reflectionLighting(hit,lit,travel);
+    return hit.lab.g>=230.?labFresnel(hit,ray)*hit.ao:labResponse(hit,ray);
+}
+vec3 reflectedDiffuse(Surface hit,vec3 lit,float travel,vec3 ray) {
+    return emitted(hit)+reflectedResponse(hit,ray)*reflectionLighting(hit,lit,travel);
 }
 vec3 transmittedRay(vec3 d,vec3 n,inout vec3 optical,float eta) {
     vec3 r=refract(d,optical,eta);
@@ -73,8 +75,7 @@ bool outline(vec3 p) {
     return dot(step(vec3(.486),delta),vec3(1))>=2;
 }
 uvec4 primaryGuide(vec3 direct,vec3 response,uint packed) {
-    if((packed&EDGE_BIT)!=0u) { direct*=.22; response*=.22; }
-    if(any(isnan(direct)) || any(isinf(direct)))direct=vec3(0);
+    if((packed&EDGE_BIT)!=0u)response*=.22;
     if(any(isnan(response)) || any(isinf(response)))response=vec3(0);
-    return guideData(clamp(direct,vec3(0),vec3(32)),clamp(response,vec3(0),vec3(1)));
+    return guideData(primaryRadiance(direct,packed),clamp(response,vec3(0),vec3(1)));
 }

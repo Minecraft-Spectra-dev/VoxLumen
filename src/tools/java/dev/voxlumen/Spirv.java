@@ -53,6 +53,8 @@ public final class Spirv {
                         jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
                     if (name.equals("water_volume"))
                         jobs.addLast(new Shader("water_volume_grid", source, "WATER_VOLUME_GRID"));
+                    if (name.equals("volumetric"))
+                        jobs.addLast(new Shader("volume_sites", source, "VOLUME_SITES"));
                 }
             }
         }

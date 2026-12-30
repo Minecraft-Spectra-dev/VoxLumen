@@ -1,0 +1,28 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "scatter.glsl"
+#include "volume_work.glsl"
+
+// Independent depths can traverse completely different emitter lists.
+// Process a plane at a time, keeping adjacent lanes on neighbouring rays.
+void main() {
+    uvec2 xy=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(xy,scene.volumeGrid.xy)))return;
+    uint column=xy.y*scene.volumeGrid.x+xy.x;
+    uint pair=gl_WorkGroupID.z;
+    VolumeWork work=VolumeWork(batch.address);
+    uvec4 header=work.entries[column];
+    if(pair>=header.w)return;
+    uint slot=volumeSlot(column,scene.volumeGrid.x*scene.volumeGrid.y,pair);
+    vec4 samplePoint=uintBitsToFloat(work.entries[slot]);
+    Sources sources=Sources(uvec2(0),uvec2(0),0,1);
+    int phase=int(pair+xy.x+3u*xy.y);
+    vec3 light=scatteredLocal(sources,samplePoint.xyz,uintBitsToFloat(header.xyz),
+                              scene.air.z,vec3(samplePoint.w),phase)*.72;
+    work.entries[slot]=uvec4(floatBitsToUint(light),0u);
+}

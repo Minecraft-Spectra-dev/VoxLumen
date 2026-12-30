@@ -18,6 +18,7 @@ final class Kernels implements AutoCloseable {
     private long autofocus, dofReduce, dofBlur, dofFinish;
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
+    final LightingWork lighting;
     private final CloudHistory cloudHistory = new CloudHistory();
     private final long orbitalTrace, indirectRr, shoreRr, indirectNative, shoreNative, airNative, traceNative;
     private boolean noiseReady;
@@ -55,6 +56,7 @@ final class Kernels implements AutoCloseable {
         glare = gpu.pipeline(layout, "glare");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
+        lighting = new LightingWork(gpu, layout);
         coverage = gpu.pipeline(layout, "coverage");
         refresh = gpu.pipeline(layout, "refresh");
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
@@ -771,6 +773,7 @@ final class Kernels implements AutoCloseable {
         // A failed lazy compilation must also use ordinary primary flags and temporal filtering.
         int effects = view.getInt(Frame.EFFECTS);
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
+        int reflectionCapacity = lighting.prepare(cmd, frame, viewState);
         if (view.getInt(Volumetrics.GRID) > 0) {
             int columns = view.getInt(Volumetrics.GRID);
             if ((flags & NativeTiles.REUSE) != 0) columns = Math.ceilDiv(columns, 2);
@@ -819,8 +822,12 @@ final class Kernels implements AutoCloseable {
                 next(cmd);
             }
         }
+        lighting.beginReflections(cmd, reflectionCapacity);
         paths(cmd, orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
-        next(cmd);
+        if (reflectionCapacity > 0) {
+            queueReady(cmd);
+            lighting.finishReflections(cmd);
+        } else next(cmd);
         if (frame.torchCount != 0) {
             try (var s = MemoryStack.stackPush()) {
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
@@ -940,6 +947,7 @@ final class Kernels implements AutoCloseable {
     @Override
     public void close() {
         water.close();
+        lighting.close();
         if (stageDebug != 0) vkDestroyPipeline(gpu.d, stageDebug, null);
         if (progressive != 0) vkDestroyPipeline(gpu.d, progressive, null);
         if (offlineResolve != 0) vkDestroyPipeline(gpu.d, offlineResolve, null);

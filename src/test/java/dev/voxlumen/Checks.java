@@ -400,8 +400,19 @@ public final class Checks {
             check(!WaterPass.gridVolume(view),"Unindexed lights need the general water path");
             view.putInt(Frame.LIGHT_GRID,1);
             check(WaterPass.gridVolume(view)==(quality==0),"Indexed water shader follows the sample budget");
+            view.putFloat(20,1).putFloat(28,.6f);
+            int pairs=LightingWork.volumePairs(view,false);
+            check(pairs>0 && pairs<=64 && (pairs+3)*16*view.getInt(Volumetrics.GRID)*view.getInt(Volumetrics.GRID+4)<=64<<20,
+                    "Volume work exceeds its visibility masks or scratch space");
+            view.putFloat(36,.8f);
+            check(LightingWork.volumePairs(view,false)==0 && LightingWork.volumePairs(view,true)==pairs,
+                    "Sky-only view without local lights");
+            view.putFloat(36,0).putInt(Frame.FLAGS_OFFSET,NativeTiles.REUSE);
+            check(LightingWork.volumePairs(view,true)==0,"Interleaved volume columns must stay inline");
+            view.putInt(Frame.FLAGS_OFFSET,0);
             view.putFloat(Volumetrics.LIGHT+4,0);
-            check(!WaterPass.gridVolume(view),"Water without local lighting needs the general path");
+            check(!WaterPass.gridVolume(view) && LightingWork.volumePairs(view,true)==0,
+                    "Water without local lighting needs the general path");
             view.putInt(Frame.LIGHT_GRID,0);
         }
         p.setProperty("volumetricLighting","false");
@@ -1657,6 +1668,7 @@ public final class Checks {
                         i<near?0:64+32*(i%9),0,i<near?0:64+32*(i/9));
             cellIds(lights,data,0);
             check(LightGrid.largestCell(data)==near,"Incorrect peak receiver count for direct reuse");
+            check(LightingWork.dense(data)==(near>=24),"Distant emitters must not start the reflection queue");
         }
         testCrowdedLights(lights,data);
     }
@@ -1984,7 +1996,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2021,7 +2033,7 @@ public final class Checks {
                 });
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
-            check(ray == Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "volumetric", "water_volume", "water_volume_grid", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
@@ -2037,10 +2049,12 @@ public final class Checks {
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
+                case "reflection_light" -> Set.of(0, 1, 2, 3, 8);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
-                case "volumetric" -> Set.of(0, 1, 2, 3, 9);
+                case "volumetric", "volume_sites" -> Set.of(0, 1, 2, 3, 9);
+                case "volume_light" -> Set.of(0, 1, 2, 3);
                 case "water_volume", "water_volume_grid" -> Set.of(0, 1, 2, 3, 4, 9, 12);
                 case "water_wake" -> Set.of(12);
                 case "wind", "water_step", "water_normals", "water_focus", "water_filter" -> Set.of(1, 12);
@@ -2065,7 +2079,7 @@ public final class Checks {
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
             if(name.startsWith("dof_") || name.equals("autofocus") || name.equals("upscale") || name.endsWith("_finish"))
                 check(offsets.contains(Frame.LENS),name+" lens offset");
-            if (Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "volumetric", "water_volume", "water_volume_grid").contains(name))
+            if (Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);

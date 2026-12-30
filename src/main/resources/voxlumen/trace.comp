@@ -36,6 +36,7 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "optics.glsl"
 #include "shadow.glsl"
 #include "local_light.glsl"
+#include "reflection_queue.glsl"
 #include "lightning.glsl"
 #ifdef ORBITAL_SKY
 vec3 stars(vec3 d);
@@ -131,9 +132,21 @@ struct MirrorRay {
     bool waterReflection,nearWater,guide;
 };
 
+// Zero is the inline path. A full queue only changes where the remaining
+// receivers are shaded, never the number of reflections or shadow rays.
+uint reflectionHead=0u;
+uint reserveReflection(vec3 p) {
+    if(reflections.capacity==0u || lightRange(p).y<8u)return 0u;
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    uint i=atomicAdd(queue.count,1u);
+    if(i>=reflections.capacity)return 0u;
+    if((i&1023u)==0u)atomicAdd(queue.groupsX,1u);
+    return i+1u;
+}
+
 // Follow one reflected ray through transparent surfaces. Transmission,
 // portals and beam volumes do not consume the limit for mirror turns.
-vec3 reflectedSegment(inout MirrorRay ray,float start,float eyeCos,uint pixel,uint mask,int order,int limit,
+vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float eyeCos,uint pixel,uint mask,int order,int limit,
                       inout MirrorRay split,inout int splitOrder,inout bool reactive,
                       out bool continued,inout float hitDist) {
     vec3 p=ray.p,d=ray.d;
@@ -240,21 +253,24 @@ vec3 reflectedSegment(inout MirrorRay ray,float start,float eyeCos,uint pixel,ui
             continue;
         }
         if(guide)hitDist=min(65000.,distAccum+s.distance);
-        vec3 color,specular=vec3(0);
+        vec3 color,specular=vec3(0),diffuse=vec3(0);
+        vec3 hit=hitPos+s.face*surfaceBias(hitPos);
+        uint site=0u;
         if ((s.flags&LAVA)!=0u) color=lavaSurface(s,hitPos,d,travel+s.distance);
         else if((s.flags&PORTAL_KIND)==END_PORTAL && portalGlow()>0.)color=emitted(s);
         else {
-            vec3 hit=hitPos+s.face*surfaceBias(hitPos);
-            vec3 lit=surfaceSun(hit,s.normal,wet,top)+localLight(hit,s.normal,pixel,false)+lodLamp(s);
+            site=reserveReflection(hit);
+            vec3 local=site==0u?localLight(hit,s.normal,pixel,false):vec3(0);
+            vec3 lit=surfaceSun(hit,s.normal,wet,top)+local+lodLamp(s);
             if(!wet)lit+=lightningLight(hit,s.normal,mask);
             if(canReflect && ((s.flags&METAL)!=0u || s.lab.g>0. || scene.puddleRadius>0u)) {
                 float metal,film;
-                vec3 diffuse=materialLobes(s,hitPos,d,travel+s.distance,medium,false,metal,film,specular);
+                diffuse=materialLobes(s,hitPos,d,travel+s.distance,medium,false,metal,film,specular);
                 if(metal>0. || film>.006 || any(greaterThan(specular,vec3(0)))) {
                     specular=surfaceReflection(s,metal,film,specular);
-                    color=emitted(s)+diffuse*reflectionLighting(s,lit,travel+s.distance);
-                } else color=reflectedDiffuse(s,lit,travel+s.distance,d);
-            } else color=reflectedDiffuse(s,lit,travel+s.distance,d);
+                } else diffuse=reflectedResponse(s,d);
+            } else diffuse=reflectedResponse(s,d);
+            color=emitted(s)+diffuse*reflectionLighting(s,lit,travel+s.distance);
         }
         if(!wet) {
             float visible=cloudVisibility(p,d,s.distance);
@@ -262,6 +278,7 @@ vec3 reflectedSegment(inout MirrorRay ray,float start,float eyeCos,uint pixel,ui
             if(visible<1) {
                 color=mix(scatteredSky(d),color,visible);
                 specular*=visible;
+                diffuse*=visible;
             }
             if(medium==IN_AIR)distantHaze(d,travel,s.distance,accum,atten);
         }
@@ -271,6 +288,12 @@ vec3 reflectedSegment(inout MirrorRay ray,float start,float eyeCos,uint pixel,ui
                     distAccum+s.distance,medium,top,waterSky,BIAS,false,nearWater,guide && mirror);
             continued=true;
         }
+        if(site!=0u) {
+            ReflectionQueue queue=ReflectionQueue(reflections.address);
+            queue.sites[site-1u]=ReflectionSite(hit,reflectionHead,s.normal,0u,
+                    primaryWeight*atten*diffuse,0u,vec3(0),0u);
+            reflectionHead=site;
+        }
         return accum+atten*color;
     }
     vec3 fallback=medium==IN_WATER || (medium==IN_GLASS && (nearWater || d.y<0.)) ? waterAmbient(p,top,waterSky) :
@@ -278,7 +301,7 @@ vec3 reflectedSegment(inout MirrorRay ray,float start,float eyeCos,uint pixel,ui
     return accum+atten*fallback;
 }
 
-vec3 reflectedLight(vec3 p,vec3 d,float travel,float eyeCos,uint pixel,uint medium,float top,float waterSky,
+vec3 reflectedLight(vec3 p,vec3 d,vec3 primaryWeight,float travel,float eyeCos,uint pixel,uint medium,float top,float waterSky,
                     bool waterReflection,uint mask,float minT,bool nearWater,inout bool reactive,out float hitDist) {
     MirrorRay ray=MirrorRay(p,d,vec3(1),0.,medium,top,waterSky,minT,waterReflection,nearWater,true);
     MirrorRay split=ray;
@@ -291,7 +314,7 @@ vec3 reflectedLight(vec3 p,vec3 d,float travel,float eyeCos,uint pixel,uint medi
     // and the reflection retain their own depth and motion target.
     for(int i=0;i<2*limit-1;i++) {
         bool continued;
-        sum+=reflectedSegment(ray,travel,eyeCos,pixel,mask,order,limit,split,splitOrder,
+        sum+=reflectedSegment(ray,primaryWeight,travel,eyeCos,pixel,mask,order,limit,split,splitOrder,
                              reactive,continued,hitDist);
         if(continued)order++;
         else if(splitOrder>0) {
@@ -668,7 +691,8 @@ void main() {
             vec3 reflectedRay=waterReflection?reflect(direction,optical):labReflection(hit,direction);
             float reflectedMin=dielectric && !foreground?eps*.25:BIAS;
             float rDist;
-            direct+=weight*specular*reflectedLight(offset,reflectedRay,travel,eyeCos,index,medium,top,waterSky,
+            vec3 primaryWeight=weight*specular;
+            direct+=primaryWeight*reflectedLight(offset,reflectedRay,primaryWeight,travel,eyeCos,index,medium,top,waterSky,
                     waterReflection,rayMask,reflectedMin,dielectric && nearWater,reactive,rDist);
             if(segment==0)specHitDist=rDist;
             if(dielectric)weight*=1.-specular.x;
@@ -709,6 +733,12 @@ void main() {
     }
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
+    if(reflectionHead!=0u) {
+        ReflectionQueue queue=ReflectionQueue(reflections.address);
+        queue.sites[reflectionHead-1u].target=index+1u;
+        queue.sites[reflectionHead-1u].direct=direct;
+        queue.sites[reflectionHead-1u].flags=packed;
+    }
     uvec4 guide=primaryGuide(direct,response,packed);
     // RR has no temporal age. A wet guide already uses all of guide.w for
     // transmission and waves. Rain ignores it. Its auxiliary sign marks a

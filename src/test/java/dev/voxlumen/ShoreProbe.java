@@ -74,8 +74,9 @@ final class ShoreProbe {
         return world;
     }
 
-    void schedule(Frame frame,int f) {
+    void schedule(Frame frame,int f,LightingWork work) {
         var view=frame.sceneUpload.mapped;
+        work.enabled=optimized(f);
         if(submerged(f) && f>=WET+2)view.putFloat(92,1);
         if(f>=SR) {
             // Exercise both kinds of frame with the same water geometry:
@@ -88,9 +89,18 @@ final class ShoreProbe {
             int count=f<LIT+2?1:8;
             for(int i=0;i<count;i++)
                 lights.add(new Light(i-3.5f,i<4?-2:.6f,-6,2,1,.25f,.1f,0),0,0,0);
+            if(f==RR || f==RR+1) {
+                // Compare inline and batched shadows on the same sheet, pane,
+                // reflected actor and indexed, coloured volume light field.
+                for(int i=0;i<64;i++)
+                    lights.add(new Light(i%8-3.5f,(i>>3)*.75f-2,-4,.12f,.1f,.4f,1,0),0,0,0);
+                view.putFloat(Volumetrics.AIR,.2f).putFloat(Volumetrics.AIR+4,48)
+                        .putFloat(Volumetrics.LIGHT+4,1).putInt(Volumetrics.GRID+8,12);
+            }
             lights.write(view);
             lights.append(view);
             require((view.getInt(Frame.VIEW_BYTES-8)!=0)==(count==8),"Shore light count");
+            require(LightingWork.dense(view)==(f==RR || f==RR+1),"Shore light density");
         }
         tiles.plan(view,frame.gpu.maxStorage);
         int flags=view.getInt(Frame.FLAGS_OFFSET);

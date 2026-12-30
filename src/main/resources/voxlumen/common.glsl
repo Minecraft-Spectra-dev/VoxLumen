@@ -379,6 +379,11 @@ bool sameSurface(Sample a, Sample b, float expected) {
 
 // Radiance = deterministic direct term + indirect irradiance * material response.
 // Keep primary textures, shadows and emissive detail outside the temporal filter.
+vec3 primaryRadiance(vec3 direct,uint packed) {
+    if((packed&EDGE_BIT)!=0u)direct*=.22;
+    if(any(isnan(direct)) || any(isinf(direct)))return vec3(0);
+    return clamp(direct,vec3(0),vec3(32));
+}
 uvec4 guideData(vec3 direct,vec3 response) {
     return uvec4(packHalf2x16(direct.rg),packHalf2x16(vec2(direct.b,response.r)),packHalf2x16(response.gb),0u);
 }

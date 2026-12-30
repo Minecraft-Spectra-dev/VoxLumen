@@ -162,6 +162,18 @@ final class WaterChecks {
                 "Wind, caustic scatter, clear and filter dispatch extents");
         WaterMap m=new WaterMap();
         require(m.begin(.3,1,0),"Initial grid");patch(m,true,true);
+        var camera=new View(new Vec3(.3,1,0),new org.joml.Vector3f(1,0,0),
+                new org.joml.Vector3f(0,1,0),new org.joml.Vector3f(0,0,-1),1,.65f,
+                0,0,new RenderSize(640,360),CameraMedium.AIR,0);
+        require(LightingWork.broadWater(m,camera),"Visible water missed the reflection queue");
+        var puddle=new WaterMap();
+        puddle.begin(.3,1,0);
+        puddle.add(new Tile(new float[]{.5f,0,6.5f}),0,0,-16);
+        puddle.finish();
+        require(!LightingWork.broadWater(puddle,camera),"Distant single cell started the reflection queue");
+        camera.forward().set(0,1,0);
+        camera.up().set(0,0,1);
+        require(!LightingWork.broadWater(m,camera),"Water behind the camera started the reflection queue");
         int center=16*SIDE+16;
         require(m.layers==2 && m.slot(center,0)<0,"Solid wall");
         require(m.slot(center-1,0)==0 && m.slot(center-1,-8)==1,"Vertical separation");

@@ -1,0 +1,171 @@
+package dev.voxlumen;
+
+import java.nio.ByteBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import static org.lwjgl.vulkan.VK12.*;
+
+/** Bounded device-local scratch. The individual passes always have an inline path. */
+final class LightingWork implements AutoCloseable {
+    private static final int MAX_BYTES = 64 << 20;
+    private static final int HEADER = 16, SITE_BYTES = 64;
+    // Three vec4s per ray for the header and two 128-bit visibility masks.
+    private static final int PLANES = 3, MAX_PAIRS = 64;
+    private final Gpu gpu;
+    private final long layout, reflectionLight, volumeSites, volumeLight;
+    private Gpu.Buffer scratch;
+    private int idle;
+    private boolean failed;
+    boolean enabled = true;
+
+    LightingWork(Gpu gpu, long layout) {
+        this.gpu = gpu;
+        this.layout = layout;
+        reflectionLight = gpu.pipeline(layout, "reflection_light");
+        volumeSites = gpu.pipeline(layout, "volume_sites");
+        volumeLight = gpu.pipeline(layout, "volume_light");
+    }
+
+    static boolean dense(ByteBuffer view) {
+        // The fixed list contains the nearest lights even when the full index
+        // spans thousands of sources deep underground or behind the camera.
+        int count = (int) view.getFloat(Frame.VIEW_BYTES - 4);
+        if (count < 24) return false;
+        int nearby = 0;
+        for (int i = 0; i < count; i++) {
+            int offset = Frame.VIEW_BYTES + 32 * i;
+            float x = view.getFloat(offset), y = view.getFloat(offset + 4), z = view.getFloat(offset + 8);
+            if (x*x + y*y + z*z < 20*20 && ++nearby >= 24) return true;
+        }
+        return false;
+    }
+
+    // Estimate how much of the view the nearby sheets occupy. Side faces and
+    // waves can tilt, so use a unit patch facing the ray. This only selects
+    // the scheduling path. Both paths trace the real mesh at full resolution.
+    static boolean broadWater(WaterMap map, View camera) {
+        if (map == null || map.layers == 0) return false;
+        float x0 = (float)(map.x - camera.eye().x) + .5f;
+        float z0 = (float)(map.z - camera.eye().z) + .5f;
+        float eyeY = (float)camera.eye().y;
+        // About one eighth of the projected view pays for the extra dispatches.
+        float remaining = .5f * camera.tanX() * camera.tanY();
+        for (int layer = 0; layer < map.layers; layer++) {
+            for (int i = 0; i < WaterMap.AREA; i++) {
+                float top = map.height(i, layer);
+                if (top == WaterContacts.DRY) continue;
+                float x = x0 + i % WaterMap.SIDE, y = top - eyeY, z = z0 + i / WaterMap.SIDE;
+                float depth = camera.forward().dot(x,y,z);
+                if (depth <= 0 || Math.abs(camera.right().dot(x,y,z)) > depth * camera.tanX() ||
+                        Math.abs(camera.up().dot(x,y,z)) > depth * camera.tanY()) continue;
+                remaining -= 1f / (.25f + x*x + y*y + z*z);
+                if (remaining <= 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private void reserve(int bytes) {
+        if (bytes == 0) {
+            if (scratch != null && ++idle >= 64) retire();
+            return;
+        }
+        idle = 0;
+        if (failed || scratch != null && scratch.bytes >= bytes) return;
+        try {
+            var buffer = gpu.buffer(bytes, Gpu.STORAGE | Gpu.COPY | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+            retire();
+            scratch = buffer;
+        } catch (RuntimeException ex) {
+            failed = true;
+            Config.LOG.warn("Lighting scratch unavailable, shading remaining samples inline", ex);
+        }
+    }
+
+    private void retire() {
+        if (scratch != null) gpu.later(scratch::close);
+        scratch = null;
+    }
+
+    static int volumePairs(ByteBuffer view, boolean dense) {
+        int columns = view.getInt(Volumetrics.GRID) * view.getInt(Volumetrics.GRID + 4);
+        if (columns == 0 || view.getInt(Frame.LIGHT_GRID) == 0 || view.getFloat(Volumetrics.LIGHT + 4) <= 0 ||
+                (view.getInt(Frame.FLAGS_OFFSET) & NativeTiles.REUSE) != 0) return 0;
+        // With few nearby lights an upward view largely crosses empty cells.
+        // Leave those columns on the single-dispatch path.
+        if (!dense && view.getFloat(36) >= Math.abs(view.getFloat(4) * view.getFloat(12)) +
+                Math.abs(view.getFloat(20) * view.getFloat(28))) return 0;
+        return Math.clamp(MAX_BYTES / (16 * columns) - PLANES, 0, MAX_PAIRS);
+    }
+
+    int prepare(VkCommandBuffer cmd, Frame frame, View camera) {
+        ByteBuffer view = frame.sceneUpload.mapped;
+        RenderSize size = camera.size();
+        boolean dense = enabled && dense(view);
+        boolean queue = dense && frame.water != null && broadWater(frame.water.map, camera);
+        int bytes = queue ? (int)Math.min(MAX_BYTES, HEADER + (long)size.width()*size.height()*SITE_BYTES) : 0;
+        int pairs = enabled ? volumePairs(view, dense) : 0;
+        int width = view.getInt(Volumetrics.GRID), height = view.getInt(Volumetrics.GRID + 4);
+        int planeBytes = 16 * width * height;
+        // The volume integrator finishes before trace starts writing the
+        // reflection queue, so both workloads can use the same allocation.
+        reserve(Math.max(bytes, pairs == 0 ? 0 : (pairs + PLANES) * planeBytes));
+        if (width > 0) {
+            if (scratch == null || scratch.bytes < (pairs + PLANES) * planeBytes) pairs = 0;
+            try (var s = MemoryStack.stackPush()) {
+                long address = pairs == 0 ? 0 : scratch.address;
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                        s.ints((int) address, (int) (address >>> 32), pairs));
+            }
+            if (pairs > 0) {
+                int x = Math.ceilDiv(width, 8), y = Math.ceilDiv(height, 8);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, volumeSites);
+                vkCmdDispatch(cmd, x, y, 1);
+                Kernels.next(cmd);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, volumeLight);
+                vkCmdDispatch(cmd, x, y, pairs);
+                Kernels.next(cmd);
+            }
+        }
+        return !queue || scratch == null ? 0 : (scratch.bytes - HEADER) / SITE_BYTES;
+    }
+
+    void beginReflections(VkCommandBuffer cmd, int capacity) {
+        try (var s = MemoryStack.stackPush()) {
+            long address = 0;
+            if (capacity != 0) {
+                address = scratch.address;
+                Gpu.barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                // One X group per 1024 receivers (16 groups of 64 threads).
+                vkCmdUpdateBuffer(cmd, scratch.handle, 0, s.ints(0, 16, 1, 0));
+                Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+            }
+            // Always set the limit. The previous dispatch may have used the
+            // same push constants for another indirect queue.
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                    s.ints((int) address, (int) (address >>> 32), capacity, 0));
+        }
+    }
+
+    void finishReflections(VkCommandBuffer cmd) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, reflectionLight);
+        vkCmdDispatchIndirect(cmd, scratch.handle, 0);
+        Kernels.next(cmd);
+        try (var s = MemoryStack.stackPush()) {
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 12, s.ints(1));
+        }
+        vkCmdDispatchIndirect(cmd, scratch.handle, 0);
+        Kernels.next(cmd);
+    }
+
+    @Override public void close() {
+        if (scratch != null) scratch.close();
+        vkDestroyPipeline(gpu.d, volumeLight, null);
+        vkDestroyPipeline(gpu.d, volumeSites, null);
+        vkDestroyPipeline(gpu.d, reflectionLight, null);
+    }
+}
