@@ -7,20 +7,21 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Bounded device-local scratch. The individual passes always have an inline path. */
 final class LightingWork implements AutoCloseable {
-    private static final int MAX_BYTES = 64 << 20;
+    private static final int MAX_BYTES = 64 << 20, MAX_LAYERED_BYTES = 96 << 20;
     private static final int HEADER = 16, SITE_BYTES = 64;
-    // Header, 2^18 hash slots and at most 65535 records of 48 bytes.
-    private static final int CELL_BYTES = 4 << 20, TABLE_BYTES = 4 << 18;
+    // Header, 2^18 hash slots, 8192 reflection bins and at most 65535 records of 48 bytes.
+    private static final int BIN_BYTES = 8192 * Integer.BYTES;
+    private static final int CELL_BYTES = (4 << 20) + BIN_BYTES, TABLE_BYTES = (4 << 18) + BIN_BYTES;
     // Three vec4s per ray for the header and two 128-bit visibility masks.
     private static final int PLANES = 3, MAX_PAIRS = 64;
     private final Gpu gpu;
     private final long layout, reflectionLight, volumeSites, volumeLight;
     long shadowBounds;
-    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense;
+    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense, reflectionOrder;
     private int cellOffset;
     private Gpu.Buffer scratch;
     private int idle;
-    private boolean failed, visibilityFailed;
+    private boolean failed, visibilityFailed, limited;
     boolean enabled = true;
 
     LightingWork(Gpu gpu, long layout) {
@@ -36,6 +37,7 @@ final class LightingWork implements AutoCloseable {
             shadowIndirect = gpu.pipeline(layout, "indirect_cells");
             shadowReflection = gpu.pipeline(layout, "reflection_cells");
             shoreDense = gpu.pipeline(layout, "shore_dense");
+            reflectionOrder = gpu.pipeline(layout, "reflection_order");
         } catch (RuntimeException ex) {
             disableVisibility(ex);
         }
@@ -94,6 +96,15 @@ final class LightingWork implements AutoCloseable {
         return false;
     }
 
+    static int reflectionBytes(RenderSize size, boolean cells, boolean layered) {
+        // More than one specular hit per pixel is common looking through
+        // flowing water. Overflow always uses the original inline lighting.
+        long sites = (long)size.width()*size.height();
+        if (cells && layered) sites += sites / 2;
+        return (int)Math.min(cells && layered ? MAX_LAYERED_BYTES : MAX_BYTES,
+                HEADER + (cells ? CELL_BYTES : 0) + sites*SITE_BYTES);
+    }
+
     private void reserve(int bytes) {
         if (bytes == 0) {
             if (scratch != null && ++idle >= 64) retire();
@@ -106,6 +117,12 @@ final class LightingWork implements AutoCloseable {
             retire();
             scratch = buffer;
         } catch (RuntimeException ex) {
+            if (bytes > MAX_BYTES) {
+                limited = true;
+                Config.LOG.warn("Larger reflection queue unavailable, keeping the standard lighting budget", ex);
+                reserve(MAX_BYTES);
+                return;
+            }
             failed = true;
             Config.LOG.warn("Lighting scratch unavailable, shading remaining samples inline", ex);
         }
@@ -133,15 +150,14 @@ final class LightingWork implements AutoCloseable {
         boolean dense = enabled && dense(view);
         boolean cells = dense && frame.visibility.root != 0 && frame.replaySource == null;
         boolean queue = cells || dense && frame.water != null && broadWater(frame.water.map, camera);
-        int bytes = queue ? (int)Math.min(MAX_BYTES, HEADER + (cells ? CELL_BYTES : 0)
-                + (long)size.width()*size.height()*SITE_BYTES) : 0;
+        int bytes = queue ? reflectionBytes(size, cells, !limited && view.getFloat(Frame.LENS+12) >= 2) : 0;
         int pairs = enabled ? volumePairs(view, dense) : 0;
         int width = view.getInt(Volumetrics.GRID), height = view.getInt(Volumetrics.GRID + 4);
         int planeBytes = 16 * width * height;
         // The volume integrator finishes before trace starts writing the
         // reflection queue, so both workloads can use the same allocation.
         reserve(Math.max(bytes, pairs == 0 ? 0 : (pairs + PLANES) * planeBytes));
-        cellOffset = cells && scratch != null && scratch.bytes >= bytes ? scratch.bytes - CELL_BYTES : 0;
+        cellOffset = cells && scratch != null && scratch.bytes >= Math.min(bytes, MAX_BYTES) ? scratch.bytes - CELL_BYTES : 0;
         // The header is still host-owned until the command buffer is submitted.
         if (cellOffset != 0) view.putLong(Frame.AO+8, scratch.address+cellOffset);
         if (width > 0) {
@@ -193,6 +209,21 @@ final class LightingWork implements AutoCloseable {
         }
     }
 
+    private void orderReflections(VkCommandBuffer cmd) {
+        // Histogram, exclusive prefix sum, then an index permutation. The
+        // receivers and their per-pixel accumulation chains never move.
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, reflectionOrder);
+        try (var s = MemoryStack.stackPush()) {
+            for (int phase = 0; phase < 3; phase++) {
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 12, s.ints(phase));
+                if (phase == 1) vkCmdDispatch(cmd, 1, 1, 1);
+                else vkCmdDispatchIndirect(cmd, scratch.handle, 0);
+                Kernels.next(cmd);
+            }
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 12, s.ints(0));
+        }
+    }
+
     long finishReflections(VkCommandBuffer cmd, LightVisibility visibility, RenderSize size, int capacity, long indirect) {
         if (cellOffset != 0) {
             // The sparse pass only chooses where to cache proofs. Every pixel
@@ -208,6 +239,7 @@ final class LightingWork implements AutoCloseable {
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints((int)ptr,(int)(ptr>>>32),capacity,0));
             }
             Kernels.next(cmd);
+            orderReflections(cmd);
             indirect = shadowIndirect;
         }
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cellOffset != 0 ? shadowReflection : reflectionLight);
@@ -223,6 +255,7 @@ final class LightingWork implements AutoCloseable {
 
     @Override public void close() {
         if (scratch != null) scratch.close();
+        if (reflectionOrder != 0) vkDestroyPipeline(gpu.d, reflectionOrder, null);
         if (shoreDense != 0) vkDestroyPipeline(gpu.d, shoreDense, null);
         if (shadowReflection != 0) vkDestroyPipeline(gpu.d, shadowReflection, null);
         if (shadowIndirect != 0) vkDestroyPipeline(gpu.d, shadowIndirect, null);

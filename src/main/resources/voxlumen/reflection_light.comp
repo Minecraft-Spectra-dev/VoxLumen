@@ -18,6 +18,9 @@ void main() {
     ReflectionQueue queue=ReflectionQueue(reflections.address);
     uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationIndex;
     if(i>=min(queue.count,reflections.capacity))return;
+#ifdef SHADOW_CELLS
+    if(reflections.combine==0u)i=queue.sites[i].order;
+#endif
     ReflectionSite site=queue.sites[i];
     if(reflections.combine==0u) {
         // The unfiltered sequence is independent of the pixel. Evaluate every

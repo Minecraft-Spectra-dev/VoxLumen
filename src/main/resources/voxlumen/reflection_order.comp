@@ -1,0 +1,46 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#include "shadow_cells.glsl"
+#include "reflection_queue.glsl"
+
+// The queue is appended by tracing threads in arbitrary order. Put receivers
+// with the same shadow tests together. Hash collisions only affect scheduling.
+uint binOf(ShadowCells grid,vec3 p,vec3 n) {
+    uint key=patchKey(p,n);
+    if(key!=~0u) {
+        uint slot=grid.lookup[patchHash(key)]-1u;
+        if(slot<65535u)return slot%7168u;
+    }
+    // Outside the fine grid, group by the start of the ordered light list.
+    return 7168u+(lightRange(p).x&1023u);
+}
+
+shared uint totals[64];
+void main() {
+    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    if(reflections.combine==1u) {
+        // A single workgroup scans all bins. Each lane owns 128 counters.
+        uint lane=gl_LocalInvocationIndex,base=lane*128u;
+        uint sum=0u;
+        for(uint i=0u;i<128u;i++)sum+=grid.bins[base+i];
+        totals[lane]=sum;
+        barrier();
+        uint start=0u;
+        for(uint i=0u;i<lane;i++)start+=totals[i];
+        for(uint i=0u;i<128u;i++) {
+            uint count=grid.bins[base+i];
+            grid.bins[base+i]=start;
+            start+=count;
+        }
+        return;
+    }
+    uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationIndex;
+    if(i>=min(queue.count,reflections.capacity))return;
+    uint bin=binOf(grid,queue.sites[i].position,queue.sites[i].normal);
+    uint offset=atomicAdd(grid.bins[bin],1u);
+    // The spare word is separate from the positions and normals read above.
+    if(reflections.combine==2u)queue.sites[offset].order=i;
+}

@@ -3,7 +3,7 @@
 struct ReflectionSite {
     vec3 position; uint previous;
     vec3 normal; uint target;
-    vec3 gain; uint unused;
+    vec3 gain; uint order;
     vec3 direct; uint flags;
 };
 layout(buffer_reference,std430,buffer_reference_align=16) buffer ReflectionQueue {

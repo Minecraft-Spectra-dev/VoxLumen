@@ -176,11 +176,24 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     uvec4 alive=coveredLights(p,n,range,clearMask);
     for(int base=0;base<count;base+=32) {
         uint live=alive[base>>5] & (~0u>>(32-min(count-base,32)));
+#ifndef LOD_DIFFUSE
+        // Once neighbouring reflections are together, reject weak lights
+        // as a group before entering the much longer shadow loops.
+        uint pending=live;
+        live=0u;
+        while(pending!=0u) {
+            int k=findLSB(pending);
+            pending&=pending-1u;
+            if(contributes(p,n,lightId(range,base+k)))live|=1u<<k;
+        }
+#endif
         while(live!=0u) {
             int k=findLSB(live);
             live&=live-1u;
             int id=lightId(range,base+k);
+#ifdef LOD_DIFFUSE
             if(!contributes(p,n,id))continue;
+#endif
             bool knownClear=(clearMask[base>>5]&(1u<<k))!=0u;
             sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask,knownClear);
         }

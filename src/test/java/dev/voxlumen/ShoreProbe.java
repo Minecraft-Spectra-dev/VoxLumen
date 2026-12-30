@@ -101,6 +101,7 @@ final class ShoreProbe {
                 }
                 frame.skyOcclusion=roof;
                 java.util.Arrays.fill(frame.readySections,0);
+                view.putFloat(Frame.LENS+12,3);
                 for(int i=0;i<64;i++)
                     lights.add(new Light(i%8-3.5f,(i>>3)*.75f-2,-4,.12f,.1f,.4f,1,0),0,0,0);
                 view.putFloat(Volumetrics.AIR,.2f).putFloat(Volumetrics.AIR+4,48)

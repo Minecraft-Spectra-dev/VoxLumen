@@ -24,7 +24,7 @@ public final class Pipelines {
     // Stable fingerprint order. The compiler schedules by module size.
     static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "indirect_rr", "indirect_native", "local", "resolve", "exposure", "precipitation",
             "glare_source", "glare", "reflection_light",
-            "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells",
+            "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
             "upscale", "clouds", "volumetric", "volume_sites", "volume_light", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_wake", "water_normals",
             "water_focus", "water_filter", "water_volume", "water_volume_grid", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "torch", "lod_mesh", "trace", "trace_native", "trace_orbit");
     private static final int MAGIC = 0x564c5043, HASH = 32, HEADER = 4 + HASH * 2;

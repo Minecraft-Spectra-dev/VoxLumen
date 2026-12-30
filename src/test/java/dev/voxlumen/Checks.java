@@ -1655,6 +1655,14 @@ public final class Checks {
         }
     }
     private static void testLightGrid() {
+        var input = new RenderSize(1281,721);
+        int normal = LightingWork.reflectionBytes(input,true,false);
+        check(LightingWork.reflectionBytes(input,true,true)-normal==64*(1281*721/2),
+                "Keep room for additional reflection sites on odd-sized inputs");
+        var large = new RenderSize(3840,2160);
+        check(LightingWork.reflectionBytes(large,true,true)==(96<<20) &&
+                LightingWork.reflectionBytes(large,false,true)==(64<<20) &&
+                LightingWork.reflectionBytes(large,true,false)==(64<<20),"Bound the reflection work buffers");
         var lights=new LightSet();
         var data=ByteBuffer.allocate(Frame.SCENE_BYTES).order(ByteOrder.nativeOrder());
         int start=Frame.HEADER+Frame.MAX_INSTANCES*16;
@@ -2037,7 +2045,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
-                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells",
+                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2096,7 +2104,7 @@ public final class Checks {
                 case "reflection_light", "reflection_cells" -> Set.of(0, 1, 2, 3, 8);
                 case "shadow_bounds" -> Set.of();
                 case "shadow_mark" -> Set.of(1, 6, 13);
-                case "shadow_visibility" -> Set.of(1);
+                case "shadow_visibility", "reflection_order" -> Set.of(1);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
@@ -2142,7 +2150,8 @@ public final class Checks {
                     WaterPass.WAKE_OFFSET+WakeAtlas.STATE, WaterPass.WAKE_OFFSET+WakeAtlas.TILT, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
             if (name.equals("shadow_bounds") || ray && !name.equals("shadow_visibility"))
                 check(stride, name + " vertex stride");
-            if (ray || name.equals("shadow_mark")) check(offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
+            if (ray || name.equals("shadow_mark") || name.equals("reflection_order"))
+                check(offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
                     && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
                     && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);
         }

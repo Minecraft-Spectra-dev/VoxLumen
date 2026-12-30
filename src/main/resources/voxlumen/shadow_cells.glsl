@@ -5,6 +5,7 @@ struct ShadowCell { uvec2 liveA,liveB,clearA,clearB; uint key,start,count,pad; }
 layout(buffer_reference,std430,buffer_reference_align=16) buffer ShadowCells {
     uint x,y,z,total;
     uint lookup[262144];
+    uint bins[8192];
     ShadowCell cells[];
 };
 // Anchor to the same world phase as lightRange, even across section edges.
