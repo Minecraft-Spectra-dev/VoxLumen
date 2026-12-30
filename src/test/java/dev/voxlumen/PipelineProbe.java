@@ -41,7 +41,7 @@ final class PipelineProbe {
 
     private static void transferred(VkDevice d) {
         if (Pipelines.takeLayout(d) != 0 || Pipelines.take(d, "trace") != 0 || Pipelines.take(d, "trace_orbit") != 0
-                || Pipelines.take(d, "shore") != 0 || Pipelines.take(d, "fg_flip") != 0)
+                || Pipelines.take(d, "trace_rr") != 0 || Pipelines.take(d, "shore") != 0 || Pipelines.take(d, "fg_flip") != 0)
             throw new AssertionError("Kernels did not take ownership of its prepared pipelines");
     }
 

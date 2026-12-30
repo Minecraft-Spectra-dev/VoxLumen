@@ -20,7 +20,7 @@ final class Kernels implements AutoCloseable {
     private final WaterPass.Programs water;
     final LightingWork lighting;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private final long orbitalTrace, indirectRr, shoreRr, indirectNative, shoreNative, airNative, traceNative;
+    private final long orbitalTrace, traceRr, indirectRr, shoreRr, indirectNative, shoreNative, airNative, traceNative;
     private boolean noiseReady;
 
     Kernels(Gpu gpu) {
@@ -60,6 +60,14 @@ final class Kernels implements AutoCloseable {
         coverage = gpu.pipeline(layout, "coverage");
         refresh = gpu.pipeline(layout, "refresh");
         orbitalTrace = gpu.pipeline(layout, "trace_orbit");
+        long specialized;
+        try {
+            specialized = gpu.pipeline(layout, "trace_rr");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("RR optical pipeline unavailable, using the general tracer", ex);
+            specialized = 0;
+        }
+        traceRr = specialized;
         airPrimary = gpu.pipeline(layout, "air_primary");
         shore = gpu.pipeline(layout, "shore");
         torch = gpu.pipeline(layout, "torch");
@@ -677,6 +685,10 @@ final class Kernels implements AutoCloseable {
         return true;
     }
 
+    static boolean opticalRr(boolean integratedRr, boolean orbital, int effects) {
+        return integratedRr && !orbital && (effects & (DistantTerrain.ENABLED | DistantTerrain.RAY_MESH)) == 0;
+    }
+
     private void paths(VkCommandBuffer cmd, long pipeline, Images images, boolean queued) {
         if (!queued) {
             dispatch(cmd, pipeline, images.input.width(), images.input.height());
@@ -828,7 +840,8 @@ final class Kernels implements AutoCloseable {
             }
         }
         lighting.beginReflections(cmd, reflectionCapacity);
-        paths(cmd, orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
+        boolean fastOptics = traceRr != 0 && opticalRr(integratedRr, orbital, effects);
+        paths(cmd, fastOptics ? traceRr : orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         if (reflectionCapacity > 0) {
             queueReady(cmd);
             indirectProgram = lighting.finishReflections(cmd,frame.visibility,size,reflectionCapacity,indirectProgram);
@@ -988,6 +1001,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, indirect, null);
         vkDestroyPipeline(gpu.d, indirectRr, null);
         vkDestroyPipeline(gpu.d, orbitalTrace, null);
+        if (traceRr != 0) vkDestroyPipeline(gpu.d, traceRr, null);
         vkDestroyPipeline(gpu.d, trace, null);
         vkDestroySampler(gpu.d, sampler, null);
         vkDestroyPipelineLayout(gpu.d, layout, null);

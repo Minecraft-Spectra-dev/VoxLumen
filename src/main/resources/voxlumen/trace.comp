@@ -4,6 +4,11 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef TRACE_RR
+#define INTEGRATED_RR
+#elif !defined(INTEGRATED_NATIVE)
+#define LAB_PBR
+#endif
 #include "common.glsl"
 #include "atmosphere.glsl"
 #include "weather.glsl"
@@ -14,9 +19,6 @@
 #define TRACE_FIRE
 #define TRACE_PORTALS
 #define CLIP_BOAT_INTERIORS
-#ifndef INTEGRATED_NATIVE
-#define LAB_PBR
-#endif
 #define LOD_PATHS
 #include "hit.glsl"
 #include "lod_common.glsl"
@@ -28,7 +30,9 @@ layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
 // NRD owns history internally. Reuse the retired history slot for lobe data.
+#ifndef TRACE_RR
 layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
+#endif
 layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
@@ -356,7 +360,20 @@ void main() {
     vec3 direct=vec3(0),response=vec3(0),indirect=vec3(0),weight=vec3(1);
     float depth=scene.forwardFar.w;
     uint packed=SKY_BIT;
-    uint medium=scene.mode.w;
+#ifdef TRACE_RR
+    // Kernels checks the camera medium, path length, material maps and
+    // terrain provider. Specular turns and all subsequent media stay live.
+    const uint eyeMedium=IN_AIR,pathDepth=2u;
+    const bool rrMode=true;
+#elif defined(INTEGRATED_NATIVE)
+    uint eyeMedium=scene.mode.w;
+    const uint pathDepth=2u;
+    const bool rrMode=false;
+#else
+    uint eyeMedium=scene.mode.w,pathDepth=scene.mode.y;
+    bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
+#endif
+    uint medium=eyeMedium;
     vec3 iceFill=medium==IN_ICE ? iceLight(origin,WORLD_MASK) : vec3(0);
     vec3 frost=vec3(.4,.62,1);
     float top=scene.tide.w,surfaceSpeed=0.,waterSky=0.;
@@ -371,11 +388,6 @@ void main() {
     float throughPane=0.;
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
-#ifdef INTEGRATED_NATIVE
-    const bool rrMode=false;
-#else
-    bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
-#endif
     float specHitDist=0.,roughness=1.,rrReflectance=0.;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
     // a low-probability sky reflection from flashing on and off across an entire water plane.
@@ -407,7 +419,7 @@ void main() {
             if(found)break;
             foreground=false;
             origin=vec3(0);
-            medium=scene.mode.w;
+            medium=eyeMedium;
             minT=cameraMinT(direction);
         }
         bool underwater=medium==IN_WATER,ice=medium==IN_ICE;
@@ -609,7 +621,7 @@ void main() {
             if(segment==0) roughness=mapped?labRoughness(hit):(metal>0?.12:.90);
             // Only a real, single-interface bed hit can drive refraction parallax.
             // Keep its full distance even if scattering is disabled or clipped.
-            if(rrMode && segment==1 && waterSurface && underwater && scene.mode.w==IN_AIR) {
+            if(rrMode && segment==1 && waterSurface && underwater && eyeMedium==IN_AIR) {
                 rrBed=true;
                 wetGuide.x=hit.distance;
             }
@@ -617,9 +629,9 @@ void main() {
             bool conductor=hit.lab.g>=230.;
             uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
             vec3 fill=ambient==0u ? shadowFill(hit,travel)+lodLamp(hit) : lodLamp(hit);
-            if(ambient==0u && dryReceiver && !glossy && (scene.mode.y>1u || conductor))
+            if(ambient==0u && dryReceiver && !glossy && (pathDepth>1u || conductor))
                 fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
-            if(conductor && !glossy && dryReceiver && scene.mode.y==1u && scene.sky.w>.5)
+            if(conductor && !glossy && dryReceiver && pathDepth==1u && scene.sky.w>.5)
                 fill+=skyLight(n,false)*skyReach(hit.skyAccess);
             direct+=response*fill;
             if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
@@ -644,9 +656,9 @@ void main() {
             bool defer=planar && scene.denseLighting!=0u;
             if(defer) packed|=LOCAL_MASK;
             bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
-            nearby=(defer || gather || (!dynamicHit && scene.mode.y>1u)) ? vec3(0) :
+            nearby=(defer || gather || (!dynamicHit && pathDepth>1u)) ? vec3(0) :
                     localLight(offset,n,index,!dynamicHit,rayMask);
-            if(progressiveRendering() && scene.mode.y==1u && planar && !defer && scene.lightCount>0.)
+            if(progressiveRendering() && pathDepth==1u && planar && !defer && scene.lightCount>0.)
                 packed=withLight(packed,n,nearby);
             traceReflection=metal>0. || film>.006 || any(greaterThan(specular,vec3(0)));
             if(traceReflection) {
@@ -659,7 +671,7 @@ void main() {
                     rrReflectance=unpackHalf2x16(0x8400u+q.r+31u*q.g+961u*q.b).x;
                 }
             }
-            if (scene.mode.y>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
+            if (pathDepth>1u && (!underwater || !adaptiveWater() || scene.lightCount>0. ||
                     max(response.r,max(response.g,response.b))>=.0025)) {
                 uint flags=PATH_ACTIVE|ambient|medium|(foreground?PATH_HAND:0u)|(dynamicHit?PATH_DYNAMIC:0u)
                         |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u)
@@ -669,7 +681,7 @@ void main() {
                     flags|=PATH_RIDDEN_BOAT;
                 // A kelp quad and a receiver reached through an optical interface
                 // can share the same diffuse normal. Only the former is a direct hit.
-                if(scene.mode.w==IN_WATER && (segment!=0 || (packed&SPEC_BIT)!=0u))flags|=PATH_OPTICAL;
+                if(eyeMedium==IN_WATER && (segment!=0 || (packed&SPEC_BIT)!=0u))flags|=PATH_OPTICAL;
                 float access=dryReceiver?hit.skyAccess:-1.;
                 if(glossy) {
                     flags|=PATH_GLOSSY|(packHalf2x16(vec2(0.,roughness))&0xffff0000u);
@@ -724,7 +736,7 @@ void main() {
         finished=true;
         break;
     }
-    if (scene.mode.y>1u) origins.data[index]=pathOrigin;
+    if (pathDepth>1u) origins.data[index]=pathOrigin;
     if (!finished) {
         vec3 fallback=medium==IN_ICE?frost*iceFill:
                 medium==IN_WATER || (medium==IN_GLASS && (nearWater || direction.y<0.))?waterAmbient(origin,top,waterSky):
@@ -759,6 +771,7 @@ void main() {
         atomicMax(noisy.data[tileIndex(uvec2(pixel)/8u)].y,activity | uint(min(65000.,ceil(depth*128.))));
     }
     guides.data[index]=guide;
+#ifndef TRACE_RR
     if(usesNrd()) {
         // LabPBR supplies GGX alpha. NRD uses perceptual roughness.
         float linearRoughness=clamp(sqrt(roughness),.02,1.);
@@ -766,6 +779,7 @@ void main() {
         lobes.data[index]=uvec4(floatBitsToUint(glossy?-linearRoughness:linearRoughness),
                 floatBitsToUint(scene.forwardFar.w),0u,0u);
     }
+#endif
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));
 }

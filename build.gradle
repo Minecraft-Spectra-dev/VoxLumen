@@ -260,7 +260,7 @@ processResources {
 	// Incremental builds can retain modules that belonged to an older renderer.
 	from('build/generated/shaders') {
 		include { entry ->
-			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/indirect_rr.spv',
+			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/trace_rr.spv', 'voxlumen/indirect_rr.spv',
 					'voxlumen/indirect_native.spv', 'voxlumen/shore_native.spv',
 					'voxlumen/trace_native.spv', 'voxlumen/air_primary_native.spv',
 					'voxlumen/indirect_cells.spv', 'voxlumen/reflection_cells.spv',

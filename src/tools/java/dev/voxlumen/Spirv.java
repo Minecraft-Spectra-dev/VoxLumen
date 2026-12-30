@@ -36,11 +36,12 @@ public final class Spirv {
                     if (header == null) throw new IllegalArgumentException(input + " missing " + match.group(1));
                     return Matcher.quoteReplacement(header);
                 });
-                // Start the two large shaders together. Both use the same expanded source.
+                // Schedule the largest variants first. They share the expanded source.
                 if (name.equals("trace")) {
                     jobs.addFirst(new Shader("trace", source, null));
                     jobs.addFirst(new Shader("trace_native", source, "INTEGRATED_NATIVE"));
                     jobs.addFirst(new Shader("trace_orbit", source, "ORBITAL_SKY"));
+                    jobs.addLast(new Shader("trace_rr", source, "TRACE_RR"));
                 } else {
                     jobs.addLast(new Shader(name, source, null));
                     if (name.equals("air_primary"))
@@ -92,7 +93,7 @@ public final class Spirv {
                     // Avoid expanding the same material and light queries at each call
                     // site. Leave these large modules for the device compiler to optimize.
                     int optimization = switch (shader.name) {
-                        case "trace", "trace_native", "trace_orbit", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
+                        case "trace", "trace_native", "trace_orbit", "trace_rr", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
                         default -> shaderc_optimization_level_performance;
                     };
                     shaderc_compile_options_set_optimization_level(options, optimization);
