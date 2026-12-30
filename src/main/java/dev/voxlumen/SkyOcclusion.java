@@ -3,6 +3,7 @@ package dev.voxlumen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.lighting.ChunkSkyLightSources;
 import net.minecraft.world.phys.Vec3;
 
 import java.lang.ref.WeakReference;
@@ -13,7 +14,8 @@ import java.nio.ByteBuffer;
  * different from an empty section, particularly above an underground camera.
  * Capture that distinction on the extraction thread, before frustum culling.
  */
-final class SkyOcclusion {
+public final class SkyOcclusion {
+    public interface Source { ChunkSkyLightSources vl$skySources(); }
     static final int RADIUS=10, SIDE=2*RADIUS+1, AREA=SIDE*SIDE;
     static final int INDEX=Frame.EFFECTS+60, BYTES=16*(1+AREA);
     final int[] solid=new int[AREA], lowest=new int[AREA], highest=new int[AREA];
@@ -57,6 +59,7 @@ final class SkyOcclusion {
                     if(k>=0 && k<32 && !sections[j].hasOnlyAir())bits|=1<<k;
                 solid[i]=bits;
                 var sky=chunk.getSkyLightSources();
+                if(sky==null)sky=((Source)chunk).vl$skySources();
                 int bottom=Integer.MAX_VALUE,top=Integer.MIN_VALUE;
                 for(int k=0;k<256;k++) {
                     int h=sky.getLowestSourceY(k&15,k>>4);
