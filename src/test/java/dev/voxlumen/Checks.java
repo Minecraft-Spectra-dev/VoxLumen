@@ -246,6 +246,14 @@ public final class Checks {
         int ocean=view.getInt(Frame.FLAGS_OFFSET);
         check((ocean&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE)
                 && Kernels.diffuseRr(view,ocean),"RR shore uses the current primary interface");
+        view.putInt(Frame.WATER_OFFSET+4,2).putFloat(Frame.LENS+12,3).putLong(Frame.SHADOWS+8,16);
+        check(LightingWork.primaryFlags(view,ocean)==ocean,"Keep exposed water on the split path");
+        view.putFloat(SkyOcclusion.INDEX,1);
+        check(LightingWork.primaryFlags(view,ocean)==rr && LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,0),ocean)==ocean,
+                "Only accelerate layered caves with active shadow cells, retaining RR and every sample");
+        check(LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,16).putInt(Frame.WATER_OFFSET+4,1),ocean)==ocean,
+                "Keep single-sheet caves on the split path");
+        view.putFloat(SkyOcclusion.INDEX,0).putFloat(Frame.LENS+12,0).putInt(Frame.WATER_OFFSET+4,0).putLong(Frame.SHADOWS+8,0);
         view.putFloat(Frame.WEATHER_OFFSET+12,10).putInt(PuddleMap.META,2);
         new NativeTiles().plan(view,Integer.MAX_VALUE);
         check(view.getInt(Frame.FLAGS_OFFSET)==ocean,"Rain forced a full trace on a supported RR shore");

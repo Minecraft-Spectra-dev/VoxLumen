@@ -105,6 +105,16 @@ final class LightingWork implements AutoCloseable {
                 HEADER + (cells ? CELL_BYTES : 0) + sites*SITE_BYTES);
     }
 
+    // A second interface discards the single-bed result. Under a roof with
+    // many local lights this also repeats expensive shadow work. Send those
+    // pixels straight to trace, which can queue every reflected receiver.
+    static int primaryFlags(ByteBuffer view, int flags) {
+        if ((flags & NativeTiles.SHORE) != 0 && view.getLong(Frame.SHADOWS+8) != 0 && view.getInt(Frame.WATER_OFFSET+4) > 1 &&
+                view.getFloat(SkyOcclusion.INDEX) > 0 && view.getFloat(Frame.LENS+12) >= 2)
+            return flags & ~(NativeTiles.AIR_PRIMARY | NativeTiles.SHORE);
+        return flags;
+    }
+
     private void reserve(int bytes) {
         if (bytes == 0) {
             if (scratch != null && ++idle >= 64) retire();

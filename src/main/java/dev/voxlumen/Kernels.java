@@ -773,6 +773,12 @@ final class Kernels implements AutoCloseable {
         int effects = view.getInt(Frame.EFFECTS);
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
         int reflectionCapacity = lighting.prepare(cmd, frame, viewState);
+        // The layered path depends on a successful shadow table allocation.
+        int primary = LightingWork.primaryFlags(view, flags);
+        if (primary != flags) {
+            flags = primary;
+            view.putInt(Frame.FLAGS_OFFSET, flags);
+        }
         if (view.getInt(Volumetrics.GRID) > 0) {
             int columns = view.getInt(Volumetrics.GRID);
             if ((flags & NativeTiles.REUSE) != 0) columns = Math.ceilDiv(columns, 2);
