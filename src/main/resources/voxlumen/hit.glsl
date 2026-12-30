@@ -19,13 +19,13 @@ bool beaconBeam(uint material) {
 }
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, GLASS_JOIN=1u<<20, ICE=1u<<29, SEALED=1u<<30;
 const uint LAVA=1u<<31;
+const uint FINISH=ICE, GRATE=FINISH|(28u<<24);
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
 const uint SOUL=1u<<27, COPPER=1u<<28;
 const uint LICHEN=30u<<24, BERRIES=31u<<24;
-const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|(31u<<24);
+const uint PORTAL_KIND=DYNAMIC|PARTICLE|GLASS|FINISH|(31u<<24);
 const uint END_PORTAL=DYNAMIC|(1u<<27), NETHER_PORTAL=2u<<27;
-const uint GRATE=1u<<27;
 #ifdef TRACE_PORTALS
 vec3 endPortalSurface(uint starSlot,uint skySlot,vec3 ray);
 #endif
@@ -66,6 +66,17 @@ struct Surface {
     bool distant;
 #endif
 };
+// Geometry.finish packs dry surfaces into the otherwise unused ice/dye field.
+// Decode before looking up companions so an explicit _s map always wins.
+vec4 integratedSurface(uint code) {
+    if(code>=28u)code=22u-5u*(code-28u); // One-sided grates, fresh to oxidized.
+    if(code==27u)return vec4(153./255.,5.,0.,0.);
+    if(code==26u)return vec4(160./255.,10.,0.,0.);
+    if(code==25u)return vec4(254./255.,44.,0.,0.);
+    if(code==24u)return vec4(100./255.,240.,0.,0.);
+    if(code==23u)return vec4(200./255.,238.,0.,0.);
+    return vec4(float(code)*(10./255.),255.,0.,0.);
+}
 #ifdef LAB_PBR
 void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,float pixelWidth,inout vec2 uv,inout Surface hit);
 #endif
@@ -240,8 +251,9 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #endif
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
+    bool grate=(portal&~(3u<<24))==GRATE;
 #if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
-    if((material&DYNAMIC)==0u && !pairedGrass(material) && portal!=GRATE) {
+    if((material&DYNAMIC)==0u && !pairedGrass(material) && !grate) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
         return texel(0u,interpUv(x,y,z,bary),0).a*unpackUnorm4x8(x.color).a>=.28;
@@ -250,7 +262,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #ifdef SHORE_RECEIVER
     // Only a grate needs the winding test. Consume the positions before
     // loading UVs so both sets need not stay live during the shadow test.
-    if(!pairedGrass(material) && portal==GRATE) {
+    if(!pairedGrass(material) && grate) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
         if(dot(cross(positionOf(y)-positionOf(x),positionOf(z)-positionOf(x)),ray)>=0.)return false;
@@ -270,7 +282,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #ifndef SHORE_RECEIVER
     // A grate is a single outward-facing cutout shell. Testing its far
     // face a second time would close most holes, including in shadows.
-    if(!grass && portal==GRATE && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
+    if(!grass && grate && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
         return false;
 #endif
     vec2 uv=interpUv(a,b,c,bary);
@@ -549,13 +561,18 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // The integrated path uses both near hits only as diffuse receivers.
     // A real near hit always wins the LOD refinement. Retry the full path
     // before any atlas, overlay or dielectric work on a rejected material.
-    const uint complex=GLASS|LAVA|METAL|DYNAMIC;
+    const uint complex=GLASS|LAVA|METAL|DYNAMIC|FINISH;
     if((hit.flags&complex)!=0u) {
         needsFullTrace=true;
         return false;
     }
     // Make the known-zero bits explicit for constant folding below.
     hit.flags&=~complex;
+#else
+    if((hit.flags&(GLASS|FINISH))==FINISH) {
+        hit.lab=integratedSurface((hit.flags>>24)&31u);
+        hit.flags&=~(63u<<24);
+    }
 #endif
     // Geometry.cornerMaterial shares bits 12..19 between diffuse sky access
     // and free water surfaces. Strip them before decoding solid interfaces.

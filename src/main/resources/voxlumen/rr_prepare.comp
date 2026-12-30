@@ -108,6 +108,7 @@ void main() {
     #define RR_PREPARE
     #include "motion.glsl"
     float hitDist=0.0;
+    bool conductor=false;
     float rough=0.90;
     if (wet) {
         rough=waterSurface ? .04 : ((s.packed&SPEC_BIT)!=0u ? .12 : .90);
@@ -116,7 +117,8 @@ void main() {
         hitDist=abs(s.age);
     } else if(!fireMotion) {
         vec2 aux=unpackHalf2x16(guide.w);
-        hitDist=aux.x;
+        conductor=aux.x<0.;
+        hitDist=abs(aux.x);
         rough=clamp(aux.y,.02,1.0);
     }
 
@@ -126,7 +128,12 @@ void main() {
         if(nlen<=1e-4)nrm=-dir;
         diffAlb=response;
         float ndv=clamp(dot(-dir,nrm),0.,1.);
-        if(waterSurface) {
+        if(conductor) {
+            // The stochastic GGX path is multiplied by response during
+            // composition. RR needs that weight in its specular guide only.
+            specAlb=response;
+            diffAlb=vec3(0);
+        } else if(waterSurface) {
             specAlb=vec3(waterReflectance(ndv));
         } else if(!wet && !fireMotion && s.age<0.) {
             // Opaque reflector, independent of roughness. Reverse the base-31

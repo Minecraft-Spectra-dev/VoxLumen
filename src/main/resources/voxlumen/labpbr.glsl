@@ -298,6 +298,7 @@ bool labFilteredReflection(Surface hit) {
     return hit.lab.g>=230. && scene.mode.y>1u && ((scene.mode.z&255u)!=0u ||
            (scene.mode.z&RR_MODE_BIT)!=0u || progressiveRendering());
 }
+const float RESOLVED_SLOPE=.012;
 float labGloss(Surface hit,bool filtered) {
     // Without a filtered continuation, approximate the broad lobe with
     // irradiance. Leave some of it visible even on smooth, unpolished metal.
@@ -305,10 +306,11 @@ float labGloss(Surface hit,bool filtered) {
         float sharp=hit.lab.r*hit.lab.r;
         return (hit.flags&CUTOUT)==0u?sharp:.32*sharp;
     }
-    // Fraction of GGX slopes resolved by a single sharp ray.
-    const float slope=.012;
     float alpha=labRoughness(hit);
-    return slope*slope/(slope*slope+alpha*alpha);
+    // The continuation samples the entire GGX distribution. Retain a
+    // deterministic image only for a lobe narrower than a resolved slope.
+    if(filtered)return 1.-smoothstep(0.,RESOLVED_SLOPE,alpha);
+    return RESOLVED_SLOPE*RESOLVED_SLOPE/(RESOLVED_SLOPE*RESOLVED_SLOPE+alpha*alpha);
 }
 // Ratio of the GGX sun lobe to Lambert lighting, with correlated Smith
 // masking. The incident sunlight already includes N.L, visibility and 1/pi.

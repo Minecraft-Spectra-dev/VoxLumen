@@ -270,8 +270,12 @@ final class TerrainProbe {
                     require(cornerMaterial(flags,0xf01f1e1d,3)==(GLOW|240<<12),"Ore skylight");
                 }
             }
-        for(String name:List.of("stone","coal_ore","deepslate_coal_ore","diamond_block","nether_quartz_ore"))
-            require((material(0,"block/"+name,0)&GLOW)==0,"False mineral glow: "+name);
+        for(String name:List.of("stone","coal_ore","deepslate_coal_ore","diamond_block","nether_quartz_ore")) {
+            int flags=material(0,"block/"+name,0);
+            // Integrated finishes share the compressed high tag bits with
+            // legacy effects. The FINISH marker is decoded before lighting.
+            require((flags&FINISH)!=0 || (flags&GLOW)==0,"False mineral glow: "+name);
+        }
         int bright=0xf000f0;
         for(boolean enabled:new boolean[]{true,false}) {
             require(particleMaterial(bright,enabled,enabled)==0,"Ambient light is not emission");

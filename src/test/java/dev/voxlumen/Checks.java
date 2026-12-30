@@ -1779,13 +1779,39 @@ public final class Checks {
         }
         check(Geometry.glass("glass") == Geometry.GLASS && Geometry.glass("spyglass") == 0, "Clear glass");
         check(Geometry.glass("tinted_glass") == (Geometry.GLASS | 17 << 24), "Tinted glass");
-        for(String prefix:List.of("","exposed_","weathered_","oxidized_"))
-            check(Geometry.material(Geometry.CUTOUT,"block/"+prefix+"copper_grate",0)==(Geometry.CUTOUT|Geometry.GRATE),
+        for(String name:List.of("polished_deepslate","polished_blackstone_bricks","polished_basalt",
+                "polished_unknown","iron_ore","copper_ore","copper_bulb","redstone_block","lapis_block",
+                "not_iron_block","custom_gold_block","wool","stone","oak_planks"))
+            check(Geometry.material(0,"block/"+name,0)==0,"False reflection on "+name);
+        for(String name:List.of("diamond_block","emerald_block","amethyst_block","amethyst_cluster","budding_amethyst",
+                "small_amethyst_bud","medium_amethyst_bud","large_amethyst_bud","polished_tuff",
+                "polished_blackstone","polished_granite","polished_andesite","polished_diorite",
+                "calcite_pillar_side","polished_calcite","polished_calcite_bricks"))
+            check((Geometry.material(0,"block/"+name,0)&(Geometry.METAL|Geometry.FINISH))==Geometry.FINISH,
+                    "Dielectric "+name);
+        for(String name:List.of("iron_block","gold_block","golden_dandelion","raw_iron_block","netherite_block","iron_bars",
+                "anvil","iron_chain","iron_trapdoor","iron_door_top","hopper_inside","cauldron_top",
+                "bell_side","heavy_core")) {
+            int finish=Geometry.material(0,"block/"+name,0);
+            check((finish&(Geometry.METAL|Geometry.FINISH))==(Geometry.METAL|Geometry.FINISH)
+                    && (finish&Geometry.GRATE)!=Geometry.GRATE,"Metal "+name);
+            check(Geometry.instanceMaterial(finish,0x80000000)==finish &&
+                    Geometry.cornerMaterial(finish,0xf0,0xb,0)==(finish|0xbf0000),"Lost finish or light on "+name);
+        }
+        int stage=0;
+        for(String prefix:List.of("","exposed_","weathered_","oxidized_")) {
+            int grate=Geometry.GRATE|Geometry.METAL|stage<<24;
+            int copper=Geometry.material(0,"block/"+prefix+(stage==0?"copper_block":"copper"),0);
+            check(Geometry.material(0,"block/"+prefix+"copper_grate",0)==grate,"Packed grate "+prefix);
+            check(Geometry.material(Geometry.CUTOUT,"block/"+prefix+"copper_grate",0)==(Geometry.CUTOUT|grate),
                     "One-sided copper grate "+prefix);
-        check(Geometry.material(Geometry.CUTOUT,"block/iron_bars",0)==Geometry.CUTOUT,"Double-sided bars");
-        check(Geometry.material(0,"block/copper_grate",0)==Geometry.GRATE,"Packed grate atlas lookup");
-        check(Geometry.material(Geometry.CUTOUT|Geometry.DYNAMIC,"block/copper_grate",0)==(Geometry.CUTOUT|Geometry.DYNAMIC),
-                "Held grate is not an End portal");
+            int hand=Geometry.CUTOUT|Geometry.DYNAMIC|Geometry.HAND;
+            check(Geometry.material(hand,"block/"+prefix+"copper_grate",0)==(hand|grate),"Held grate "+prefix);
+            for(String sprite:List.of("cut_copper","chiseled_copper","copper_bars","copper_door_bottom","lightning_rod"))
+                check(copper==Geometry.material(0,"block/waxed_"+prefix+sprite,0) &&
+                        copper==(Geometry.FINISH|Geometry.METAL|(22-5*stage)<<24),"Copper finish "+prefix+sprite);
+            stage++;
+        }
         int[] corners = new int[24];
         for (int i = 0; i < 4; i++) {
             corners[6 * i] = Float.floatToIntBits(i == 0 || i == 3 ? .15f : .35f);
@@ -1922,8 +1948,8 @@ public final class Checks {
                 case "shore", "shore_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
-                case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 9, 12, 13);
-                case "indirect_rr" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
+                case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
+                case "indirect_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);

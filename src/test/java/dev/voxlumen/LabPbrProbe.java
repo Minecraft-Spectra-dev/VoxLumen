@@ -264,6 +264,11 @@ final class LabPbrProbe implements AutoCloseable {
         } else if(f==OFF) {
             for(int i=0;i<8;i++) {
                 near(value(guides,i,0),0);
+                if(i==5) {
+                    if(!(value(guides,i,3)>.1f && value(guides,i,3)<.9f))
+                        throw new AssertionError("Integrated copper grate fallback");
+                    continue;
+                }
                 near(value(guides,i,3),1);
             }
         } else {

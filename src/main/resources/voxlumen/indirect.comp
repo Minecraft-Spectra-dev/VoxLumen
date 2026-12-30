@@ -21,6 +21,7 @@
 layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
 #ifndef INTEGRATED_RR
 layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
 #endif
@@ -108,7 +109,9 @@ vec3 glossyDirection(vec3 n,vec3 face,vec3 view,float alpha,uint ordinal,vec2 u)
     vec3 h=stretched+n*z+ring*sqrt(max(0.,1.-z*z));
     vec3 m=h*alpha+n*((1.-alpha)*dot(n,h));
     vec3 d=reflect(-view,dot(m,m)>1e-12?normalize(m):n);
-    return dot(d,face)>.001?d:reflect(-view,face);
+    // Fold below-horizon samples back into the visible hemisphere. Sending
+    // them all down the perfect mirror ray creates a false sharp image.
+    return d-2.*min(0.,dot(d,face))*face;
 }
 
 #ifdef RESTIR_GI
@@ -121,7 +124,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     blocker=hitDistance;
     vec3 light=vec3(0),weight=vec3(1);
 #ifdef INTEGRATED_RR
-    // Every RR path has just one diffuse receiver. Continue through
+    // Every RR path has just one secondary receiver. Continue through
     // all interfaces first, then run the terrain and sun queries together.
     Surface hit;
     vec3 p,n;
@@ -234,11 +237,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         origin=p+surfaceBias(p)*hit.face;
         bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
         vec3 specular;
-#ifdef INTEGRATED_RR
-        vec3 diffuse=hit.base*hit.ao*(metal?.26:1.);
-#else
         vec3 diffuse=labResponse(hit,direction,false,specular)*(metal?.26:1.);
-#endif
         vec3 exitant=directSun(origin,n,true)+lodLamp(hit);
         if(glossy && bounce==1u && medium==IN_AIR) {
             // The last bounce in a reflection needs the same sky access
@@ -441,11 +440,7 @@ void traceIndirect() {
     // Both sides of the hidden legs touch the deck. Treat the whole
     // ridden model consistently, not just rays that start inside a leg.
     uint diffuseMask=underfoot || (flags&PATH_RIDDEN_BOAT)!=0u ? WORLD_MASK : rayMask;
-#ifdef INTEGRATED_RR
-    bool glossy=false;
-#else
     bool glossy=(flags&PATH_GLOSSY)!=0u;
-#endif
     bool ambient=!glossy && (flags&PATH_RTAO)!=0u;
     float access=glossy?-1.:receiver.w;
     vec3 face=vec3(0),view=vec3(0);
@@ -520,6 +515,12 @@ void traceIndirect() {
     // A rough lobe integrates light from a larger, less chromatic patch.
     // Apply the reflector's spectral F0 later, outside the spatial filter.
     if(glossy)indirect=mix(indirect,vec3(luma(indirect)),.55*smoothstep(0.,.16,alpha));
+    if(rrMode && glossy && medium==IN_AIR && alpha>=RESOLVED_SLOPE) {
+        // A negative distance identifies the fully sampled conductor in
+        // rr_prepare. Water, glass and sharp reflections keep their own guide.
+        float distanceToImage=clamp(distanceSum/float(paths),.001,65000.);
+        guides.data[index].w=packHalf2x16(vec2(-distanceToImage,alpha));
+    }
 #ifndef INTEGRATED_RR
     if(usesNrd()) {
         lobes.data[index].y=floatBitsToUint(distanceSum/float(paths));

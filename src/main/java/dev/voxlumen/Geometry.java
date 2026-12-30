@@ -33,6 +33,9 @@ public final class Geometry {
     static final int FULL_GLASS=1<<18, ICE_GLASS=1<<19, GLASS_JOIN=1<<20;
     static final int ICE=1<<29, SEALED=1<<30, LAVA=1<<31;
     static final int FIRE_VOLUME=1<<30; // SEALED is only meaningful on glass.
+    // ICE always comes with GLASS. On dry faces this bit selects a five-bit
+    // finish instead of a dye, flame or portal. See integratedSurface in hit.glsl.
+    static final int FINISH=ICE, GRATE=FINISH|28<<24;
     // Only non-glass faces can reuse the five dye bits. The light level and
     // owner still come from the block instance, including the unlit state.
     static final int FIRE_KIND=GLASS|7<<24, FLAME=1<<24, WICK=2<<24, TORCH=3<<24,
@@ -45,8 +48,6 @@ public final class Geometry {
     static final int LICHEN_INSTANCE=1<<29;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
     static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
-    // End portals are dynamic. On static cutouts this tag marks the front-only grate shell.
-    static final int GRATE=1<<27;
     // On dynamic particles with no flame kind the same bits identify smoke
     // and lava droplets. LightCoordsUtil only uses the low byte of each half.
     static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
@@ -155,7 +156,7 @@ public final class Geometry {
         int level=(pos>>>24)&15;
         if((pos&NETHER_PORTAL)!=0)model=CUTOUT|NETHER_PORTAL;
         else if((pos&LICHEN_INSTANCE)!=0)model=CUTOUT|LICHEN;
-        if(level==0 && (model&GLASS)==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
+        if(level==0 && (model&(GLASS|FINISH))==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }
     // Both section encodings store four (block, sky) byte pairs at offset 12.
@@ -198,7 +199,7 @@ public final class Geometry {
     // Opaque active ore needs all twelve owner bits. Pack both four-bit
     // lighting levels in the otherwise constant alpha of its vertex tint.
     static int cornerTint(int tint,int flags,int sky,int shade,int corner) {
-        if ((flags&(DYNAMIC|GLASS|CUTOUT|31<<24))!=GLOW || (flags&(15<<EMISSION))==0) return tint;
+        if ((flags&(DYNAMIC|GLASS|CUTOUT|63<<24))!=GLOW || (flags&(15<<EMISSION))==0) return tint;
         int daylight=Math.min(15,(((sky>>>(8*corner))&255)+8)/16);
         return (tint&0xffffff)|(daylight<<28)|(((shade>>>(4*corner))&15)<<24);
     }
@@ -209,7 +210,7 @@ public final class Geometry {
     }
     static int cornerMaterial(int flags,int sky,int shade,int corner) {
         int medium=flags&(GLASS|WATER);
-        if((flags&(DYNAMIC|LAVA|ICE|SEALED|15<<EMISSION))!=0 ||
+        if((flags&(DYNAMIC|LAVA|SEALED|15<<EMISSION))!=0 || (flags&(63<<24))==ICE ||
                 (medium!=0 && medium!=(GLASS|WATER)) ||
                 (flags&(GRASS_BASE|GRASS_OVERLAY))==(GRASS_BASE|GRASS_OVERLAY))return flags;
         int fill=medium==0 ? (shade>>>(4*corner))&15 : 0;
@@ -415,7 +416,6 @@ public final class Geometry {
             return (flags&~GLASS)|fire|Math.clamp(level,0,15)<<EMISSION;
         }
         flags|=glass(id);
-        if(id.endsWith("copper_grate") && (flags&DYNAMIC)==0)flags|=GRATE;
         // Retain the real block light level and owner. Dark ores get no
         // cube-shaped emitter in LightSet, only the sampled mineral radiance.
         switch(id) {
@@ -431,14 +431,61 @@ public final class Geometry {
         if (id.equals("block/grass_block_side_overlay")) flags|=GRASS_OVERLAY;
         if (id.contains("water_still") || id.contains("water_flow") || id.endsWith("/water_overlay")) flags |= WATER | GLASS;
         if (id.equals("block/ice") || id.startsWith("block/frosted_ice_") || id.startsWith("block/brittle_ice_")) flags |= ICE|GLASS;
-        if (id.endsWith("block_of_iron") || id.endsWith("iron_block") || id.endsWith("gold_block")
-                || id.contains("polished_") || id.endsWith("diamond_block") || id.endsWith("copper_block")) flags |= METAL;
+        if((flags&GLASS)==0)flags|=finish(id);
         if (id.contains("lava_") || id.contains("glowstone") || id.contains("sea_lantern")
                 || id.contains("shroomlight") || id.contains("fire_") || id.endsWith("lantern")
                 || id.endsWith("torch") || id.contains("redstone_lamp_on") || id.endsWith("froglight")
                 || id.endsWith("_froglight_side") || id.endsWith("_froglight_top")
                 || id.endsWith("furnace_front_on")) emission = Math.max(13, emission);
         return flags | Math.clamp(emission,0,15) << EMISSION;
+    }
+
+    // Match sprites, including shared slab/stair and waxed models. A mixed
+    // sprite (ore, bulb, lantern) must not turn the entire face into a mirror.
+    private static int finish(String id) {
+        return switch(id) {
+            // Metal codes 1..22 give smoothness in tens. Codes 23..27
+            // distinguish gold, raw metals and the dielectric finishes.
+            case "block/iron_block","block/block_of_iron" -> METAL|FINISH|20<<24;
+            case "block/iron_bars","block/iron_bars_end" -> METAL|FINISH|19<<24;
+            case "block/netherite_block","block/hopper_inside" -> METAL|FINISH|18<<24;
+            case "block/iron_door_bottom","block/iron_door_top","block/iron_trapdoor",
+                 "block/iron_chain","block/chain","block/bell_bottom","block/bell_side","block/bell_top" ->
+                    METAL|FINISH|15<<24;
+            case "block/heavy_core" -> METAL|FINISH|14<<24;
+            case "block/hopper_outside" -> METAL|FINISH|14<<24;
+            case "block/anvil","block/cauldron_bottom","block/cauldron_inner",
+                 "block/cauldron_side" -> METAL|FINISH|10<<24;
+            case "block/hopper_top" -> METAL|FINISH|9<<24;
+            case "block/anvil_top","block/chipped_anvil_top","block/damaged_anvil_top",
+                 "block/cauldron_top" -> METAL|FINISH|6<<24;
+            case "block/gold_block","block/golden_dandelion" -> METAL|FINISH|23<<24;
+            case "block/raw_iron_block","block/raw_gold_block","block/raw_copper_block" -> METAL|FINISH|24<<24;
+            case "block/diamond_block","block/emerald_block","block/amethyst_block","block/amethyst_cluster",
+                 "block/budding_amethyst","block/small_amethyst_bud","block/medium_amethyst_bud",
+                 "block/large_amethyst_bud" -> FINISH|25<<24;
+            case "block/polished_andesite","block/polished_granite","block/polished_diorite",
+                 "block/polished_tuff","block/calcite_pillar_side","block/calcite_pillar_top",
+                 "block/polished_calcite","block/polished_calcite_bricks","block/polished_calcite_slab_side" ->
+                    FINISH|26<<24;
+            case "block/polished_blackstone" -> FINISH|27<<24;
+            default -> copperFinish(id);
+        };
+    }
+
+    private static int copperFinish(String id) {
+        if(!id.startsWith("block/") || !(id.contains("copper") || id.endsWith("lightning_rod")))return 0;
+        int start=id.startsWith("block/waxed_")?12:6;
+        int stage=id.startsWith("exposed_",start)?1:id.startsWith("weathered_",start)?2:
+                id.startsWith("oxidized_",start)?3:0;
+        String name=id.substring(start+switch(stage) { case 1 -> 8; case 2 -> 10; case 3 -> 9; default -> 0; });
+        return switch(name) {
+            case "copper_grate" -> METAL|GRATE|stage<<24;
+            case "copper_block","copper","cut_copper","chiseled_copper","copper_door_bottom","copper_door_top",
+                 "copper_trapdoor","copper_bars","copper_bars_end","copper_chain","lightning_rod" ->
+                    METAL|FINISH|(22-5*stage)<<24;
+            default -> 0;
+        };
     }
 
     static int glass(String id) {
