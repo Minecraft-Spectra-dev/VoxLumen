@@ -19,7 +19,7 @@ final class LightGrid {
     // No source can reach a cell twice, even across a wrapped edge.
     private final char[] counts = new char[CELLS];
     private final BitSet occupied = new BitSet(CELLS);
-    private int count, indexedCount, total, held;
+    private int count, indexedCount, total, held, largest;
     private boolean dirty;
     private float ox, oy, oz, previousX, previousY, previousZ;
 
@@ -127,7 +127,7 @@ final class LightGrid {
             cursor += counts[i];
         }
         index(true);
-        total = 0;
+        total = largest = 0;
         int from = 0;
         for (int i = occupied.nextSetBit(0); i >= 0; i = occupied.nextSetBit(i+1)) {
             // Keep even empty receivers byte-identical to the dense prefix table.
@@ -141,11 +141,18 @@ final class LightGrid {
                 System.arraycopy(ids, start, ids, total, n);
                 total += n;
             }
-            ranges[i] |= Math.min(n, PER_CELL);
+            int kept = Math.min(n, PER_CELL);
+            ranges[i] |= kept;
+            largest = Math.max(largest, kept);
         }
         Arrays.fill(ranges, from, CELLS, total << 8);
         occupied.clear();
         indexedCount = count;
+    }
+
+    // The shader reads only xyz of the phase vector before the cell table.
+    static int largestCell(ByteBuffer data) {
+        return data.getInt(Frame.HEADER + 16*data.getInt(Frame.LIGHT_GRID) - Integer.BYTES);
     }
 
     void append(ByteBuffer data) {
@@ -166,7 +173,7 @@ final class LightGrid {
             data.putInt(tags[id]);
         }
         data.putInt(Frame.LIGHT_GRID+12, signature == 0 ? 1 : signature);
-        data.putFloat(ox).putFloat(oy).putFloat(oz).putInt(0);
+        data.putFloat(ox).putFloat(oy).putFloat(oz).putInt(largest);
         data.asIntBuffer().put(ranges);
         data.position(data.position()+CELLS*4);
         data.asShortBuffer().put(ids, 0, total);

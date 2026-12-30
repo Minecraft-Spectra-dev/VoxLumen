@@ -11,7 +11,7 @@ final class DirectProbe {
     }
     static final int W=640,H=360,PERIOD=72,BOUNDARY=PERIOD*7;
     private static final int GRID=BOUNDARY+6+(testNrd()?2*PERIOD:0);
-    static final int FRAMES=GRID+4;
+    static final int FRAMES=GRID+5;
     private static final int PAN=40,REVEAL=52,CHANGE=60;
     private final double[] times=new double[24],last=new double[W*H];
     private final int[][] reference=new int[PERIOD][W*H];
@@ -38,13 +38,14 @@ final class DirectProbe {
         var dst=frame.dynamicUpload.mapped.clear();
         quad(dst,-6,6,-4,4,-32,0xffa0a0a0,0);
 
-        // The camera lights cannot reach the wall. Only the 24 red emitters
-        // qualify, all with IDs above 255 after the first overflow frame.
+        // The green lights cannot reach the wall. In the last frame spread
+        // them out and drop one red emitter so no section needs reservoirs.
         int near=t==0?Frame.LIGHTS+1-24:256;
         grid.reset();
         for(int i=0;i<near;i++)
-            grid.add(new Geometry.Light((i%16-7.5f)*.5f,(i/16-7.5f)*.5f,1,.24f,0,1,0,63),0,0,0);
-        for(int i=0;i<24;i++)
+            grid.add(new Geometry.Light((i%16-7.5f)*.5f,(i/16-7.5f)*.5f,1,.24f,0,1,0,63),
+                    t==4?64+32*(i%16):0,0,t==4?64+32*(i/16):0);
+        for(int i=0;i<(t==4?23:24);i++)
             grid.add(new Geometry.Light((i%6-2.5f)*.65f,(i/6-1.5f)*.65f,-29.3f,.24f,1,0,0,63),0,0,0);
         grid.write(view);
         return 1;
@@ -57,8 +58,8 @@ final class DirectProbe {
     private void verifyGrid(Frame frame,ByteBuffer rgb,int t) {
         var view=frame.sceneUpload.mapped;
         int count=(view.getInt(Frame.LIGHT_GRID)-view.getInt(Frame.LIGHT_GRID+4)-1)/2;
-        if(count!=(t==0?Frame.LIGHTS+1:280) || view.getFloat(Frame.VIEW_BYTES-4)!=Frame.LIGHTS ||
-                view.getInt(Frame.VIEW_BYTES-8)!=(t==1?1:2))
+        if(count!=(t==0?Frame.LIGHTS+1:t==4?279:280) || view.getFloat(Frame.VIEW_BYTES-4)!=Frame.LIGHTS ||
+                view.getInt(Frame.VIEW_BYTES-8)!=(t==1 || t==4?1:2) || t==4 && LightGrid.largestCell(view)!=23)
             throw new AssertionError("Grid DI routing "+t);
         double red=0,green=0;
         for(int y=H/2-32;y<H/2+32;y++)for(int x=W/2-32;x<W/2+32;x++) {
@@ -68,7 +69,7 @@ final class DirectProbe {
         }
         if(red<green+4096*20)throw new AssertionError("Grid DI lost distant emitters "+t);
         if(t==1)gridReference=red;
-        if(t>=2 && Math.abs(red/gridReference-1)>.08)
+        if((t==2 || t==3) && Math.abs(red/gridReference-1)>.08)
             throw new AssertionError("Grid DI changed receiver energy "+t);
     }
 

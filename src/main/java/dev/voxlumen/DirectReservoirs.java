@@ -7,6 +7,7 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** One plane and six disjoint light reservoirs per 2x2 receiver, double buffered. */
 final class DirectReservoirs implements AutoCloseable {
+    private static final int MIN_LIGHTS=24; // Match the per-receiver gate in local.comp.
     private final Gpu gpu;
     private final int bytes;
     private ByteBuffer previous;
@@ -70,6 +71,11 @@ final class DirectReservoirs implements AutoCloseable {
         }
     }
 
+    private void skip() {
+        count=0;
+        if(a!=null && ++idle>=64) retire();
+    }
+
     void plan(ByteBuffer view,boolean reset) {
         int flags=view.getInt(Frame.FLAGS_OFFSET);
         // LightGrid stores every source before the phase vector and section table.
@@ -78,12 +84,17 @@ final class DirectReservoirs implements AutoCloseable {
         indexed=table!=0;
         int base=indexed?Frame.HEADER+16*start:Frame.VIEW_BYTES;
         int lights=indexed?(table-start-1)/2:(int)view.getFloat(Frame.VIEW_BYTES-4);
-        if(!enabled || failed || lights<24 || (indexed?lights<=Frame.LIGHTS || lights>LightGrid.LIMIT:lights>Frame.LIGHTS) ||
+        if(!enabled || failed || lights<MIN_LIGHTS || (indexed?lights<=Frame.LIGHTS || lights>LightGrid.LIMIT:lights>Frame.LIGHTS) ||
                 (flags&255)<2 || (flags&View.RR_MODE_BIT)!=0 ||
                 view.getInt(Frame.PATH_DEPTH_OFFSET)<2 || (view.getInt(Frame.EFFECTS)&Frame.PROGRESSIVE)!=0 ||
                 view.getFloat(Frame.SHADOW_OFFSET+8)<.03f || !denseFaces(view,base,lights)) {
-            count=0;
-            if(a!=null && ++idle>=64) retire();
+            skip();
+            return;
+        }
+        if(indexed && LightGrid.largestCell(view)<MIN_LIGHTS) {
+            // Every receiver would take the ordinary local pass, including NRD.
+            view.putInt(Frame.VIEW_BYTES-8,1);
+            skip();
             return;
         }
         if(a==null) {

@@ -1597,6 +1597,16 @@ public final class Checks {
         lights.reset();
         lights.write(data);
         check(data.getInt(Frame.LIGHT_GRID)==0 && data.getInt(Frame.LIGHT_GRID+12)==0,"Stale light grid");
+        // A large world can have no section dense enough for direct reuse.
+        // Keep the maximum through a cache hit, and shrink it on rebuild.
+        for(int near:new int[]{23,24,24,1}) {
+            lights.reset();
+            for(int i=0;i<81;i++)
+                lights.add(new Geometry.Light(.5f,.5f,.5f,3,1,0,0,63),
+                        i<near?0:64+32*(i%9),0,i<near?0:64+32*(i/9));
+            cellIds(lights,data,0);
+            check(LightGrid.largestCell(data)==near,"Incorrect peak receiver count for direct reuse");
+        }
         testCrowdedLights(lights,data);
     }
     private static void testCrowdedLights(LightSet lights,ByteBuffer data) {
@@ -1630,6 +1640,7 @@ public final class Checks {
         lights.section(Collections.nCopies(LightGrid.LIMIT,red),0,0,0,0);
         ids=cellIds(lights,data,0);
         check(ids.length==128 && ids[0]==128 && ids[127]==32640,"Full receiver overflowed its light count");
+        check(LightGrid.largestCell(data)==ids.length,"Use the compacted receiver count for direct reuse");
 
         // A world above the global storage limit must still reach the last sparse section.
         lights.reset();
