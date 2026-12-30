@@ -85,10 +85,14 @@ int classify(vec3 center,vec3 r,Emitter source) {
     vec3 l=source.centerPower.xyz;
     vec3 delta=l-center;
     float d2=dot(delta,delta);
-    // 15 blocks plus the half diagonal of a quarter-block cell.
-    if(d2>15.23*15.23)return BLOCKED;
+    // Upper bound on the half diagonal of a padded quarter-block cell.
+    const float margin=.23;
+    if(d2>(15.+margin)*(15.+margin))return BLOCKED;
     if((source.tag&63u)!=0u || d2<.05)return UNRESOLVED;
-    float s=scene.shadow.z+.0004;
+    // A cell straddling the tap cutoff still needs the entire disk. Only
+    // shrink the proof when every receiver already traces the center ray.
+    const float reach=LOCAL_DISK_RANGE+margin;
+    float s=(shadowBudget()==0u || d2>reach*reach ? 0. : scene.shadow.z)+.0004;
     if(s>.155)return UNRESOLVED;
     uint owner=source.tag>>6;
     vec3 d=delta;

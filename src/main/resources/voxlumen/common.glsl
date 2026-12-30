@@ -343,6 +343,8 @@ vec3 shadowRGB(float code) {
     vec3 c=vec3(k/625u,k/25u%25u,k%25u)*(1./24.);
     return c*c;
 }
+// Beyond this distance illuminate uses only the point at the disk center.
+const float LOCAL_DISK_RANGE=7.;
 // Radius is continuous. Only the number of rays is discrete.
 uint shadowBudget() {
     if(OPEN_SKY_RR)return 1u;

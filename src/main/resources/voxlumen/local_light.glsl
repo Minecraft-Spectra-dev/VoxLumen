@@ -77,7 +77,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
         vec3 dir=delta/r;
         uint blur=shadowBudget();
         float radius=min(.2*r,scene.shadow.z);
-        int taps=blur==0u || d2>49 ? 1 : int[](1,3,4,7)[blur];
+        int taps=blur==0u || d2>LOCAL_DISK_RANGE*LOCAL_DISK_RANGE ? 1 : int[](1,3,4,7)[blur];
         uint owner=tag>>6;
         uint flags=shadowFlags(owner);
         // Held lights in first person sit inside the player's collision sphere (<= 0.25 blocks
