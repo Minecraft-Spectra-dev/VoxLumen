@@ -1,5 +1,8 @@
-// A reflected hit is linear in the local irradiance at its receiver. Keep
-// full-precision positions, normals and gains until all the shadows are known.
+// A reflected hit and the final dynamic receiver are linear in local
+// irradiance. Keep full precision until all the shadows are known.
+// Only the final receiver can be a hand. Tag its link, never its pixel
+// number. The bounded queue uses fewer than 2^21 one-based indices.
+const uint WORLD_ONLY=0x80000000u;
 struct ReflectionSite {
     vec3 position; uint previous;
     vec3 normal; uint target;

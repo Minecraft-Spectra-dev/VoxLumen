@@ -22,10 +22,14 @@ void main() {
     if(reflections.combine==0u)i=queue.sites[i].order;
 #endif
     ReflectionSite site=queue.sites[i];
+    // The hidden player can cast a shadow onto a reflected surface, but
+    // not onto the first-person item. Decode the head on both dispatches.
+    uint mask=(site.previous&WORLD_ONLY)!=0u ? WORLD_MASK:SCENE_MASK;
+    site.previous&=~WORLD_ONLY;
     if(reflections.combine==0u) {
         // The unfiltered sequence is independent of the pixel. Evaluate every
         // receiver once, with the same lights and disk taps as the inline path.
-        vec3 light=site.gain*localLight(site.position,site.normal,0u,false);
+        vec3 light=site.gain*localLight(site.position,site.normal,0u,false,mask);
         if(site.target==0u || site.previous!=0u) {
             queue.sites[i].position=light;
             return;

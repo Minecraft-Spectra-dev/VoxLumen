@@ -348,13 +348,15 @@ public final class GpuSmoke {
                 Accel.uploadsReady(cmd);
                 if (lodBuild != null) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
                 if (lod) LodProbe.checkBuild(lodBuild, f);
-                if (shore && (f == ShoreProbe.RR || f == ShoreProbe.RR + 1)) {
-                    boolean seed = f == ShoreProbe.RR;
+                if (shore && (f == ShoreProbe.RR || f == ShoreProbe.RR + 1 || f >= ShoreProbe.HELD)) {
+                    boolean seed = f == ShoreProbe.RR || f == ShoreProbe.HELD;
                     if (!seed && !kernels.lighting.useVisibility(frame, currentView))
                         throw new AssertionError("Missing dense shore shadow path");
                     // Build the static boxes from a different origin, then
                     // translate them back on the optimized half of the pair.
-                    var eye = new net.minecraft.world.phys.Vec3(seed ? .375 : 0, 0, 0);
+                    // The test reuses one mutable BLAS. Cross the anchor
+                    // margin when switching to a different synthetic mesh.
+                    var eye = new net.minecraft.world.phys.Vec3(f == ShoreProbe.HELD ? -.75 : seed ? .375 : 0, 0, 0);
                     var anchor = frame.visibility.begin(gpu, eye);
                     if (!frame.visibility.addTerrain(blas, frame.dynamic.address, 0, quads, opaque, x - (float) anchor.x, y, z))
                         throw new AssertionError("Missing shore shadow geometry");
@@ -388,7 +390,7 @@ public final class GpuSmoke {
                         exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
                 if (shore && (scene.getLong(Frame.SHADOWS) != 0) != (f == ShoreProbe.RR + 1))
                     throw new AssertionError("Unexpected shadow TLAS on frame " + f);
-                if (shore && (scene.getLong(Frame.SHADOWS + 8) != 0) != (f == ShoreProbe.RR + 1))
+                if (shore && (scene.getLong(Frame.SHADOWS + 8) != 0) != (f == ShoreProbe.RR + 1 || f == ShoreProbe.HELD + 1))
                     throw new AssertionError("Unexpected shadow cell buffer on frame " + f);
                 int genCount = 0;
                 if (fg != null) {

@@ -563,6 +563,9 @@ void main() {
         uint rayMask=foreground ? WORLD_MASK : SCENE_MASK;
         bool dielectric=(hit.flags&GLASS)!=0u,iceFace=(hit.flags&ICE)!=0u;
         bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
+#ifdef TRACE_RR
+        uint pendingReceiver=0u;
+#endif
         bool traceReflection;
         vec3 offset,specular,nearby=vec3(0);
         uint next=medium;
@@ -656,8 +659,16 @@ void main() {
             bool defer=planar && scene.denseLighting!=0u;
             if(defer) packed|=LOCAL_MASK;
             bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
-            nearby=(defer || gather || (!dynamicHit && pathDepth>1u)) ? vec3(0) :
-                    localLight(offset,n,index,!dynamicHit,rayMask);
+            bool inlineLight=!defer && !gather && (dynamicHit || pathDepth<=1u);
+#ifdef TRACE_RR
+            // Dynamic receivers use the same unfiltered disk sequence as
+            // reflections. A missing table or a full queue stays inline.
+            if(inlineLight && dynamicHit && any(notEqual(scene.shadows.zw,uvec2(0)))) {
+                pendingReceiver=reserveReflection(offset);
+                if(pendingReceiver!=0u)inlineLight=false;
+            }
+#endif
+            if(inlineLight)nearby=localLight(offset,n,index,!dynamicHit,rayMask);
             if(progressiveRendering() && pathDepth==1u && planar && !defer && scene.lightCount>0.)
                 packed=withLight(packed,n,nearby);
             traceReflection=metal>0. || film>.006 || any(greaterThan(specular,vec3(0)));
@@ -731,6 +742,16 @@ void main() {
             }
             continue;
         }
+#ifdef TRACE_RR
+        // Link this last so the original direct term is accumulated
+        // before the chain of reflected contributions, including on metal.
+        if(pendingReceiver!=0u) {
+            ReflectionQueue queue=ReflectionQueue(reflections.address);
+            uint prior=reflectionHead|(foreground?WORLD_ONLY:0u);
+            queue.sites[pendingReceiver-1u]=ReflectionSite(offset,prior,n,0u,response,0u,vec3(0),0u);
+            reflectionHead=pendingReceiver;
+        } else
+#endif
         if(dynamicHit) direct+=response*nearby;
         else indirect+=nearby;
         finished=true;

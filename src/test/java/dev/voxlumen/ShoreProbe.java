@@ -15,7 +15,8 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,RAIN=BOUNDS+4,OPEN=RAIN+2,FRAMES=OPEN+2,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,RAIN=BOUNDS+4,OPEN=RAIN+2,HELD=OPEN+2,FRAMES=HELD+2,
+            META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
@@ -23,7 +24,7 @@ final class ShoreProbe {
     private int completed;
 
     static boolean submerged(int f) {return f>=WET && f<SR;}
-    static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || (f>=BOUNDS+2 && f<RAIN);}
+    static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || (f>=BOUNDS+2 && f<RAIN) || f>=HELD;}
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
     static void atlas(Gpu gpu,VkCommandBuffer cmd,StorageImage image) {
@@ -67,11 +68,16 @@ final class ShoreProbe {
         }
         quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,sheet,-96,-96,sheet,3,96,sheet,3,96,sheet,-96);
         if(wet)quad(out,0xffede0aa,METAL,.5f,-2,-4,1.6f,-2,-4,1.6f,-.5f,-4,.5f,-.5f,-4);
+        if(f>=HELD)quad(out,0xffcccccc,DYNAMIC|CUTOUT,
+                -.38f,-.26f,-.5f,-.10f,-.26f,-.5f,-.10f,-.075f,-.5f,-.38f,-.075f,-.5f);
         int world=out.position()/QUAD;
         // The body is visible only in a secondary ray, the held item only
         // inside its projected first-person rectangle.
-        quad(out,0xff4635cf,DYNAMIC|CUTOUT,-2.8f,-1,-7,-.6f,-1,-7,-.6f,1.3f,-7,-2.8f,1.3f,-7);
-        if(holding(f))quad(out,0xff142de8,DYNAMIC|HAND|CUTOUT|(15<<EMISSION),
+        // The hidden body blocks the blue lamps behind the camera for
+        // the world actor on the left, but not for the item on the right.
+        if(f>=HELD)quad(out,-1,DYNAMIC|CUTOUT,-3,-2,.5f,3,-2,.5f,3,2,.5f,-3,2,.5f);
+        else quad(out,0xff4635cf,DYNAMIC|CUTOUT,-2.8f,-1,-7,-.6f,-1,-7,-.6f,1.3f,-7,-2.8f,1.3f,-7);
+        if(holding(f))quad(out,f>=HELD?0xffcccccc:0xff142de8,DYNAMIC|HAND|CUTOUT|(f>=HELD?0:15<<EMISSION),
                 .10f,-.26f,-.5f,.38f,-.26f,-.5f,.38f,-.075f,-.5f,.10f,-.075f,-.5f);
 
         var view=frame.sceneUpload.mapped;
@@ -152,10 +158,12 @@ final class ShoreProbe {
                 view.putFloat(Volumetrics.AIR,.2f).putFloat(Volumetrics.AIR+4,48)
                         .putFloat(Volumetrics.LIGHT+4,1).putInt(Volumetrics.GRID+8,12);
             }
+            if(f>=HELD)for(int i=0;i<64;i++)
+                lights.add(new Light((i%8-3.5f)*.2f,((i>>3)-3.5f)*.2f,2,.25f,0,0,1,0),0,0,0);
             lights.write(view);
             lights.append(view);
+            require(LightingWork.dense(view)==(f==RR || f==RR+1 || f>=HELD),"Shore light density");
             require((view.getInt(Frame.VIEW_BYTES-8)!=0)==(count==8 && f<OPEN),"Shore direct light routing "+f);
-            require(LightingWork.dense(view)==(f==RR || f==RR+1),"Shore light density");
         }
         tiles.plan(view,frame.gpu.maxStorage);
         int flags=view.getInt(Frame.FLAGS_OFFSET);
@@ -213,7 +221,8 @@ final class ShoreProbe {
         }
         if(holding(f)) {
             int color=pixels.getInt(4*((H/4)*W+W*7/10));
-            require((color&255)>((color>>>8)&255)+50,"Held item disappeared over water");
+            int channel=f>=HELD?color>>>16:color;
+            require((channel&255)>((color>>>8)&255)+50,"Held item disappeared over water "+f+" / "+Integer.toHexString(color));
         }
         if(f==FRAMES-1)System.out.println("Shore PASS: "+(FRAMES/2)*W*H+" reference pixels, "+completed+" fully accelerated water tiles");
     }
@@ -246,10 +255,15 @@ final class ShoreProbe {
     private void verifyInput(int f,ByteBuffer input,ByteBuffer marks) {
         int retry=marks.getInt(12),shore=marks.getInt(28);
         require(shore>128 && retry<shore,"No substantial RR water work "+shore+" / "+retry);
-        int beds=0,longBeds=0,sky=0,wall=0,reflections=0;
+        int beds=0,longBeds=0,sky=0,wall=0,reflections=0,hands=0,actors=0;
         for(int p=0;p<W*H;p++) {
             int tag=input.getInt((W*H+p)*16+12),age=input.getInt(p*16+4)>>>16;
             int packed=input.getInt(p*16+12);
+            if(f>=HELD && (packed&(1<<25))!=0) {
+                float blue=Float.float16ToFloat(input.getShort((W*H+p)*16+4));
+                if((packed&(1<<27))!=0 && blue>.4f)hands++;
+                if((packed&(1<<27))==0 && blue<.2f)actors++;
+            }
             if((tag>>>30)==3) {
                 if((age&0x8000)!=0) {
                     beds++;
@@ -273,6 +287,7 @@ final class ShoreProbe {
                         " full "+Integer.toHexString(a)+" split "+Integer.toHexString(b));
             }
         }
+        if(f>=HELD)require(hands>1000 && actors>1000,"Missing lit hand or shadowed actor "+hands+" / "+actors);
         require(beds>1000 && reflections>1000 && sky>1000 && wall>100 && (f<RR+2 || longBeds>1000),
                 "Missing RR guides "+beds+" / "+reflections+" / "+sky+" / "+wall+" / "+longBeds);
         System.out.printf("Shore RR %d: %d water tiles, %d retries, %d beds, %d long beds%n",f,shore,retry,beds,longBeds);
