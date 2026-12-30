@@ -83,8 +83,17 @@ public final class Gpu {
         if (result != VK_SUCCESS) throw new IllegalStateException("VoxLumen: "+operation+" failed, VkResult "+result);
     }
     int memoryType(int allowed,int flags) {
-        for (int i=0;i<memory.length;i++) if ((allowed & (1<<i))!=0 && (memory[i]&flags)==flags) return i;
-        throw new IllegalStateException("VoxLumen: no compatible memory type for flags "+flags);
+        return selectMemoryType(memory,allowed,flags,0);
+    }
+    static int selectMemoryType(int[] types,int allowed,int required,int preferred) {
+        int first=-1;
+        for (int i=0;i<types.length;i++) {
+            if ((allowed & (1<<i))==0 || (types[i]&required)!=required) continue;
+            if ((types[i]&preferred)==preferred) return i;
+            if (first<0) first=i;
+        }
+        if (first>=0) return first;
+        throw new IllegalStateException("VoxLumen: no compatible memory type for flags "+required);
     }
     void later(Runnable action) {
         if (retire!=null) retire.accept(action); else encoder.queueForDestroy(action::run);
@@ -95,7 +104,7 @@ public final class Gpu {
         final int bytes;
         final ByteBuffer mapped;
         private boolean closed;
-        Buffer(int bytes,int usage,boolean host) {
+        Buffer(int bytes,int usage,boolean host,int preferred) {
             this.bytes=bytes;
             long buffer=0, mem=0;
             try (var s=MemoryStack.stackPush()) {
@@ -108,9 +117,15 @@ public final class Gpu {
                 vkGetBufferMemoryRequirements(d,handle,req);
                 int flags=host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
                 var addressFlag=VkMemoryAllocateFlagsInfo.calloc(s).sType$Default().flags(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT);
+                int type=selectMemoryType(memory,req.memoryTypeBits(),flags,preferred);
                 var alloc=VkMemoryAllocateInfo.calloc(s).sType$Default().pNext(addressFlag)
-                        .allocationSize(req.size()).memoryTypeIndex(memoryType(req.memoryTypeBits(),flags));
-                check(vkAllocateMemory(d,alloc,null,value),"allocate "+req.size()+" bytes");
+                        .allocationSize(req.size()).memoryTypeIndex(type);
+                int result=vkAllocateMemory(d,alloc,null,value);
+                if (preferred!=0 && (result==VK_ERROR_OUT_OF_DEVICE_MEMORY || result==VK_ERROR_OUT_OF_HOST_MEMORY)) {
+                    int fallback=memoryType(req.memoryTypeBits(),flags);
+                    if (type!=fallback) result=vkAllocateMemory(d,alloc.memoryTypeIndex(fallback),null,value);
+                }
+                check(result,"allocate "+req.size()+" bytes");
                 allocation=mem=value.get(0);
                 check(vkBindBufferMemory(d,handle,allocation,0),"bind memory");
                 address=vkGetBufferDeviceAddress(d,VkBufferDeviceAddressInfo.calloc(s).sType$Default().buffer(handle));
@@ -135,8 +150,11 @@ public final class Gpu {
         }
     }
 
-    Buffer buffer(int size,int usage) { return new Buffer(size,usage,false); }
-    Buffer upload(int size,int usage) { return new Buffer(size,usage,true); }
+    Buffer buffer(int size,int usage) { return new Buffer(size,usage,false,0); }
+    Buffer upload(int size,int usage) { return new Buffer(size,usage,true,0); }
+    // The CPU reads back the frame header and edits dynamic vertices before
+    // submission. Write-combined mappings make those reads especially costly.
+    Buffer frameUpload(int size) { return new Buffer(size,UPLOAD,true,VK_MEMORY_PROPERTY_HOST_CACHED_BIT); }
     static void copy(VkCommandBuffer cmd, Buffer from, long src, Buffer to, long dst, long bytes) {
         if (src<0 || dst<0 || bytes<=0 || src+bytes>from.bytes || dst+bytes>to.bytes)
             throw new IllegalArgumentException("Out-of-bounds GPU upload");

@@ -46,6 +46,7 @@ public final class Checks {
         testStatistics();
         testFeatures();
         testDescriptorLimits();
+        testUploadMemory();
         testPipelineCache();
         testLoadingSplash();
         testBuildInfo();
@@ -703,6 +704,16 @@ public final class Checks {
                 check(matches == List.of("26.4", "26.4.0", "26.4.1", "26.4.2", "26.4.99").contains(version), "Fabric predicate " + version);
             }
         }
+    }
+    private static void testUploadMemory() {
+        int cached=VK12.VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        int visible=VK12.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        int required=visible|VK12.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        int[] types={VK12.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,required,visible|cached,required|cached};
+        check(Gpu.selectMemoryType(types,15,required,cached)==3,"Prefer coherent CPU-cached frame uploads");
+        check(Gpu.selectMemoryType(types,7,required,cached)==1,"Ignore unsupported and noncoherent mappings");
+        check(Gpu.selectMemoryType(types,15,required,0)==1,"Keep the first matching streaming allocation");
+        check(Gpu.selectMemoryType(types,15,VK12.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,0)==0,"Device-local storage");
     }
     private static void testDescriptorLimits() {
         try (var s = MemoryStack.stackPush()) {

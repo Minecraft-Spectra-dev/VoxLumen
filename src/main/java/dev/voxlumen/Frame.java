@@ -54,9 +54,9 @@ final class Frame implements AutoCloseable {
     Frame(Gpu gpu, Accel accel, long layout,int dynamicQuads) {
         this.gpu=gpu;
         instances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
-        sceneUpload=gpu.upload(SCENE_BYTES,Gpu.UPLOAD);
+        sceneUpload=gpu.frameUpload(SCENE_BYTES);
         scene=gpu.buffer(sceneUpload.bytes,Gpu.COPY|Gpu.STORAGE);
-        dynamicUpload=gpu.upload(dynamicQuads*Geometry.QUAD,Gpu.UPLOAD);
+        dynamicUpload=gpu.frameUpload(dynamicQuads*Geometry.QUAD);
         dynamic=gpu.buffer(dynamicUpload.bytes,Gpu.INPUT|Gpu.STORAGE|Gpu.COPY);
         actors=accel.new Reusable();
         self=accel.new Reusable();
