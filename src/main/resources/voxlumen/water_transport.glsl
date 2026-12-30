@@ -74,7 +74,7 @@ void throughWater(vec3 origin,vec3 direction,float len,float top,float surfaceAc
     direct+=weight*fog*(1.-trans);
     if((scene.water.x&WATER_SCATTER)!=0u && guide.x==0. && len>.012 &&
        all(lessThan(abs(origin),vec3(65000.))) &&
-       (top!=DRY || (scene.lightCount>0. && scene.volumeLight.y>0.))) {
+       (top!=DRY || scene.mode.w==IN_WATER || (scene.lightCount>0. && scene.volumeLight.y>0.))) {
         guide=vec2(min(24.,len),luma(weight));
         if(representativeRay)path=encodeWaterPath(origin,direction,guide.x,top==DRY?-4096.:top-scene.tide.z);
     }

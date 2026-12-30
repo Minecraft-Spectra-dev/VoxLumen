@@ -12,7 +12,8 @@ import static dev.voxlumen.WaterChecks.require;
 final class CausticProbe {
     private enum Shot {
         SHORE, MONO, OFF, LATER, PAUSED, LONG_WAVES, BELOW, SCROLL, REPEAT, STILL, FROZEN, SHADE, LOW_SUN, NIGHT,
-        FLAT, SHALLOW, MOVING, HOLD, DEEP, ABOVE_LINE, ON_LINE, BELOW_LINE, ACTOR_ABOVE, ACTOR_BELOW, UNCOVERED
+        FLAT, SHALLOW, MOVING, HOLD, DEEP, ABOVE_LINE, ON_LINE, BELOW_LINE, ACTOR_ABOVE, ACTOR_BELOW, UNCOVERED,
+        NEAR, EDGE, FAR, NO_CACHE, FAR_ROOF, FAR_MOON, FAR_LAMP, SUBMERGED_NO_CACHE, SEALED_POOL
     }
     static final int FRAMES=Shot.values().length;
     private static final int SAND=0xff9cc5da;
@@ -47,18 +48,24 @@ final class CausticProbe {
     // folds on a white bed should also modulate the light just above it.
     private static Vec3 shafts(Frame frame,Shot shot,WaterPass pass,RenderSize size) {
         boolean crossing=shot.ordinal()>=Shot.ABOVE_LINE.ordinal();
+        boolean range=shot.ordinal()>=Shot.NEAR.ordinal();
+        boolean cached=shot.ordinal()<Shot.NO_CACHE.ordinal();
         double y=switch(shot) {
             case ABOVE_LINE -> .01;
             case ON_LINE -> 0;
             case BELOW_LINE -> -.01;
             case DEEP -> -10.6;
+            case NEAR -> 2;
+            case EDGE -> 12;
+            case FAR, NO_CACHE, FAR_ROOF, FAR_MOON, FAR_LAMP -> 20;
             default -> -.62;
         };
         var eye=new Vec3(0,y,0);
         float depth=shot==Shot.DEEP?11.06f:crossing?1.6f:.94f;
         var b=frame.dynamicUpload.mapped.clear();
         floor(b,-32,32,-32,32,-depth,-1,0);
-        floor(b,-32,32,-32,32,0,-1,GLASS|WATER);
+        floor(b,-32,32,-32,32,0,-1,shot==Shot.SEALED_POOL?0:GLASS|WATER);
+        if(shot==Shot.FAR_ROOF)floor(b,-40,40,-40,40,21,-1,0);
         // Actor geometry is eye-relative and excluded from both the static
         // light cache and primary rays. Keep the cache hot when it moves.
         if(actorCount(shot.ordinal())>0)
@@ -68,15 +75,18 @@ final class CausticProbe {
         p.setProperty("volumeDensity","0");
         p.setProperty("volumeQuality","0");
         p.setProperty("volumeWater","100");
-        p.setProperty("waterWaves","true");
+        p.setProperty("waterWaves",Boolean.toString(!range));
+        if(shot==Shot.FAR_LAMP)p.setProperty("volumeSun","0");
         p.setProperty("causticStrength",shot==Shot.FLAT?"0":"85");
         p.setProperty("waveSpeed",shot==Shot.HOLD?"0":"100");
         var cfg=Config.parse(p);
-        float tx=crossing?.2f:.26f;
+        // The same view direction and water depth isolate the cache apron from attenuation.
+        float tx=range?.08f:crossing?.2f:.26f;
+        float c=range?.70710677f:0,s=range?c:1;
         var v=frame.sceneUpload.mapped;
-        v.putFloat(12,tx).putFloat(20,0).putFloat(24,-1).putFloat(28,tx*.5625f)
-            .putFloat(36,-1).putFloat(40,0).putFloat(96,0).putFloat(108,0)
-            .putFloat(112,0).putFloat(116,1).putFloat(120,0).putFloat(124,1)
+        v.putFloat(12,tx).putFloat(20,c).putFloat(24,-s).putFloat(28,tx*.5625f)
+            .putFloat(36,-s).putFloat(40,-c).putFloat(96,0).putFloat(108,0)
+            .putFloat(112,0).putFloat(116,shot==Shot.FAR_MOON?-1:1).putFloat(120,0).putFloat(124,1)
             .putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(cfg))
             .putInt(172,(y<0?CameraMedium.WATER:CameraMedium.AIR).ordinal())
             .putLong(176,0).putLong(184,0).position(13*16);
@@ -88,11 +98,19 @@ final class CausticProbe {
         };
         View.writeAtmosphere(v,eye,seconds,cfg,true);
         v.position(Frame.HEADER);
-        if(shot==Shot.FLAT)pass.map.invalidate();
+        if(shot==Shot.FAR_LAMP) {
+            var lights=new LightSet();
+            lights.add(BlockLights.source("torch",14,0,-.8f,-20.5f,0),0,-20,0);
+            lights.write(v);
+        }
+        if(shot==Shot.FLAT || shot==Shot.NO_CACHE)pass.map.invalidate();
         boolean changed=pass.map.begin(0,y,0);
-        if(changed)WaterChecks.patch(pass.map,false,false);
-        pass.prepare(frame,eye,size,seconds,cfg.water(),changed,true,y<0,null);
-        require(pass.scatter() && pass.sun(),"Missing water shaft pass "+shot);
+        if(changed) {
+            if(cached)WaterChecks.patch(pass.map,false,false);
+            else pass.map.finish();
+        }
+        pass.prepare(frame,eye,size,seconds,cfg.water(),changed,cached || y>=0,y<0,null);
+        require(pass.scatter() && pass.sun()==cached,"Incorrect water shaft or sunlight cache state "+shot);
         if(actorCount(shot.ordinal())==0)
             v.putInt(Frame.WATER_OFFSET,v.getInt(Frame.WATER_OFFSET)|WaterPass.NO_WORLD_ACTORS);
         return eye;
@@ -164,7 +182,7 @@ final class CausticProbe {
         return Float.float16ToFloat(guides.getShort(16*i+2))/transmission;
     }
     private static float[] flatLight,flatBed,previousLight,previousBed;
-    private static double atLine;
+    private static double atLine,near;
     private static void checkShafts(Shot shot,ByteBuffer paths,ByteBuffer guides,RenderSize size) {
         int scale=WaterPass.SCALE,w=Math.ceilDiv(size.width(),scale),h=Math.ceilDiv(size.height(),scale);
         float[] water=new float[w*h],bed=new float[w*h];
@@ -210,6 +228,10 @@ final class CausticProbe {
             case ON_LINE, BELOW_LINE -> require(Math.abs(mean/atLine-1)<.06,"Shaft popped at waterline");
             case ACTOR_ABOVE, ACTOR_BELOW -> require(mean<.00001,"Actor shadow missed "+shot);
             case UNCOVERED -> require(mean>.002,"Cached actor shadow survived movement");
+            case NEAR -> {near=mean;require(mean>.002,"Unlit reference pool");}
+            case EDGE, FAR, NO_CACHE -> require(Math.abs(mean/near-1)<.015,"Water shafts changed at cache boundary "+shot);
+            case FAR_ROOF, SEALED_POOL -> require(mean<.00001,"Uncached shaft passed through roof "+shot);
+            case FAR_MOON, FAR_LAMP, SUBMERGED_NO_CACHE -> require(mean>.00001,"Missing uncached scattering "+shot);
             default -> throw new AssertionError(shot);
         }
     }

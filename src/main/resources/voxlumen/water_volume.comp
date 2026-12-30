@@ -5,6 +5,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #include "common.glsl"
 #include "hit.glsl"
+#include "shadow.glsl"
 #include "water.glsl"
 #include "optics.glsl"
 layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
@@ -22,17 +23,42 @@ const int MAX_STEPS=LANES;
 const int MAX_STEPS=48;
 shared Sources along[PATHS];
 #endif
-// Keep the cloud factor separate to preserve the order of the camera,
-// submerged, cloud and sky transmission products during integration.
 shared vec4 directBelow[PATHS*MAX_STEPS];
-shared vec3 directAbove[PATHS*MAX_STEPS],localSamples[PATHS*MAX_STEPS];
+shared vec3 localSamples[PATHS*MAX_STEPS];
+
+// A submerged camera can miss both cached sheets. Only a real water face
+// establishes a surface, never an assumed sea level above a sealed cave.
+float findSurface(vec3 origin){
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,WORLD_MASK,origin,0.,vec3(0,1,0),scene.forwardFar.w);
+    while(rayQueryProceedEXT(q)){
+        uint material=candidateMaterial(rayQueryGetIntersectionInstanceCustomIndexEXT(q,false),
+                rayQueryGetIntersectionGeometryIndexEXT(q,false),rayQueryGetIntersectionPrimitiveIndexEXT(q,false));
+        if((material&WATER)!=0u)rayQueryConfirmIntersectionEXT(q);
+    }
+    if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT){
+        uint material=candidateMaterial(rayQueryGetIntersectionInstanceCustomIndexEXT(q,true),
+                rayQueryGetIntersectionGeometryIndexEXT(q,true),rayQueryGetIntersectionPrimitiveIndexEXT(q,true));
+        if((material&WATER)!=0u)return origin.y+rayQueryGetIntersectionTEXT(q,true);
+    }
+    return -4096.;
+}
 
 void main(){
     int row=int(gl_LocalInvocationIndex)/LANES,lane=int(gl_LocalInvocationIndex)%LANES;
     ivec2 p=ivec2(int(gl_WorkGroupID.x)*PATHS+row,gl_WorkGroupID.y);
     bool valid=all(lessThan(p,volumeSize())) && !retainedTile(uvec2(p)/2u);
     uint id=pathIndex(p);
-    if(lane==0)starts[row]=valid?sea.paths[id]:uvec4(0);
+    bool skyLight=scene.volumeLight.x>0. && scene.sky.w>.5 && scene.sun.w>.015 && abs(scene.sun.y)>.012;
+    if(lane==0){
+        uvec4 start=valid?sea.paths[id]:uvec4(0);
+        vec2 zt=unpackHalf2x16(start.y);
+        if(skyLight && zt.y< -2048. && scene.mode.w==IN_WATER){
+            zt.y=findSurface(vec3(unpackHalf2x16(start.x),zt.x));
+            start.y=packHalf2x16(zt);
+        }
+        starts[row]=start;
+    }
     barrier();
     // Inactive lanes still participate in every barrier of a mixed group.
     bool dry=true;
@@ -46,11 +72,10 @@ void main(){
     float len=dl.y;
     vec3 eye=vec3(unpackHalf2x16(path.x),zt.x);
     vec3 d=len<.008?vec3(0,-1,0):normalize(vec3(unpackHalf2x16(path.z),dl.x));
-    bool day=(scene.water.x&WATER_SUN)!=0u;
-    bool sky=zt.y>=-2048. && scene.volumeLight.x>0. && scene.sky.w>.5 &&
-             scene.sun.w>.015 && (day || scene.sun.y<-.012);
-    vec3 source=day?scene.sun.xyz:-scene.sun.xyz;
-    vec3 l=day?sunlightDirection():-refract(-source,vec3(0,1,0),ETA);
+    bool cachedSun=(scene.water.x&WATER_SUN)!=0u;
+    bool sky=zt.y>=-2048. && skyLight;
+    vec3 source=scene.sun.y>0.?scene.sun.xyz:-scene.sun.xyz;
+    vec3 l=cachedSun?sunlightDirection():-refract(-source,vec3(0,1,0),ETA);
     if(!sky)l=vec3(0,1,0);
     float surface=sky?zt.y:eye.y;
     float top=surface+scene.tide.z;
@@ -72,7 +97,7 @@ void main(){
     vec2 start=eye.xz+scene.tide.xy+.5*ds*d.xz+depth*l.xz;
     vec2 increment=ds*d.xz+dt*l.xz;
     uint actors=(scene.water.x&NO_WORLD_ACTORS)==0u?4u:0u;
-    bool fine=sky && day && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u;
+    bool fine=sky && cachedSun && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u;
     // Unresolved folds average towards unit irradiance across the step.
     float detail=1.;
     if(fine) {
@@ -113,13 +138,13 @@ void main(){
         // Converging light also lights the suspended medium en route to the floor.
         // A volume sample has no receiver plane.
         vec3 point=eye+d*(ds*(float(i)+.5));
-        if(sky && day) {
+        if(sky) {
             float t=max(0.,depth);
-            float w=apron(start);
+            vec3 entry=point+l*t;
+            float w=cachedSun?apron(start):0.;
+            if(w>0. && layerAt(ivec2(floor(start)),top)<0)w=0.;
             vec4 visible=w>0.?sunAccess(start,top,t,vec3(0)):vec4(0);
-            directBelow[slot]=vec4(0);
             if(any(greaterThan(visible.rgb,vec3(0)))) {
-                vec3 entry=point+l*t;
                 uint below=actors|(visible.a>0.?8u:0u);
                 if(below!=0u)visible.rgb*=beamFilter(point,l,t,below);
                 if(actors!=0u && occludedMask(entry+l*.004,source,min(scene.forwardFar.w,64.),actors))
@@ -128,21 +153,20 @@ void main(){
                 // capillary modulation, in the receiver's coordinates and phase.
                 if(fine && any(greaterThan(visible.rgb,vec3(0))))
                     visible.rgb*=caustics(start,top,t*l.y,l,length(point)*REDUCTION,w*detail);
-                directBelow[slot]=vec4(visible.rgb,w*cloudTransmission(entry,source));
             }
-        } else if(sky) {
-            // Moonlight follows the refracted segment and the sky segment.
-            // No daylight cache is touched at night.
-            float t=max(0.,depth);
-            vec3 entry=point+l*t;
-            vec3 visible=beamFilter(point,l,t,NO_OWNER,SCENE_MASK);
-            if(any(greaterThan(visible,vec3(0))) && reachesSky(entry,source,min(130.,scene.forwardFar.w))) {
-                directBelow[slot]=vec4(visible,cloudTransmission(entry,source));
-                directAbove[slot]=beamFilter(entry+source*.004,source,min(130.,scene.forwardFar.w),NO_OWNER,SCENE_MASK);
-            } else {
-                directBelow[slot]=vec4(0);
-                directAbove[slot]=vec3(0);
+            // The apron blends two visibility estimates, not light and darkness.
+            // At night and beyond the cached sheets trace both segments directly.
+            if(w<1.) {
+                uint mask=sunRayMask(SCENE_MASK);
+                vec3 live=beamFilter(point,l,t,mask);
+                if(any(greaterThan(live,vec3(0)))) {
+                    live*=reachesSky(entry,source,min(130.,scene.forwardFar.w)) && !terrainShadow(entry,source) ?
+                            beamFilter(entry+source*.004,source,sunRayExtent(entry,source),mask):vec3(0);
+                }
+                visible.rgb=mix(live,visible.rgb,w);
             }
+            directBelow[slot]=any(greaterThan(visible.rgb,vec3(0))) ?
+                    vec4(visible.rgb,cloudTransmission(entry,source)):vec4(0);
         }
         // Share only centered samples within one block. An unpaired final
         // step still evaluates its own midpoint, including at a lane boundary.
@@ -164,9 +188,7 @@ void main(){
         int slot=base+i;
         if(sky) {
             vec4 beam=directBelow[slot];
-            vec3 contribution=trans*beam.rgb*beam.w;
-            if(!day)contribution*=directAbove[slot];
-            sum+=contribution;
+            sum+=trans*beam.rgb*beam.w;
         }
         if(sampleLocal)local+=camera*localSamples[base+(pair?(i&~1):i)];
         camera*=stepTrans;

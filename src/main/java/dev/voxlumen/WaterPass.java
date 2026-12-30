@@ -54,6 +54,14 @@ final class WaterPass implements AutoCloseable {
     Gpu.Buffer field(){return field;}
     boolean sun(){return (flags&SUN)!=0;}
     boolean scatter(){return (flags&SCATTER)!=0;}
+    // Match lodMaterials(): only these providers expose traceable water interfaces.
+    static boolean hasWaterPaths(ByteBuffer scene,boolean hasWater,boolean submerged) {
+        if(hasWater || submerged)return true;
+        if((scene.getInt(Frame.EFFECTS)&DistantTerrain.ENABLED)==0)return false;
+        int mode=scene.getInt(Frame.DISTANT+12);
+        return mode==DistantTerrain.DH_MATERIALS || mode==DistantTerrain.SG_MATERIALS;
+    }
+
     static int pathBytes(RenderSize size) {
         return 16*((size.width()+SCALE-1)/SCALE)*((size.height()+SCALE-1)/SCALE);
     }
@@ -122,11 +130,11 @@ final class WaterPass implements AutoCloseable {
         float glassTint=scene.getFloat(Frame.EFFECTS+44);
         boolean hasSky=scene.getFloat(Frame.SKY_OFFSET+12)>.5f;
         boolean day=local && hasSky && sy>.012f && sky>.015f;
-        // Surface sunlight and caustics keep their own cache even when shafts
-        // are disabled. Night and underground lamps only need the path buffer.
-        boolean skyBeam=local && hasSky && Math.abs(sy)>.012f && sky>.015f && scene.getFloat(Volumetrics.LIGHT)>0;
-        boolean lamps=(local || submerged) && scene.getFloat(Frame.VIEW_BYTES-4)>0 && scene.getFloat(Volumetrics.LIGHT+4)>0;
-        boolean scatter=scene.getFloat(Volumetrics.LIGHT+12)>0 && (skyBeam || lamps);
+        // The local sunlight cache accelerates shafts but does not bound them.
+        boolean skyBeam=hasSky && Math.abs(sy)>.012f && sky>.015f && scene.getFloat(Volumetrics.LIGHT)>0;
+        boolean lamps=scene.getFloat(Frame.VIEW_BYTES-4)>0 && scene.getFloat(Volumetrics.LIGHT+4)>0;
+        boolean scatter=scene.getFloat(Volumetrics.LIGHT+12)>0 && (skyBeam || lamps)
+                && hasWaterPaths(scene,hasWater,submerged);
         int before=flags;
         flags=(waves?WIND:0)|(local?LOCAL:0)|(day?SUN:0)|(scatter?SCATTER:0);
         // Server time sync packets can step ClientLevel.gameTime back by a few ticks.

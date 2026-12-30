@@ -147,6 +147,17 @@ final class WaterChecks {
     static void run() {
         contacts();
         distantPages();
+        var scene=ByteBuffer.allocate(Frame.HEADER).order(ByteOrder.nativeOrder());
+        require(!WaterPass.hasWaterPaths(scene,false,false),"Dry scene scheduled scattering");
+        require(WaterPass.hasWaterPaths(scene,true,false) && WaterPass.hasWaterPaths(scene,false,true),
+                "Distant water or submerged eye must not require local sheets");
+        scene.putInt(Frame.EFFECTS,DistantTerrain.ENABLED);
+        for(int mode:new int[]{DistantTerrain.DH_MATERIALS,DistantTerrain.SG_MATERIALS,
+                DistantTerrain.SG_COLOR,DistantTerrain.SG_TRANSLUCENT}) {
+            scene.putInt(Frame.DISTANT+12,mode);
+            require(WaterPass.hasWaterPaths(scene,false,false)==
+                    (mode==DistantTerrain.DH_MATERIALS || mode==DistantTerrain.SG_MATERIALS),"LOD water mode "+mode);
+        }
         require(WaterPass.LIGHT==WindSpectrum.RES && WaterPass.FOCUS<=WaterPass.GRID && WaterPass.FOCUS%8==0,
                 "Wind, caustic scatter, clear and filter dispatch extents");
         WaterMap m=new WaterMap();
