@@ -11,43 +11,57 @@ final class LightGrid {
     private static final int CELLS = 64 * 32 * 64, PER_CELL = 128;
     static final int MAX_BYTES = 16 + CELLS * 4 + LIMIT * (32 + 27 * 2);
 
-    private final float[] sources = new float[LIMIT * 8];
-    private final int[] tags = new int[LIMIT];
+    private final int[] sources = new int[LIMIT * 8];
     private final int[] ranges = new int[CELLS];
     private final short[] ids = new short[LIMIT * 27];
     private final int[] home = new int[LIMIT], neighbors = new int[LIMIT];
+    private final float[] classified = new float[LIMIT * 4];
     // No source can reach a cell twice, even across a wrapped edge.
     private final char[] counts = new char[CELLS];
     private final BitSet occupied = new BitSet(CELLS);
     private int count, indexedCount, total, held, largest;
     private boolean dirty;
-    private float ox, oy, oz, previousX, previousY, previousZ;
+    private float ox, oy, oz;
 
-    // Compare the exact coordinates used to test the receiver sphere. When
-    // movement does not cancel out, only a changed cell or footprint matters.
+    // Converting section offsets to eye space and back changes low bits even
+    // for static lamps. Reuse only the cell membership, never the position
+    // uploaded for shading. Compare to the last actual test to bound drift.
     private void update(int id, float x, float y, float z) {
-        int i = id * 8;
+        int i = id * 4;
         x += ox; y += oy; z += oz;
-        if (id >= indexedCount || sources[i]+previousX != x || sources[i+1]+previousY != y
-                || sources[i+2]+previousZ != z) classify(id, x, y, z);
+        float r = classified[i+3];
+        if (id < indexedCount && Math.abs(classified[i]-x) <= r && Math.abs(classified[i+1]-y) <= r &&
+                Math.abs(classified[i+2]-z) <= r) return;
+        classified[i] = x; classified[i+1] = y; classified[i+2] = z;
+        classified[i+3] = classify(id, x, y, z);
     }
 
     // One bit per neighbor in a 3x3x3 cube. Preserve the sphere test's
     // evaluation order at the radius and on wrapped section boundaries.
-    private void classify(int id, float x, float y, float z) {
+    private float classify(int id, float x, float y, float z) {
         int cx = (int)Math.floor(x/16), cy = (int)Math.floor(y/16), cz = (int)Math.floor(z/16);
         int center = cell(cx, cy, cz), bits = 0;
+        // Each axial distance to a neighbour is at most 16. A displacement
+        // of 1/1024 per axis changes d² by at most 3*(32+1/1024)/1024 < .094.
+        // Leave extra room for rounding and keep both kinds of boundary exact.
+        boolean stable = Math.abs(x-(cx*16+8)) < 7.998f && Math.abs(y-(cy*16+8)) < 7.998f &&
+                Math.abs(z-(cz*16+8)) < 7.998f;
+        // Every row visits the same two X neighbours. Keep the subtraction
+        // order of the Y/Z distances at the exact 15-block boundary.
+        float west = Math.max(0, Math.abs(x-(cx*16-8))-8);
+        float east = Math.max(0, Math.abs(x-(cx*16+24))-8);
+        west *= west;
+        east *= east;
         for (int k = cz-1; k <= cz+1; k++) {
             float dz = Math.max(0, Math.abs(z-(k*16+8))-8);
             for (int j = cy-1; j <= cy+1; j++) {
                 float dy = Math.max(0, Math.abs(y-(j*16+8))-8);
                 float left = 225-dz*dz-dy*dy;
+                if (Math.abs(left) <= .125f) stable = false;
                 if (left <= 0) continue;
-                for (int h = cx-1; h <= cx+1; h++) {
-                    float dx = Math.max(0, Math.abs(x-(h*16+8))-8);
-                    if (dx*dx >= left) continue;
-                    bits |= 1 << ((k-cz+1)*9 + (j-cy+1)*3 + h-cx+1);
-                }
+                if (Math.abs(west-left) <= .125f || Math.abs(east-left) <= .125f) stable = false;
+                int row = 2 | (west < left ? 1 : 0) | (east < left ? 4 : 0);
+                bits |= row << ((k-cz+1)*9 + (j-cy+1)*3);
             }
         }
         if (home[id] != center || neighbors[id] != bits) {
@@ -55,17 +69,18 @@ final class LightGrid {
             neighbors[id] = bits;
             dirty = true;
         }
+        return stable ? 1f/1024 : 0;
     }
 
     void begin(float[] nearest, int[] masks, int hands, float x, float y, float z) {
         dirty = indexedCount == 0 || held != hands;
-        previousX = ox; previousY = oy; previousZ = oz;
         ox = x; oy = y; oz = z;
         held = hands;
-        for (int i = 0; i < nearest.length; i += 8)
+        for (int i = 0; i < nearest.length; i += 8) {
             update(i/8, nearest[i], nearest[i+1], nearest[i+2]);
-        System.arraycopy(nearest, 0, sources, 0, nearest.length);
-        System.arraycopy(masks, 0, tags, 0, masks.length);
+            for (int j = 0; j < 7; j++) sources[i+j] = Float.floatToRawIntBits(nearest[i+j]);
+            sources[i+7] = masks[i/8];
+        }
         count = masks.length;
     }
 
@@ -73,9 +88,15 @@ final class LightGrid {
         if (count == LIMIT) return;
         int i = count * 8;
         update(count, x, y, z);
-        sources[i] = x; sources[i+1] = y; sources[i+2] = z; sources[i+3] = power;
-        sources[i+4] = light.r(); sources[i+5] = light.g(); sources[i+6] = light.b();
-        tags[count++] = tag;
+        sources[i] = Float.floatToRawIntBits(x);
+        sources[i+1] = Float.floatToRawIntBits(y);
+        sources[i+2] = Float.floatToRawIntBits(z);
+        sources[i+3] = Float.floatToRawIntBits(power);
+        sources[i+4] = Float.floatToRawIntBits(light.r());
+        sources[i+5] = Float.floatToRawIntBits(light.g());
+        sources[i+6] = Float.floatToRawIntBits(light.b());
+        sources[i+7] = tag;
+        count++;
     }
 
     static int cell(int x, int y, int z) { return (x & 63) | (y & 31) << 6 | (z & 63) << 11; }
@@ -161,17 +182,17 @@ final class LightGrid {
         int table = start + count*2 + 1;
         data.putInt(Frame.LIGHT_GRID, table).putInt(Frame.LIGHT_GRID+4, start)
                 .putInt(Frame.LIGHT_GRID+8, table+CELLS/4);
+        // The fixed list tracks small hand movements with a tolerance.
         int signature = count;
-        for (int id = 0; id < count; id++) {
-            int i = id * 8;
-            for (int c = 0; c < 7; c++) {
-                data.putFloat(sources[i+c]);
-                // The fixed list tracks small hand movements with a tolerance.
-                if (id >= held || c >= 3) signature = 31*signature+Float.floatToIntBits(sources[i+c]);
-            }
-            signature = 31*signature+tags[id];
-            data.putInt(tags[id]);
+        for (int id = 0; id < held; id++)
+            for (int c = 3; c < 8; c++) signature = 31*signature+sources[id*8+c];
+        // Expand four iterations of the same 31-based signature together.
+        for (int i = 8*held; i < 8*count; i += 4) {
+            signature = signature*(31*31*31*31) + sources[i]*(31*31*31) +
+                    sources[i+1]*(31*31) + sources[i+2]*31 + sources[i+3];
         }
+        data.asIntBuffer().put(sources, 0, count*8);
+        data.position(data.position()+count*32);
         data.putInt(Frame.LIGHT_GRID+12, signature == 0 ? 1 : signature);
         data.putFloat(ox).putFloat(oy).putFloat(oz).putInt(largest);
         data.asIntBuffer().put(ranges);

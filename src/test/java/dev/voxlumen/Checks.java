@@ -1690,12 +1690,26 @@ public final class Checks {
 
         // Keep the light in one home section while it crosses the exact
         // 15-block receiver boundary. Empty cells must lose their old ids.
-        for(float eye:new float[]{-15.25f,-15f,-14.75f,-14.5f,-15f,-14.5f}) {
+        for(float eye:new float[]{-15.25f,-15f,-14.75f,-14.5f,-15f,-14.5f,
+                -15f-2*Math.ulp(15f),-15f+2*Math.ulp(15f),-15f}) {
             lights.reset(1,eye,0,0);
             lights.hand(new Geometry.Light(0,.5f,.5f,4,1,1,1,0));
             for(int i=0;i<64;i++)lights.add(red,80-eye,0,i&15);
             ids=cellIds(lights,data,0);
             check(eye>-15 ? ids.length==1 && ids[0]==0 : ids.length==0,"Moving light crossed a receiver boundary");
+        }
+        // The first test is safely inside. Repeated sub-milliblock movements
+        // must eventually leave the cached footprint, including at a corner.
+        for (int i=0; i<=36; i++) {
+            float x=-9+(18-i)/2048f;
+            lights.reset();
+            for(int k=0;k<64;k++)lights.add(red,80,0,k&15);
+            lights.add(green,x-.5f,-12.5f,0,42);
+            ids=cellIds(lights,data,0);
+            check(x>-9 ? ids.length==1 && ids[0]==64 : ids.length==0,"Cached diagonal light drift");
+            int source=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+4)+64*32;
+            check(data.getFloat(source)==x && data.getInt(source+28)==((42<<18)|63),
+                    "Light grid must upload the exact position and owner");
         }
 
         // A single receiver may contain every source before compaction.
