@@ -1,6 +1,7 @@
 package dev.voxlumen;
 
 import java.nio.ByteBuffer;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import static org.lwjgl.vulkan.VK12.*;
@@ -14,13 +15,18 @@ import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 final class LightVisibility implements AutoCloseable {
     static final int STRIDE = 32;
     private static final int LIMIT = 131072, GROUPS = LIMIT / 64 + 384;
-    private final Accel.Reusable bottom, top;
+    private final Accel.Reusable terrain, actors, top;
     private Gpu.Buffer groups, instance, boxes;
-    private int count, idle;
+    private int count, idle, sections, builtSections;
+    private long terrainAddress;
+    private Accel.Structure[] meshes;
+    private Vec3 anchor;
+    private float dx, dy, dz;
     long root;
 
     LightVisibility(Accel accel) {
-        bottom = accel.new Reusable();
+        terrain = accel.new Reusable();
+        actors = accel.new Reusable();
         top = accel.new Reusable();
     }
 
@@ -42,10 +48,41 @@ final class LightVisibility implements AutoCloseable {
         return d <= 32 + radius;
     }
 
-    void begin(Gpu gpu) {
-        idle = count = 0;
-        if (groups == null) groups = gpu.upload(GROUPS * STRIDE, Gpu.STORAGE);
+    // The static index covers one extra block on every side. Only translate
+    // the instance inside that margin, never accumulate successive shifts.
+    static boolean covers(Vec3 anchor, Vec3 eye) {
+        return Math.abs(anchor.x-eye.x) < 1 && Math.abs(anchor.y-eye.y) < 1 && Math.abs(anchor.z-eye.z) < 1;
+    }
+
+    Vec3 begin(Gpu gpu, Vec3 eye) {
+        idle = count = sections = 0;
+        if (groups == null) {
+            groups = gpu.upload(GROUPS * STRIDE, Gpu.STORAGE);
+            meshes = new Accel.Structure[GROUPS];
+        }
         groups.mapped.clear();
+        if (anchor == null || !covers(anchor, eye)) {
+            anchor = eye;
+            terrainAddress = 0;
+        }
+        dx = (float)(anchor.x-eye.x);
+        dy = (float)(anchor.y-eye.y);
+        dz = (float)(anchor.z-eye.z);
+        return anchor;
+    }
+
+    // A terrain BLAS belongs to one immutable mesh at one section node.
+    // Unlike a device address, its Java identity cannot be recycled. Match
+    // the nearby meshes in order, independently of distant chunk churn.
+    boolean addTerrain(Accel.Structure mesh, long address, int id, int faces, int opaque, float x, float y, float z) {
+        if (sections == meshes.length) return false;
+        if (meshes[sections] != mesh) terrainAddress = 0;
+        meshes[sections++] = mesh;
+        return add(address, id, faces, opaque, x, y, z);
+    }
+
+    boolean rebuildTerrain() {
+        return terrainAddress == 0 || sections != builtSections;
     }
 
     void skip() {
@@ -66,8 +103,8 @@ final class LightVisibility implements AutoCloseable {
         return true;
     }
 
-    void build(VkCommandBuffer cmd, Gpu gpu, Accel accel, long layout, long shader) {
-        if (count == 0) return;
+    void build(VkCommandBuffer cmd, Gpu gpu, Accel accel, long layout, long shader, int moving) {
+        if (count == moving) return;
         if (boxes == null || boxes.bytes < count*STRIDE) {
             int capacity = Math.min(LIMIT, count + Math.max(4096,count/4));
             var larger = gpu.buffer(capacity*STRIDE, Gpu.STORAGE | Gpu.INPUT);
@@ -75,21 +112,36 @@ final class LightVisibility implements AutoCloseable {
             boxes = larger;
         }
         try (var s = MemoryStack.stackPush()) {
-            var build = accel.new Build(s,count,STRIDE);
-            var blas = bottom.fit(build);
-            var world = accel.new Build(s,true,1,0,true);
-            var tlas = top.fit(world);
-            if (instance == null) instance = gpu.upload(64,Gpu.INPUT);
-            Accel.writeInstance(instance.mapped.clear(),0,1,blas.address,0,0,0);
+            // The BLAS only captures the six bounds floats. Refresh the
+            // side data every frame since light owner IDs can be renumbered
+            // even when the nearby bounds remain identical.
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,shader);
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,s.longs(groups.address,boxes.address));
             vkCmdDispatch(cmd,groups.mapped.position()/STRIDE,1,1);
-            // The AS builder reads the first six floats. The visibility
-            // query also reads each box's exact plane and owner directly.
             Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
-            build.record(cmd,blas,boxes.address);
+            int terrainFaces = count - moving;
+            if (rebuildTerrain()) {
+                var build = accel.new Build(s,terrainFaces,STRIDE);
+                var blas = terrain.fit(build);
+                build.record(cmd,blas,boxes.address);
+                terrainAddress = blas.address;
+                if (sections < builtSections) java.util.Arrays.fill(meshes,sections,builtSections,null);
+                builtSections = sections;
+            }
+            if (instance == null) instance = gpu.upload(128,Gpu.INPUT);
+            Accel.writeInstance(instance.mapped.clear(),0,1,terrainAddress,dx,dy,dz);
+            // The custom index is the first box of this instance. Actor
+            // geometry is always current and never inherits the camera shift.
+            if (moving > 0) {
+                var build = accel.new Build(s,moving,STRIDE);
+                var blas = actors.fit(build);
+                build.record(cmd,blas,boxes.address + (long)terrainFaces*STRIDE);
+                Accel.writeInstance(instance.mapped,terrainFaces,1,blas.address,0,0,0);
+            }
+            var world = accel.new Build(s,true,moving > 0 ? 2 : 1,0,true);
+            var tlas = top.fit(world);
             Accel.bottomReady(cmd);
             world.record(cmd,tlas,instance.address);
             root = tlas.address;
@@ -100,11 +152,15 @@ final class LightVisibility implements AutoCloseable {
 
     @Override public void close() {
         top.close();
-        bottom.close();
+        terrain.close();
+        actors.close();
         if (instance != null) instance.close();
         if (boxes != null) boxes.close();
         if (groups != null) groups.close();
         instance = boxes = groups = null;
-        root = 0;
+        meshes = null;
+        anchor = null;
+        builtSections = 0;
+        terrainAddress = root = 0;
     }
 }

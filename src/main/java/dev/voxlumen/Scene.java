@@ -296,23 +296,23 @@ final class Scene implements AutoCloseable {
     }
     private void buildVisibility(VkCommandBuffer cmd,Frame frame,Vec3 eye,int moving,Kernels kernels) {
         var visibility=frame.visibility;
-        visibility.begin(gpu);
-        // Match the instance numbers above, including sections outside the
-        // working set. A light's owner is part of the shadow intersection test.
+        Vec3 anchor=visibility.begin(gpu,eye);
+        // Match the instance numbers above, including sections outside
+        // the working set. Allow one block of movement from the anchor.
         int id=0;
         for (var e:resident.values()) {
             if (!Float.isFinite(e.radius) || e.radius>128) return;
-            float x=(float)((SectionPos.x(e.node)<<4)-eye.x);
-            float y=(float)((SectionPos.y(e.node)<<4)-eye.y);
-            float z=(float)((SectionPos.z(e.node)<<4)-eye.z);
-            if (LightVisibility.nearby(x,y,z,e.radius) &&
-                    !visibility.add(e.slice.address(),id,e.terrain.quads(),e.terrain.opaque(),x,y,z)) return;
+            float x=(float)((SectionPos.x(e.node)<<4)-anchor.x);
+            float y=(float)((SectionPos.y(e.node)<<4)-anchor.y);
+            float z=(float)((SectionPos.z(e.node)<<4)-anchor.z);
+            if (LightVisibility.nearby(x,y,z,e.radius+1) &&
+                    !visibility.addTerrain(e.blas,e.slice.address(),id,e.terrain.quads(),e.terrain.opaque(),x,y,z)) return;
             id++;
         }
         // Include the hidden avatar as well. A held lamp may ignore it but
         // we never certify a clear path through a potentially visible actor.
         if (!visibility.add(frame.dynamic.address,id,moving,0,0,0,0)) return;
-        visibility.build(cmd,gpu,accel,kernels.layout,kernels.lighting.shadowBounds);
+        visibility.build(cmd,gpu,accel,kernels.layout,kernels.lighting.shadowBounds,moving);
     }
     int size() { return resident.size(); }
     boolean readyForStill() { return !resident.isEmpty() && buildList.isEmpty(); }

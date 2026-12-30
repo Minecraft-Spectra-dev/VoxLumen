@@ -58,11 +58,14 @@ int classify(vec3 center,vec3 r,Emitter source) {
     // full occlusion. Query only the independent, padded AABB hierarchy.
     int state=CLEAR;
     while(rayQueryProceedEXT(q)) {
-        uint id=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+        uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false)+rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
         SurfaceBox box=Boxes(region.data).data[id];
         if(owner!=NO_OWNER && owner==box.owner)continue;
-        vec3 a=vec3(box.ax,box.ay,box.az)+.16;
-        vec3 b=vec3(box.bx,box.by,box.bz)-.16;
+        // Static boxes are anchored at the last rebuild. The actor instance
+        // is already eye-relative, so its translation is exactly zero.
+        vec3 shift=rayQueryGetIntersectionObjectToWorldEXT(q,false)[3];
+        vec3 a=vec3(box.ax,box.ay,box.az)+.16+shift;
+        vec3 b=vec3(box.bx,box.by,box.bz)-.16+shift;
         if(box.plane>=0 && blockedPlane(a,b,center,d,r,s,box.plane))return BLOCKED;
         if(state==CLEAR && touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev))state=UNRESOLVED;
     }

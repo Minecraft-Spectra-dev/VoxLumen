@@ -1659,6 +1659,10 @@ public final class Checks {
             float r = LightVisibility.radius(data, Geometry.QUAD, 1);
             check(r == 11 && LightVisibility.nearby(0, 0, 35, r) && !LightVisibility.nearby(0, 0, 35.1f, r),
                     "Section bounds must include overhanging faces");
+            var eye = new net.minecraft.world.phys.Vec3(-352.5, -41.25, -327.5);
+            check(LightVisibility.covers(eye, eye.add(.99,-.99,.99)) &&
+                    !LightVisibility.covers(eye, eye.add(0,0,-1)) && !LightVisibility.covers(eye, eye.add(0,1,0)),
+                    "Static shadow coverage must stay within the margin on all axes");
         }
     }
     static void testStatistics() {

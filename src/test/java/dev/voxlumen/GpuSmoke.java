@@ -347,13 +347,24 @@ public final class GpuSmoke {
                 Accel.uploadsReady(cmd);
                 if (lodBuild != null) frame.distant.record(cmd, frame, kernels, textures, lodBuild);
                 if (lod) LodProbe.checkBuild(lodBuild, f);
-                if (shore && f == ShoreProbe.RR + 1) {
-                    if (!kernels.lighting.useVisibility(frame, currentView))
+                if (shore && (f == ShoreProbe.RR || f == ShoreProbe.RR + 1)) {
+                    boolean seed = f == ShoreProbe.RR;
+                    if (!seed && !kernels.lighting.useVisibility(frame, currentView))
                         throw new AssertionError("Missing dense shore shadow path");
-                    frame.visibility.begin(gpu);
-                    if (!frame.visibility.add(frame.dynamic.address, 0, quads + self, opaque, x, y, z))
+                    // Build the static boxes from a different origin, then
+                    // translate them back on the optimized half of the pair.
+                    var eye = new net.minecraft.world.phys.Vec3(seed ? .375 : 0, 0, 0);
+                    var anchor = frame.visibility.begin(gpu, eye);
+                    if (!frame.visibility.addTerrain(blas, frame.dynamic.address, 0, quads, opaque, x - (float) anchor.x, y, z))
                         throw new AssertionError("Missing shore shadow geometry");
-                    frame.visibility.build(cmd, gpu, accel, kernels.layout, kernels.lighting.shadowBounds);
+                    if (frame.visibility.rebuildTerrain() != seed)
+                        throw new AssertionError("Unexpected terrain shadow rebuild");
+                    if (!frame.visibility.add(frame.dynamic.address + (long) quads * Geometry.QUAD, 1, self, 0, 0, 0, 0))
+                        throw new AssertionError("Missing shore shadow actor");
+                    frame.visibility.build(cmd, gpu, accel, kernels.layout, kernels.lighting.shadowBounds, self);
+                } else if (shore && f == ShoreProbe.RR + 2) {
+                    frame.visibility.begin(gpu, net.minecraft.world.phys.Vec3.ZERO);
+                    if (!frame.visibility.rebuildTerrain()) throw new AssertionError("Stale shadow terrain after removal");
                 }
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
