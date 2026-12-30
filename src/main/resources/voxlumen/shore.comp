@@ -72,12 +72,15 @@ bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint ind
     vec3 point=origin+d*s.distance;
     if(scene.oldForward.w>0. && scene.cloudShape.z>0. &&
             scene.cloudOrigin.z+point.y>=scene.cloudLayer.x)return false;
+    // A wet reflector can spawn another specular ray in materialLobes.
+    if(scene.puddleRadius>0u && s.face.y>.99 && (s.flags&(CUTOUT|(15u<<8)))==0u &&
+            puddleExposure(point)>0.)return false;
     vec3 offset=point+s.face*surfaceBias(point);
     // Use the original pixel index and the same unfiltered light samples
     // as the first reflected hop in trace.comp.
     vec3 lit=directSun(offset,s.normal,false)+localLight(offset,s.normal,index,false)+lodLamp(s);
     color=reflectedDiffuse(s,lit,travel+s.distance,d);
-    float visibility=segmentVisibility(travel,s.distance,s.skyAccess);
+    float visibility=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(origin,d,s.distance);
     if(visibility<1.)color=mix(skyLight(d,false),color,visibility);
     if(lodEnabled() && travel+s.distance>scene.forwardFar.w) {
         vec3 air=vec3(0),weight=vec3(1);
@@ -125,9 +128,10 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         }
     }
     float visibility=segmentVisibility(0.,depth,material.w);
-    if(visibility<=0.)return false;
     vec3 direct=vec3(0),weight=vec3(1);
     throughAir(pixel,0.,depth,visibility,direct,weight);
+    visibility*=weatherVisibility(vec3(0),ray,depth);
+    if(visibility<=0.)return false;
     if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
     weight*=visibility;
     distantHaze(ray,0.,depth,direct,weight);
@@ -144,7 +148,10 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
         aeration(p,optical,index,material.w,farFoam,direct,weight);
 
     float eps=interfaceOffset(p,n,depth,true);
-    vec3 transmitted=transmittedRay(ray,n,optical,ETA);
+    // Match trace's run-time refraction ratio. Constant folding in refract
+    // can change the winning triangle on double-sided underwater plants.
+    float eta=ior(scene.mode.w)*ETA;
+    vec3 transmitted=transmittedRay(ray,n,optical,eta);
     if(dot(transmitted,transmitted)<.01)return false;
     // transmittedRay may have corrected the optical normal. RR keeps
     // its full octahedral precision for wave motion and reprojection.
@@ -152,7 +159,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
 #ifdef INTEGRATED_RR
     // Neither Fresnel nor the transmitted segment depends on reflected
     // radiance. Finish the optical normal before entering reflection.
-    float f=fresnel(ray,transmitted,optical,ETA);
+    float f=fresnel(ray,transmitted,optical,eta);
     vec3 origin=p-n*eps,d=normalize(transmitted);
 #endif
     vec3 reflected;
@@ -168,7 +175,7 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
 #endif
     if(!reflection(p+eps*n,reflect(ray,optical),depth,eyeCos,eps*.25,index,reflected,specDistance))return false;
 #ifndef INTEGRATED_RR
-    float f=fresnel(ray,transmitted,optical,ETA);
+    float f=fresnel(ray,transmitted,optical,eta);
 #endif
     direct+=weight*f*reflected;
     weight*=1.-f;

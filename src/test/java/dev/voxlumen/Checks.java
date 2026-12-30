@@ -246,6 +246,19 @@ public final class Checks {
         int ocean=view.getInt(Frame.FLAGS_OFFSET);
         check((ocean&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE)
                 && Kernels.diffuseRr(view,ocean),"RR shore uses the current primary interface");
+        view.putFloat(Frame.WEATHER_OFFSET+12,10).putInt(PuddleMap.META,2);
+        new NativeTiles().plan(view,Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==ocean,"Rain forced a full trace on a supported RR shore");
+        for (int[] diff : new int[][]{{Lightning.COUNT,1},{Frame.EFFECTS,DistantTerrain.ENABLED|DistantTerrain.RAY_MESH},
+                {Frame.FLAGS_OFFSET,rr&~View.RR_MODE_BIT},{Frame.WATER_OFFSET,0},{Frame.PATH_DEPTH_OFFSET,3}}) {
+            view.putInt(Frame.FLAGS_OFFSET,rr);
+            int old=view.getInt(diff[0]);
+            new NativeTiles().plan(view.putInt(diff[0],diff[1]),Integer.MAX_VALUE);
+            check((view.getInt(Frame.FLAGS_OFFSET)&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==0,
+                    "Unsupported wet primary "+Arrays.toString(diff));
+            view.putInt(diff[0],old);
+        }
+        view.putFloat(Frame.WEATHER_OFFSET+12,0).putInt(PuddleMap.META,0);
         view.putFloat(92,0).putInt(Frame.WATER_OFFSET,0);
         check(!Kernels.diffuseRr(view,rr|NativeTiles.TRACK) && !Kernels.diffuseRr(view,rr|NativeTiles.REUSE) &&
                 !Kernels.diffuseRr(view,rr&~View.RR_MODE_BIT),"Native path dispatch");

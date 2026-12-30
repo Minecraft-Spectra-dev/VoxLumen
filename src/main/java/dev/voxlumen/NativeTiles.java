@@ -46,8 +46,14 @@ final class NativeTiles {
                 || ((effects&Frame.SPECTATOR)!=0 && (!sr || view.getFloat(SkyOcclusion.INDEX)!=0))
                 || (!sr && (view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0)
                     && !nativeShore(view))
-                || view.getFloat(Frame.WEATHER_OFFSET+12)!=0 || view.getInt(PuddleMap.META)!=0
                 || view.getFloat(Frame.SHADOW_OFFSET+12)<=0) return false;
+        // Wet RR shores apply the same column mist as trace. Retry only
+        // the pixels that could need a rain film on an exposed surface.
+        if (view.getFloat(Frame.WEATHER_OFFSET+12)!=0 || view.getInt(PuddleMap.META)!=0) {
+            if (!sr || (effects&DistantTerrain.ENABLED)!=0 ||
+                    (view.getInt(Frame.WATER_OFFSET)&(WaterPass.LOCAL|WaterPass.WIND|WaterPass.WAKES))==0 ||
+                    !Kernels.diffuseRr(view,view.getInt(Frame.FLAGS_OFFSET))) return false;
+        }
         if(view.getFloat(Frame.VIEW_BYTES-24)==0)return true;
         // Include the displacement allowed by waveHit at the far end.
         float altitude=view.getFloat(Frame.VIEW_BYTES-56), far=view.getFloat(44)+1;

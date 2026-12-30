@@ -1,5 +1,7 @@
 package dev.voxlumen;
 
+import net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance;
+import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.nio.ByteBuffer;
@@ -11,7 +13,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,FRAMES=BOUNDS+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,RAIN=BOUNDS+4,FRAMES=RAIN+2,META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
@@ -19,7 +21,7 @@ final class ShoreProbe {
     private int completed;
 
     static boolean submerged(int f) {return f>=WET && f<SR;}
-    static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || f>=BOUNDS+2;}
+    static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || (f>=BOUNDS+2 && f<RAIN);}
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
     int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
@@ -51,6 +53,19 @@ final class ShoreProbe {
         view.putFloat(Volumetrics.LIGHT,1).putFloat(Volumetrics.LIGHT+12,deep?0:1);
         if(deep)view.putFloat(Frame.SUN_OFFSET+4,-.48f);
         if(f>=WET+2)view.putFloat(176,.31f).putFloat(180,-.23f);
+        if(f>=RAIN) {
+            // Wet and sheltered columns share the same water surface.
+            var weather=new WeatherRenderState();
+            weather.radius=10;
+            weather.intensity=1;
+            for(int x=-10;x<=10;x++)for(int z=-10;z<=10;z++) {
+                if(x>=-1 && x<=1)continue;
+                weather.rainColumns.add(new ColumnInstance(x,z,0,11,0,0,0xf00000));
+            }
+            Weather.writeColumns(view,weather,EYE,40,.5f,0,true);
+            frame.puddles=new PuddleMap.Snapshot();
+            frame.puddles.radius=1;
+        }
         View.writeShadows(view.position(Frame.SHADOW_OFFSET),67,100);
         view.position(Frame.HEADER);
         boolean changed=water.map.begin(eye.x,eye.y,eye.z);
@@ -120,7 +135,7 @@ final class ShoreProbe {
         if(f>=RR)require((flags&View.RR_MODE_BIT)!=0 && (flags&NativeTiles.TRACK)==0,"RR routing "+f);
         // Compare the same resolve and indirect work in both paths, with
         // fresh temporal samples and the same cached tile selection.
-        if(f>=BOUNDS) {
+        if(f>=BOUNDS && f<RAIN) {
             // Keep the split active on both frames. Enlarge the hand bounds
             // over the whole shore, first with no hand BLAS, then with the item.
             if(optimized(f))view.putInt(Frame.VIEW_BYTES-16,W<<16).putInt(Frame.VIEW_BYTES-12,H<<16);
@@ -136,7 +151,7 @@ final class ShoreProbe {
             if(f>=RR)inputs.asIntBuffer().get(referenceInput);
             return;
         }
-        if(f>=BOUNDS) {
+        if(f>=BOUNDS && f<RAIN) {
             require(pixels.asIntBuffer().equals(java.nio.IntBuffer.wrap(reference)),"Hand bounds changed the shore image "+f);
             require(inputs.asIntBuffer().equals(java.nio.IntBuffer.wrap(referenceInput)),"Hand bounds changed RR inputs "+f);
             int flags=inputs.getInt(16*((H/4)*W+W*7/10)+12);
