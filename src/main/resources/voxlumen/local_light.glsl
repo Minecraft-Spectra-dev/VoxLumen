@@ -174,30 +174,45 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     bool temporal=filtered && (scene.mode.z&255u)!=0u;
     uvec4 clearMask;
     uvec4 alive=coveredLights(p,n,range,clearMask);
+#ifdef LOD_DIFFUSE
+    // The diffuse pass also holds the state of the next bounce. Keep
+    // just one word of pending lights live there.
     for(int base=0;base<count;base+=32) {
         uint live=alive[base>>5] & (~0u>>(32-min(count-base,32)));
-#ifndef LOD_DIFFUSE
-        // Once neighbouring reflections are together, reject weak lights
-        // as a group before entering the much longer shadow loops.
-        uint pending=live;
-        live=0u;
+        while(live!=0u) {
+            int k=findLSB(live);
+            live&=live-1u;
+            int id=lightId(range,base+k);
+            if(!contributes(p,n,id))continue;
+            bool knownClear=(clearMask[base>>5]&(1u<<k))!=0u;
+            sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask,knownClear);
+        }
+    }
+#else
+    // Nearby reflections rarely qualify for the same number of lights
+    // in each word. Filter all 128 slots first so the lanes can continue
+    // tracing across word boundaries, in the original summation order.
+    uvec4 qualified=uvec4(0u);
+    for(int base=0;base<count;base+=32) {
+        uint pending=alive[base>>5] & (~0u>>(32-min(count-base,32)));
+        uint live=0u;
         while(pending!=0u) {
             int k=findLSB(pending);
             pending&=pending-1u;
             if(contributes(p,n,lightId(range,base+k)))live|=1u<<k;
         }
-#endif
-        while(live!=0u) {
-            int k=findLSB(live);
-            live&=live-1u;
-            int id=lightId(range,base+k);
-#ifdef LOD_DIFFUSE
-            if(!contributes(p,n,id))continue;
-#endif
-            bool knownClear=(clearMask[base>>5]&(1u<<k))!=0u;
-            sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask,knownClear);
-        }
+        qualified[base>>5]=live;
     }
+    while(any(notEqual(qualified,uvec4(0u)))) {
+        int part=qualified.x!=0u?0:qualified.y!=0u?1:qualified.z!=0u?2:3;
+        uint live=qualified[part];
+        int k=findLSB(live);
+        qualified[part]=live&(live-1u);
+        int id=lightId(range,32*part+k);
+        bool knownClear=(clearMask[part]&(1u<<k))!=0u;
+        sum+=illuminate(p,n,id,pixel+uint(id)*1307u,temporal,rayMask,knownClear);
+    }
+#endif
 #else
 #ifdef INTEGRATED_RR
     bool gather=false;
