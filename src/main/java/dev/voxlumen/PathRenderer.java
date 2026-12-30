@@ -307,10 +307,10 @@ public final class PathRenderer implements AutoCloseable {
         Gpu.check(vkEndCommandBuffer(cmd), "finish path trace");
         gpu.encoder.execute(cmd);
         if (flashback != null) flashback.renderEditor(target, state3d.cameraRenderState);
-        // A moving or submerged camera still benefits from preparing the next
-        // frame during presentation. The surface limits native overlap to one
-        // outstanding image and checks queue, backend and swapchain support.
-        FrameGen.nativeWorld(!direct && !reset && config.denoise() == 2 &&
+        // RR replaces NRD for this frame without changing the saved preference.
+        // Use the same resolved mode as the shaders. The surface still limits
+        // overlap to one image and checks queue and swapchain support.
+        FrameGen.nativeWorld(!direct && !reset && images.denoiser() == 2 &&
                 config.effects().adaptiveRendering() && !config.effects().progressive(), images.isUpscaling());
         if (still == null) {
             if (capture) stillTextures.close();

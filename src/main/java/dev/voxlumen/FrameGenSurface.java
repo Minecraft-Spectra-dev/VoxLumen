@@ -522,10 +522,9 @@ public final class FrameGenSurface implements GpuSurfaceBackend {
         }
         recordBlit(encoder, srcImage, srcW, srcH, pendingImages[0], pendingAcquireSems[0],
                 pendingReadyTimeline, pendingStageSeqs[0]);
-        // Keep scene recording parallel. Only order the next submit behind
-        // the previous image on drivers where the two repeatedly interfere.
-        canOrder = nativeAsync && reconstructed && worldFrame == FrameGen.NativeFrame.RECONSTRUCTED
-                && config.reflex() == Reflex.Mode.OFF;
+        // Keep scene recording parallel. A late present can also block the
+        // next Reflex submit marker, so measure contention with Reflex on too.
+        canOrder = nativeAsync && reconstructed && worldFrame == FrameGen.NativeFrame.RECONSTRUCTED;
         if (canOrder && pacer.orderPresentFirst()) {
             pacer.awaitCapacity(0);
         }
