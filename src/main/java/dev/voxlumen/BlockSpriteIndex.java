@@ -17,10 +17,12 @@ public final class BlockSpriteIndex {
     private static final AtomicReference<BlockSpriteIndex> CURRENT = new AtomicReference<>(EMPTY);
     private static final int PORTAL_FALLBACK=0x3c03ff;
     private int netherColor=PORTAL_FALLBACK;
+    private LichenLights lichen;
 
     BlockSpriteIndex() {}
     static BlockSpriteIndex current() { return CURRENT.get(); }
     int netherColor() { return netherColor; }
+    LichenLights lichen() { return lichen; }
 
     public static BlockSpriteIndex publish(List<TextureAtlasSprite> sprites) {
         var index = new BlockSpriteIndex();
@@ -30,6 +32,11 @@ public final class BlockSpriteIndex {
             if(name.equals("block/nether_portal") && id.getNamespace().equals("minecraft")) {
                 var image=((AtlasTransfers.Source)sprite.contents()).vl$images()[0];
                 index.netherColor=portalColor(image.getPixelBytes(),image.getWidth(),image.getHeight());
+            } else if(name.equals("block/glow_lichen") && id.getNamespace().equals("minecraft")) {
+                var image=((AtlasTransfers.Source)sprite.contents()).vl$images()[0];
+                index.lichen=new LichenLights(image.getPixelBytes(),image.getWidth(),image.getHeight(),
+                        sprite.contents().width(),sprite.contents().height(),
+                        sprite.getU0(),sprite.getV0(),sprite.getU1(),sprite.getV1());
             }
             if (Geometry.material(0,name,0)!=0)
                 index.add(sprite.getU0(),sprite.getV0(),sprite.getU1(),sprite.getV1(),name);

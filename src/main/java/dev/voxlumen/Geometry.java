@@ -40,7 +40,9 @@ public final class Geometry {
     static final int SOUL=1<<27, COPPER=1<<28;
     // Non-glass, non-flame faces share this tag. PARTICLE distinguishes
     // luminous sprites from mineral veins, including ores held in the hand.
-    static final int GLOW=3<<27, BERRIES=31<<24;
+    static final int GLOW=3<<27, LICHEN=30<<24, BERRIES=31<<24;
+    // Position word only. WaterBoundary.JOIN owns this bit on glass interfaces.
+    static final int LICHEN_INSTANCE=1<<29;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
     static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
     // End portals are dynamic. On static cutouts this tag marks the front-only grate shell.
@@ -99,6 +101,7 @@ public final class Geometry {
         int[] skylight();
         short[] shade();
         float coordinate(int model,int vertex,int axis);
+        float uv(int model,int vertex,int axis);
         default int count() { return faces().length/3; }
         default int tint(int face) { return faces()[face*3+1]|0xff000000; }
         void writeQuad(ByteBuffer dst,int quad,int order);
@@ -132,6 +135,7 @@ public final class Geometry {
         public int[] skylight() { return base.skylight(); }
         public short[] shade() { return base.shade(); }
         public float coordinate(int model,int vertex,int axis) { return base.coordinate(model,vertex,axis); }
+        public float uv(int model,int vertex,int axis) { return base.uv(model,vertex,axis); }
         public int count() { return base.count()+tints.length; }
         public void writeQuad(ByteBuffer dst,int number,int order) {
             int baseCount=base.count();
@@ -150,6 +154,7 @@ public final class Geometry {
         if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
         if((pos&NETHER_PORTAL)!=0)model=CUTOUT|NETHER_PORTAL;
+        else if((pos&LICHEN_INSTANCE)!=0)model=CUTOUT|LICHEN;
         if(level==0 && (model&GLASS)==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
     }
@@ -214,6 +219,10 @@ public final class Geometry {
         ModelQuads(int[] faces,BakedQuad[] models,int[] materials) { this(faces,models,materials,null,null); }
         public float coordinate(int model,int vertex,int axis) {
             return models[model].position(vertex).get(axis);
+        }
+        public float uv(int model,int vertex,int axis) {
+            long uv=models[model].packedUV(vertex);
+            return axis==0 ? UVPair.unpackU(uv) : UVPair.unpackV(uv);
         }
         public void writeQuad(ByteBuffer dst,int number,int order) {
             int i=3*number,p=faces[i],index=faces[i+2];
@@ -410,6 +419,7 @@ public final class Geometry {
         // Retain the real block light level and owner. Dark ores get no
         // cube-shaped emitter in LightSet, only the sampled mineral radiance.
         switch(id) {
+            case "block/glow_lichen" -> { if((flags&GLASS)==0)flags|=LICHEN; }
             case "block/cave_vines_lit","block/cave_vines_plant_lit","item/glow_berries" -> flags|=BERRIES;
             case "block/diamond_ore","block/deepslate_diamond_ore",
                  "block/emerald_ore","block/deepslate_emerald_ore",

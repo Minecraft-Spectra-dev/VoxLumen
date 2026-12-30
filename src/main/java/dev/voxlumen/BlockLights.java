@@ -13,6 +13,7 @@ import static dev.voxlumen.Geometry.*;
 
 /** Resolve once on the section worker, using the same immutable block snapshot as the mesh. */
 public final class BlockLights {
+    static final float LICHEN_COVERAGE=.22f;
     private BlockLights() {}
     public interface Link {
         List<Light> vl$lights();
@@ -53,7 +54,7 @@ public final class BlockLights {
             case "end_gateway" -> .45f;
             default -> 0f;
         };
-        float coverage=portalPower>0 ? portalPower : name.equals("glow_lichen") ? .22f : 1f;
+        float coverage=portalPower>0 ? portalPower : name.equals("glow_lichen") ? LICHEN_COVERAGE : 1f;
         return new Light(x,y,z,level*level*.026f*coverage,(c>>16)/255f,((c>>8)&255)/255f,(c&255)/255f,mask,portalPower>0);
     }
     static final class Emitter {
@@ -62,6 +63,7 @@ public final class BlockLights {
         final boolean solid;
         float x0=1,y0=1,z0=1,x1,y1,z1;
         int mask;
+        List<Light> tips;
         boolean partial, any;
         Emitter(String id,int level,boolean solid) { this.id=id; this.level=level; this.solid=solid; }
         void include(Layer layer,int model) {
@@ -103,11 +105,17 @@ public final class BlockLights {
             int flags=layer.materials()[model];
             if((flags&WATER)!=0 || (light!=null && light.id.equals("beacon") &&
                     ((flags&GLASS)!=0 || (flags&(15<<EMISSION))==0))) light=null;
-            if(light!=null) light.include(layer,model);
             // Position uses 24 bits. Its remaining byte is per instance, unlike a shared BakedQuad.
             faces[i]=(faces[i]&0xffffff)|0x80000000|((light==null?0:light.level)<<24);
+            if(light==null)continue;
             // Tag the block instance even if a resource pack changes its sprite path.
-            if(light!=null && light.id.equals("nether_portal")) faces[i]|=NETHER_PORTAL;
+            if(light.id.equals("nether_portal")) faces[i]|=NETHER_PORTAL;
+            else if((flags&GLASS)==0 && light.id.equals("glow_lichen")) {
+                faces[i]|=LICHEN_INSTANCE;
+                var lichen=BlockSpriteIndex.current().lichen();
+                if(lichen!=null && lichen.project(light,layer,model,key))continue;
+            }
+            light.include(layer,model);
         }
     }
     public static List<Light> capture(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
@@ -145,6 +153,10 @@ public final class BlockLights {
         if(emitters==null) return List.of();
         var out=new ArrayList<Light>();
         for(int k=0;k<4096;k++) if(emitters[k]!=null) {
+            if(emitters[k].tips!=null) {
+                out.addAll(emitters[k].tips);
+                continue;
+            }
             var light=emitters[k].finish(k);
             if(light!=null) out.add(light);
         }

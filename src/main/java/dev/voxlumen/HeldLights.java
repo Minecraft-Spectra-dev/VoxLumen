@@ -56,6 +56,9 @@ final class HeldLights {
                 if(props!=null) state=props.apply(state);
                 name=BlockLights.name(state);
                 glass=Geometry.glass(name);
+                // The item has no attached side, so the default lichen state reports zero.
+                if (stack.is(net.minecraft.world.item.Items.GLOW_LICHEN))
+                    state=state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOWN,true);
                 level=state.getLightEmission();
             } else {
                 name=BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();

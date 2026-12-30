@@ -1793,7 +1793,44 @@ public final class Checks {
         check(Geometry.instanceMaterial(model, layer.faces()[3]) == Geometry.CUTOUT, "Stale emission after off");
         check(new BlockLights.Emitter("light", 7, false).finish(0) != null, "Invisible light");
         check(new BlockLights.Emitter("glowstone", 15, true).finish(0) == null, "Fully buried light");
+        // A pack can share the same sprite between ordinary foliage and a luminous patch.
+        var lichen=new BlockLights.Emitter[4096];
+        lichen[4095]=new BlockLights.Emitter("glow_lichen",7,false);
+        layer.materials()[0]=Geometry.CUTOUT;
+        BlockLights.bind(lichen,layer);
+        int tag=Geometry.CUTOUT|Geometry.LICHEN;
+        check(Geometry.instanceMaterial(Geometry.CUTOUT,layer.faces()[0])==Geometry.CUTOUT &&
+                Geometry.instanceMaterial(Geometry.CUTOUT,layer.faces()[3])==(tag|7<<8|4095<<12),
+                "Per-instance lichen on a shared sprite");
+        check(Geometry.material(Geometry.CUTOUT|Geometry.DYNAMIC,"block/glow_lichen",7)==
+                (tag|Geometry.DYNAMIC|7<<8),"Lichen sprite on a dynamic face");
+        // Two bright dots, a dark stem and a transparent white pixel on a mirrored face.
+        var rgba=ByteBuffer.allocate(4*4*4);
+        rgba.putInt(0,0xaeaf8cff).putInt(4,0x739285ff).putInt(8,0xffffff00).putInt(60,0xaeaf8cff);
+        var pattern=new LichenLights(rgba,4,4,4,4,.25f,.25f,.5f,.5f);
+        for(int i=0;i<4;i++) {
+            float x=i==1 || i==2?1:0,y=i<2?0:1;
+            corners[i*6]=Float.floatToIntBits(x);
+            corners[i*6+1]=Float.floatToIntBits(y);
+            corners[i*6+2]=0;
+            corners[i*6+3]=Float.floatToIntBits(.5f-x*.25f);
+            corners[i*6+4]=Float.floatToIntBits(.25f+y*.25f);
+        }
+        check(pattern.project(lichen[4095],layer,0,4095) && pattern.project(lichen[4095],layer,0,4095),
+                "Lichen face mapping");
+        var tips=BlockLights.finish(lichen);
+        check(tips.size()==2 && tips.getFirst().x()==15.875f && tips.getFirst().y()==15.125f &&
+                tips.getLast().x()==15.125f && tips.getLast().y()==15.875f,"Flipped UVs or duplicate lichen faces");
+        for(int i=0;i<4;i++)corners[6*i+2]=Float.floatToIntBits(1);
+        check(pattern.project(lichen[4095],layer,0,4095) && BlockLights.finish(lichen).size()==4 &&
+                tips.getFirst().z()==15+1f/32 && lichen[4095].tips.getLast().z()==16-1f/32,
+                "Opposite lichen faces must light their own supporting planes");
+        layer.materials()[0]=Geometry.GLASS|Geometry.WATER;
+        BlockLights.bind(lichen,layer);
+        check(Geometry.instanceMaterial(layer.materials()[0],layer.faces()[3])==(Geometry.GLASS|Geometry.WATER),
+                "Waterlogged lichen must not light the liquid quad");
         var patch=BlockLights.source("glow_lichen",7,0,0,0,0);
+        check(tips.getFirst().intensity()+tips.getLast().intensity()==patch.intensity(),"Lichen face power");
         var pickle=BlockLights.source("sea_pickle",7,0,0,0,0);
         check(patch.intensity()>0 && patch.intensity()<pickle.intensity()*.3f &&
                 patch.r()>pickle.r() && patch.g()>patch.r(),"Lichen coverage or tint");

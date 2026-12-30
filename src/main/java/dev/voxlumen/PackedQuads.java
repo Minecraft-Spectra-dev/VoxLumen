@@ -50,6 +50,9 @@ record PackedQuads(int[] faces, int[] corners, int[] materials, int[] skylight, 
     @Override public float coordinate(int model,int vertex,int axis) {
         return Float.intBitsToFloat(corners[(model*4+vertex)*WORDS+axis]);
     }
+    @Override public float uv(int model,int vertex,int axis) {
+        return coordinate(model,vertex,3+axis);
+    }
     @Override public int tint(int face) {
         int i=face*3;
         return modulate(faces[i+1],corners[faces[i+2]*4*WORDS+5]);

@@ -148,6 +148,15 @@ vec3 builtinEmission(Surface hit) {
     if(portal==END_PORTAL)return hit.base*portalGlow();
     if(portal==NETHER_PORTAL)return hit.base*(1.55*portalGlow()*(1.-portalTransmission(hit)));
     float e=float((hit.flags>>8)&15u)/15;
+    if((hit.flags&(GLASS|BERRIES))==LICHEN) {
+        // A specular map owns even its dark pixels. Otherwise separate the
+        // pale tips from the blue-green body in linear colour. The colour
+        // difference retains partial coverage after mip filtering.
+        if(hit.lab.r>=0.)return vec3(0);
+        float tips=clamp(dot(hit.base,vec3(3.,2.65,-5.45)),0.,1.);
+        float mask=max(tips,smoothstep(.31,.44,luma(hit.base)));
+        return hit.base*(5.5*e*mask);
+    }
     if((hit.flags&(GLASS|BERRIES))==BERRIES) {
         // A LabPBR specular companion supplies its own per-texel emission.
         // The vanilla fallback separates ripe orange/yellow flesh from stems.
