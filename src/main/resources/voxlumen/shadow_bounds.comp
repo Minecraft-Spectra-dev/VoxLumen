@@ -5,13 +5,13 @@
 #define VERTICES_ONLY
 #include "hit.glsl"
 
-struct Batch { uvec2 vertices; uint first; uint instanceCount; vec3 shift; uint opaque; };
+struct Batch { uvec2 vertices; uint first; uint instanceCount; vec3 shift; uint faceRange; };
 layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Batches { Batch list[]; };
 layout(buffer_reference,std430,buffer_reference_align=16) writeonly buffer Bounds { uvec4 data[]; };
 layout(push_constant) uniform Geometry { uvec2 batches; uvec2 boxes; } geometry;
 
-// Only a complete axis-aligned rectangle can certify occlusion. A cutout,
-// moving object, partial triangle or tinted pane can still prevent a clear ray.
+// Only a complete axis-aligned rectangle can certify occlusion. A cutout
+// also needs a test against the current frame of the block atlas.
 int planeAxis(vec3 a,vec3 b,vec3 c,vec3 d) {
     int axis=a.x==c.x?0:a.y==c.y?1:a.z==c.z?2:-1;
     if(axis<0 || b[axis]!=a[axis] || d[axis]!=a[axis])return -1;
@@ -42,15 +42,26 @@ void main() {
     // The entire swept segment lies inside [-32,32]. Park faces that do
     // not cast shadows outside that volume without changing primitive IDs.
     vec3 lo=vec3(34),hi=lo;
-    if(lane<chunk.opaque || !transparent(a.material) || !transparent(c.material)) {
+    uint opaque=chunk.faceRange&255u,firstQuad=chunk.faceRange>>8u;
+    if(lane<opaque || !transparent(a.material) || !transparent(c.material)) {
         vec3 p=positionOf(a),q=positionOf(verts.v[base+1u]);
         vec3 r=positionOf(c),s=positionOf(verts.v[base+3u]);
         lo=min(min(p,q),min(r,s))+chunk.shift;
         hi=max(max(p,q),max(r,s))+chunk.shift;
         uint flags=a.material|c.material;
-        if(lane<chunk.opaque && (flags&(CUTOUT|GLASS|DYNAMIC|SEALED|(15u<<8)|GRASS_PAIR))==0u &&
-                (flags&PORTAL_KIND)!=NETHER_PORTAL && (flags&PORTAL_KIND)!=END_PORTAL)
+        bool portal=(flags&PORTAL_KIND)==NETHER_PORTAL || (flags&PORTAL_KIND)==END_PORTAL;
+        if(lane<opaque && (flags&(CUTOUT|GLASS|DYNAMIC|SEALED|(15u<<8)|GRASS_PAIR))==0u && !portal)
             plane=planeAxis(p,q,r,s);
+        // Both triangles must use ordinary atlas coverage, the same emitter
+        // owner and unit tint alpha. Exclude one-sided grates and overlays.
+        else if(firstQuad!=0u && owner!=NO_OWNER && a.material==c.material &&
+                (flags&(SEALED|255u))==CUTOUT && !portal && (flags&(PORTAL_KIND&~(3u<<24)))!=GRATE &&
+                (a.color>>24)==255u && (c.color>>24)==255u) {
+            int axis=planeAxis(p,q,r,s);
+            // -1 remains an unknown shape. Lower values carry the quad and
+            // axis, leaving the full AABB unchanged even as a flame animates.
+            if(axis>=0)plane=-2-int(((firstQuad-1u+lane)<<2u)|uint(axis));
+        }
     }
     // VkAabbPositionsKHR followed by the owner and the plane axis. Pad
     // by the larger of the patch half-width and the maximum shadow radius.

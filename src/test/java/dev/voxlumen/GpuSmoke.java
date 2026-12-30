@@ -121,8 +121,8 @@ public final class GpuSmoke {
              var lakeSamples = storm && image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var irradiance = (nrd || gi) && !image.isRayReconstruction() ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
              var giRaw = gi ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
-             var atlas = new StorageImage(gpu, vanillaWater ? VanillaWaterProbe.ATLAS : labPbr ? LabPbrProbe.ATLAS : emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : 1,
-                     heat ? 32 : grass || emission || labPbr || vanillaWater ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
+             var atlas = new StorageImage(gpu, vanillaWater ? VanillaWaterProbe.ATLAS : labPbr ? LabPbrProbe.ATLAS : emission ? EmissionProbe.ATLAS : heat ? HeatProbe.ATLAS : grass ? 32 : shore ? 16 : 1,
+                     heat ? 32 : grass || emission || labPbr || vanillaWater || shore ? 16 : 1, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
              var output = new StorageImage(gpu, w, h, VK_FORMAT_R8G8B8A8_UNORM,
                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -149,6 +149,7 @@ public final class GpuSmoke {
                 else if (emission && f == EmissionProbe.EYES) EmissionProbe.eyeTextures(gpu, cmd, textures);
                 else if (f == 0 && portal) portals.upload(gpu, cmd, textures);
                 else if (f == 0 && grass) TerrainProbe.atlas(gpu, cmd, atlas);
+                else if (f == 0 && shore) ShoreProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0 && vanillaWater) VanillaWaterProbe.atlas(gpu,cmd,atlas);
                 else if (f == 0 && labPbr) LabPbrProbe.atlas(gpu, cmd, atlas);
                 else if (f == 0) {
@@ -303,7 +304,7 @@ public final class GpuSmoke {
                 var caster = blas;
                 if (shore && f == ShoreProbe.RR + 1) {
                     int count = ShadowCasters.prefix(frame.dynamicUpload.mapped, 0, quads, opaque);
-                    if (count != 3 || hands != 0) throw new AssertionError("Expected floor, wall and tinted pane");
+                    if (count != 4 || hands != 0) throw new AssertionError("Expected floor, wall, tinted pane and cutout");
                     frame.beginCasters();
                     var build = accel.new Build(s, false, count, opaque, false);
                     caster = frame.hands.fit(build);

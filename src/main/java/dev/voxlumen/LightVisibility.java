@@ -78,7 +78,7 @@ final class LightVisibility implements AutoCloseable {
         if (sections == meshes.length) return false;
         if (meshes[sections] != mesh) terrainAddress = 0;
         meshes[sections++] = mesh;
-        return add(address, id, faces, opaque, x, y, z);
+        return add(address, id, faces, opaque, x, y, z, true);
     }
 
     boolean rebuildTerrain() {
@@ -92,12 +92,19 @@ final class LightVisibility implements AutoCloseable {
     // One descriptor per workgroup. The output is densely packed, including
     // sections with fewer than 64 faces. A partial index cannot prove a miss.
     boolean add(long address, int id, int faces, int opaque, float x, float y, float z) {
+        return add(address, id, faces, opaque, x, y, z, false);
+    }
+
+    private boolean add(long address, int id, int faces, int opaque, float x, float y, float z, boolean terrain) {
         ByteBuffer out = groups.mapped;
         if (faces > LIMIT-count || Math.ceilDiv(faces,64)*STRIDE > out.remaining()) return false;
         for (int first = 0; first < faces; first += 64) {
             int n = Math.min(64, faces-first);
             out.putLong(address + (long)first*Geometry.QUAD).putInt(count).putInt((id<<8)|n);
-            out.putFloat(x).putFloat(y).putFloat(z).putInt(Math.max(0, opaque-first));
+            // shadow_bounds needs the original quad number to recover atlas
+            // coordinates. A zero high field excludes the combined actor list.
+            int firstQuad = terrain ? first + 1 : 0;
+            out.putFloat(x).putFloat(y).putFloat(z).putInt((firstQuad << 8) | Math.clamp(opaque-first, 0, n));
             count += n;
         }
         return true;

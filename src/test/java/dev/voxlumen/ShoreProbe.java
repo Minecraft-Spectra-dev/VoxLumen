@@ -3,6 +3,8 @@ package dev.voxlumen;
 import net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance;
 import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import java.nio.ByteBuffer;
 import static dev.voxlumen.Geometry.*;
@@ -24,6 +26,23 @@ final class ShoreProbe {
     static boolean holding(int f) {return f==7 || f==8 || (f>=RR+2 && f<BOUNDS) || (f>=BOUNDS+2 && f<RAIN);}
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
+    static void atlas(Gpu gpu,VkCommandBuffer cmd,StorageImage image) {
+        var pixels=gpu.upload(16*16*4,Gpu.UPLOAD);
+        gpu.later(pixels::close);
+        // The two strips straddle the alpha cutoff. Ordinary test surfaces
+        // continue sampling the opaque white texel at (0,0).
+        for(int y=0;y<16;y++)for(int x=0;x<16;x++) {
+            int alpha=x==4?71:x==5?72:x>=9 && x<=12 && y>6?0:255;
+            pixels.mapped.putInt(0xffffff|(alpha<<24));
+        }
+        try(var s=MemoryStack.stackPush()) {
+            var region=VkBufferImageCopy.calloc(1,s);
+            region.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+            region.imageExtent().set(16,16,1);
+            vkCmdCopyBufferToImage(cmd,pixels.handle,image.image,VK_IMAGE_LAYOUT_GENERAL,region);
+        }
+    }
+
     int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
         // Keep the original wave phase for the following SR and RR comparisons.
         int phase=f<3?0:(f-1-Math.clamp(f-LIT,0,SR-LIT))/2;
@@ -38,6 +57,14 @@ final class ShoreProbe {
         quad(out,0xff9bc8df,0,-99,floor,-99,-99,floor,4,99,floor,4,99,floor,-99);
         quad(out,0xff4a8e69,240<<12,1,-3,-9,4,-3,-9,4,2,-9,1,2,-9);
         quad(out,0xff654abf,GLASS|(15<<GLASS_COLOR),-3,-3.2f,-5,-1,-3.2f,-5,-1,-1.6f,-5,-3,-1.6f,-5);
+        if(f==RR || f==RR+1) {
+            // Compare individual shadows and the cached footprint on the
+            // same emitter. Flip U and cross the diagonal between triangles.
+            int first=out.position();
+            quad(out,-1,CUTOUT|(4<<EMISSION)|(7<<12),-4,-3,-6,4,-3,-6,4,-1,-6,-4,-1,-6);
+            for(int i=0;i<4;i++)out.putFloat(first+i*STRIDE+12,i==0||i==3?1:0)
+                    .putFloat(first+i*STRIDE+16,i<2?0:1);
+        }
         quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,sheet,-96,-96,sheet,3,96,sheet,3,96,sheet,-96);
         if(wet)quad(out,0xffede0aa,METAL,.5f,-2,-4,1.6f,-2,-4,1.6f,-.5f,-4,.5f,-.5f,-4);
         int world=out.position()/QUAD;

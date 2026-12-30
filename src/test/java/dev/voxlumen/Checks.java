@@ -2165,7 +2165,8 @@ public final class Checks {
                 case "reflection_light", "reflection_cells" -> Set.of(0, 1, 2, 3, 8);
                 case "shadow_bounds" -> Set.of();
                 case "shadow_mark" -> Set.of(1, 6, 13);
-                case "shadow_visibility", "reflection_order" -> Set.of(1);
+                case "shadow_visibility" -> Set.of(1, 2, 3);
+                case "reflection_order" -> Set.of(1);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);
@@ -2209,7 +2210,7 @@ public final class Checks {
                     WaterPass.PHOTON_OFFSET, WaterPass.FOCUS_OFFSET, WaterPass.WAKE_OFFSET,
                     WaterPass.WAKE_OFFSET+WakeAtlas.TOPS, WaterPass.WAKE_OFFSET+WakeAtlas.KICKS,
                     WaterPass.WAKE_OFFSET+WakeAtlas.STATE, WaterPass.WAKE_OFFSET+WakeAtlas.TILT, WaterPass.PATH_OFFSET)), name + " water field offsets " + offsets);
-            if (name.equals("shadow_bounds") || ray && !name.equals("shadow_visibility"))
+            if (name.equals("shadow_bounds") || ray)
                 check(stride, name + " vertex stride");
             if (ray || name.equals("shadow_mark") || name.equals("reflection_order"))
                 check(offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
