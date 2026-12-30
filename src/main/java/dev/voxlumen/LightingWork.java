@@ -16,7 +16,7 @@ final class LightingWork implements AutoCloseable {
     private final Gpu gpu;
     private final long layout, reflectionLight, volumeSites, volumeLight;
     long shadowBounds;
-    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection;
+    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense;
     private int cellOffset;
     private Gpu.Buffer scratch;
     private int idle;
@@ -35,6 +35,7 @@ final class LightingWork implements AutoCloseable {
             shadowVisibility = gpu.pipeline(layout, "shadow_visibility");
             shadowIndirect = gpu.pipeline(layout, "indirect_cells");
             shadowReflection = gpu.pipeline(layout, "reflection_cells");
+            shoreDense = gpu.pipeline(layout, "shore_dense");
         } catch (RuntimeException ex) {
             disableVisibility(ex);
         }
@@ -163,6 +164,10 @@ final class LightingWork implements AutoCloseable {
         return !queue || scratch == null ? 0 : ((cellOffset == 0 ? scratch.bytes : cellOffset) - HEADER) / SITE_BYTES;
     }
 
+    long shoreProgram(long ordinary) {
+        return cellOffset != 0 ? shoreDense : ordinary;
+    }
+
     void beginReflections(VkCommandBuffer cmd, int capacity) {
         try (var s = MemoryStack.stackPush()) {
             long address = 0;
@@ -218,6 +223,7 @@ final class LightingWork implements AutoCloseable {
 
     @Override public void close() {
         if (scratch != null) scratch.close();
+        if (shoreDense != 0) vkDestroyPipeline(gpu.d, shoreDense, null);
         if (shadowReflection != 0) vkDestroyPipeline(gpu.d, shadowReflection, null);
         if (shadowIndirect != 0) vkDestroyPipeline(gpu.d, shadowIndirect, null);
         if (shadowVisibility != 0) vkDestroyPipeline(gpu.d, shadowVisibility, null);

@@ -49,6 +49,8 @@ public final class Spirv {
                         jobs.addLast(new Shader(name + "_rr", source, "INTEGRATED_RR"));
                         jobs.addLast(new Shader(name + "_native", source, "INTEGRATED_NATIVE"));
                     }
+                    if (name.equals("shore"))
+                        jobs.addLast(new Shader("shore_dense", source, "BED_FIRST"));
                     if (name.equals("indirect"))
                         jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
                     if (name.equals("indirect") || name.equals("reflection_light"))
@@ -90,7 +92,7 @@ public final class Spirv {
                     // Avoid expanding the same material and light queries at each call
                     // site. Leave these large modules for the device compiler to optimize.
                     int optimization = switch (shader.name) {
-                        case "trace", "trace_native", "trace_orbit", "shore", "shore_rr", "shore_native" -> shaderc_optimization_level_zero;
+                        case "trace", "trace_native", "trace_orbit", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
                         default -> shaderc_optimization_level_performance;
                     };
                     shaderc_compile_options_set_optimization_level(options, optimization);

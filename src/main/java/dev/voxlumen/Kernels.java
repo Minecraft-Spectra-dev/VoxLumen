@@ -813,7 +813,7 @@ final class Kernels implements AutoCloseable {
         if ((flags & NativeTiles.SHORE) != 0) {
             if ((flags & NativeTiles.TRACK) == 0) {
                 // Only unresolved SR tiles continue to the full optical pass.
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, split && integratedRr ? shoreRr : integratedNative ? shoreNative : shore);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, split && integratedRr ? lighting.shoreProgram(shoreRr) : integratedNative ? shoreNative : shore);
                 vkCmdDispatchIndirect(cmd, images.samples.handle, images.shoreOffset);
                 queueReady(cmd);
             } else {

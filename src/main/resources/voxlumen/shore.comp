@@ -4,6 +4,9 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef BED_FIRST
+#define INTEGRATED_RR
+#endif
 #include "common.glsl"
 #include "atmosphere.glsl"
 #include "weather.glsl"
@@ -95,6 +98,18 @@ vec3 addBedSun(vec3 direct,vec3 response,vec3 light) {
 }
 #endif
 
+bool traceBed(vec3 origin,vec3 d,float eps,float maxBed,float depth,float eyeCos,
+              out bool found,out Surface bed) {
+    uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
+    found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,eyeCos,bed);
+#ifdef SHORE_RECEIVER
+    if(needsFullTrace)return false;
+#endif
+    found=lodBed(origin,d,eps*.25,maxBed,found,bed);
+    if(needsFullTrace || (found && (!ordinary(bed) || bed.lab.g>=230.)))return false;
+    return true;
+}
+
 bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 n=face.xyz,p=ray*face.w;
     float depth=face.w,speed,farFoam;
@@ -143,6 +158,14 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     vec3 reflected;
     float specDistance;
     float eyeCos=dot(ray,scene.forwardFar.xyz);
+    Surface bed;
+    bool found;
+#ifdef BED_FIRST
+    // In layered water the second interface usually forces a full retry.
+    // Reject it before shading an expensive reflection that would be lost.
+    // RR never shortens the transmitted segment based on attenuation.
+    if(!traceBed(origin,d,eps,scene.forwardFar.w,depth,eyeCos,found,bed))return false;
+#endif
     if(!reflection(p+eps*n,reflect(ray,optical),depth,eyeCos,eps*.25,index,reflected,specDistance))return false;
 #ifndef INTEGRATED_RR
     float f=fresnel(ray,transmitted,optical,ETA);
@@ -155,15 +178,10 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
 #ifndef INTEGRATED_RR
     vec3 origin=p-n*eps,d=normalize(transmitted);
 #endif
+#ifndef BED_FIRST
     float maxBed=waterHorizon(weight*(d.y>0.?4.:1.));
-    Surface bed;
-    uint bedMask=lodSegmentMask(WORLD_MASK,origin,d,maxBed);
-    bool found=maxBed>eps*.25 && traceSurface(origin,d,bedMask,eps*.25,maxBed,true,false,true,depth,eyeCos,bed);
-#ifdef SHORE_RECEIVER
-    if(needsFullTrace)return false;
+    if(!traceBed(origin,d,eps,maxBed,depth,eyeCos,found,bed))return false;
 #endif
-    found=lodBed(origin,d,eps*.25,maxBed,found,bed);
-    if(needsFullTrace || (found && (!ordinary(bed) || bed.lab.g>=230.)))return false;
     float top=scene.tide.z+p.y;
     bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
     vec2 wet=vec2(0);
