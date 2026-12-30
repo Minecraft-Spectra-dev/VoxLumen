@@ -4,7 +4,7 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
-#ifdef SHADOW_CELLS
+#if defined(SHADOW_CELLS) || defined(OPEN_RR)
 #define INTEGRATED_RR
 #endif
 #include "common.glsl"
@@ -261,7 +261,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             // as a mirror ray. Do not brighten enclosed rooms.
             float access=scene.sky.w>.5?skyReach(hit.skyAccess):1.;
             if(access>0.)exitant+=skyLight(n,false)*(access*(.06+.18*max(n.y,0.)));
-            if(bounce+1u>=scene.mode.y)exitant+=.13*diffuseDaylight(hit.skyAccess,n.y);
+            if(OPEN_SKY_RR || bounce+1u>=scene.mode.y)exitant+=.13*diffuseDaylight(hit.skyAccess,n.y);
         }
         // Keep the real sun term at its traced energy. The extra diffuse
         // estimate is local to a visible reflector, never carried across
@@ -372,8 +372,8 @@ void traceIndirect() {
 #ifdef INTEGRATED_RR
     // RR dispatches the entire input, with no native tile reuse or adaptive merging.
     uvec2 pos=gl_GlobalInvocationID.xy,originPixel=pos;
-    uint quality=scene.mode.z&255u;
-    uint spp=clamp((scene.mode.z>>8)&7u,1u,4u);
+    uint quality=filterQuality();
+    uint spp=OPEN_SKY_RR?2u:clamp((scene.mode.z>>8)&7u,1u,4u);
     bool motion=false,submerged=false,merged=false;
 #else
     // Submerged paths often traverse several cutouts before reaching the

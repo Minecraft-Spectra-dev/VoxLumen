@@ -7,10 +7,10 @@ bool terrainShadow(vec3 p,vec3 l) { return false; }
 #else
 float sunRayExtent(vec3 p,vec3 l) {
     float near=min(130.,scene.forwardFar.w);
-    if((scene.effects&(1u<<18))==0u)return near;
+    if(OPEN_SKY_RR || (scene.effects&(1u<<18))==0u)return near;
     return max(near,(384.-scene.cloudOrigin.z-p.y)/max(.002,l.y-scene.shadow.x));
 }
-uint sunRayMask(uint mask) { return (scene.effects&(1u<<18))!=0u ? mask|32u : mask; }
+uint sunRayMask(uint mask) { return !OPEN_SKY_RR && (scene.effects&(1u<<18))!=0u ? mask|32u : mask; }
 
 #endif
 
@@ -40,7 +40,7 @@ int terrainTop(uint start,int index) {
 
 #ifndef INTEGRATED_NATIVE
 bool terrainShadow(vec3 p,vec3 l) {
-    if(scene.heights.w==0u)return false;
+    if(OPEN_SKY_RR || scene.heights.w==0u)return false;
 #ifdef LOD_PATHS
     vec3 start=p,direction=l;
 #endif

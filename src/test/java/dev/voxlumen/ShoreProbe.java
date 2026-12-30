@@ -13,7 +13,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,RAIN=BOUNDS+4,FRAMES=RAIN+2,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,LIT=11,WET=LIT+4,SR=WET+4,RR=SR+2,BOUNDS=RR+4,RAIN=BOUNDS+4,OPEN=RAIN+2,FRAMES=OPEN+2,META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
@@ -66,7 +66,10 @@ final class ShoreProbe {
             frame.puddles=new PuddleMap.Snapshot();
             frame.puddles.radius=1;
         }
-        View.writeShadows(view.position(Frame.SHADOW_OFFSET),67,100);
+        // Preserve the wide-shadow rain pair. Narrow shadows keep the
+        // direct light in the two-sample diffuse pass.
+        if(f>=OPEN)view.putInt(Frame.FLAGS_OFFSET,(view.getInt(Frame.FLAGS_OFFSET)&~0x7ff)|2|(2<<8));
+        View.writeShadows(view.position(Frame.SHADOW_OFFSET),f>=OPEN?4:67,100);
         view.position(Frame.HEADER);
         boolean changed=water.map.begin(eye.x,eye.y,eye.z);
         if(changed)WaterChecks.patch(water.map,false,false);
@@ -124,11 +127,13 @@ final class ShoreProbe {
             }
             lights.write(view);
             lights.append(view);
-            require((view.getInt(Frame.VIEW_BYTES-8)!=0)==(count==8),"Shore light count");
+            require((view.getInt(Frame.VIEW_BYTES-8)!=0)==(count==8 && f<OPEN),"Shore direct light routing "+f);
             require(LightingWork.dense(view)==(f==RR || f==RR+1),"Shore light density");
         }
         tiles.plan(view,frame.gpu.maxStorage);
         int flags=view.getInt(Frame.FLAGS_OFFSET);
+        require(Kernels.openDiffuseRr(view,flags,Kernels.diffuseRr(view,flags))==(f>=OPEN),
+                "Open RR shader selection "+f);
         int expected=f<2 || f>=LIT?NativeTiles.AIR_PRIMARY:f==2?NativeTiles.SEED:NativeTiles.REUSE;
         require((flags&expected)!=0 && ((flags&NativeTiles.SHORE)!=0)==(f!=2 && !submerged(f)),"Shore routing "+f);
         if(submerged(f))require(Kernels.diffuseNative(view,flags),"Expected integrated underwater path");

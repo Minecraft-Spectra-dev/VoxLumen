@@ -384,7 +384,7 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
-        if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+        if(!OPEN_SKY_RR && (mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
             // Only projected patches are non-opaque. Leave real ledges and
             // near geometry on the hardware's opaque traversal path.
             float t=rayQueryGetIntersectionTEXT(q,false);
@@ -473,7 +473,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
         uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
 #ifdef LOD_PATHS
-        if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+        if(!OPEN_SKY_RR && (mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
             if(!lodVisibleAir(p+d*t,true)) {
                 rayQueryConfirmIntersectionEXT(q);
                 heat=0.;
@@ -546,7 +546,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
 #ifdef LOD_PATHS
     // Both source faces and projected patches have flat attributes.
-    if((mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
+    if(!OPEN_SKY_RR && (mask&32u)!=0u && (scene.objects[id].z&0x80000000u)!=0u) {
         uvec4 entry=scene.objects[id];
         Vertices verts=Vertices(entry.xy);
         uint base=quadBase(entry,rayQueryGetIntersectionGeometryIndexEXT(q,true),prim);

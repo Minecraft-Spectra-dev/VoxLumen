@@ -20,7 +20,7 @@ final class Kernels implements AutoCloseable {
     private final WaterPass.Programs water;
     final LightingWork lighting;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private final long orbitalTrace, traceRr, indirectRr, shoreRr, indirectNative, shoreNative, airNative, traceNative;
+    private final long orbitalTrace, traceRr, indirectRr, indirectOpen, shoreRr, indirectNative, shoreNative, airNative, traceNative;
     private boolean noiseReady;
 
     Kernels(Gpu gpu) {
@@ -73,6 +73,13 @@ final class Kernels implements AutoCloseable {
         torch = gpu.pipeline(layout, "torch");
         lodMesh = gpu.pipeline(layout, "lod_mesh");
         indirectRr = gpu.pipeline(layout, "indirect_rr");
+        try {
+            specialized = gpu.pipeline(layout, "indirect_open");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("Open-sky RR pipeline unavailable, using the regular RR shader", ex);
+            specialized = 0;
+        }
+        indirectOpen = specialized;
         shoreRr = gpu.pipeline(layout, "shore_rr");
         indirectNative = gpu.pipeline(layout, "indirect_native");
         shoreNative = gpu.pipeline(layout, "shore_native");
@@ -689,6 +696,16 @@ final class Kernels implements AutoCloseable {
         return integratedRr && !orbital && (effects & (DistantTerrain.ENABLED | DistantTerrain.RAY_MESH)) == 0;
     }
 
+    // The shader specializes the existing filter, sample count and shadow
+    // budget. Neither camera height nor biome identifies an open sky. Check
+    // the actual occlusion and far terrain inputs on every frame.
+    static boolean openDiffuseRr(java.nio.ByteBuffer view, int flags, boolean integratedRr) {
+        float radius = view.getFloat(Frame.SHADOW_OFFSET);
+        return opticalRr(integratedRr, view.getFloat(Frame.ORBIT + 12) != 0, view.getInt(Frame.EFFECTS))
+                && (flags & 0x7ff) == (2 << 8 | 2) && radius > 0 && radius <= .0046f
+                && view.getFloat(SkyOcclusion.INDEX) == 0 && view.getInt(Frame.HEIGHTS + 12) == 0;
+    }
+
     private void paths(VkCommandBuffer cmd, long pipeline, Images images, boolean queued) {
         if (!queued) {
             dispatch(cmd, pipeline, images.input.width(), images.input.height());
@@ -780,7 +797,8 @@ final class Kernels implements AutoCloseable {
         int flags = view.getInt(Frame.FLAGS_OFFSET);
         boolean integratedRr = diffuseRr(view, flags);
         boolean integratedNative = diffuseNative(view, flags);
-        long indirectProgram = images.gi.program(layout, view, integratedRr ? indirectRr : integratedNative ? indirectNative : indirect);
+        boolean open = indirectOpen != 0 && openDiffuseRr(view, flags, integratedRr);
+        long indirectProgram = images.gi.program(layout, view, open ? indirectOpen : integratedRr ? indirectRr : integratedNative ? indirectNative : indirect);
         // A failed lazy compilation must also use ordinary primary flags and temporal filtering.
         int effects = view.getInt(Frame.EFFECTS);
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
@@ -1000,6 +1018,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, local, null);
         vkDestroyPipeline(gpu.d, indirect, null);
         vkDestroyPipeline(gpu.d, indirectRr, null);
+        if (indirectOpen != 0) vkDestroyPipeline(gpu.d, indirectOpen, null);
         vkDestroyPipeline(gpu.d, orbitalTrace, null);
         if (traceRr != 0) vkDestroyPipeline(gpu.d, traceRr, null);
         vkDestroyPipeline(gpu.d, trace, null);

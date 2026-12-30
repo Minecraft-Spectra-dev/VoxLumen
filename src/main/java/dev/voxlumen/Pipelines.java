@@ -22,7 +22,7 @@ import static org.lwjgl.vulkan.VK12.*;
  */
 public final class Pipelines {
     // Stable fingerprint order. The compiler schedules by module size.
-    static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "indirect_rr", "indirect_native", "local", "resolve", "exposure", "precipitation",
+    static final List<String> PROGRAMS = List.of("coverage", "refresh", "indirect", "indirect_rr", "indirect_native", "indirect_open", "local", "resolve", "exposure", "precipitation",
             "glare_source", "glare", "reflection_light",
             "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
             "upscale", "clouds", "volumetric", "volume_sites", "volume_light", "atmosphere", "wind", "water_light", "water_contact", "water_step", "water_wake", "water_normals",

@@ -31,10 +31,10 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     if(power<.00002) return vec3(0);
     // Stratify the face rather than choosing a new point emitter each frame. Only the
     // fractional visibility is sampled. Unblocked faces have no sampling noise.
-    bool filtering=temporal && ((scene.mode.z&255u)!=0u || progressiveRendering());
+    bool filtering=temporal && (filterQuality()!=0u || progressiveRendering());
     uint blur=shadowBudget();
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
-            : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
+            : (filterQuality()==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
     float spread=scene.shadow.y;
     vec2 phase=filtering && blur!=0u ? lightPhase(pixel+uint(face)*101u) : vec2(0);
     float total=0;
@@ -94,7 +94,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
             first=int(((h>>16u)+cycle*11u)&31u);
             if(progressiveRendering())first=int(((h>>16u)+scene.mode.x*1265u)&2047u);
             taps=progressiveRendering()?2048:32;
-        } else if(!temporal && (scene.mode.z&255u)!=0u && scene.lightCount>8 && d2>16) {
+        } else if(!temporal && filterQuality()!=0u && scene.lightCount>8 && d2>16) {
             taps=min(taps,3);
         }
         int samples=single?1:taps;
@@ -210,7 +210,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
         uint h=sampleHash(pixel);
         phase=fract(float(h&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
     }
-    bool temporal=filtered && (gather || (scene.mode.z&255u)!=0u || progressiveRendering());
+    bool temporal=filtered && (gather || filterQuality()!=0u || progressiveRendering());
 #if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
     // Test consecutive emitters first. Walking the surviving bits low
     // to high preserves both the exact list order and sample identities.

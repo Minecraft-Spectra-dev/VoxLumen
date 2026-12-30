@@ -122,6 +122,14 @@ float skySaturation() { return 1.+scene.skyGain; }
 float airDensity() { return 1.+scene.airGain; }
 float sunHalo() { return 1.+scene.opticsGain.x; }
 float nightBrightness() { return 1.+scene.opticsGain.y; }
+// Kernels.openDiffuseRr checks these invariants. Keep the same path
+// integrator, including the additional samples for dynamic receivers.
+#ifdef OPEN_RR
+const bool OPEN_SKY_RR=true;
+#else
+const bool OPEN_SKY_RR=false;
+#endif
+uint filterQuality() { return OPEN_SKY_RR?2u:scene.mode.z&255u; }
 #if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
 bool progressiveRendering() { return false; }
 #else
@@ -149,7 +157,7 @@ bool reachesSky(vec3 p,vec3 d,float limit) {
 #ifdef INTEGRATED_NATIVE
     return true; // Kernels only selects this variant without a sky occlusion grid.
 #endif
-    if(scene.environmentGain.w==0.)return true;
+    if(OPEN_SKY_RR || scene.environmentGain.w==0.)return true;
     uint start=uint(scene.environmentGain.w)-1u;
     vec4 grid=uintBitsToFloat(scene.objects[start]);
     vec3 origin=grid.xyz+p;
@@ -337,6 +345,7 @@ vec3 shadowRGB(float code) {
 }
 // Radius is continuous. Only the number of rays is discrete.
 uint shadowBudget() {
+    if(OPEN_SKY_RR)return 1u;
     return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;
 }
 bool inEnd() { return scene.orbit.w<0.; }

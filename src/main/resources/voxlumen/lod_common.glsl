@@ -2,7 +2,7 @@
 // opaque layer, when present, may use a different texel grid.
 const uint DH_MATERIALS=1u, SG_COLOR=2u, SG_TRANSLUCENT=3u, SG_MATERIALS=4u;
 const uint LOD_MASK=32u;
-#if defined(TRACE_RR) || defined(INTEGRATED_NATIVE)
+#if defined(TRACE_RR) || defined(OPEN_RR) || defined(INTEGRATED_NATIVE)
 // These variants require the terrain provider to be absent.
 bool lodEnabled() { return false; }
 bool lodMaterials() { return false; }
