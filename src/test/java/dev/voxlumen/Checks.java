@@ -1561,6 +1561,25 @@ public final class Checks {
         }
     }
     private static void testBuildInfo() {
+        int base = 17, water = Geometry.GLASS | Geometry.WATER;
+        var mesh = ByteBuffer.allocate(base + 4 * Geometry.QUAD);
+        for (int i = 0; i < 4; i++) {
+            int m = base + i * Geometry.QUAD + 24;
+            mesh.putInt(m, water).putInt(m + 2 * Geometry.STRIDE, water);
+        }
+        check(ShadowCasters.prefix(mesh, base, 4, 0) == 0 && ShadowCasters.prefix(mesh, base, 4, 2) == 2,
+                "Only non-opaque water can be omitted from shadow queries");
+        for (int corner : new int[]{0, 2}) {
+            int m = base + 2 * Geometry.QUAD + 24 + corner * Geometry.STRIDE;
+            for (int material : new int[]{Geometry.GLASS, Geometry.GLASS | Geometry.ICE, Geometry.FIRE_VOLUME,
+                    water | 1 << Geometry.GLASS_COLOR, Geometry.GLASS | Geometry.SEALED | 17 << Geometry.GLASS_COLOR})
+                check(ShadowCasters.prefix(mesh.putInt(m, material), base, 4, 0) == 0, "Transparent shadow suffix");
+            for (int material : new int[]{0, Geometry.CUTOUT, Geometry.GLASS | 1 << Geometry.GLASS_COLOR,
+                    Geometry.GLASS | 17 << Geometry.GLASS_COLOR, Geometry.GLASS | Geometry.DYNAMIC,
+                    Geometry.FIRE_VOLUME | Geometry.GRASS_BASE | Geometry.GRASS_OVERLAY})
+                check(ShadowCasters.prefix(mesh.putInt(m, material), base, 4, 0) == 3, "Lost a caster or its ID");
+            mesh.putInt(m, water);
+        }
         try (var stack = MemoryStack.stackPush()) {
             long indices = 0x124000L, vertices = 0x288000L;
             for (int i = 0; i < 32; i++) {
@@ -2153,7 +2172,7 @@ public final class Checks {
             if (ray || name.equals("shadow_mark") || name.equals("reflection_order"))
                 check(offsets.contains(Frame.AO) && offsets.contains(Frame.VIEW_BYTES) && offsets.contains(Frame.HEADER)
                     && offsets.contains(Frame.MATERIALS) && offsets.contains(Frame.LIGHT_GRID)
-                    && offsets.contains(Frame.DISTANT), "Vertex or scene ABI " + offsets);
+                    && offsets.contains(Frame.DISTANT) && offsets.contains(Frame.SHADOWS), "Vertex or scene ABI " + offsets);
         }
     }
 }

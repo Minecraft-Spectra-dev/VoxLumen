@@ -376,7 +376,9 @@ uint shadowFlags(uint owner) {
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
     if(limit<2*BIAS)return vec3(1);
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
+    if(any(notEqual(scene.shadows.xy,uvec2(0))))
+        rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
+    else rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
     vec3 tint=vec3(1);
     while (rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
@@ -434,7 +436,9 @@ bool occludedMask(vec3 p,vec3 d,float limit,uint mask) {
 float solidDistance(vec3 p,vec3 d,float limit,uint mask) {
     if (limit<2*BIAS) return limit;
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
+    if(any(notEqual(scene.shadows.xy,uvec2(0))))
+        rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
+    else rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,mask,p,BIAS,d,limit);
     while (rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);

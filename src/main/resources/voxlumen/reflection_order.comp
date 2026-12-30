@@ -19,7 +19,7 @@ uint binOf(ShadowCells grid,vec3 p,vec3 n) {
 
 shared uint totals[64];
 void main() {
-    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
     ReflectionQueue queue=ReflectionQueue(reflections.address);
     if(reflections.combine==1u) {
         // A single workgroup scans all bins. Each lane owns 128 counters.

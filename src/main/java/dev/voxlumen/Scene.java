@@ -13,6 +13,7 @@ final class Scene implements AutoCloseable {
     private Config config;
     private final Gpu gpu;
     private final Arena arena;
+    private final ShadowCasters casters;
     private final Accel accel;
     private final IdentityHashMap<TerrainSection,Entry> resident = new IdentityHashMap<>();
     private final PriorityQueue<Candidate> pending = new PriorityQueue<>(Comparator.comparingDouble(Candidate::score).reversed());
@@ -25,10 +26,14 @@ final class Scene implements AutoCloseable {
     private final WaterPass water;
     private static final int UPLOAD_BUDGET = 6<<20;
     private record Candidate(TerrainSection section, Geometry.SectionLink mesh, Geometry.Terrain terrain, double score) {}
-    private record Upload(Entry entry, Accel.Build build) {}
+    private record Upload(Entry entry, Accel.Build build, Accel.Build shadow) {}
     private record Entry(long node, Geometry.SectionLink source, Arena.Slice slice, Accel.Structure blas,
-                         Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners,float radius) {
-        void free() { blas.close(); slice.release(); }
+                         Geometry.Terrain terrain,WaterMap.Tile water,int opaqueOwners,float radius,ShadowCasters.Mesh shadow) {
+        void free() {
+            if(shadow!=null)shadow.free();
+            blas.close();
+            slice.release();
+        }
     }
     Scene(Gpu gpu, Accel accel, Config config) {
         this.gpu=gpu;
@@ -36,6 +41,7 @@ final class Scene implements AutoCloseable {
         this.config=config;
         water=new WaterPass(gpu);
         arena=new Arena(gpu,config.memoryMiB());
+        casters=new ShadowCasters(gpu,accel);
     }
     private static double distance(TerrainSection section,Vec3 eye) {
         long node=section.vl$node();
@@ -84,7 +90,8 @@ final class Scene implements AutoCloseable {
                 // replacement already checked the section node. Keep the BLAS,
                 // water map and accumulated light when only the snapshot changed.
                 if(entry.terrain.sameRendering(desired))
-                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water,entry.opaqueOwners,entry.radius));
+                    resident.put(section,new Entry(entry.node,mesh,entry.slice,entry.blas,desired,entry.water,entry.opaqueOwners,
+                            entry.radius,entry.shadow));
                 else queue(section,mesh,desired,d);
             }
         }
@@ -139,7 +146,7 @@ final class Scene implements AutoCloseable {
         if(entry.water!=null)water.map.remove(entry.node);
         gpu.later(entry::free);
     }
-    private void stageTerrain(VkCommandBuffer cmd,Frame frame,Vec3 eye,MemoryStack s) {
+    private void stageTerrain(VkCommandBuffer cmd,Frame frame,Vec3 eye,MemoryStack s,boolean shadowIndex) {
         uploads.clear();
         if (buildList.isEmpty()) return;
         int size=0;
@@ -171,11 +178,12 @@ final class Scene implements AutoCloseable {
             if(!reuseWater && old!=null && old.water!=null)water.map.remove(old.node);
             var tile=reuseWater?old.water:water.map.insert(node,t.translucent());
             float radius=LightVisibility.radius(staging.mapped,offset,t.quads());
-            var entry=new Entry(node,c.mesh,slice,blas,t,tile,t.opaqueOwners(),radius);
+            var shadow=shadowIndex && tile!=null ? casters.prepare(s,staging.mapped,offset,t.quads(),t.opaque()) : null;
+            var entry=new Entry(node,c.mesh,slice,blas,t,tile,t.opaqueOwners(),radius,shadow==null?null:shadow.mesh());
             resident.put(c.section,entry);
             if(old!=null)gpu.later(old::free);
             tiles.reset();
-            uploads.add(new Upload(entry,build));
+            uploads.add(new Upload(entry,build,shadow==null?null:shadow.build()));
         }
     }
 
@@ -188,31 +196,42 @@ final class Scene implements AutoCloseable {
         int actors=geometry.worldQuads(), self=geometry.selfQuads(), hands=geometry.handQuads();
         int max=select(renderer,eye,Math.max(actors,Math.max(self,hands)),limit);
         int lodQuads=frame.distant.plan(frame.sceneUpload.mapped);
+        var header=frame.sceneUpload.mapped;
+        boolean shadowIndex=lodQuads==0 && (header.getInt(Frame.EFFECTS)&DistantTerrain.ENABLED)==0 &&
+                Kernels.diffuseRr(header,header.getInt(Frame.FLAGS_OFFSET));
         accel.ensureIndices(cmd,Math.max(max,lodQuads));
         // At most 32 section builds share this short-lived stack frame. Reuse the layouts
         // used by the size query instead of asking the driver to size each BLAS twice.
         try (var s=MemoryStack.stackPush()) {
-            stageTerrain(cmd,frame,eye,s);
+            stageTerrain(cmd,frame,eye,s,shadowIndex);
             int bytes=(actors+self+hands)*Geometry.QUAD;
             if (bytes>0) Gpu.copy(cmd,frame.dynamicUpload,0,frame.dynamic,0,bytes);
             int tail=frame.dynamicUpload.mapped.limit();
             if(tail<frame.dynamicUpload.bytes)
                 Gpu.copy(cmd,frame.dynamicUpload,tail,frame.dynamic,tail,frame.dynamicUpload.bytes-tail);
             Accel.uploadsReady(cmd);
-            for (var upload:uploads) upload.build.record(cmd,upload.entry.blas,upload.entry.slice.address());
+            for (var upload:uploads) {
+                long vertices=upload.entry.slice.address();
+                upload.build.record(cmd,upload.entry.blas,vertices);
+                if(upload.shadow!=null)upload.shadow.record(cmd,upload.entry.shadow.blas(),vertices);
+            }
         } finally {
             uploads.clear();
         }
         frame.sceneUpload.mapped.position(Frame.HEADER);
         torches.begin(view,limit);
         boolean rebuild=water.map.begin(eye.x,eye.y,eye.z);
+        if(shadowIndex && water.map.present() &&
+                view.forward().y<Math.abs(view.right().y*view.tanX())+Math.abs(view.up().y*view.tanY()))
+            casters.begin(frame);
         // Position subtraction is double precision, before conversion to the TLAS's float space.
         for (var entry:resident.values()) {
             int bx=SectionPos.x(entry.node)<<4, by=SectionPos.y(entry.node)<<4, bz=SectionPos.z(entry.node)<<4;
             if(frame.skyOcclusion!=null)frame.skyOcclusion.mark(frame.readySections,bx,by,bz);
             if(rebuild)water.map.add(entry.water,bx,by,bz);
             float x=(float)(bx-eye.x),y=(float)(by-eye.y),z=(float)(bz-eye.z);
-            frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,entry.opaqueOwners);
+            frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,
+                    entry.opaqueOwners,entry.shadow==null?entry.blas:entry.shadow.blas());
             lights.section(entry.terrain.lights(),x,y,z,frame.count()-1);
             if(view.medium()==CameraMedium.AIR && !entry.terrain.fireBounds().isEmpty())
                 torches.section(entry.terrain.fireBounds(),x,y,z,frame.count()-1);
@@ -271,6 +290,7 @@ final class Scene implements AutoCloseable {
         } else frame.visibility.skip();
         Accel.bottomReady(cmd);
         var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
+        casters.build(cmd,frame);
         Accel.topReady(cmd);
         return tlas;
     }
@@ -305,6 +325,7 @@ final class Scene implements AutoCloseable {
         resident.values().forEach(Entry::free);
         resident.clear();
         water.close();
+        casters.close();
         arena.close();
     }
 }

@@ -159,7 +159,7 @@ final class LightingWork implements AutoCloseable {
         reserve(Math.max(bytes, pairs == 0 ? 0 : (pairs + PLANES) * planeBytes));
         cellOffset = cells && scratch != null && scratch.bytes >= Math.min(bytes, MAX_BYTES) ? scratch.bytes - CELL_BYTES : 0;
         // The header is still host-owned until the command buffer is submitted.
-        if (cellOffset != 0) view.putLong(Frame.AO+8, scratch.address+cellOffset);
+        if (cellOffset != 0) view.putLong(Frame.SHADOWS+8, scratch.address+cellOffset);
         if (width > 0) {
             if (scratch == null || scratch.bytes < (pairs + PLANES) * planeBytes) pairs = 0;
             try (var s = MemoryStack.stackPush()) {

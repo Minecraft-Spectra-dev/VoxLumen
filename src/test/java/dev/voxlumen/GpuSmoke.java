@@ -300,8 +300,17 @@ public final class GpuSmoke {
                     build.record(cmd, blas, frame.dynamic.address);
                 }
                 int mask = (water && f >= WaterProbe.BODY_FIRST ? 1 | WaterPass.ACTOR_MASK : 1) | WaterPass.STATIC_MASK;
+                var caster = blas;
+                if (shore && f == ShoreProbe.RR + 1) {
+                    int count = ShadowCasters.prefix(frame.dynamicUpload.mapped, 0, quads, opaque);
+                    if (count != 3 || hands != 0) throw new AssertionError("Expected floor, wall and tinted pane");
+                    frame.beginCasters();
+                    var build = accel.new Build(s, false, count, opaque, false);
+                    caster = frame.hands.fit(build);
+                    build.record(cmd, caster, frame.dynamic.address);
+                }
                 frame.add(blas, frame.dynamic.address, opaque, mask, x, y, z,
-                        lighting ? LightingProbe.opaqueOwners(f) : -1);
+                        lighting ? LightingProbe.opaqueOwners(f) : -1, caster);
                 if (self > 0) {
                     long selfAddress = frame.dynamic.address + (long) quads * Geometry.QUAD;
                     var body = batch == null ? accel.rebuild(cmd, frame.self, false, self, selfAddress)
@@ -348,6 +357,7 @@ public final class GpuSmoke {
                 }
                 Accel.bottomReady(cmd);
                 var tlas = accel.rebuild(cmd, frame.tlas, true, frame.count(), frame.instances.address);
+                if (shore) frame.buildCasters(cmd, accel);
                 Accel.topReady(cmd);
                 boolean reset = f == 0 || emission || portal || vanillaWater || (denoise || nrd || gi || ao || stages || ice || exposure || atmosphere || storm || lightning || caustics || volumetric || heat || orbit || glare || integrated) && scene.getFloat(108) == 0;
                 if (progressive && f == ProgressiveProbe.FROZEN) {
@@ -364,7 +374,9 @@ public final class GpuSmoke {
                 } else if (progressive && f == ProgressiveProbe.RETURN) reset = true;
                 kernels.record(cmd, frame, tlas, textures, image, size, (f & 1) != 0, output.image, currentView, reset,
                         exposure ? ExposureProbe.time(f) : dof ? DofProbe.time(f) : nrd || gi || ao ? (f+1)*16_666_667L : System.nanoTime());
-                if (shore && (scene.getLong(Frame.AO + 8) != 0) != (f == ShoreProbe.RR + 1))
+                if (shore && (scene.getLong(Frame.SHADOWS) != 0) != (f == ShoreProbe.RR + 1))
+                    throw new AssertionError("Unexpected shadow TLAS on frame " + f);
+                if (shore && (scene.getLong(Frame.SHADOWS + 8) != 0) != (f == ShoreProbe.RR + 1))
                     throw new AssertionError("Unexpected shadow cell buffer on frame " + f);
                 int genCount = 0;
                 if (fg != null) {

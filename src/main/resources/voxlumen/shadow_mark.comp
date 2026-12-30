@@ -14,7 +14,7 @@ void note(vec3 pos,vec3 n) {
     uint cell=patchKey(pos,n);
     uint key=patchHash(cell);
     if(cell==~0u)return;
-    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
     if(atomicCompSwap(grid.lookup[key],0u,~0u)!=0u)return;
     uint slot=atomicAdd(grid.total,1u);
     if(slot>=65535u)return;

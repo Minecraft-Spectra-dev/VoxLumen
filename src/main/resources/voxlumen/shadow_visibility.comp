@@ -71,7 +71,7 @@ int classify(vec3 center,vec3 r,Emitter source) {
 
 shared uint alive[2],clear[2];
 void main() {
-    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
     uint slot=gl_WorkGroupID.x;
     uint key=grid.cells[slot].key;
     uint lane=gl_LocalInvocationIndex;

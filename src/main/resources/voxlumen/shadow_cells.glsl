@@ -33,7 +33,7 @@ uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask) {
     clearMask=uvec4(0u);
     uint key=patchKey(p,n);
     if(key==~0u)return uvec4(~0u);
-    ShadowCells grid=ShadowCells(floatBitsToUint(scene.ao.zw));
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
     uint index=grid.lookup[patchHash(key)]-1u;
     if(index>=65535u)return uvec4(~0u);
     ShadowCell cell=grid.cells[index];

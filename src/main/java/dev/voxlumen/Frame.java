@@ -23,7 +23,7 @@ final class Frame implements AutoCloseable {
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int MATERIALS=SPLASHES+444*4;
     static final int LIGHT_GRID=MATERIALS+Dynamic.TEXTURES*Long.BYTES, DISTANT=LIGHT_GRID+16, HEIGHTS=DISTANT+16;
-    static final int CURVE=HEIGHTS+16, LOD_SHIFT=CURVE+16, HEADER=LOD_SHIFT+16;
+    static final int CURVE=HEIGHTS+16, LOD_SHIFT=CURVE+16, SHADOWS=LOD_SHIFT+16, HEADER=SHADOWS+16;
     static final int SCENE_BYTES=HEADER+MAX_INSTANCES*16+Lightning.LIMIT*LightningPath.MAX_BYTES+
             PuddleMap.MAX_BYTES+SkyOcclusion.BYTES+LightGrid.MAX_BYTES+TorchCoverage.MAX_BYTES;
     SkyOcclusion skyOcclusion;
@@ -36,6 +36,9 @@ final class Frame implements AutoCloseable {
     final Gpu gpu;
     final Gpu.Buffer instances, sceneUpload, scene, dynamicUpload, dynamic;
     final Accel.Reusable actors, self, hands, tlas;
+    private final Accel.Reusable casterTlas;
+    private Gpu.Buffer casterInstances;
+    private boolean collectCasters, reduced;
     final LightVisibility visibility;
     final DistantMesh distant;
     final long set, coverageSet, distantSet, pool, timestamps;
@@ -63,6 +66,7 @@ final class Frame implements AutoCloseable {
         self=accel.new Reusable();
         hands=accel.new Reusable();
         tlas=accel.new Reusable();
+        casterTlas=accel.new Reusable();
         visibility=new LightVisibility(accel);
         distant=new DistantMesh(accel);
         try (var s=MemoryStack.stackPush()) {
@@ -95,6 +99,8 @@ final class Frame implements AutoCloseable {
         sceneUpload.mapped.putLong(HEIGHTS,0).putLong(HEIGHTS+8,0);
         sceneUpload.mapped.putLong(CURVE,0).putLong(CURVE+8,0);
         sceneUpload.mapped.putLong(LOD_SHIFT,0).putLong(LOD_SHIFT+8,0);
+        sceneUpload.mapped.putLong(SHADOWS,0).putLong(SHADOWS+8,0);
+        collectCasters=reduced=false;
         torchCount=0;
         finishOffline=false;
         water=null;
@@ -181,6 +187,22 @@ final class Frame implements AutoCloseable {
         add(blas,vertices,opaque,mask,x,y,z,-1); // No terrain metadata. Keep the conservative path.
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z,int opaqueOwners) {
+        add(blas,vertices,opaque,mask,x,y,z,opaqueOwners,blas);
+    }
+    void beginCasters() {
+        if (casterInstances==null) casterInstances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
+        casterInstances.mapped.clear();
+        collectCasters=true;
+    }
+    void buildCasters(VkCommandBuffer cmd,Accel accel) {
+        if (!reduced) return;
+        int count=casterInstances.mapped.position()/64;
+        var root=accel.rebuild(cmd,casterTlas,true,count,casterInstances.address);
+        // Like the shadow cell address this is part of the pending scene upload.
+        sceneUpload.mapped.putLong(SHADOWS,root.address);
+    }
+    void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z,int opaqueOwners,
+             Accel.Structure shadow) {
         int id=count();
         if (id>=MAX_INSTANCES || sceneUpload.mapped.position()!=HEADER+id*16)
             throw new IllegalStateException("Instance table overflow or misaligned header");
@@ -191,6 +213,12 @@ final class Frame implements AutoCloseable {
             opaqueOwners=0;
         }
         Accel.writeInstance(instances.mapped,id,mask,blas.address,x,y,z);
+        if (collectCasters) {
+            // Use the original custom index even after skipping an entire
+            // instance. Include moving actors, hands and the hidden avatar.
+            if (shadow!=blas) reduced=true;
+            if (shadow!=null) Accel.writeInstance(casterInstances.mapped,id,mask,shadow.address,x,y,z);
+        }
         sceneUpload.mapped.putLong(vertices).putInt(opaque).putInt(opaqueOwners);
     }
     public void close() {
@@ -198,6 +226,8 @@ final class Frame implements AutoCloseable {
         vkDestroyDescriptorPool(gpu.d,pool,null);
         tlas.close(); actors.close(); self.close(); hands.close(); distant.close();
         visibility.close();
+        casterTlas.close();
+        if (casterInstances!=null) casterInstances.close();
         if (heightStaging!=null) heightStaging.close();
         if (staging!=null) staging.close();
         if (actorIndices!=null) actorIndices.close();
