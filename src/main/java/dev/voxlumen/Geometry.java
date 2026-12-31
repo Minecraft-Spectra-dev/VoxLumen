@@ -13,6 +13,8 @@ import java.util.List;
 public final class Geometry {
     public static final int STRIDE = 28, QUAD = STRIDE * 4;
     public static final int CUTOUT = 1, GLASS = 2, WATER = 4, METAL = 8, DYNAMIC = 16, HAND = 32;
+    // Static cutouts have no hand. This bit is consumed by the ray candidate test.
+    static final int FRONT_ONLY=HAND;
     public static final int GRASS_BASE=64, GRASS_OVERLAY=128;
     static final int IDENTITY=0xe4; // Two bits per corner, in order 0, 1, 2, 3.
     public static final int EMISSION = 8, GLASS_COLOR = 24;
@@ -51,6 +53,8 @@ public final class Geometry {
     static final int LICHEN_INSTANCE=1<<29;
     // With no glass, fire kind or particle tag these bits identify portal sheets.
     static final int END_PORTAL=1<<27, NETHER_PORTAL=1<<28;
+    // In a bound position the two mutually exclusive block tags encode a third kind.
+    static final int PAIRED_INSTANCE=NETHER_PORTAL|LICHEN_INSTANCE;
     // On dynamic particles with no flame kind the same bits identify smoke
     // and lava droplets. LightCoordsUtil only uses the low byte of each half.
     static final int SMOKE=1<<27, SPARK=1<<28, PARTICLE_TAG=0x5a00;
@@ -157,10 +161,51 @@ public final class Geometry {
         if(pos>=0) return model;
         if((pos&WaterBoundary.JOIN)!=0)return WaterBoundary.material(model,pos);
         int level=(pos>>>24)&15;
-        if((pos&NETHER_PORTAL)!=0)model=CUTOUT|NETHER_PORTAL;
+        if((pos&PAIRED_INSTANCE)==PAIRED_INSTANCE)model|=FRONT_ONLY;
+        else if((pos&NETHER_PORTAL)!=0)model=CUTOUT|NETHER_PORTAL;
         else if((pos&LICHEN_INSTANCE)!=0)model=CUTOUT|LICHEN;
         if(level==0 && (model&(GLASS|FINISH))==0 && (model&FIRE_KIND)!=0) model&=~(31<<24);
         return (model&~(15<<EMISSION)) | (level<<EMISSION) | (level==0?0:BlockLights.cell(pos)<<12);
+    }
+    // Cross models submit separate front and back UVs on the very same plane.
+    // Pair instances, not shared models. Unpaired cards still need both sides.
+    static void pairCutouts(Layer layer) {
+        int[] faces=layer.faces(),materials=layer.materials(),links=null;
+        int count=faces.length/3;
+        if(count<2)return;
+        int buckets=Integer.highestOneBit(Math.min(count,4096));
+        for(int i=0;i<count;i++) {
+            int pos=faces[3*i],model=faces[3*i+2];
+            if((pos&PAIRED_INSTANCE)!=0 ||
+                    (materials[model]&(CUTOUT|GLASS|GRASS_BASE|GRASS_OVERLAY))!=CUTOUT)continue;
+            if(links==null)links=new int[buckets+count];
+            int bucket=(pos*0x9e3779b9)>>>Integer.numberOfLeadingZeros(buckets-1);
+            int link=bucket;
+            while(links[link]!=0) {
+                int j=links[link]-1;
+                if(faces[3*j]==pos && reverseCorners(layer,model,faces[3*j+2])) {
+                    faces[3*i]|=PAIRED_INSTANCE;
+                    faces[3*j]|=PAIRED_INSTANCE;
+                    links[link]=links[buckets+j];
+                    break;
+                }
+                link=buckets+j;
+            }
+            if((faces[3*i]&PAIRED_INSTANCE)==0) {
+                links[buckets+i]=links[bucket];
+                links[bucket]=i+1;
+            }
+        }
+    }
+    private static boolean reverseCorners(Layer layer,int a,int b) {
+        if(a==b)return false;
+        start: for(int offset=0;offset<4;offset++) {
+            for(int k=0;k<4;k++)for(int axis=0;axis<3;axis++)
+                if(Math.abs(layer.coordinate(a,k,axis)-layer.coordinate(b,(offset-k)&3,axis))>1e-5f)
+                    continue start;
+            return true;
+        }
+        return false;
     }
     // Both section encodings store four (block, sky) byte pairs at offset 12.
     // Only the sky component describes connectivity to the outside. Never

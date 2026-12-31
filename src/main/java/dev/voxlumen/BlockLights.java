@@ -117,6 +117,7 @@ public final class BlockLights {
             }
             light.include(layer,model);
         }
+        pairCutouts(layer);
     }
     public static List<Light> capture(SectionPos section,RenderSectionRegion region,SectionCompiler.Results results) {
         var blocks=scan(section,region);

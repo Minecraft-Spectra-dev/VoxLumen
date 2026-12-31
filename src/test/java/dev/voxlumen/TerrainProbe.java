@@ -77,6 +77,7 @@ final class TerrainProbe {
         checkLeafCulling();
         checkEmission();
         checkOpaqueOwners();
+        checkCutoutPairs();
         var fluid=vanilla(lamp("block/water_still")).models()[0];
         var atlas=new BlockSpriteIndex();
         atlas.add(0,0,.5f,1,"block/water_still");
@@ -142,6 +143,25 @@ final class TerrainProbe {
                 new int[]{-1,-1,-1},"block/glowstone",IDENTITY,0);
         require(bindLamp(covered,"glowstone").mask()==26,"Hidden faces are not lights");
         System.out.println("  Terrain PASS: vanilla + Indigo, 4 sides, reordered corners, biome tints, snow and exposed lamp faces");
+    }
+    private static void checkCutoutPairs() {
+        int a=position(1,2,3),b=position(2,2,3);
+        var cards=(PackedQuads)layer(new int[]{0,0,0,0,1},new int[]{a,b,a,b,a},
+                new int[]{-1,-1,-1,-1,-1},"block/poppy",IDENTITY,CUTOUT);
+        // Reuse the first model in a block with two same-facing copies, and
+        // rotate the starting vertex of its reversed partner in the first block.
+        cards.faces()[5]=cards.faces()[11]=0;
+        for(int k=0;k<4;k++)for(int axis=0;axis<3;axis++)
+            cards.corners()[(8+k)*6+axis]=cards.corners()[((1-k)&3)*6+axis];
+        var out=ByteBuffer.allocate(cards.count()*QUAD).order(ByteOrder.nativeOrder());
+        for(var mesh:List.<Layer>of(cards,vanilla(cards))) {
+            BlockLights.bind(null,mesh);
+            mesh.write(out.clear());
+            for(int i=0;i<mesh.count();i++)for(int k=0;k<4;k++) {
+                int material=out.getInt(i*QUAD+k*STRIDE+24);
+                require(material==(CUTOUT|((i==0 || i==2)?FRONT_ONLY:0)),"Cutout face pairing "+i);
+            }
+        }
     }
     private static void checkOpaqueOwners() {
         require(ownerBit(4095)==1<<27 && ownerBit(3)==ownerBit(4095) && ownerBit(21)==1<<31,

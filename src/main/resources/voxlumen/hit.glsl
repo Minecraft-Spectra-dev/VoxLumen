@@ -3,6 +3,7 @@ layout(set=0,binding=2) uniform texture2D images[64];
 layout(set=0,binding=3) uniform sampler pixelSampler;
 
 const uint CUTOUT=1u, GLASS=2u, WATER=4u, METAL=8u, DYNAMIC=16u, HAND=32u;
+const uint FRONT_ONLY=HAND; // Static cutouts with a matching back face.
 const uint WORLD_MASK=1u, HAND_MASK=2u, SELF_MASK=16u, SCENE_MASK=WORLD_MASK|SELF_MASK;
 const uint GRASS_PAIR=0xc0u;
 const uint PARTICLE=1u<<6, WATER_BODY=1u<<7, OVERLAY_MASK=31u<<12;
@@ -259,18 +260,18 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
 #endif
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
-    bool grate=(portal&~(3u<<24))==GRATE;
+    bool oneSided=(portal&~(3u<<24))==GRATE || (material&(DYNAMIC|FRONT_ONLY))==FRONT_ONLY;
 #if (defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)) && defined(LOD_DIFFUSE)
-    if((material&DYNAMIC)==0u && !pairedGrass(material) && !grate) {
+    if((material&DYNAMIC)==0u && !pairedGrass(material) && !oneSided) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
         return texel(0u,interpUv(x,y,z,bary),0).a*vertexCoverage(x)>=.28;
     }
 #endif
 #ifdef SHORE_RECEIVER
-    // Only a grate needs the winding test. Consume the positions before
+    // Consume the positions for the winding test before
     // loading UVs so both sets need not stay live during the shadow test.
-    if(!pairedGrass(material) && grate) {
+    if(!pairedGrass(material) && oneSided) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
         if(dot(cross(positionOf(y)-positionOf(x),positionOf(z)-positionOf(x)),ray)>=0.)return false;
@@ -288,9 +289,8 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
         return false;
 #endif
 #ifndef SHORE_RECEIVER
-    // A grate is a single outward-facing cutout shell. Testing its far
-    // face a second time would close most holes, including in shadows.
-    if(!grass && grate && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
+    // Testing both sides closes grate holes and overlays mirrored plant UVs.
+    if(!grass && oneSided && dot(cross(positionOf(b)-positionOf(a),positionOf(c)-positionOf(a)),ray)>=0.)
         return false;
 #endif
     vec2 uv=interpUv(a,b,c,bary);
@@ -565,6 +565,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.distance=limit;
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
+    if((hit.flags&DYNAMIC)==0u)hit.flags&=~FRONT_ONLY;
 #ifdef SHORE_RECEIVER
     // The integrated path uses both near hits only as diffuse receivers.
     // A real near hit always wins the LOD refinement. Retry the full path
