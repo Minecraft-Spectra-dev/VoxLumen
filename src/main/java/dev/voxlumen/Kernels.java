@@ -894,22 +894,28 @@ final class Kernels implements AutoCloseable {
             }
         }
         frame.mark(cmd, FrameStats.Stage.TRACE);
+        int localMode = view.getInt(Frame.VIEW_BYTES - 8);
+        boolean scatter = frame.water != null && frame.water.scatter();
         if (bounce) {
             try (var s = MemoryStack.stackPush()) {
                 long ao = images.debug == null ? 0 : images.debug.aoAddress();
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(ao));
             }
             paths(cmd, indirectProgram, images, reuse);
-            next(cmd);
+            // Open-sky RR writes noisy pixels and guides. With tile reuse
+            // excluded, water_volume reads neither output and writes only
+            // sea.paths. Both passes can share the barrier below.
+            boolean independent = open && (indirectProgram == indirectOpen || indirectProgram == indirectOpenDense);
+            if (!independent || !scatter || localMode != 0) next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);
-        if (view.getInt(Frame.VIEW_BYTES - 8) != 0) {
-            images.direct.bind(cmd, layout, view.getInt(Frame.VIEW_BYTES - 8) == 2);
+        if (localMode != 0) {
+            images.direct.bind(cmd, layout, localMode == 2);
             dispatch(cmd, local, (size.width() + 1) / 2, (size.height() + 1) / 2);
             next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.LOCAL);
-        if (frame.water != null && frame.water.scatter()) {
+        if (scatter) {
             // water_volume uses 16 lanes per path, four horizontal paths per workgroup.
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                     WaterPass.gridVolume(view) ? water.volumeGrid : water.volume);
