@@ -61,12 +61,23 @@ bool sampledEndPortal(vec3 point,vec3 from) {
     return false;
 }
 
-vec2 bounceSample(bool stratify,uvec2 p) {
+vec2 bounceSample(bool stratify,uvec2 p,bool scramble) {
     vec2 u=vec2(random01(),random01());
     if(stratify) {
         // Each 2x2 footprint visits all quadrants, each 4x4 all sixteen
         // strata. Keep per-pixel jitter within each cell and rotate over time.
-        uvec2 cell=((p&1u)<<1u)|(((p>>1u)^p.yx)&1u);
+        uvec2 q=p,shift=uvec2(0);
+        if(scramble) {
+            // Through water RR tracks the moving surface, so a screen-wide
+            // repeating 4x4 pattern survives on the refracted receiver.
+            // Permute each 2x2 quadrant ordering independently. The common
+            // low-bit shift keeps all sixteen cells distinct in the tile.
+            uint h=sampleHash((p.x>>2u)|((p.y>>2u)<<16u));
+            uint bits=h>>(((p.x&2u)+2u*(p.y&2u))*2u);
+            q=((bits&4u)==0u?p:p.yx)^uvec2(bits,bits>>1u);
+            shift=uvec2(h>>16u,h>>17u);
+        }
+        uvec2 cell=((q&1u)<<1u)|(((p>>1u)^q.yx^shift)&1u);
         if(scene.sky.w<.5) {
             // A distant lavafall can subtend a narrow strip of the hemisphere.
             // Multi-jitter the same sixteen rays: in addition to the 4x4 cells,
@@ -266,7 +277,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
                 direction=labReflection(hit,direction);
                 weight*=specular/probability;
             } else {
-                direction=bounceDirection(n,ordinal+31u*bounce,bounceSample(false,uvec2(0)));
+                direction=bounceDirection(n,ordinal+31u*bounce,bounceSample(false,uvec2(0),false));
                 direction=diffuseDirection(direction,hit.face);
                 weight*=diffuse/max(.0001,1.-probability);
             }
@@ -493,7 +504,7 @@ void traceIndirect() {
     // All paths at this pixel use the same jittered starting stratum.
     // Reuse it and restore exactly the seed after its two random draws.
     seed=(index*9781u)^0xa3c59ac3u;
-    vec2 startSample=bounceSample(quality!=0u,pos);
+    vec2 startSample=bounceSample(quality!=0u,pos,rrMode && medium==IN_WATER && !progressiveRendering());
     uint secondarySeed=seed;
     float distanceSum=0.,occlusion=0.;
 #ifdef RESTIR_GI
