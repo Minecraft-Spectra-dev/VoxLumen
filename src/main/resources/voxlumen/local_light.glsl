@@ -1,3 +1,4 @@
+#ifndef LIGHT_LIST_ONLY
 vec2 lightPhase(uint pixel) {
     uint h=sampleHash(pixel);
     vec2 turn=progressiveRendering()?pathPhase(scene.mode.x):vec2(.754877666,.569840296)*float(scene.mode.x&1023u);
@@ -72,6 +73,11 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
     float energy=emitter.w*max(0,1-d2/225);
     uint tag=light.tag;
     uint mask=tag&63u;
+#ifdef REFLECTION_GATHER
+    // The cell proof leaves every non-point source unresolved. Make that
+    // invariant explicit so the clear path does not inline area-light rays.
+    if(knownClear)mask=0u;
+#endif
     if(mask==0u) {
         float r=sqrt(max(d2,1e-8));
         vec3 dir=delta/r;
@@ -151,6 +157,7 @@ int chooseLight(vec3 p,vec3 n,uvec2 range,int begin,int end,inout float phase,ou
     scale=chosen<0 ? 0. : total/chosenWeight;
     return chosen;
 }
+#endif
 
 bool contributes(vec3 p,vec3 n,int id) {
     vec4 source=lightAt(id).centerPower;
@@ -162,6 +169,26 @@ bool contributes(vec3 p,vec3 n,int id) {
     return w>=.0001;
 }
 
+#if defined(LIGHT_LIST_ONLY) || (defined(SHADOW_CELLS) && !defined(LOD_DIFFUSE))
+// Keep the ordered indices for point lights and emitting block faces.
+uvec4 qualifiedLights(vec3 p,vec3 n,uvec2 range,uvec4 alive) {
+    int count=int(range.y);
+    uvec4 qualified=uvec4(0u);
+    for(int base=0;base<count;base+=32) {
+        uint pending=alive[base>>5] & (~0u>>(32-min(count-base,32)));
+        uint live=0u;
+        while(pending!=0u) {
+            int k=findLSB(pending);
+            pending&=pending-1u;
+            if(contributes(p,n,lightId(range,base+k)))live|=1u<<k;
+        }
+        qualified[base>>5]=live;
+    }
+    return qualified;
+}
+#endif
+
+#ifndef LIGHT_LIST_ONLY
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     if(scene.lightCount==0.) return vec3(0);
     uvec2 range=lightRange(p);
@@ -192,17 +219,7 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     // Nearby reflections rarely qualify for the same number of lights
     // in each word. Filter all 128 slots first so the lanes can continue
     // tracing across word boundaries, in the original summation order.
-    uvec4 qualified=uvec4(0u);
-    for(int base=0;base<count;base+=32) {
-        uint pending=alive[base>>5] & (~0u>>(32-min(count-base,32)));
-        uint live=0u;
-        while(pending!=0u) {
-            int k=findLSB(pending);
-            pending&=pending-1u;
-            if(contributes(p,n,lightId(range,base+k)))live|=1u<<k;
-        }
-        qualified[base>>5]=live;
-    }
+    uvec4 qualified=qualifiedLights(p,n,range,alive);
     while(any(notEqual(qualified,uvec4(0u)))) {
         int part=qualified.x!=0u?0:qualified.y!=0u?1:qualified.z!=0u?2:3;
         uint live=qualified[part];
@@ -263,3 +280,4 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
 vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered) {
     return localLight(p,n,pixel,filtered,SCENE_MASK);
 }
+#endif

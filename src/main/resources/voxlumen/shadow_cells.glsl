@@ -4,6 +4,10 @@
 struct ShadowCell { uvec2 liveA,liveB,clearA,clearB; uint key,start,count,pad; };
 layout(buffer_reference,std430,buffer_reference_align=16) buffer ShadowCells {
     uint x,y,z,total;
+    // Only the layered path uses these three fields. Keep the receiver
+    // layout shared by all other optical pipelines unchanged.
+    uvec2 work;
+    uint pathLimit,beamSlots;
     uint lookup[262144];
     uint bins[8192];
     ShadowCell cells[];
@@ -40,4 +44,9 @@ uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask) {
     if(cell.key!=key || cell.start!=range.x || cell.count!=range.y)return uvec4(~0u);
     clearMask=uvec4(cell.clearA,cell.clearB);
     return uvec4(cell.liveA,cell.liveB);
+}
+
+
+uint reflectionIndex() {
+    return (gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationIndex;
 }

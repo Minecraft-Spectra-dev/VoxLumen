@@ -1,0 +1,44 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#include "shadow_cells.glsl"
+#define LIGHT_LIST_ONLY
+#include "local_light.glsl"
+#include "reflection_queue.glsl"
+#include "beam_queue.glsl"
+
+void main() {
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
+    uint i=reflectionIndex();
+    uint rows=min(queue.count,reflections.capacity);
+    if(i>=rows)return;
+    ReflectionSite site=queue.sites[i];
+    uvec2 range=lightRange(site.position);
+    uvec4 clear;
+    uvec4 live=coveredLights(site.position,site.normal,range,clear);
+    uvec4 qualified=qualifiedLights(site.position,site.normal,range,live);
+    uvec4 pending=qualified&~clear;
+    ivec4 pop=bitCount(pending);
+    uint count=uint(pop.x+pop.y+pop.z+pop.w);
+    BeamList beams=BeamList(grid.work);
+    uint first=count==0u?0u:atomicAdd(beams.count,count);
+    // A receiver only uses the list if all its lights fit. Write any prefix
+    // up to the limit so even that last partial batch has valid inputs.
+    uint limit=grid.beamSlots-rows;
+    // A beam now owns a lane, so the receivers do not need sorting.
+    // Reuse the order word for this receiver's contiguous interval.
+    queue.sites[i].order=first+count<=limit?first|(count<<23u):~0u;
+    beams.data[i]=qualified;
+    for(int base=0;base<int(range.y) && first<limit;base+=32) {
+        uint word=pending[base>>5];
+        while(word!=0u && first<limit) {
+            int j=base+findLSB(word);
+            word&=word-1u;
+            uint id=uint(lightId(range,j));
+            if((first&1023u)==0u)atomicAdd(beams.groupsX,1u);
+            beams.data[rows+first++].xy=uvec2(i,id|(uint(j)<<16u));
+        }
+    }
+}

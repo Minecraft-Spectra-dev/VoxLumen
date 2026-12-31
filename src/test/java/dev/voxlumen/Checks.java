@@ -1718,6 +1718,14 @@ public final class Checks {
     }
     private static void testLightGrid() {
         var input = new RenderSize(1281,721);
+        for (int sites : new int[]{1, 1281*721*3/2, (96<<20)/64}) {
+            int bytes = LayeredReflections.bytes(sites);
+            int paths = (bytes - LayeredReflections.HEADER) / LayeredReflections.PATH;
+            int slots = LayeredReflections.beamSlots(bytes);
+            check(bytes <= 128<<20 && paths > 0 && paths < 1<<21, "Bound mirror links and storage");
+            check(slots > sites && slots < 1<<23 && LayeredReflections.HEADER + 16*slots == bytes,
+                    "Reclaim mirror storage for unresolved light samples");
+        }
         int normal = LightingWork.reflectionBytes(input,true,false);
         check(LightingWork.reflectionBytes(input,true,true)-normal==64*(1281*721/2),
                 "Keep room for additional reflection sites on odd-sized inputs");
@@ -2134,7 +2142,8 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
-                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order", "scatter_cells",
+                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
+                    "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "scatter_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2171,7 +2180,8 @@ public final class Checks {
                 });
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
-            check(ray == Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch",
+            check(ray == Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "trace_mirror",
+                    "beam_light", "reflection_gather", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch",
                     "shadow_visibility", "indirect_cells", "reflection_cells", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local",
                     "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact")
                     .contains(name) && traceOp == ray, "Missing or misplaced hardware ray query in " + name);
@@ -2181,7 +2191,11 @@ public final class Checks {
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_native", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
-                case "trace_rr", "shore", "shore_rr", "shore_native", "shore_dense" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "mirror_links" -> Set.of(1, 4, 8);
+                case "beam_list" -> Set.of(1);
+                case "beam_light" -> Set.of(0, 1, 2, 3);
+                case "trace_mirror" -> Set.of(0, 1, 2, 3, 4, 9, 10, 11, 12);
+                case "trace_rr", "trace_layers", "shore", "shore_rr", "shore_native", "shore_dense" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary", "air_primary_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
@@ -2190,7 +2204,7 @@ public final class Checks {
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
-                case "reflection_light", "reflection_cells" -> Set.of(0, 1, 2, 3, 8);
+                case "reflection_light", "reflection_cells", "reflection_gather" -> Set.of(0, 1, 2, 3, 8);
                 case "shadow_bounds" -> Set.of();
                 case "shadow_mark" -> Set.of(1, 6, 13);
                 case "shadow_visibility" -> Set.of(1, 2, 3);
@@ -2224,11 +2238,12 @@ public final class Checks {
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
             if(name.startsWith("dof_") || name.equals("autofocus") || name.equals("upscale") || name.endsWith("_finish"))
                 check(offsets.contains(Frame.LENS),name+" lens offset");
-            if (Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "torch", "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid").contains(name))
+            if (Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "trace_mirror", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "torch", "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
-            if(name.equals("trace") || name.equals("trace_native") || name.equals("trace_orbit") || name.equals("trace_rr")) {
+            if(name.equals("trace") || name.equals("trace_native") || name.equals("trace_orbit") || name.equals("trace_rr") ||
+                    name.equals("trace_layers") || name.equals("trace_mirror")) {
                 check(offsets.contains(PuddleMap.META) && offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
                 check(offsets.contains(Frame.HIGH_CLOUD) && offsets.contains(Frame.HIGH_CLOUD+16) &&
                         offsets.contains(Frame.ORBIT) && offsets.contains(Frame.ORBIT+16),name+" orbit and cloud offsets");

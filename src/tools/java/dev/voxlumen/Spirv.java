@@ -42,6 +42,8 @@ public final class Spirv {
                     jobs.addFirst(new Shader("trace_native", source, "INTEGRATED_NATIVE"));
                     jobs.addFirst(new Shader("trace_orbit", source, "ORBITAL_SKY"));
                     jobs.addLast(new Shader("trace_rr", source, "TRACE_RR"));
+                    jobs.addLast(new Shader("trace_layers", source, "TRACE_LAYERS"));
+                    jobs.addLast(new Shader("trace_mirror", source, "TRACE_MIRROR"));
                 } else {
                     jobs.addLast(new Shader(name, source, null));
                     if (name.equals("air_primary"))
@@ -59,6 +61,8 @@ public final class Spirv {
                     if (name.equals("indirect") || name.equals("reflection_light"))
                         jobs.addLast(new Shader(name.equals("indirect") ? "indirect_cells" : "reflection_cells",
                                 source, "SHADOW_CELLS"));
+                    if (name.equals("reflection_light"))
+                        jobs.addLast(new Shader("reflection_gather", source, "REFLECTION_GATHER"));
                     if (name.equals("water_volume"))
                         jobs.addLast(new Shader("water_volume_grid", source, "WATER_VOLUME_GRID"));
                     if (name.equals("volumetric"))
@@ -95,7 +99,7 @@ public final class Spirv {
                     // Avoid expanding the same material and light queries at each call
                     // site. Leave these large modules for the device compiler to optimize.
                     int optimization = switch (shader.name) {
-                        case "trace", "trace_native", "trace_orbit", "trace_rr", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
+                        case "trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
                         default -> shaderc_optimization_level_performance;
                     };
                     shaderc_compile_options_set_optimization_level(options, optimization);

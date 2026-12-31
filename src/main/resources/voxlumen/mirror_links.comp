@@ -1,0 +1,56 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+#include "reflection_queue.glsl"
+#include "shadow_cells.glsl"
+#include "mirror_paths.glsl"
+layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
+layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
+
+void main() {
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
+    MirrorPaths rays=MirrorPaths(grid.work);
+    uint slot=reflectionIndex();
+    if(slot>=min(rays.count,grid.pathLimit))return;
+    uint tag=rays.paths[slot].link;
+    if((tag&MIRROR_LAST)==0u)return;
+    uint pixel=rays.paths[slot].pixel;
+    vec3 direct=rays.paths[slot].direct;
+    uint head=rays.paths[slot].receiver,tail=head;
+    uint flags=noisy.data[pixel].w;
+    uvec4 guide=guides.data[pixel];
+    // Each camera path owns its output pixel. Stitch the independent lists
+    // from last to first, the same order as the inline reflection stack.
+    for(;;) {
+        MirrorPath path=rays.paths[slot];
+        uint first=uint(path.direction.x);
+        if(first!=0u) {
+            if(tail==0u)head=first;
+            else queue.sites[tail-1u].previous|=first;
+            tail=uint(path.direction.y);
+        }
+        direct+=path.origin;
+        if((path.link&MIRROR_FIRST)!=0u) {
+            float dist=clamp(path.travel,0.,65000.);
+            if((tag&GUIDE_WATER)!=0u) {
+                uint light=noisy.data[pixel].y&65535u;
+                noisy.data[pixel].y=light|packHalf2x16(vec2(0.,(tag&GUIDE_BED)!=0u?-dist:dist));
+            } else guide.w=(guide.w&0xffff0000u)|packHalf2x16(vec2(dist,0.));
+        }
+        uint prev=path.link&PREVIOUS_RAY;
+        if(prev==0u)break;
+        slot=prev-1u;
+    }
+    if(head!=0u) {
+        queue.sites[head-1u].target=pixel+1u;
+        queue.sites[head-1u].direct=direct;
+        queue.sites[head-1u].flags=flags;
+    } else {
+        vec3 light=primaryRadiance(direct,flags);
+        guide.x=packHalf2x16(light.rg);
+        guide.y=(guide.y&0xffff0000u)|packHalf2x16(vec2(light.b,0.));
+    }
+    guides.data[pixel]=guide;
+}

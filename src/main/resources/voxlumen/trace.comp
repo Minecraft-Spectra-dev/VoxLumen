@@ -4,6 +4,9 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#if defined(TRACE_LAYERS) || defined(TRACE_MIRROR)
+#define TRACE_RR
+#endif
 #ifdef TRACE_RR
 #define INTEGRATED_RR
 #elif !defined(INTEGRATED_NATIVE)
@@ -41,6 +44,10 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "shadow.glsl"
 #include "local_light.glsl"
 #include "reflection_queue.glsl"
+#if defined(TRACE_LAYERS) || defined(TRACE_MIRROR)
+#include "mirror_paths.glsl"
+#include "shadow_cells.glsl"
+#endif
 #include "lightning.glsl"
 #ifdef ORBITAL_SKY
 vec3 stars(vec3 d);
@@ -139,6 +146,9 @@ struct MirrorRay {
 // Zero is the inline path. A full queue only changes where the remaining
 // receivers are shaded, never the number of reflections or shadow rays.
 uint reflectionHead=0u;
+#ifdef TRACE_MIRROR
+uint reflectionTail=0u;
+#endif
 uint reserveReflection(vec3 p) {
     if(reflections.capacity==0u || lightRange(p).y<8u)return 0u;
     ReflectionQueue queue=ReflectionQueue(reflections.address);
@@ -296,6 +306,9 @@ vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float e
             ReflectionQueue queue=ReflectionQueue(reflections.address);
             queue.sites[site-1u]=ReflectionSite(hit,reflectionHead,s.normal,0u,
                     primaryWeight*atten*diffuse,0u,vec3(0),0u);
+#ifdef TRACE_MIRROR
+            if(reflectionHead==0u)reflectionTail=site;
+#endif
             reflectionHead=site;
         }
         return accum+atten*color;
@@ -348,11 +361,38 @@ bool playerShadowReceiver(vec3 p) {
     return dot(delta,delta)<=radius*radius;
 }
 
+#ifdef TRACE_MIRROR
+void main() {
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
+    MirrorPaths rays=MirrorPaths(grid.work);
+    uint slot=reflectionIndex();
+    if(slot>=min(rays.count,grid.pathLimit))return;
+    MirrorPath path=rays.paths[slot];
+    if(noisy.data[path.pixel].w==RETRY_PRIMARY)return;
+    uint tag=path.link;
+    bool reactive=false;
+    float distance;
+    vec3 color=reflectedLight(path.origin,path.direction,path.weight,path.travel,path.eyeCos,
+            path.pixel,(tag>>RAY_MEDIUM)&3u,path.top,path.waterSky,(tag&MIRROR_WATER)!=0u,
+            (tag&MIRROR_WORLD)!=0u?WORLD_MASK:SCENE_MASK,path.minimum,(tag&MIRROR_WET)!=0u,reactive,distance);
+    // The inputs are dead. Reuse the first two vectors for the weighted
+    // return and the ends of the list. All queue indices fit exactly in FP32.
+    rays.paths[slot].origin=path.weight*color;
+    rays.paths[slot].travel=distance;
+    rays.paths[slot].direction.xy=vec2(reflectionHead,reflectionTail);
+}
+#else
 void main() {
     bool retry=(scene.mode.z&(AIR_PRIMARY|SHORE))!=0u;
     ivec2 pixel=ivec2(retry?queuedPixel():scheduledPixel());
     if (any(greaterThanEqual(pixel,ivec2(scene.dims.xy)))) return;
     uint index=addressOf(pixel);
+#ifdef TRACE_LAYERS
+    uint chain=0u;
+#elif defined(TRACE_RR)
+    // An indirect retry uses ordinary pixel coordinates, not the shore queue.
+    retry=retry || reflections.combine!=0u;
+#endif
     if(retry && noisy.data[index].w!=RETRY_PRIMARY)return;
     uvec4 pathOrigin=uvec4(0);
     vec3 origin=vec3(0),direction=rayDirection(pixel);
@@ -565,6 +605,9 @@ void main() {
         bool dynamicHit=(hit.flags&DYNAMIC)!=0u;
 #ifdef TRACE_RR
         uint pendingReceiver=0u;
+#ifdef TRACE_LAYERS
+        bool delayed=false;
+#endif
 #endif
         bool traceReflection;
         vec3 offset,specular,nearby=vec3(0);
@@ -660,7 +703,12 @@ void main() {
             if(defer) packed|=LOCAL_MASK;
             bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
             bool inlineLight=!defer && !gather && (dynamicHit || pathDepth<=1u);
-#ifdef TRACE_RR
+#ifdef TRACE_LAYERS
+            // A later optical overflow returns this pixel to the regular
+            // tracer. Reserve its dynamic receiver only once it cannot retry.
+            delayed=inlineLight;
+            inlineLight=false;
+#elif defined(TRACE_RR)
             // Dynamic receivers use the same unfiltered disk sequence as
             // reflections. A missing table or a full queue stays inline.
             if(inlineLight && dynamicHit && any(notEqual(scene.shadows.zw,uvec2(0)))) {
@@ -715,9 +763,31 @@ void main() {
             float reflectedMin=dielectric && !foreground?eps*.25:BIAS;
             float rDist;
             vec3 primaryWeight=weight*specular;
+#ifdef TRACE_LAYERS
+            ShadowCells grid=ShadowCells(scene.shadows.zw);
+            MirrorPaths rays=MirrorPaths(grid.work);
+            // A fire motion guide can need the first specular distance
+            // before packing guide.w. Let the original tracer arbitrate it.
+            bool fireMotion=fireGuide!=0u && (packed&SPEC_BIT)==0u;
+            uint slot=fireMotion?grid.pathLimit:atomicAdd(rays.count,1u);
+            if(slot>=grid.pathLimit) {
+                atomicExchange(rays.retryX,gl_NumWorkGroups.x);
+                atomicExchange(rays.retryY,gl_NumWorkGroups.y);
+                noisy.data[index].w=RETRY_PRIMARY;
+                return;
+            }
+            if((slot&1023u)==0u)atomicAdd(rays.groupsX,1u);
+            uint tag=chain|(medium<<RAY_MEDIUM)|(waterReflection?MIRROR_WATER:0u)|
+                    (dielectric && nearWater?MIRROR_WET:0u)|(rayMask==WORLD_MASK?MIRROR_WORLD:0u)|
+                    (segment==0?MIRROR_FIRST:0u);
+            rays.paths[slot]=MirrorPath(offset,travel,reflectedRay,reflectedMin,primaryWeight,
+                    eyeCos,top,waterSky,index,tag,vec3(0),0u);
+            chain=slot+1u;
+#else
             direct+=primaryWeight*reflectedLight(offset,reflectedRay,primaryWeight,travel,eyeCos,index,medium,top,waterSky,
                     waterReflection,rayMask,reflectedMin,dielectric && nearWater,reactive,rDist);
             if(segment==0)specHitDist=rDist;
+#endif
             if(dielectric)weight*=1.-specular.x;
         }
         if(dielectric) {
@@ -742,6 +812,12 @@ void main() {
             }
             continue;
         }
+#ifdef TRACE_LAYERS
+        if(delayed) {
+            pendingReceiver=reserveReflection(offset);
+            if(pendingReceiver==0u)nearby=localLight(offset,n,index,false,rayMask);
+        }
+#endif
 #ifdef TRACE_RR
         // Link this last so the original direct term is accumulated
         // before the chain of reflected contributions, including on metal.
@@ -766,6 +842,15 @@ void main() {
     }
     if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=waterPath;
     if (any(isnan(indirect)) || any(isinf(indirect))) indirect=vec3(0);
+#ifdef TRACE_LAYERS
+    if(chain!=0u) {
+        MirrorPaths rays=MirrorPaths(ShadowCells(scene.shadows.zw).work);
+        rays.paths[chain-1u].direct=direct;
+        rays.paths[chain-1u].receiver=reflectionHead;
+        rays.paths[chain-1u].link|=MIRROR_LAST|((waterSurface || wetGuide.x>0.)?GUIDE_WATER:0u)|
+                (rrBed?GUIDE_BED:0u);
+    } else
+#endif
     if(reflectionHead!=0u) {
         ReflectionQueue queue=ReflectionQueue(reflections.address);
         queue.sites[reflectionHead-1u].target=index+1u;
@@ -804,3 +889,4 @@ void main() {
     // The noisy buffer has no history yet, so its age channel can carry visibility.
     noisy.data[index]=encodeSample(Sample(clamp(indirect,vec3(0),vec3(16)),comparison,depth,packed));
 }
+#endif

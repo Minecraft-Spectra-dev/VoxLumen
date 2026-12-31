@@ -8,14 +8,16 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Bounded device-local scratch. The individual passes always have an inline path. */
 final class LightingWork implements AutoCloseable {
     private static final int MAX_BYTES = 64 << 20, MAX_LAYERED_BYTES = 96 << 20;
-    private static final int HEADER = 16, SITE_BYTES = 64;
-    // Header, 2^18 hash slots, 8192 reflection bins and at most 65535 records of 48 bytes.
+    private static final int HEADER = 16, CELL_HEADER = 32, SITE_BYTES = 64;
+    // The 32-byte header, 2^18 hash slots, 8192 reflection bins and
+    // at most 65535 records of 48 bytes leave 16 bytes unused.
     private static final int BIN_BYTES = 8192 * Integer.BYTES;
     private static final int CELL_BYTES = (4 << 20) + BIN_BYTES, TABLE_BYTES = (4 << 18) + BIN_BYTES;
     // Three vec4s per ray for the header and two 128-bit visibility masks.
     private static final int PLANES = 3, MAX_PAIRS = 64;
     private final Gpu gpu;
     private final long layout, reflectionLight, volumeSites, volumeLight;
+    final LayeredReflections layers;
     long shadowBounds;
     private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense, reflectionOrder, scatterCells;
     private int cellOffset;
@@ -30,6 +32,7 @@ final class LightingWork implements AutoCloseable {
         reflectionLight = gpu.pipeline(layout, "reflection_light");
         volumeSites = gpu.pipeline(layout, "volume_sites");
         volumeLight = gpu.pipeline(layout, "volume_light");
+        layers = new LayeredReflections(gpu, layout);
         try {
             scatterCells = gpu.pipeline(layout, "scatter_cells");
         } catch (RuntimeException ex) {
@@ -255,8 +258,8 @@ final class LightingWork implements AutoCloseable {
                 // One X group per 1024 receivers (16 groups of 64 threads).
                 vkCmdUpdateBuffer(cmd, scratch.handle, 0, s.ints(0, 16, 1, 0));
                 if (cellOffset != 0) {
-                    vkCmdUpdateBuffer(cmd, scratch.handle, cellOffset, s.ints(0, 2, 1, 0));
-                    vkCmdFillBuffer(cmd, scratch.handle, cellOffset+HEADER, TABLE_BYTES, 0);
+                    layers.initializeCells(cmd, s, scratch.handle, cellOffset);
+                    vkCmdFillBuffer(cmd, scratch.handle, cellOffset+CELL_HEADER, TABLE_BYTES, 0);
                 }
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
@@ -299,10 +302,11 @@ final class LightingWork implements AutoCloseable {
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints((int)ptr,(int)(ptr>>>32),capacity,0));
             }
             Kernels.next(cmd);
-            orderReflections(cmd);
+            if (!layers.active()) orderReflections(cmd);
             indirect = shadowIndirect;
         }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cellOffset != 0 ? shadowReflection : reflectionLight);
+        long program = cellOffset != 0 ? layers.lighting(cmd, scratch.handle, shadowReflection) : reflectionLight;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program);
         vkCmdDispatchIndirect(cmd, scratch.handle, 0);
         Kernels.next(cmd);
         try (var s = MemoryStack.stackPush()) {
@@ -314,6 +318,7 @@ final class LightingWork implements AutoCloseable {
     }
 
     @Override public void close() {
+        layers.close();
         if (scratch != null) scratch.close();
         if (scatterCells != 0) vkDestroyPipeline(gpu.d, scatterCells, null);
         if (reflectionOrder != 0) vkDestroyPipeline(gpu.d, reflectionOrder, null);

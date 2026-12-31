@@ -1,0 +1,31 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+#include "common.glsl"
+#include "hit.glsl"
+#include "shadow.glsl"
+#include "local_light.glsl"
+#include "reflection_queue.glsl"
+#include "shadow_cells.glsl"
+#include "beam_queue.glsl"
+
+void main() {
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
+    BeamList beams=BeamList(grid.work);
+    uint slot=reflectionIndex();
+    uint base=min(queue.count,reflections.capacity);
+    if(slot>=min(beams.count,grid.beamSlots-base))return;
+    uint dst=base+slot;
+    uvec2 job=beams.data[dst].xy;
+    ReflectionSite site=queue.sites[job.x];
+    int id=int(job.y&65535u);
+    uint mask=(site.previous&WORLD_ONLY)!=0u?WORLD_MASK:SCENE_MASK;
+    vec3 light=illuminate(site.position,site.normal,id,uint(id)*1307u,false,mask);
+    // Keep the original list position. Neither sorting nor a repeated ID
+    // can change the order in which a receiver adds its lights.
+    beams.data[dst]=uvec4(floatBitsToUint(light),job.y>>16u);
+}

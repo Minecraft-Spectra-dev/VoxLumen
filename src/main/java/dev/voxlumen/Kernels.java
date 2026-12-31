@@ -805,7 +805,8 @@ final class Kernels implements AutoCloseable {
         int reflectionCapacity = lighting.prepare(cmd, frame, viewState);
         // The layered path depends on a successful shadow table allocation.
         int primary = LightingWork.primaryFlags(view, flags, frame.visibility.broad);
-        if (primary != flags) {
+        boolean layeredWater = primary != flags;
+        if (layeredWater) {
             flags = primary;
             view.putInt(Frame.FLAGS_OFFSET, flags);
         }
@@ -857,9 +858,12 @@ final class Kernels implements AutoCloseable {
                 next(cmd);
             }
         }
-        lighting.beginReflections(cmd, reflectionCapacity);
         boolean fastOptics = traceRr != 0 && opticalRr(integratedRr, orbital, effects);
-        paths(cmd, fastOptics ? traceRr : orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
+        boolean layered = lighting.layers.prepare(fastOptics && !split && !reuse && layeredWater,
+                reflectionCapacity);
+        lighting.beginReflections(cmd, reflectionCapacity);
+        if (layered) lighting.layers.trace(cmd, size, traceRr);
+        else paths(cmd, fastOptics ? traceRr : orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         if (reflectionCapacity > 0) {
             queueReady(cmd);
             indirectProgram = lighting.finishReflections(cmd,frame.visibility,size,reflectionCapacity,indirectProgram);
