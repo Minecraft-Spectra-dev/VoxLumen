@@ -220,27 +220,31 @@ final class Scene implements AutoCloseable {
         if(rebuild)water.map.finish();
         water.prepare(frame,eye,view.size(),seconds,config.water(),rebuild,water.map.present(),view.underWater(),events);
         water.clipBoats(frame,geometry.boats);
-        if (actors>0) {
-            // Amortize the coverage scan only in crowds with many local shadow rays.
-            boolean manyShadows=frame.sceneUpload.mapped.getInt(Frame.VIEW_BYTES-8)!=0 ||
-                    frame.sceneUpload.mapped.getFloat(Frame.VIEW_BYTES-4)>=12;
-            long indices=actors>=4096 && manyShadows
-                    ? kernels.classifyActors(cmd,frame,geometry.views(),actors) : 0;
-            var blas=accel.rebuild(cmd,frame.actors,false,actors,frame.dynamic.address,indices);
-            // Visible to world rays and the short actor-only waterline probes.
-            frame.add(blas,frame.dynamic.address,0,1|WaterPass.ACTOR_MASK,0,0,0);
-        }
-        if (self>0) {
-            long address=frame.dynamic.address+(long)actors*Geometry.QUAD;
-            var blas=accel.rebuild(cmd,frame.self,false,self,address);
-            // Excluded from primary world rays (mask 1), included in self reflections/shadows (mask 16)
-            // and short actor-only waterline/underwater probes (WaterPass.ACTOR_MASK = 4).
-            frame.add(blas,address,0,16|WaterPass.ACTOR_MASK,0,0,0);
-        }
-        if (hands>0) {
-            long address=frame.dynamic.address+(long)(actors+self)*Geometry.QUAD;
-            var blas=accel.rebuild(cmd,frame.hands,false,hands,address);
-            frame.add(blas,address,0,2,0,0,0);
+        try (var stack=MemoryStack.stackPush()) {
+            var batch=accel.new Batch(stack);
+            if (actors>0) {
+                // Amortize the coverage scan only in crowds with many local shadow rays.
+                boolean manyShadows=frame.sceneUpload.mapped.getInt(Frame.VIEW_BYTES-8)!=0 ||
+                        frame.sceneUpload.mapped.getFloat(Frame.VIEW_BYTES-4)>=12;
+                long indices=actors>=4096 && manyShadows
+                        ? kernels.classifyActors(cmd,frame,geometry.views(),actors) : 0;
+                var blas=batch.add(frame.actors,actors,frame.dynamic.address,indices);
+                // Visible to world rays and the short actor-only waterline probes.
+                frame.add(blas,frame.dynamic.address,0,1|WaterPass.ACTOR_MASK,0,0,0);
+            }
+            if (self>0) {
+                long address=frame.dynamic.address+(long)actors*Geometry.QUAD;
+                var blas=batch.add(frame.self,self,address,0);
+                // Excluded from primary world rays (mask 1), included in self reflections/shadows (mask 16)
+                // and short actor-only waterline/underwater probes (WaterPass.ACTOR_MASK = 4).
+                frame.add(blas,address,0,16|WaterPass.ACTOR_MASK,0,0,0);
+            }
+            if (hands>0) {
+                long address=frame.dynamic.address+(long)(actors+self)*Geometry.QUAD;
+                var blas=batch.add(frame.hands,hands,address,0);
+                frame.add(blas,address,0,2,0,0,0);
+            }
+            batch.record(cmd);
         }
         frame.worldQuads=actors;
         if (actors==0 && self==0 && water.sun()) {

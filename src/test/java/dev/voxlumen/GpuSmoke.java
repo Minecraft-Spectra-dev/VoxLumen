@@ -285,9 +285,13 @@ public final class GpuSmoke {
                 // Lighting includes transparent, opaque and particle actors on a
                 // white atlas. Exercise both index lists even on this small fixture.
                 Accel.Structure blas;
+                var batch = shore && (f & 1) == 0 ? accel.new Batch(s) : null;
                 // Classified actor lists share IDs from zero. Terrain with a fixed
                 // opaque prefix needs the regular BLAS and its original group offsets.
-                if ((lighting || emission) && opaque == 0) {
+                if (batch != null) {
+                    require(opaque == 0, "Shore batch requires unclassified geometry");
+                    blas = batch.add(frame.actors, quads, frame.dynamic.address, 0);
+                } else if ((lighting || emission) && opaque == 0) {
                     long indices = kernels.classifyActors(cmd, frame, textures, quads);
                     blas = accel.rebuild(cmd, frame.actors, false, quads, frame.dynamic.address, indices);
                 } else {
@@ -300,7 +304,8 @@ public final class GpuSmoke {
                         lighting ? LightingProbe.opaqueOwners(f) : -1);
                 if (self > 0) {
                     long selfAddress = frame.dynamic.address + (long) quads * Geometry.QUAD;
-                    var body = accel.rebuild(cmd, frame.self, false, self, selfAddress);
+                    var body = batch == null ? accel.rebuild(cmd, frame.self, false, self, selfAddress)
+                            : batch.add(frame.self, self, selfAddress, 0);
                     frame.add(body, selfAddress, 0, 16 | WaterPass.ACTOR_MASK, 0, 0, 0);
                 }
                 if (hands > 0) {
@@ -310,9 +315,11 @@ public final class GpuSmoke {
                     if (lighting && f == 39) frame.sceneUpload.mapped.putInt(Frame.VIEW_BYTES - 16, size.width() << 16)
                             .putInt(Frame.VIEW_BYTES - 12, size.height() << 16);
                     long handAddress = frame.dynamic.address + (long) (quads + self) * Geometry.QUAD;
-                    var hand = accel.rebuild(cmd, frame.hands, false, hands, handAddress);
+                    var hand = batch == null ? accel.rebuild(cmd, frame.hands, false, hands, handAddress)
+                            : batch.add(frame.hands, hands, handAddress, 0);
                     frame.add(hand, handAddress, 0, 2, 0, 0, 0);
                 }
+                if (batch != null) batch.record(cmd);
                 var scene = frame.sceneUpload.mapped;
                 // Probes may override the camera jitter and flags in the uploaded header.
                 if (image.isRayReconstruction()) scene.putInt(Frame.FLAGS_OFFSET, scene.getInt(Frame.FLAGS_OFFSET) | View.RR_MODE_BIT);

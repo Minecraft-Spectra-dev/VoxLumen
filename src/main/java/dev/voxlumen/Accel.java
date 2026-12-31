@@ -206,10 +206,49 @@ final class Accel implements AutoCloseable {
             if (classifiedIndices!=0)
                 Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
                         BUILD,VK_ACCESS_SHADER_READ_BIT|AS_READ);
-            Build b=new Build(s,top,count,0,classifiedIndices==0,classifiedIndices);
+            Build b=new Build(s,top,count,0,!top && classifiedIndices==0,classifiedIndices);
             var result=slot.fit(b);
             b.record(cmd,result,source);
             return result;
+        }
+    }
+    // Independent actor, body and hand BLAS builds can share a command.
+    // Reserve their complete scratch range before assigning any address.
+    final class Batch {
+        private final MemoryStack stack;
+        private final VkAccelerationStructureBuildGeometryInfoKHR.Buffer builds;
+        private final org.lwjgl.PointerBuffer ranges;
+        private long bytes;
+        private boolean classified;
+
+        Batch(MemoryStack stack) {
+            this.stack=stack;
+            builds=VkAccelerationStructureBuildGeometryInfoKHR.calloc(3,stack);
+            ranges=stack.mallocPointer(3);
+        }
+        Structure add(Reusable slot,int count,long source,long indices) {
+            classified|=indices!=0;
+            var build=new Build(stack,false,count,0,indices==0,indices);
+            var dst=slot.fit(build);
+            build.input(source);
+            var desc=build.descriptors.get(0).dstAccelerationStructure(dst.handle);
+            desc.scratchData().deviceAddress(bytes);
+            bytes+=align(Math.max(256,build.scratchBytes),gpu.scratchAlignment);
+            builds.put(desc);
+            ranges.put(build.ranges.address());
+            return dst;
+        }
+        void record(VkCommandBuffer cmd) {
+            if(builds.position()==0)return;
+            if(classified)Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
+                    BUILD,VK_ACCESS_SHADER_READ_BIT|AS_READ);
+            long base=scratch(cmd,bytes);
+            builds.flip();
+            for(int i=0;i<builds.limit();i++) {
+                var address=builds.get(i).scratchData();
+                address.deviceAddress(base+address.deviceAddress());
+            }
+            vkCmdBuildAccelerationStructuresKHR(cmd,builds,ranges.flip());
         }
     }
     static void writeInstance(ByteBuffer dst,int custom,int mask,long address,float x,float y,float z) {
