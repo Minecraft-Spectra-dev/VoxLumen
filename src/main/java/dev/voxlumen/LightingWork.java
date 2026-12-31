@@ -215,8 +215,9 @@ final class LightingWork implements AutoCloseable {
         if (cellOffset != 0) view.putLong(Frame.SHADOWS+8, scratch.address+cellOffset);
         if (width > 0) {
             if (scratch == null || scratch.bytes < (pairs + PLANES) * planeBytes) pairs = 0;
-            if (pairs > 0 && scatterCells != 0 && frame.replaySource == null &&
-                    (view.getInt(Frame.FLAGS_OFFSET) & View.RR_MODE_BIT) != 0 &&
+            boolean indexed = dense && view.getInt(Frame.LIGHT_GRID) != 0 && view.getFloat(Volumetrics.LIGHT+4)>0;
+            if (scatterCells != 0 && frame.replaySource == null &&
+                    (indexed || pairs > 0 && (view.getInt(Frame.FLAGS_OFFSET) & View.RR_MODE_BIT) != 0) &&
                     (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) == 0) {
                 int start = LightGrid.reserveScatter(view, frame.scene.bytes);
                 if (start != 0) try (var s = MemoryStack.stackPush()) {

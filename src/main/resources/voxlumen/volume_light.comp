@@ -21,7 +21,7 @@ void main() {
     uint slot=volumeSlot(column,scene.volumeGrid.x*scene.volumeGrid.y,pair);
     vec4 samplePoint=uintBitsToFloat(work.entries[slot]);
     Sources sources=Sources(uvec2(0),uvec2(0),0,1);
-    int phase=int(pair+xy.x+3u*xy.y);
+    int phase=emitterPhase(xy,pair);
     vec3 light=scatteredLocal(sources,samplePoint.xyz,uintBitsToFloat(header.xyz),
                               scene.air.z,vec3(samplePoint.w),phase)*.72;
     work.entries[slot]=uvec4(floatBitsToUint(light),0u);

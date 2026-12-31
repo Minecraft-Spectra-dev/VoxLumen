@@ -21,16 +21,23 @@ vec4 airAt(vec2 uv,float depth,bool sky) {
     float f=fract(grid.x);
     vec3 linear=max(vec3(0),1.-abs(vec3(-.5,.5,1.5)-f));
     vec3 w=mix(linear,.5*vec3(1.-f,1.,f),steer);
+    // Dense banks of emitters have interleaved visibility. Use a separable
+    // quadratic B-spline on the same endpoint guide, also on cached frames.
+    bool dense=scene.lightCount>=24. && scene.volumeLight.y>0.;
+    if(dense)w=vec3(.5*(1.-f)*(1.-f),.5+f*(1.-f),.5*f*f);
     vec4 result=vec4(0);
     float total=0.;
     for(int i=0;i<3;i++) {
         int x=clamp(int(grid.x)+i-1,0,size.x-1);
         float y=grid.y-.5+steer*slope*(float(i)-.5-f)-airOffset(x,stagger);
         int column=int(scene.volumeGrid.w)+x*stepXY.x;
-        for(int j=0;j<2;j++) {
-            int base=column+clamp(int(floor(y))+j,0,size.y-1)*stepXY.y;
+        int row=int(floor(y+(dense?.5:0.)));
+        for(int j=dense?-1:0;j<2;j++) {
+            int base=column+clamp(row+j,0,size.y-1)*stepXY.y;
             // Staggered columns fill the half-row gap, allowing a narrower tent.
-            float weight=w[i]*max(0.,1.-abs(fract(y)-float(j))*(1.+.78*stagger));
+            float dist=abs(y-float(row+j));
+            float weight=w[i]*(dense?(dist<.5?.75-dist*dist:.5*(1.5-dist)*(1.5-dist)):
+                                      max(0.,1.-dist*(1.+.78*stagger)));
             uvec2 top=clouds.pixels[base+count*stride];
             float stop=float(top.y>>24u)/255.;
             // Reject an earlier ceiling before it darkens a slit just below

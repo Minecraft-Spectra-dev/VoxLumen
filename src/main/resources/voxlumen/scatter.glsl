@@ -15,6 +15,20 @@ int scatterStride(int count) {
     return count<=budget?1:count<=2*budget?2:count<=4*budget?4:count<=8*budget?8:16;
 }
 
+// Rotate every group of four rays independently. Each 2x2 footprint
+// covers the four low phases and each 4x4 tile covers all sixteen.
+// The odd depth step visits every phase for every power-of-two stride.
+int emitterPhase(uvec2 xy,uint depth) {
+    uvec2 tile=xy>>2u;
+    uint seed=tile.x*0x9e3779b9u+tile.y*0x85ebca6bu;
+    seed=(seed^(seed>>16u))*0x7feb352du;
+    uint quad=((xy.x>>1u)&1u)+(xy.y&2u);
+    uint lane=((xy.x^xy.y)&1u)+2u*(xy.y&1u);
+    uint low=lane^((seed>>(2u*quad))&3u);
+    uint high=(quad+low*3u+(seed>>10u))&3u;
+    return int((low+4u*high+5u*depth)&15u);
+}
+
 // The two words cover the 64 entries in Frame.LIGHTS. Keep nearby lamps
 // (including the held light) on every step. Rotate the remaining lights
 // across depth and neighboring rays without a frame-dependent selection.
@@ -155,7 +169,7 @@ vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int ph
         bool held=owner==NO_OWNER && dot(light.centerPower.xyz,light.centerPower.xyz)<.1;
         // First-person sources are clamped inside the collision radius. Suppress
         // the artificial veil right at the lens without reducing surface light.
-        if(held)power*=.15+.85*smoothstep(.25,2.5,dist);
+        if(held)power*=.15+.85*smoothstep(.25,1.55,dist);
         vec3 visible=beamFilter(p,dir,dist-BIAS,owner,held?WORLD_MASK:SCENE_MASK);
         // The emitter subtends a finite solid angle close to the light. Broaden
         // the forward lobe there, where the direction to the center is unstable.

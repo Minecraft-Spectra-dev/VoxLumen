@@ -222,7 +222,7 @@ void main() {
                     if(uint(k/2)<pairs)nearby=uintBitsToFloat(work.entries[volumeSlot(column,stride,uint(k/2))].xyz);
                     else {
                         vec3 mid=pairCenter(d,t,ds,stop,last,axis,stepLength,celestial && previous.a<.02);
-                        nearby=scatteredLocal(sources,mid,d,g,vec3(density),k/2+int(xy.x+3u*xy.y))*.72;
+                        nearby=scatteredLocal(sources,mid,d,g,vec3(density),emitterPhase(xy,uint(k/2)))*.72;
                     }
                 }
                 other+=nearby;
