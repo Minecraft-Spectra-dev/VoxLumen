@@ -492,7 +492,19 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
             heat=0.;
             continue;
         }
+#if defined(TRACE_LAYERS) || defined(TRACE_MIRROR)
+        uint raw=candidateMaterial(id,group,prim);
+        // Mixed terrain still needs alpha tests. Only a free water face
+        // without boat clipping can commit before the material probe.
+        if((raw&~(255u<<12u))==(WATER|GLASS) && (scene.water.x&BOATS)==0u) {
+            rayQueryConfirmIntersectionEXT(q);
+            heat=0.;
+            continue;
+        }
+        if (acceptMaterial(raw,id,group,prim,
+#else
         if (acceptMaterial(candidateMaterial(id,group,prim),id,group,prim,
+#endif
                            rayQueryGetIntersectionBarycentricsEXT(q,false),false,primary,
                            p+d*t,d,t,candidate,fire)) {
             rayQueryConfirmIntersectionEXT(q);
@@ -574,6 +586,39 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     hit.relief=0.;
     hit.reliefSun=1.;
     hit.distance=limit;
+#if defined(TRACE_LAYERS) || defined(TRACE_MIRROR)
+    // These two paths have no material maps. Only skylight and baked
+    // shade are allowed on plain solids. Vanilla crests still need UVs.
+    uint surfaceFlags=a.material&~(0xfffu<<12u);
+    bool freeWater=(a.material&~(255u<<12u))==(WATER|GLASS) && (!primary || !vanillaWater() || hit.face.y<=.72);
+    if(freeWater || surfaceFlags==0u) {
+        hit.flags=freeWater?(GLASS|WATER):0u;
+        hit.skyAccess=cornerSky(a,b,c,weights);
+        hit.shade=freeWater?0.:dot(weights,vec3((uvec3(a.material,b.material,c.material)>>20u)&15u))*(1./15.);
+        hit.animated=false;
+        hit.owner=NO_OWNER;
+        hit.waterline=-1.;
+        vec4 tint=unpackUnorm4x8(a.color)*weights.x+unpackUnorm4x8(b.color)*weights.y+unpackUnorm4x8(c.color)*weights.z;
+        vec4 albedo=tint;
+        if(!freeWater) {
+            // Match the full path's projected footprint including the
+            // incoming cone through every preceding water interface.
+            float pixelWidth=2.*scene.upY.w*hit.distance/float(scene.dims.y);
+            float footprint=16.*pixelWidth;
+            if(travel>=0.) {
+                float cosine=clamp(eyeCos,.125,1.);
+                float rows=scene.oldForward.w>0. ? float(scene.dims.w) : float(scene.dims.y);
+                pixelWidth=2.*scene.upY.w*(travel+hit.distance)*cosine*sqrt(cosine)/rows;
+                footprint=16.*pixelWidth*inversesqrt(max(.05,-dot(d,hit.face)));
+            }
+            float lod=clamp(log2(max(.6,footprint)),0.,4.);
+            albedo*=texel(0u,interpUv(a,b,c,bc),lod);
+        }
+        hit.base=albedo.rgb*albedo.rgb;
+        hit.alpha=albedo.a;
+        return true;
+    }
+#endif
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
     if((hit.flags&DYNAMIC)==0u)hit.flags&=~FRONT_ONLY;
