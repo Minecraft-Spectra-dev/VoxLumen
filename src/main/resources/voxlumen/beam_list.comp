@@ -52,34 +52,33 @@ int rectangleTest(ShadowFaces faces,uvec4 list,vec3 p,vec3 d) {
     return result;
 }
 
-void main() {
+bool receiverLights(out uint i,out uint rows,out uvec2 range,out uvec4 qualified,out uvec4 pending,out uint count) {
     ReflectionQueue queue=ReflectionQueue(reflections.address);
     ShadowCells grid=ShadowCells(scene.shadows.zw);
     bool diffuse=reflections.combine==2u;
-    uint i,rows;
     vec3 p,n;
     if(diffuse) {
         uvec2 xy=gl_GlobalInvocationID.xy;
-        if(any(greaterThanEqual(xy,scene.dims.xy)))return;
+        if(any(greaterThanEqual(xy,scene.dims.xy)))return false;
         i=xy.y*scene.dims.x+xy.x;
         uvec4 origin=origins.data[i];
-        if((origin.w&(PATH_ACTIVE|PATH_DEFERRED|PATH_DYNAMIC))!=PATH_ACTIVE)return;
+        if((origin.w&(PATH_ACTIVE|PATH_DEFERRED|PATH_DYNAMIC))!=PATH_ACTIVE)return false;
         p=uintBitsToFloat(origin.xyz);
         n=normals.data[i].xyz;
         rows=scene.dims.x*scene.dims.y;
     } else {
         i=reflectionIndex();
         rows=min(queue.count,reflections.capacity);
-        if(i>=rows)return;
+        if(i>=rows)return false;
         p=queue.sites[i].position;
         n=queue.sites[i].normal;
     }
-    uvec2 range=lightRange(p);
+    range=lightRange(p);
     uvec4 clear;
     uint slot;
     uvec4 live=coveredLights(p,n,range,clear,slot);
-    uvec4 qualified=qualifiedLights(p,n,range,live);
-    uvec4 pending=qualified&~clear;
+    qualified=qualifiedLights(p,n,range,live);
+    pending=qualified&~clear;
     ShadowFaces faces=ShadowFaces(grid.work);
     if(slot<faces.rows) {
         for(int base=0;base<int(range.y);base+=32) {
@@ -99,13 +98,40 @@ void main() {
         }
     }
     ivec4 pop=bitCount(pending);
-    uint count=uint(pop.x+pop.y+pop.z+pop.w);
+    count=uint(pop.x+pop.y+pop.z+pop.w);
+    return true;
+}
+
+// Reserve one contiguous span per 8x8 workgroup. Local tickets change
+// the order of independent receivers only. Each one still walks its
+// lights in the same order, including at the buffer capacity boundary.
+shared uint groupCount,groupBase;
+void main() {
+    uint i,rows,count;
+    uint lane=gl_LocalInvocationIndex;
+    bool diffuse=reflections.combine==2u;
+    ReflectionQueue queue=ReflectionQueue(reflections.address);
+    ShadowCells grid=ShadowCells(scene.shadows.zw);
     BeamList beams=BeamList(grid.work);
-    uint first=0u;
-    if(count!=0u) {
-        if(diffuse)first=atomicAdd(beams.diffuseCount,count);
-        else first=atomicAdd(beams.count,count);
+    uvec2 range;
+    uvec4 qualified,pending;
+    bool alive=receiverLights(i,rows,range,qualified,pending,count);
+    // Empty lanes must reach every barrier, even on a partial edge tile.
+    if(!alive)count=0u;
+    if(lane==0u)groupCount=0u;
+    barrier();
+    uint offset=count!=0u?atomicAdd(groupCount,count):0u;
+    barrier();
+    if(lane==0u) {
+        groupBase=0u;
+        if(groupCount!=0u) {
+            if(diffuse)groupBase=atomicAdd(beams.diffuseCount,groupCount);
+            else groupBase=atomicAdd(beams.count,groupCount);
+        }
     }
+    barrier();
+    uint first=count==0u?0u:groupBase+offset;
+    if(!alive)return;
     // A receiver only uses the list if all its lights fit. Write any prefix
     // up to the limit so even that last partial batch has valid inputs.
     uint baseIndex=diffuse?pixelBeamOffset(rows):rows;
