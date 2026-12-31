@@ -29,6 +29,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.level.GameType;
 import org.joml.Matrix4f;
@@ -457,10 +458,15 @@ public final class Dynamic implements VertexConsumer {
         boolean body=!hands && (s.state() instanceof LivingEntityRenderState || s.state() instanceof BoatRenderState);
         int flags=CUTOUT | (body?WATER_BODY:0);
         if(!patch && riddenBoat!=null && s.state()==riddenBoat)flags|=RIDDEN_BOAT;
-        // Vanilla supplies full block light while burning. We skip that lightmap,
-        // so give the model a diffuse floor (0.22 in linear space) below the flames.
-        if (!hands && !patch && s.state() instanceof EntityRenderState entity && entity.displayFireAnimation)
-            flags|=3<<EMISSION;
+        if(!hands && !patch && s.state() instanceof EntityRenderState entity) {
+            // Burning entities keep a small diffuse floor below the flames.
+            int level=entity.displayFireAnimation ? 3 : 0;
+            // GlowSquidRenderer encodes the hurt fade in block light. Map full
+            // brightness to 8/15 emission to preserve the teal skin and markings.
+            if(entity.entityType!=null && entity.entityType==EntityTypes.GLOW_SQUID)
+                level=Math.max(level,(LightCoordsUtil.block(s.lightCoords())*8+7)/15);
+            flags|=level<<EMISSION;
+        }
         int slot=patch?WHITE:texture(s.renderType());
         begin(slot,flags,setup(s.renderType()).vl$useOverlay());
         pose.last().set(s.pose());
