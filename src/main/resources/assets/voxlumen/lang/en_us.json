@@ -43,6 +43,7 @@
   "voxlumen.reflex.off": "Off",
   "voxlumen.reflex.on": "On",
   "voxlumen.reflex.on_boost": "Boost",
+  "voxlumen.reflex.fsr": "Unavailable with FSR Frame Generation",
   "voxlumen.mode": "Preset",
   "voxlumen.mode.native": "Native",
   "voxlumen.mode.dlaa": "DLAA",

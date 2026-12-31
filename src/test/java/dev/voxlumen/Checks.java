@@ -1412,6 +1412,20 @@ public final class Checks {
                 check(!order.orderPresentFirst(), "Changing presentation paths clears the backlog");
             }
         }
+        for (var preference : Reflex.Mode.values()) {
+            var dlss = preference == Reflex.Mode.OFF ? Reflex.Mode.ON : preference;
+            check(preference.forGenerator(FrameGen.Backend.OFF) == preference, "Standalone Reflex preference");
+            check(preference.forGenerator(FrameGen.Backend.DLSS_FG) == dlss, "DLSS FG minimum Reflex mode");
+            check(preference.forGenerator(FrameGen.Backend.FSR_FG) == Reflex.Mode.OFF, "FSR FG excludes Reflex");
+            for (var fg : FrameGen.Backend.values()) {
+                var props = Config.defaults().properties();
+                props.setProperty("reflex", preference.name());
+                props.setProperty("frameGen", fg.name());
+                var config = Config.parse(props);
+                check(config.reflex() == preference && config.properties().getProperty("reflex").equals(preference.name()),
+                        "Keep the raw preference in presets and configuration");
+            }
+        }
         // Verify monotonic WSI IDs and the per-present interval used by Reflex
         check(Reflex.presentationId(0L, 3) == 0L, "No WSI id without a claimed Reflex frame");
         check(Reflex.presentationId(2L, 0) > Reflex.presentationId(1L, 3), "4x to 1x WSI ID order");

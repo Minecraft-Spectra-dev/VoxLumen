@@ -24,6 +24,8 @@ VoxLumen 是 Minecraft Java 版的 Fabric 客户端模组。它用 Vulkan 路径
 
 DLSS 和 DLAA 需要 NVIDIA RTX 显卡。开发版的厂商运行库按需下载，也可在游戏内从本地导入。已有的运行库会继续使用。
 
+DLSS 帧生成会自动开启 NVIDIA Reflex，可选「开启」或「增强」。FSR 帧生成期间 Reflex 不可用。关闭帧生成后恢复此前的 Reflex 设置。
+
 开发版的原生菜单和 Hyperion 共用十个分类。**光追与性能** 可分别调整间接光的光路深度和镜面反射次数。景深默认关闭，可在 **曝光与镜头** 中开启。
 
 开发版支持光追环境光遮蔽和 ReSTIR 光照重采样。Windows x64 可选 NRD 降噪，DLSS-RR 使用自己的降噪路径。

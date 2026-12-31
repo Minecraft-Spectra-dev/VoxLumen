@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.nio.file.Path;
@@ -36,8 +37,15 @@ abstract class HyperionPanelMixin implements HyperionPanel.Host {
 
     @ModifyExpressionValue(method = {"row", "bump"}, at = @At(value = "INVOKE",
             target = "Ldev/hyperion/client/VoxSchema$Field;choices()Ljava/util/List;"), require = 0)
-    private List<?> vl$availableVersions(List<?> choices) {
+    private List<?> vl$availableChoices(List<?> choices) {
         return vl$managesLibraries() ? vl$ui.choices(choices) : choices;
+    }
+
+    @ModifyArg(method = "state", at = @At(value = "INVOKE",
+            target = "Ldev/hyperion/client/VoxSchema$Field;selected(Ljava/lang/Object;Ljava/lang/Object;)Z"),
+            index = 0, require = 0)
+    private Object vl$effectiveSelection(Object value) {
+        return vl$managesLibraries() ? vl$ui.selectedValue(value) : value;
     }
 
     @Inject(method = "activate", at = @At("HEAD"), require = 0)

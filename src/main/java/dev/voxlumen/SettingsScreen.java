@@ -46,6 +46,7 @@ public final class SettingsScreen extends OptionsSubScreen {
     private CycleButton<Enum<?>> model;
     private CycleButton<FrameGen.Backend> generation;
     private CycleButton<Integer> multiplier;
+    private CycleButton<Reflex.Mode> reflex;
     private StringWidget estimate;
     private Button libraries;
     private List<RuntimeLibraries.Pack> missing;
@@ -237,6 +238,8 @@ public final class SettingsScreen extends OptionsSubScreen {
             boolean fsr = quality.generator() == FrameGen.Backend.FSR_FG;
             multiplier.setMessage(text(fsr ? "multiplier.fixed" : "multiplier.off"));
         }
+        reflex.setValue(reflexMode());
+        reflex.active = Reflex.Mode.choices(quality.generator()).size() > 1;
         if (estimate != null) estimate.setMessage(estimate().copy().withColor(0xFFCCCCCC));
         missing = null;
         updateLibraries();
@@ -286,6 +289,15 @@ public final class SettingsScreen extends OptionsSubScreen {
 
     // One native cycle button follows the active backend. Keep the other choices in the
     // shared draft, including a saved FSR version while its provider is unavailable.
+    private Reflex.Mode reflexMode() {
+        return Reflex.Mode.parse(draft.getProperty("reflex")).forGenerator(quality.generator());
+    }
+
+    private record ReflexChoices(QualityDraft quality) implements AbstractCycleButton.ValueListSupplier<Reflex.Mode> {
+        @Override public List<Reflex.Mode> getDefaultList() { return Reflex.Mode.choices(quality.generator()); }
+        @Override public List<Reflex.Mode> getSelectedList() { return getDefaultList(); }
+    }
+
     private static final class ModelChoices implements AbstractCycleButton.ValueListSupplier<Enum<?>> {
         Upscaler.Backend backend;
         String property;
@@ -391,11 +403,11 @@ public final class SettingsScreen extends OptionsSubScreen {
                         .withValues(2, 3, 4)
                         .create(0, 0, 150, 20, text("frameGenMultiplier"), (button, v) -> { quality.multiplier(v); changed(); });
                 pair(generation, multiplier);
-                var reflex = Reflex.Mode.parse(draft.getProperty("reflex"));
-                list.addBig(CycleButton.<Reflex.Mode>builder(
-                            m -> text("reflex." + m.name().toLowerCase(Locale.ROOT)), reflex)
-                        .withValues(Reflex.Mode.values())
-                        .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name())));
+                reflex = CycleButton.<Reflex.Mode>builder(m -> quality.generator() == FrameGen.Backend.FSR_FG
+                                ? text("reflex.fsr") : text("reflex." + m.name().toLowerCase(Locale.ROOT)), reflexMode())
+                        .withValues(new ReflexChoices(quality))
+                        .create(0, 0, 310, 20, text("reflex"), (button, v) -> draft.setProperty("reflex", v.name()));
+                list.addBig(reflex);
                 syncQuality();
             }
             case "performance" -> {

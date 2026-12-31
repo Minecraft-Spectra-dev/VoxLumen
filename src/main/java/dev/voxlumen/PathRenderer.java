@@ -39,6 +39,7 @@ public final class PathRenderer implements AutoCloseable {
     private boolean captureFailed;
     private FrameGen.Session frameGen;
     private FrameGen.Backend lastFgRequest = FrameGen.Backend.OFF;
+    private boolean waitingForReflex;
     private long lastFgLibGen = -1L;
     private View previous;
     private double previousSeconds;
@@ -192,7 +193,8 @@ public final class PathRenderer implements AutoCloseable {
         // their captured frames through the swapchain.
         // Full-screen motion and depth guides cannot describe a tiled debug view.
         var requestedFg = direct || config.stageDebug() || offline ? FrameGen.Backend.OFF : config.frameGen();
-        boolean fgChanged = requestedFg != lastFgRequest
+        boolean needsReflex = requestedFg == FrameGen.Backend.DLSS_FG && !Reflex.isSupported();
+        boolean fgChanged = requestedFg != lastFgRequest || needsReflex != waitingForReflex
                 || (frameGen != null && !frameGen.asyncCompute && images != previousImages)
                 || (frameGen != null && (frameGen.width != width || frameGen.height != height
                     || frameGen.renderW != size.width() || frameGen.renderH != size.height()))
@@ -201,7 +203,10 @@ public final class PathRenderer implements AutoCloseable {
             retireFrameGen();
             lastFgRequest = requestedFg;
             lastFgLibGen = libGen;
-            if (requestedFg != FrameGen.Backend.OFF) {
+            waitingForReflex = needsReflex;
+            if (needsReflex) {
+                Config.LOG.warn("DLSS Frame Generation requires NVIDIA Reflex, rendering without frame generation");
+            } else if (requestedFg != FrameGen.Backend.OFF) {
                 try {
                     frameGen = new FrameGen.Session(gpu, requestedFg, width, height,
                             size.width(), size.height(), VK_FORMAT_R8G8B8A8_UNORM);
@@ -380,6 +385,7 @@ public final class PathRenderer implements AutoCloseable {
         if (still != null) return "Paused (offline)";
         if (config.stageDebug()) return "Paused (stage debug)";
         if (lastFgRequest == FrameGen.Backend.OFF) return "Off (Flashback)";
+        if (waitingForReflex) return "Off (NVIDIA Reflex unavailable)";
         if (frameGen == null || !frameGen.available()) return config.frameGen().label + " (unavailable)";
         int mult = Math.min(config.frameGenMultiplier(), frameGen.maxMultiFrame + 1);
         return frameGen.backend.label + " " + mult + "x";

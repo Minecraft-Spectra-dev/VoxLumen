@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
+import java.util.List;
 import java.util.Locale;
 import static org.lwjgl.vulkan.NVLowLatency2.*;
 import static org.lwjgl.vulkan.VK12.*;
@@ -23,12 +24,29 @@ public final class Reflex {
     public enum Mode {
         OFF("Off"),
         ON("On"),
-        ON_BOOST("On + Boost");
+        ON_BOOST("Boost");
 
+        private static final List<Mode> ALL = List.of(values());
+        private static final List<Mode> DLSS = List.of(ON, ON_BOOST);
+        private static final List<Mode> FSR = List.of(OFF);
         final String label;
 
         Mode(String label) {
             this.label = label;
+        }
+
+        static List<Mode> choices(FrameGen.Backend generator) {
+            return switch (generator) {
+                case OFF -> ALL;
+                case DLSS_FG -> DLSS;
+                case FSR_FG -> FSR;
+            };
+        }
+
+        // Config retains the user's independent preference across FG changes.
+        Mode forGenerator(FrameGen.Backend generator) {
+            var modes = choices(generator);
+            return modes.contains(this) ? this : modes.getFirst();
         }
 
         public static Mode parse(String s) {
@@ -200,7 +218,11 @@ public final class Reflex {
     }
 
     /** Called before input sampling and simulation. Explicit FPS caps retain the full driver wait. */
-    public static void onFrameStart(Mode mode, int framerateLimit, int fgOutputMultiplier) {
+    public static void onFrameStart(Mode preference, int framerateLimit, int fgOutputMultiplier) {
+        // Use the live session. Menus, missing libraries, offline rendering and
+        // failed sessions can all leave a configured generator inactive.
+        var session = fgOutputMultiplier > 1 ? FrameGen.currentSession() : null;
+        Mode mode = session != null && session.available() ? preference.forGenerator(session.backend) : preference;
         long semToWait = 0L;
         long valToWait = 0L;
         VkDevice devToWait = null;
@@ -240,7 +262,7 @@ public final class Reflex {
         // Do not hold either lock across a host wait. FG may have additional presentations
         // pending for the previous simulation frame on the independent presentation queue.
         if (semToWait != 0L && devToWait != null) {
-            var fg = intervalUs == 0 && fgOutputMultiplier > 1 ? FrameGen.currentSession() : null;
+            var fg = intervalUs == 0 ? session : null;
             if (fg == null || !fg.waitForInput(devToWait, semToWait, valToWait, SLEEP_TIMEOUT_NS)) {
                 int result = FrameGen.Session.waitTimeline(devToWait, semToWait, valToWait,
                         SLEEP_TIMEOUT_NS + intervalUs * 1000L);

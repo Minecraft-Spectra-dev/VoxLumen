@@ -29,10 +29,13 @@ public final class HyperionPanel {
     private final Field rowField, part, tab;
     private final Object algorithmField, presetField, generatorField, multiplierField;
     private Object glowField, reliefStyleField, reliefDepthField;
-    private Object dlssField, rrField, fsrField;
+    private Object dlssField, rrField, fsrField, reflexField;
     private final Map<Object, FsrVersion> versions = new IdentityHashMap<>();
+    private final Map<Object, Reflex.Mode> reflexModes = new IdentityHashMap<>();
     private List<?> allVersions = List.of(), installedVersions = List.of();
+    private List<?> allReflex = List.of(), availableReflex = List.of();
     private Upscaler.Backend modelBackend;
+    private FrameGen.Backend displayedGenerator;
     private Method rebuild;
     private boolean resetting;
     private final Method preview, apply;
@@ -114,6 +117,7 @@ public final class HyperionPanel {
                 case "fsrVersion" -> fsrField = entry;
                 case "frameGen" -> gen = entry;
                 case "frameGenMultiplier" -> mult = entry;
+                case "reflex" -> reflexField = entry;
                 case "effects.oreGlow" -> glowField = entry;
                 case "parallaxMode" -> reliefStyleField = entry;
                 case "parallaxDepth" -> reliefDepthField = entry;
@@ -135,8 +139,15 @@ public final class HyperionPanel {
                 if (method(choice.getClass(), "value").invoke(choice) instanceof FsrVersion version)
                     versions.put(choice, version);
             }
-            rebuild = method(type, "rebuild");
         }
+        if (reflexField != null) {
+            allReflex = (List<?>)method(reflexField.getClass(), "choices").invoke(reflexField);
+            for (var choice : allReflex) {
+                if (method(choice.getClass(), "value").invoke(choice) instanceof Reflex.Mode mode)
+                    reflexModes.put(choice, mode);
+            }
+        }
+        if (fsrField != null || reflexField != null) rebuild = method(type, "rebuild");
     }
 
     /** The schema supplies a neutral fallback. Use the active method's name inside a live panel. */
@@ -281,10 +292,19 @@ public final class HyperionPanel {
     }
 
     public List<?> choices(List<?> choices) {
+        if (choices == allReflex && !availableReflex.isEmpty()) return availableReflex;
         return choices == allVersions && !installedVersions.isEmpty() ? installedVersions : choices;
     }
 
+    // Highlight the effective mode without writing a forced value into the
+    // host's draft, which is also used for preset export and dirty checks.
+    public Object selectedValue(Object value) {
+        return value instanceof Reflex.Mode mode ? mode.forGenerator(selection.generator()) : value;
+    }
+
     public boolean locked(Object field) {
+        if (!resetting && field != null && field == reflexField && selection.generator() == FrameGen.Backend.FSR_FG)
+            return true;
         if (!resetting && field != null && (hiddenModel(field) || field == fsrField && installedVersions.size() < 2)) return true;
         // Keep inactive material values in the draft and let a full tab reset restore both modes.
         if (!resetting && field != null && draft.get("materialMode") instanceof Config.MaterialMode mode) {
@@ -339,11 +359,15 @@ public final class HyperionPanel {
         generation = currentGeneration;
         missing = selection.missing();
         caption = SettingsScreen.libraryLabel(missing).getString();
-        // Hyperion materializes the controls once per tab. Rebuild only when the model
-        // row changes, and keep keyboard cycling on the same choices as the visible row.
+        // Hyperion materializes the controls once per tab. Keep keyboard
+        // cycling on the same choices as the visible model and Reflex rows.
         if (rebuild != null && (modelBackend != selection.algorithm()
+                || displayedGenerator != selection.generator()
                 || librariesChanged && selection.algorithm() == Upscaler.Backend.FSR)) {
             modelBackend = selection.algorithm();
+            displayedGenerator = selection.generator();
+            var modes = Reflex.Mode.choices(displayedGenerator);
+            availableReflex = allReflex.stream().filter(c -> reflexModes.containsKey(c) && modes.contains(reflexModes.get(c))).toList();
             if (modelBackend == Upscaler.Backend.FSR) {
                 var available = List.of(FsrVersion.choices());
                 installedVersions = allVersions.stream().filter(c -> available.contains(versions.get(c))).toList();

@@ -351,7 +351,7 @@ public final class ArchiveVerifier {
                         "model", "dlss_preset.auto", "dlss_preset.j", "dlss_preset.k", "dlss_preset.l", "dlss_preset.m",
                         "dlss_preset.d", "dlss_preset.e", "dlss_preset.f", "fsr_version.auto", "fsr_version.fsr_2_3",
                         "fsr_version.fsr_3_1", "fsr_version.fsr_4_0", "fsr_version.fsr_4_1",
-                        "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost",
+                        "frameGen.off", "frameGen.dlss_fg", "frameGen.fsr_fg", "reflex.off", "reflex.on", "reflex.on_boost", "reflex.fsr",
                         "section.frameGen", "section.rayTracing", "estimate.label", "multiplier.fixedValue", "page.quality.short",
                         "mode.native_aa", "multiplier.off", "multiplier.fixed",
                         "preset.high", "preset.low", "preset.builtin", "preset.readOnly",

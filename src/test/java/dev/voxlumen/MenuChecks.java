@@ -378,6 +378,8 @@ public final class MenuChecks {
                 if (name.equals("dev/voxlumen/SettingsScreen")) return "dev/voxlumen/WidgetTestScreen";
                 if (name.equals("dev/voxlumen/SettingsScreen$ModelChoices"))
                     return "dev/voxlumen/WidgetTestScreen$ModelChoices";
+                if (name.equals("dev/voxlumen/SettingsScreen$ReflexChoices"))
+                    return "dev/voxlumen/WidgetTestScreen$ReflexChoices";
                 if (name.equals("dev/voxlumen/SettingSlider")) return "dev/voxlumen/WidgetTestSlider";
                 if (name.equals("dev/voxlumen/LibraryPrompts")) return "dev/voxlumen/WidgetTestPrompts";
                 if (name.startsWith("dev/voxlumen/LibraryPrompts$"))
@@ -397,6 +399,7 @@ public final class MenuChecks {
         defineRemapped("/dev/voxlumen/LibraryPrompts$IoRunnable.class", names, false);
         Class<?> promptsClass = defineRemapped("/dev/voxlumen/LibraryPrompts.class", names, false);
         defineRemapped("/dev/voxlumen/SettingsScreen$ModelChoices.class", names, true);
+        defineRemapped("/dev/voxlumen/SettingsScreen$ReflexChoices.class", names, true);
         Class<?> settingsScreenClass = defineRemapped("/dev/voxlumen/SettingsScreen.class", names, true);
         var ctor = settingsScreenClass.getConstructor(Screen.class, Options.class);
         // Hyperion's VoxMenus.discover() requires this exact 4-argument declared constructor!
@@ -662,7 +665,9 @@ public final class MenuChecks {
                 require(root.closed && saved.reconstruction() == Reconstruction.values()[i], "apply mode " + i);
                 require((saved.upscaler() == Upscaler.Backend.NATIVE) == (saved.reconstruction() == Reconstruction.NATIVE),
                         "Method and preset must agree");
-                require(saved.frameGen() != original.frameGen() && saved.reflex() != original.reflex(), "frame gen and reflex");
+                require(saved.frameGen() != original.frameGen(), "Change frame generation");
+                require((saved.reflex() == original.reflex()) == (saved.frameGen() == FrameGen.Backend.FSR_FG),
+                        "Only FSR frame generation locks the Reflex preference");
                 require(saved.stageDebug() != original.stageDebug(), "Render stage debug toggle");
                 require(saved.effects().progressive() != original.effects().progressive(), "Offline rendering toggle");
                 require(saved.effects().offlineSamples() == 64 * (1 + Math.round(63*i/5.)), "Offline sample budget");
@@ -738,7 +743,7 @@ public final class MenuChecks {
                     case FSR -> model.value == saved.fsrVersion();
                 }, "reopen backend model");
                 require(((CycleButton) upscaling.get(3)).value == saved.frameGen(), "reopen frameGen");
-                require(((CycleButton) upscaling.get(5)).value == saved.reflex(), "reopen reflex");
+                require(((CycleButton) upscaling.get(5)).value == saved.reflex().forGenerator(saved.frameGen()), "reopen reflex");
                 var lighting = page(second, "shadows").list.controls;
                 var materials = page(second, "materials").list.controls;
                 var sky = page(second, "sky").list.controls;
@@ -987,6 +992,24 @@ public final class MenuChecks {
         require(algorithm.tooltip == null && preset.tooltip == null
                 && !((StringWidget)field(panel, "estimate")).text.isBlank(), "Keep the render size without descriptions");
         require(!mult.active && fg.value==FrameGen.Backend.OFF, "No multiplier when generation is disabled");
+        var reflex=(CycleButton)controls.get(5);
+        require(reflex.active && reflex.value==Reflex.Mode.OFF && Arrays.equals(reflex.values, Reflex.Mode.values()),
+                "Independent Reflex choices without frame generation");
+        fg.next();
+        require(reflex.active && reflex.value==Reflex.Mode.ON
+                && Arrays.asList(reflex.values).equals(List.of(Reflex.Mode.ON, Reflex.Mode.ON_BOOST)),
+                "DLSS requires Reflex without forcing Boost");
+        fg.next(); reflex.next();
+        require(!reflex.active && reflex.value==Reflex.Mode.OFF, "FSR frame generation disables Reflex");
+        fg.next();
+        require(reflex.active && reflex.value==Reflex.Mode.OFF, "Automatic activation preserves the original preference");
+        fg.next(); reflex.next();
+        require(reflex.value==Reflex.Mode.ON_BOOST, "Allow optional Boost during DLSS frame generation");
+        reflex.next();
+        require(reflex.value==Reflex.Mode.ON, "DLSS cycles back to On without passing Off");
+        reflex.next(); fg.next(); fg.next();
+        require(reflex.value==Reflex.Mode.ON_BOOST && reflex.active, "Restore explicit Boost after FSR");
+        reflex.next();
         fg.next(); mult.next(); mult.next();
         require(mult.active && mult.value.equals(4), "DLSS can select 4x");
         fg.next();

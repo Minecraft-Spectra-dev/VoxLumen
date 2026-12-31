@@ -43,6 +43,7 @@
   "voxlumen.reflex.off": "关闭",
   "voxlumen.reflex.on": "开启",
   "voxlumen.reflex.on_boost": "增强",
+  "voxlumen.reflex.fsr": "FSR 帧生成时不可用",
   "voxlumen.mode": "超分档位",
   "voxlumen.mode.native": "原生",
   "voxlumen.mode.dlaa": "DLAA",
