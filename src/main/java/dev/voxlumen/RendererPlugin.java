@@ -49,6 +49,13 @@ public final class RendererPlugin implements IMixinConfigPlugin {
     @Override public List<String> getMixins() {
         if (!mainConfig || (SODIUM && !SODIUM_ACTIVE)) return List.of();
         var mixins = new ArrayList<String>();
+        if (!SODIUM_ACTIVE && LOADER.getModContainer("fabric-renderer-indigo")
+                .filter(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("10.0.6+d014d2f6ed"))
+                .isPresent()) {
+            mixins.add("IndigoMeshMixin");
+            mixins.add("IndigoEditMixin");
+            mixins.add("IndigoEmitterMixin");
+        }
         if (SODIUM_ACTIVE && LOADER.isModLoaded("sgvulkanite")) {
             mixins.add("VulkaniteDepthMixin");
             mixins.add("sg.SgPipelineMixin");
