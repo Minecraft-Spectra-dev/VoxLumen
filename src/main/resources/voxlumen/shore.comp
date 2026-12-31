@@ -13,9 +13,14 @@
 #define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
-#ifdef INTEGRATED_RR
+#if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
 #define SHORE_RECEIVER
-#else
+#endif
+#ifdef INTEGRATED_NATIVE
+// The refresh route also traces the actual water surface, which is glass.
+bool firstInterface=false;
+#endif
+#ifndef SHORE_RECEIVER
 #define LAB_PBR
 #endif
 #define LOD_PATHS
@@ -111,7 +116,9 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
     if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);
     weight*=visibility;
     distantHaze(ray,0.,depth,direct,weight);
-#ifdef INTEGRATED_RR
+#ifdef INTEGRATED_NATIVE
+    const bool rr=false;
+#elif defined(INTEGRATED_RR)
     const bool rr=true;
 #else
     bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
@@ -256,7 +263,13 @@ void shadePixel(ivec2 pixel) {
         noisy.data[index].w=RETRY_PRIMARY;
         if(handPixel(pixel) || (guides.data[index].w&(WET_GUIDE|WATER_SURFACE))!=(WET_GUIDE|WATER_SURFACE))return;
         Surface hit;
+#ifdef INTEGRATED_NATIVE
+        firstInterface=true;
+#endif
         bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),cameraRange(),true,false,hit);
+#ifdef INTEGRATED_NATIVE
+        firstInterface=false;
+#endif
         if(needsFullTrace)return;
         found=lodCamera(pixel,vec3(0),ray,found,hit) || found;
         if(!found || !openSurface(hit))return;

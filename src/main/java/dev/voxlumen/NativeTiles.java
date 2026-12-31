@@ -94,11 +94,20 @@ final class NativeTiles {
         // Indirect dispatch emits batches of 32 within the guaranteed X limit.
         if((view.getInt(Frame.EFFECTS)&Frame.NO_ADAPTIVE)!=0 || w<=0 || h<=0 ||
                 (long)Math.ceilDiv(w,8)*Math.ceilDiv(h,8)>65535L*32 ||
-                view.getInt(MEDIUM)==CameraMedium.WATER.ordinal() ||
                 (flags&255)!=2 || view.getInt(Frame.PATH_DEPTH_OFFSET)<2 ||
                 (rr && !sr) || view.getInt(Lightning.COUNT)!=0 ||
                 16L*w*h+16+metadataBytes(w,h)>maxStorage) {
             reset();
+            view.putInt(Frame.FLAGS_OFFSET,flags);
+            return;
+        }
+        if(view.getInt(MEDIUM)==CameraMedium.WATER.ordinal()) {
+            reset();
+            // No temporal tile reuse underwater. The primary pass can still
+            // resolve ordinary submerged receivers and queue optical rays.
+            if(view.getFloat(VALID)>0 && view.getFloat(Frame.ORBIT+12)==0 &&
+                    (sr || (w==view.getInt(DIMENSIONS+8) && h==view.getInt(DIMENSIONS+12))) &&
+                    Kernels.diffuseNative(view,flags))flags|=AIR_PRIMARY;
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;
         }

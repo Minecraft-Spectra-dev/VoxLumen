@@ -14,7 +14,9 @@
 #define TRACE_FIRE
 #define TRACE_PORTALS
 #define CLIP_BOAT_INTERIORS
+#ifndef INTEGRATED_NATIVE
 #define LAB_PBR
+#endif
 #define LOD_PATHS
 #include "hit.glsl"
 #include "lod_common.glsl"
@@ -346,7 +348,11 @@ void main() {
     float throughPane=0.;
     float comparison=-1,irradiance=0;
     bool finished=false,nearWater=medium==IN_WATER;
+#ifdef INTEGRATED_NATIVE
+    const bool rrMode=false;
+#else
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
+#endif
     float specHitDist=0.,roughness=1.,rrReflectance=0.;
     // Split the first dielectric event into reflected and transmitted paths. This prevents
     // a low-probability sky reflection from flashing on and off across an entire water plane.

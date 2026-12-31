@@ -9,7 +9,7 @@
 
 #include "water.glsl"
 #define CLIP_BOAT_INTERIORS
-#ifndef INTEGRATED_RR
+#if !defined(INTEGRATED_RR) && !defined(INTEGRATED_NATIVE)
 #define LAB_PBR
 #endif
 #define LOD_PATHS
@@ -22,7 +22,7 @@ layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 #include "cache.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=8,std430) writeonly buffer LightGuides { uvec4 data[]; } guides;
-#ifndef INTEGRATED_RR
+#if !defined(INTEGRATED_RR) && !defined(INTEGRATED_NATIVE)
 layout(set=0,binding=5,std430) writeonly buffer Lobes { uvec4 data[]; } lobes;
 #endif
 layout(set=0,binding=13,std430) readonly buffer PathNormal { vec4 data[]; } normals;
@@ -84,7 +84,7 @@ vec2 bounceSample(bool stratify,uvec2 p) {
 // Cranley-Patterson rotation of a low-discrepancy sequence. Each pixel covers the hemisphere
 // progressively instead of re-rolling an unrelated direction every frame.
 vec3 bounceDirection(vec3 normal,uint ordinal,vec2 u) {
-#ifdef INTEGRATED_RR
+#if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
     // The ordinary path rounds the rotation before selecting its sequence.
     // Preserve that rounding when the progressive branch is folded out.
     precise vec2 phase=float(ordinal)*vec2(.754877666,.569840296);
@@ -123,8 +123,8 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     hitDistance=scene.forwardFar.w;
     blocker=hitDistance;
     vec3 light=vec3(0),weight=vec3(1);
-#ifdef INTEGRATED_RR
-    // Every RR path has just one secondary receiver. Continue through
+#if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
+    // Two segments allow a single diffuse receiver. Continue through
     // all interfaces first, then run the terrain and sun queries together.
     Surface hit;
     vec3 p,n;
@@ -228,7 +228,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
             continue;
         }
-#ifdef INTEGRATED_RR
+#if defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)
         solid=true;
         break;
     }
@@ -254,7 +254,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             exitant+=fill*range*diffuseDaylight(hit.skyAccess,n.y);
         }
         light+=weight*diffuse*exitant;
-#ifndef INTEGRATED_RR
+#if !defined(INTEGRATED_RR) && !defined(INTEGRATED_NATIVE)
         if (++bounce>=scene.mode.y) break;
         if (metal) {
             direction=labReflection(hit,direction);
@@ -277,24 +277,36 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
     return light;
 }
 
+// Distant lights do not disable native adaptive sampling in empty
+// sections. The fallback list is global and must remain conservative.
+bool noLocalLights(vec3 point) {
+#ifdef INTEGRATED_NATIVE
+    return scene.lightCount==0. || lightRange(point).y==0u;
+#else
+    return scene.lightCount==0.;
+#endif
+}
+
 bool samePlane(uvec2 base) {
     if(any(greaterThanEqual(base+1u,scene.dims.xy)))return false;
     uint first=base.y*scene.dims.x+base.x;
     uvec4 a=origins.data[first];
-    bool refractedWater=a.w==(PATH_ACTIVE|IN_WATER) && scene.lightCount==0. && !progressiveRendering();
+    bool refractedWater=a.w==(PATH_ACTIVE|IN_WATER) && !progressiveRendering();
     if((a.w&(PATH_ACTIVE|PATH_PLANAR))!=(PATH_ACTIVE|PATH_PLANAR) && !refractedWater)return false;
     vec4 receiver=normals.data[first];
     vec3 n=receiver.xyz;
     vec3 p=uintBitsToFloat(a.xyz);
     // Thin point-light shadows need the original receiver. Their direct
     // term shares this pass unless it has been deferred to local.comp.
-    if(scene.lightCount>0 && (a.w&PATH_DEFERRED)==0u && scene.shadow.z<.03)return false;
+    bool checkLight=scene.lightCount>0 && (refractedWater || ((a.w&PATH_DEFERRED)==0u && scene.shadow.z<.03));
+    if(checkLight && !noLocalLights(p))return false;
     float maxDist2=refractedWater ? max(.00390625,min(.09,dot(p,p)*2e-5)) : .0036;
     float maxPlane=refractedWater ? .002 : .0008;
     for(int k=1;k<4;k++) {
         uint other=first+uint(k&1)+uint(k>>1)*scene.dims.x;
         uvec4 b=origins.data[other];
         if(a.w!=b.w)return false;
+        if(checkLight && !noLocalLights(uintBitsToFloat(b.xyz)))return false;
         vec3 delta=uintBitsToFloat(b.xyz)-p;
         vec4 adjacent=normals.data[other];
         if(abs(adjacent.w-receiver.w)>.01 || dot(n,adjacent.xyz)<.9999 || abs(dot(n,delta))>maxPlane ||
@@ -310,6 +322,7 @@ bool hasPartner(uvec2 pos,uvec2 at,vec3 point,vec4 receiver,uint flags) {
     uint other=at.y*scene.dims.x+at.x;
     uvec4 origin=origins.data[other];
     if(origin.w!=flags)return false;
+    if(!noLocalLights(uintBitsToFloat(origin.xyz)))return false;
     vec4 adjacent=normals.data[other];
     vec3 n=receiver.xyz;
     if(abs(adjacent.w-receiver.w)>.01 || dot(n,adjacent.xyz)<.9999)return false;
@@ -352,16 +365,25 @@ void traceIndirect() {
     // exchange places within a complete 32x32 tile. Keep partial tiles linear.
     uvec2 pos=scheduledPixel();
     if(any(greaterThanEqual(pos&~7u,scene.dims.xy)))return;
+#ifdef INTEGRATED_NATIVE
+    const uint quality=2u, spp=1u;
+#else
     // Keep the configured number of directions for each accepted patch.
     // Never merge the high-sample preset or the first full-rate frames.
     uint quality=scene.mode.z&255u;
     uint spp=clamp((scene.mode.z>>8)&7u,1u,4u);
+#endif
     bool grouped=(scene.mode.z&CACHE_REUSE)!=0u && spp<=2u;
+#ifdef INTEGRATED_NATIVE
+    bool localAdaptive=scene.lightCount==0. || scene.lightGrid.x!=0u;
+#else
+    bool localAdaptive=scene.lightCount==0.;
+#endif
     bool motion=(scene.mode.z&(CACHE_TILES|CACHE_REUSE|CACHE_SEED))==CACHE_TILES &&
-            spp<=2u && scene.lightCount==0 && scene.sky.w>.5 &&
+            spp<=2u && localAdaptive && scene.sky.w>.5 &&
             scene.mode.w==IN_AIR && scene.eyeDeltaValid.w>0 && !stationaryCamera() && !progressiveRendering();
     bool submerged=!usesNrd() && scene.mode.w==IN_WATER && spp<=2u && scene.strikeCount==0u &&
-            scene.lightCount==0 && (scene.mode.z&CACHE_REUSE)==0u && adaptiveWater();
+            localAdaptive && (scene.mode.z&CACHE_REUSE)==0u && adaptiveWater();
     bool merged=false;
     uvec2 originPixel=pos;
     if(grouped) {
@@ -394,8 +416,9 @@ void traceIndirect() {
 
     vec4 receiver=normals.data[index];
     vec3 offset=uintBitsToFloat(origin.xyz), n=receiver.xyz;
-    if((submerged && (flags&~PATH_PLANAR)==(PATH_ACTIVE|IN_WATER)) ||
-            (motion && (flags&~PATH_RTAO)==(PATH_ACTIVE|PATH_PLANAR))) {
+    uint adaptiveFlags=flags&~PATH_DEFERRED;
+    if(((submerged && (adaptiveFlags&~PATH_PLANAR)==(PATH_ACTIVE|IN_WATER)) ||
+            (motion && (adaptiveFlags&~PATH_RTAO)==(PATH_ACTIVE|PATH_PLANAR))) && noLocalLights(offset)) {
         // The swizzle gives a complete workgroup the same low two bits.
         // Each 4x4 picks four anchors in distinct rows, columns and quads.
         uvec2 cell=(pos>>1u)&1u;
@@ -406,6 +429,9 @@ void traceIndirect() {
             // Never introduce a second copy of the same sample into the filter.
             // The primary albedo, depth, visibility and normal all stay per pixel.
             noisy.data[index].x=packHalf2x16(vec2(-1,0));
+            // Only a proven empty section can leave the illumination
+            // queue. local.comp must never add light to a missing sample.
+            if((flags&PATH_DEFERRED)!=0u)noisy.data[index].w&=~LOCAL_MASK;
             if(captureAO) DebugAO(capture.ao).data[index]=-1.;
             return;
         }
@@ -418,7 +444,9 @@ void traceIndirect() {
     bool dynamicHit=(flags&PATH_DYNAMIC)!=0u;
     bool defer=(flags&PATH_DEFERRED)!=0u;
     bool planar=(flags&PATH_PLANAR)!=0u;
-#ifdef INTEGRATED_RR
+#ifdef INTEGRATED_NATIVE
+    const bool rrMode=false;
+#elif defined(INTEGRATED_RR)
     bool rrMode=true;
 #else
     bool rrMode=(scene.mode.z&RR_MODE_BIT)!=0u;
@@ -521,7 +549,7 @@ void traceIndirect() {
         float distanceToImage=clamp(distanceSum/float(paths),.001,65000.);
         guides.data[index].w=packHalf2x16(vec2(-distanceToImage,alpha));
     }
-#ifndef INTEGRATED_RR
+#if !defined(INTEGRATED_RR) && !defined(INTEGRATED_NATIVE)
     if(usesNrd()) {
         lobes.data[index].y=floatBitsToUint(distanceSum/float(paths));
         if(glossy) {

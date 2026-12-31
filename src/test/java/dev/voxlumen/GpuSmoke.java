@@ -376,7 +376,7 @@ public final class GpuSmoke {
                     Gpu.copy(cmd, liquid.field(), WaterPass.PATH_OFFSET, shafts, 0, shafts.bytes);
                 if (pipelines) PipelineProbe.copy(cmd, image, readback, f);
                 if (labPbr || mirrors) Gpu.copy(cmd, image.samples, 0, relief, 0, relief.bytes);
-                if (shore && f >= ShoreProbe.RR) {
+                if (shore && (f >= ShoreProbe.RR || ShoreProbe.submerged(f))) {
                     Gpu.copy(cmd, image.samples, image.queueOffset, marks, 0, 16);
                     Gpu.copy(cmd, image.samples, image.shoreOffset, marks, 16, 16);
                 } else if (shore && f >= 3) Gpu.copy(cmd, image.samples, image.exposureOffset + 16, marks, 0, marks.bytes);

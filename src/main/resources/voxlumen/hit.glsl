@@ -260,7 +260,7 @@ bool acceptMaterial(uint material,uint id,uint group,uint prim,vec2 bary,bool sh
     if ((material&GLASS)!=0u) return !shadow;
     if ((material&CUTOUT)==0u) return true;
     bool grate=(portal&~(3u<<24))==GRATE;
-#if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
+#if (defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)) && defined(LOD_DIFFUSE)
     if((material&DYNAMIC)==0u && !pairedGrass(material) && !grate) {
         Vertex x,y,z;
         triangle(id,group,prim,x,y,z);
@@ -570,11 +570,22 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // A real near hit always wins the LOD refinement. Retry the full path
     // before any atlas, overlay or dielectric work on a rejected material.
     const uint complex=GLASS|LAVA|METAL|DYNAMIC|FINISH;
+#ifdef INTEGRATED_NATIVE
+    if(firstInterface) {
+        if((hit.flags&(GLASS|WATER))!=(GLASS|WATER)) {
+            needsFullTrace=true;
+            return false;
+        }
+    } else
+#endif
     if((hit.flags&complex)!=0u) {
         needsFullTrace=true;
         return false;
     }
     // Make the known-zero bits explicit for constant folding below.
+#ifdef INTEGRATED_NATIVE
+    if(!firstInterface)
+#endif
     hit.flags&=~complex;
 #else
     if((hit.flags&(GLASS|FINISH))==FINISH) {

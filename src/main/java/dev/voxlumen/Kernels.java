@@ -19,7 +19,7 @@ final class Kernels implements AutoCloseable {
     private final Gpu.Buffer emptyWater;
     private final WaterPass.Programs water;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private final long orbitalTrace, indirectRr, shoreRr;
+    private final long orbitalTrace, indirectRr, shoreRr, indirectNative, shoreNative, airNative, traceNative;
     private boolean noiseReady;
 
     Kernels(Gpu gpu) {
@@ -64,6 +64,10 @@ final class Kernels implements AutoCloseable {
         lodMesh = gpu.pipeline(layout, "lod_mesh");
         indirectRr = gpu.pipeline(layout, "indirect_rr");
         shoreRr = gpu.pipeline(layout, "shore_rr");
+        indirectNative = gpu.pipeline(layout, "indirect_native");
+        shoreNative = gpu.pipeline(layout, "shore_native");
+        airNative = gpu.pipeline(layout, "air_primary_native");
+        traceNative = gpu.pipeline(layout, "trace_native");
     }
 
     static long descriptorLayout(VkDevice d) {
@@ -648,12 +652,24 @@ final class Kernels implements AutoCloseable {
         vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
     }
 
-    // The RR paths can omit native scheduling, the sky grid and LabPBR only
-    // when the actual frame has none of them. Check dynamic texture slots too.
+    // Check the live material bindings, including textures owned by entities.
     static boolean diffuseRr(java.nio.ByteBuffer view, int flags) {
-        if ((flags & (View.RR_MODE_BIT | NativeTiles.TRACK | NativeTiles.REUSE)) != View.RR_MODE_BIT
-                || view.getInt(Frame.PATH_DEPTH_OFFSET) != 2 || view.getInt(Frame.MEDIUM_OFFSET) != CameraMedium.AIR.ordinal()
-                || (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0 || view.getFloat(SkyOcclusion.INDEX) != 0)
+        return (flags & (View.RR_MODE_BIT | NativeTiles.TRACK | NativeTiles.REUSE)) == View.RR_MODE_BIT
+                && view.getInt(Frame.MEDIUM_OFFSET) == CameraMedium.AIR.ordinal() && integratedPair(view);
+    }
+
+    // Strong filter at one sample, shared by native and ordinary SR. Only native uses the tile cache.
+    static boolean diffuseNative(java.nio.ByteBuffer view, int flags) {
+        return (flags & (View.RR_MODE_BIT | 0x7ff)) == (2 | (1 << 8))
+                && (view.getInt(Frame.EFFECTS) & (Frame.RESTIR_GI | Frame.NO_ADAPTIVE |
+                    DistantTerrain.ENABLED | DistantTerrain.RAY_MESH | DistantTerrain.OPAQUE)) == 0
+                && view.getInt(Frame.HEIGHTS + 12) == 0 && view.getInt(Frame.DISTANT + 12) == 0
+                && integratedPair(view);
+    }
+
+    private static boolean integratedPair(java.nio.ByteBuffer view) {
+        if (view.getInt(Frame.PATH_DEPTH_OFFSET) != 2 || (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) != 0
+                || view.getFloat(SkyOcclusion.INDEX) != 0)
             return false;
         for (int i = Frame.MATERIALS; i < Frame.LIGHT_GRID; i += Long.BYTES)
             if (view.getLong(i) != 0) return false;
@@ -750,7 +766,8 @@ final class Kernels implements AutoCloseable {
         frame.mark(cmd, FrameStats.Stage.WAVES);
         int flags = view.getInt(Frame.FLAGS_OFFSET);
         boolean integratedRr = diffuseRr(view, flags);
-        long indirectProgram = images.gi.program(layout, view, integratedRr ? indirectRr : indirect);
+        boolean integratedNative = diffuseNative(view, flags);
+        long indirectProgram = images.gi.program(layout, view, integratedRr ? indirectRr : integratedNative ? indirectNative : indirect);
         // A failed lazy compilation must also use ordinary primary flags and temporal filtering.
         int effects = view.getInt(Frame.EFFECTS);
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
@@ -780,7 +797,7 @@ final class Kernels implements AutoCloseable {
                     next(cmd);
                 }
                 if (split) {
-                    dispatch(cmd, airPrimary, size.width(), size.height());
+                    dispatch(cmd, integratedNative ? airNative : airPrimary, size.width(), size.height());
                 } else {
                     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, frame.skyPeriod, 1));
                     dispatch(cmd, refresh, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8));
@@ -794,15 +811,15 @@ final class Kernels implements AutoCloseable {
         if ((flags & NativeTiles.SHORE) != 0) {
             if ((flags & NativeTiles.TRACK) == 0) {
                 // Only unresolved SR tiles continue to the full optical pass.
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, split && integratedRr ? shoreRr : shore);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, split && integratedRr ? shoreRr : integratedNative ? shoreNative : shore);
                 vkCmdDispatchIndirect(cmd, images.samples.handle, images.shoreOffset);
                 queueReady(cmd);
             } else {
-                paths(cmd, shore, images, true);
+                paths(cmd, integratedNative ? shoreNative : shore, images, true);
                 next(cmd);
             }
         }
-        paths(cmd, orbital ? orbitalTrace : trace, images, split || reuse);
+        paths(cmd, orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         next(cmd);
         if (frame.torchCount != 0) {
             try (var s = MemoryStack.stackPush()) {
@@ -937,6 +954,10 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, airPrimary, null);
         vkDestroyPipeline(gpu.d, shore, null);
         vkDestroyPipeline(gpu.d, shoreRr, null);
+        vkDestroyPipeline(gpu.d, shoreNative, null);
+        vkDestroyPipeline(gpu.d, airNative, null);
+        vkDestroyPipeline(gpu.d, traceNative, null);
+        vkDestroyPipeline(gpu.d, indirectNative, null);
         vkDestroyPipeline(gpu.d, torch, null);
         vkDestroyPipeline(gpu.d, lodMesh, null);
         emptyWater.close();

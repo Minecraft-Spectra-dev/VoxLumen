@@ -11,7 +11,9 @@
 #define CLIP_BOAT_INTERIORS
 #define AIR_PRIMARY_PASS
 bool needsFullTrace=false;
+#ifndef INTEGRATED_NATIVE
 #define LAB_PBR
+#endif
 #define LOD_PATHS
 #include "hit.glsl"
 #include "lod_common.glsl"
@@ -32,6 +34,86 @@ layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } nor
 #include "distant.glsl"
 #include "path.glsl"
 #include "primary.glsl"
+#ifdef INTEGRATED_NATIVE
+#define SUBMERGED_RECEIVER
+#include "water_transport.glsl"
+
+// A single total internal reflection continues in the same medium.
+// The normal and first wet segment stay at the visible interface.
+uint shadeSubmerged(ivec2 pixel,uint index,vec3 ray) {
+    float top=scene.tide.w;
+    float limit=waterHorizon(vec3(ray.y>0.?4.:1.));
+    float start=cameraMinT(ray);
+    Surface hit;
+    bool found=limit>start && traceSurface(vec3(0),ray,WORLD_MASK,start,limit,true,false,top!=DRY,
+                                          0.,dot(ray,scene.forwardFar.xyz),hit);
+    if(needsFullTrace)return RETRY_PRIMARY;
+    vec3 direct=vec3(0),response=vec3(0),weight=vec3(1);
+    float depth=found?hit.distance:scene.forwardFar.w;
+    vec2 wet=vec2(0);
+    uvec4 path=uvec4(0);
+    bool recordPath=(scene.water.x&WATER_SCATTER)!=0u && representative(pixel);
+    uint packed=SKY_BIT;
+    float speed=0.,travel=0.;
+    vec3 from=vec3(0);
+    bool mirror=found && (hit.flags&WATER)!=0u;
+    if(mirror) {
+        if((hit.flags&(GLASS|DYNAMIC|ICE|METAL|SEALED|GLASS_JOIN|(15u<<8)))!=GLASS ||
+                hit.face.y>-.72 || hit.animated || top==DRY)return RETRY_PRIMARY;
+        vec3 p=ray*depth,n=hit.face;
+        float foam;
+        vec3 optical=waveHit(p,ray,n,depth,speed,foam);
+        packed=encodeNormal(optical)|SPEC_BIT;
+        if(outline(p))packed|=EDGE_BIT;
+        vec3 exitRay=transmittedRay(ray,n,optical,ior(IN_WATER));
+        if(dot(exitRay,exitRay)>=.01)return RETRY_PRIMARY;
+        throughWater(from,ray,depth,top,0.,recordPath,direct,weight,wet,path);
+        float eps=interfaceOffset(p,n,depth,true);
+        float eyeCos=dot(ray,scene.forwardFar.xyz);
+        from=p+n*eps;
+        ray=reflect(ray,optical);
+        travel=depth;
+        start=eps*.25;
+        limit=waterHorizon(weight*(ray.y>0.?4.:1.));
+        uint mask=lodSegmentMask(SCENE_MASK,from,ray,limit);
+        found=limit>start && traceSurface(from,ray,mask,start,limit,true,false,true,travel,eyeCos,hit);
+        if(needsFullTrace)return RETRY_PRIMARY;
+        found=lodBed(from,ray,start,limit,found,hit);
+    }
+    if(found && (hit.animated || hit.lab.r>=0. || (hit.flags&(GLASS|WATER|LAVA|METAL|DYNAMIC))!=0u ||
+            (hit.flags&PORTAL_KIND)==END_PORTAL || (hit.flags&PORTAL_KIND)==NETHER_PORTAL))return RETRY_PRIMARY;
+    throughWater(from,ray,found?hit.distance:scene.forwardFar.w,top,0.,recordPath,direct,weight,wet,path);
+    if(recordPath)sea.paths[pathIndex(pixel/REDUCTION)]=path;
+    uvec4 origin=uvec4(0);
+    if(found) {
+        vec3 p=from+ray*hit.distance,n=hit.normal;
+        vec3 offset=p+hit.face*surfaceBias(p);
+        if(!mirror) {
+            packed=encodeNormal(n);
+            if(outline(p))packed|=EDGE_BIT;
+        }
+        direct+=weight*emitted(hit);
+        response=weight*labResponse(hit,ray);
+        direct+=response*(shadowFill(hit,travel+hit.distance)+lodLamp(hit));
+        direct+=response*surfaceSun(offset,n,true,top);
+        bool planar=!mirror && axisAligned(packed);
+        bool defer=planar && scene.denseLighting!=0u;
+        if(defer)packed|=LOCAL_MASK;
+        if(!adaptiveWater() || scene.lightCount>0. || max(response.r,max(response.g,response.b))>=.0025) {
+            uint flags=PATH_ACTIVE|IN_WATER|(mirror?PATH_OPTICAL:0u)|(planar?PATH_PLANAR:0u)|(defer?PATH_DEFERRED:0u)
+                    |((hit.flags&PARTICLE)!=0u?PATH_PARTICLE:0u);
+            origin=uvec4(floatBitsToUint(offset),flags|diffuseFace(hit.face,n));
+            normals.data[index]=vec4(n,-1.);
+        }
+    }
+    origins.data[index]=origin;
+    uvec4 guide=primaryGuide(direct,response,packed);
+    guide.w=mirror || wet.x>0.?waterGuide(wet,mirror,speed):0u;
+    guides.data[index]=guide;
+    noisy.data[index]=encodeSample(Sample(vec3(0),-1.,depth,packed));
+    return 0u;
+}
+#endif
 
 // NativeTiles.clearAir excludes rain, lightning and cloud intersections.
 // Match trace.comp's hand-off to indirect.comp and the dense local pass.
@@ -53,6 +135,9 @@ uint shadeAir(ivec2 pixel,uint index) {
         if(rayQueryGetIntersectionTypeEXT(hand,true)!=gl_RayQueryCommittedIntersectionNoneEXT)
             return RETRY_PRIMARY;
     }
+#ifdef INTEGRATED_NATIVE
+    if(scene.mode.w==IN_WATER)return shadeSubmerged(pixel,index,ray);
+#endif
     Surface hit;
     bool found=traceSurface(vec3(0),ray,WORLD_MASK,cameraMinT(ray),cameraRange(),true,false,hit);
     if(needsFullTrace)return RETRY_PRIMARY;
@@ -79,7 +164,11 @@ uint shadeAir(ivec2 pixel,uint index) {
     vec3 direct=vec3(0),response=vec3(0),weight=vec3(1);
     throughAir(pixel,0.,distanceToHit,visibility,direct,weight);
     uint packed=SKY_BIT;
+#ifdef INTEGRATED_NATIVE
+    const bool rr=false;
+#else
     bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
+#endif
     float depth=scene.forwardFar.w,comparison=rr?0.:-1.,irradiance=0.,roughness=1.;
     uvec4 origin=uvec4(0);
     if(!found) {

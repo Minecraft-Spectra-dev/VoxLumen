@@ -39,11 +39,16 @@ public final class Spirv {
                 // Start the two large shaders together. Both use the same expanded source.
                 if (name.equals("trace")) {
                     jobs.addFirst(new Shader("trace", source, null));
+                    jobs.addFirst(new Shader("trace_native", source, "INTEGRATED_NATIVE"));
                     jobs.addFirst(new Shader("trace_orbit", source, "ORBITAL_SKY"));
                 } else {
                     jobs.addLast(new Shader(name, source, null));
-                    if (name.equals("indirect") || name.equals("shore"))
+                    if (name.equals("air_primary"))
+                        jobs.addLast(new Shader("air_primary_native", source, "INTEGRATED_NATIVE"));
+                    if (name.equals("indirect") || name.equals("shore")) {
                         jobs.addLast(new Shader(name + "_rr", source, "INTEGRATED_RR"));
+                        jobs.addLast(new Shader(name + "_native", source, "INTEGRATED_NATIVE"));
+                    }
                     if (name.equals("indirect"))
                         jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
                     if (name.equals("water_volume"))
@@ -80,7 +85,7 @@ public final class Spirv {
                     // Avoid expanding the same material and light queries at each call
                     // site. Leave these large modules for the device compiler to optimize.
                     int optimization = switch (shader.name) {
-                        case "trace", "trace_orbit", "shore", "shore_rr" -> shaderc_optimization_level_zero;
+                        case "trace", "trace_native", "trace_orbit", "shore", "shore_rr", "shore_native" -> shaderc_optimization_level_zero;
                         default -> shaderc_optimization_level_performance;
                     };
                     shaderc_compile_options_set_optimization_level(options, optimization);

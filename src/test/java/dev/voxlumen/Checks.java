@@ -207,6 +207,38 @@ public final class Checks {
         view.putFloat(Frame.VIEW_BYTES-56,80).putFloat(Frame.VIEW_BYTES-48,700).putFloat(Frame.VIEW_BYTES-44,440);
         view.putFloat(Frame.HIGH_CLOUD+12,1).putFloat(Frame.HIGH_CLOUD+16,1650).putFloat(Frame.HIGH_CLOUD+20,140);
         int rr=View.RR_MODE_BIT|2|(1<<8);
+        int nativeFlags=2|(1<<8)|NativeTiles.TRACK;
+        check(Kernels.diffuseNative(view,nativeFlags) && Kernels.diffuseNative(view,nativeFlags|NativeTiles.REUSE),
+                "Native split and stationary diffuse paths");
+        check(!Kernels.diffuseNative(view,rr) && !Kernels.diffuseNative(view,2|(2<<8))
+                && !Kernels.diffuseNative(view,1|(1<<8)) && !Kernels.diffuseNative(view,3|(1<<8)),
+                "Native sampling and filter limits");
+        check(Kernels.diffuseNative(view.putFloat(92,1),2|(1<<8)),"SR uses the same strong filter");
+        view.putFloat(92,0);
+        check(!Kernels.diffuseNative(view.putLong(Frame.MATERIALS,42),nativeFlags),"Native keeps mapped surfaces");
+        view.putLong(Frame.MATERIALS,0);
+        check(!Kernels.diffuseNative(view.putInt(Frame.PATH_DEPTH_OFFSET,3),nativeFlags),"Native keeps multiple bounces");
+        view.putInt(Frame.PATH_DEPTH_OFFSET,2);
+        for(int effect:new int[]{Frame.PROGRESSIVE,Frame.NO_ADAPTIVE,Frame.RESTIR_GI,
+                DistantTerrain.ENABLED,DistantTerrain.RAY_MESH,DistantTerrain.OPAQUE})
+            check(!Kernels.diffuseNative(view.putInt(Frame.EFFECTS,effect),nativeFlags),"Native bypass "+effect);
+        view.putInt(Frame.EFFECTS,0);
+        check(!Kernels.diffuseNative(view.putInt(Frame.HEIGHTS+12,1),nativeFlags),"Keep terrain shadows");
+        view.putInt(Frame.HEIGHTS+12,0);
+        check(!Kernels.diffuseNative(view.putInt(Frame.DISTANT+12,1),nativeFlags),"Keep terrain layers");
+        view.putInt(Frame.DISTANT+12,0);
+        check(!Kernels.diffuseNative(view.putFloat(SkyOcclusion.INDEX,1),nativeFlags),"Native keeps sky occlusion");
+        view.putFloat(SkyOcclusion.INDEX,0);
+        var submerged=new NativeTiles();
+        view.putInt(Frame.MEDIUM_OFFSET,CameraMedium.WATER.ordinal()).putInt(Frame.FLAGS_OFFSET,nativeFlags);
+        submerged.plan(view,Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==(2|(1<<8)),"No submerged split on a camera cut");
+        submerged.plan(view.putFloat(108,1),Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==(2|(1<<8)|NativeTiles.AIR_PRIMARY),
+                "Submerged primaries use a fresh queue without temporal tile reuse");
+        submerged.plan(view.putLong(Frame.MATERIALS,42),Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==(2|(1<<8)),"Submerged LabPBR must use full optics");
+        view.putInt(Frame.MEDIUM_OFFSET,0).putFloat(108,0).putLong(Frame.MATERIALS,0);
         check(Kernels.diffuseRr(view,rr),"Two-bounce RR diffuse path");
         view.putInt(Frame.FLAGS_OFFSET,rr).putFloat(92,1).putInt(Frame.WATER_OFFSET,WaterPass.WIND);
         new NativeTiles().plan(view,Integer.MAX_VALUE);
@@ -1952,7 +1984,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "indirect", "indirect_rr", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -1989,18 +2021,19 @@ public final class Checks {
                 });
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
-            check(ray == Set.of("trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "indirect", "indirect_rr", "indirect_gi", "local", "volumetric", "water_volume", "water_volume_grid", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
+            check(ray == Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_gi", "local", "volumetric", "water_volume", "water_volume_grid", "water_light", "water_contact").contains(name) && traceOp == ray, "Missing or misplaced hardware ray query");
             var expected = switch (name) {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
                 case "clouds" -> Set.of(1, 9, 10, 11);
-                case "trace", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
-                case "shore", "shore_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
+                case "trace", "trace_native", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
+                case "shore", "shore_rr", "shore_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
-                case "air_primary" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
+                case "air_primary", "air_primary_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
                 case "indirect_rr" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
+                case "indirect_native" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);
                 case "local" -> Set.of(0, 1, 2, 3, 4);
@@ -2032,11 +2065,11 @@ public final class Checks {
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
             if(name.startsWith("dof_") || name.equals("autofocus") || name.equals("upscale") || name.endsWith("_finish"))
                 check(offsets.contains(Frame.LENS),name+" lens offset");
-            if (Set.of("trace", "trace_orbit", "air_primary", "shore", "shore_rr", "torch", "volumetric", "water_volume", "water_volume_grid").contains(name))
+            if (Set.of("trace", "trace_native", "trace_orbit", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "torch", "volumetric", "water_volume", "water_volume_grid").contains(name))
                 check(offsets.containsAll(Set.of(Volumetrics.AIR, Volumetrics.LIGHT, Volumetrics.GRID)), name + " volume offsets");
             if(name.equals("precipitation")) check(offsets.contains(Frame.WEATHER_OFFSET) &&
                     offsets.contains(Weather.COLUMNS) && offsets.contains(Frame.SPLASHES),"Precipitation offsets "+offsets);
-            if(name.equals("trace") || name.equals("trace_orbit")) {
+            if(name.equals("trace") || name.equals("trace_native") || name.equals("trace_orbit")) {
                 check(offsets.contains(PuddleMap.META) && offsets.contains(PuddleMap.META+4),"Puddle metadata offsets");
                 check(offsets.contains(Frame.HIGH_CLOUD) && offsets.contains(Frame.HIGH_CLOUD+16) &&
                         offsets.contains(Frame.ORBIT) && offsets.contains(Frame.ORBIT+16),name+" orbit and cloud offsets");

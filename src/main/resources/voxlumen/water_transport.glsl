@@ -81,6 +81,7 @@ void throughWater(vec3 origin,vec3 direction,float len,float top,float surfaceAc
     weight*=trans;
 }
 
+#ifndef SUBMERGED_RECEIVER
 float fresnel(vec3 d,vec3 r,vec3 n,float eta){
     float c=clamp(-dot(d,n),0.,1.),t=abs(dot(r,n));
     vec2 a=vec2(eta*c,c),b=vec2(t,eta*t);
@@ -162,6 +163,7 @@ void pixelWater(vec3 p,vec3 ray,vec3 base,float access,float crest,inout vec3 di
     direct+=weight*amount*light*tint;
     weight*=(1.-amount)*mix(vec3(1.),vec3(.62,.99,.94),facing);
 }
+#endif
 // Correct the hardware hit against a local tangent to the displaced wave. Intersect
 // a second tangent for long grazing rays. Launch secondary rays from the corresponding
 // point on the static carrier, with its geometric normal controlling the side.

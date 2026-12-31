@@ -261,6 +261,8 @@ processResources {
 	from('build/generated/shaders') {
 		include { entry ->
 			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/indirect_rr.spv',
+					'voxlumen/indirect_native.spv', 'voxlumen/shore_native.spv',
+					'voxlumen/trace_native.spv', 'voxlumen/air_primary_native.spv',
 					'voxlumen/indirect_gi.spv', 'voxlumen/shore_rr.spv', 'voxlumen/water_volume_grid.spv'] ||
 					(entry.name.endsWith('.spv') && file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}

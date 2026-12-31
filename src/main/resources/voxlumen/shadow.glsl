@@ -1,11 +1,18 @@
 // The sky test only knows vanilla columns. Opaque LOD geometry can
 // still block a beam after it leaves them, notably near sunrise.
+#ifdef INTEGRATED_NATIVE
+float sunRayExtent(vec3 p,vec3 l) { return min(130.,scene.forwardFar.w); }
+uint sunRayMask(uint mask) { return mask; }
+bool terrainShadow(vec3 p,vec3 l) { return false; }
+#else
 float sunRayExtent(vec3 p,vec3 l) {
     float near=min(130.,scene.forwardFar.w);
     if((scene.effects&(1u<<18))==0u)return near;
     return max(near,(384.-scene.cloudOrigin.z-p.y)/max(.002,l.y-scene.shadow.x));
 }
 uint sunRayMask(uint mask) { return (scene.effects&(1u<<18))!=0u ? mask|32u : mask; }
+
+#endif
 
 // Cached top faces also cover hidden and off-screen terrain. Unknown columns
 // are transparent. The real TLAS remains authoritative for nearby geometry.
@@ -31,6 +38,7 @@ int terrainTop(uint start,int index) {
     return bitfieldExtract(int(pair),(index&1)*16,16);
 }
 
+#ifndef INTEGRATED_NATIVE
 bool terrainShadow(vec3 p,vec3 l) {
     if(scene.heights.w==0u)return false;
 #ifdef LOD_PATHS
@@ -149,6 +157,8 @@ bool terrainShadow(vec3 p,vec3 l) {
     return false;
 }
 
+#endif
+
 vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
     vec3 a=normalize(cross(dir,abs(dir.y)<.9?vec3(0,1,0):vec3(1,0,0)));
     float phi=float(k)*2.39996323;
@@ -172,9 +182,8 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     }
     // Resolve averages indirect samples over pixels and frames. Draw one
     // point from its 16-point disk, or use the centre for a hard shadow.
-#if defined(INTEGRATED_RR) && defined(LOD_DIFFUSE)
-    // Only indirect bounces reach this variant. RR already selects a single
-    // disk point here. Direct light in the shore pass keeps the full disk.
+#if (defined(INTEGRATED_RR) || defined(INTEGRATED_NATIVE)) && defined(LOD_DIFFUSE)
+    // Only filtered bounces reach this variant. Direct light keeps the full disk.
     bool stochastic=blur!=0u;
     int taps=1;
 #else
