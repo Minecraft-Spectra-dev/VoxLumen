@@ -455,6 +455,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("stainedGlassTexture");
                 slider("glassTintStrength", 0, 200, 1, "%");
                 pair(toggleButton("volumetricFire"), toggleButton("enhancedLava"));
+                slider("subsurfaceScattering", 0, 200, 1, "%");
             }
             case "waves" -> {
                 pair(toggleButton("waterWaves"), choiceButton("waveDetail", "quality", 0, 1, 2));

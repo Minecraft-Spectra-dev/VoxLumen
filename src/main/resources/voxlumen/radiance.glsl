@@ -114,6 +114,37 @@ vec3 skyLight(vec3 d,bool primary) {return skyLight(d,primary,false);}
 float skyReach(float access) {
     return access*access*(1.5-.5*access)*smoothstep(1./15.,2./15.,access);
 }
+// The sun query takes dot(light, response) once. Change just this diffuse
+// response, preserving the actual normal and the origins of all other rays.
+vec3 scatterSun(Surface hit,vec3 ray,vec3 point,inout vec3 origin,inout vec3 response) {
+    if(hit.lab.b<=65. || hit.lab.g>=230. || (hit.flags&(GLASS|LAVA|METAL))!=0u)return vec3(0);
+    float gain=scatteringGain();
+    if(gain<=0.)return vec3(0);
+    float strength=labScatter(hit);
+    strength=gain*strength/(1.+max(gain-1.,0.)*strength);
+    vec3 l=normalize(scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz);
+    float wrap=.11*strength;
+    if(dot(hit.face,l)>=0.) {
+        // The wrapped cosine integrates to the same energy on the front hemisphere.
+        response=(1.-2.*wrap)*response+wrap*l;
+    } else if((hit.flags&(DYNAMIC|CUTOUT))==CUTOUT) {
+        // Cross the sheet by its original geometric bias. Trace the actual
+        // solar disk there, including blockers behind this particular leaf.
+        origin=point+(point-origin);
+        float phase=clamp(dot(ray,l),0.,1.);
+        phase*=phase;
+        float forward=phase*phase;
+        float transmit=strength*(.17+.64*forward);
+        response=wrap*l-transmit*mix(response,hit.face,.22);
+        // Light scattered by surrounding leaves is diffuse. Estimate it from
+        // the interpolated skylight, independent of the sun disk's visibility.
+        // A roof with zero sky access stays dark, as does an unlit night.
+        float access=skyReach(hit.skyAccess)*scene.sky.w*daylight()*mix(.3,1.,scene.sun.w);
+        return vec3(.91,1.,.88)*(access*strength*(.08+.26*forward)*max(0.,-dot(hit.face,l)));
+    }
+    return vec3(0);
+}
+
 // A low-frequency estimate of the daylight lost at the diffuse path limit.
 vec3 diffuseDaylight(float access,float up) {
     float amount=skyReach(access)*scene.sky.w*mix(.24,1.,scene.sun.w)*fillLightStrength();

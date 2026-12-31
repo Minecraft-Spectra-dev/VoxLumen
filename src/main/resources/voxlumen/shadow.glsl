@@ -224,7 +224,7 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask,vec2 pattern) {
             int j=stochastic?int(random01()*16):(k<3?taps-3+k:k-3);
             d=normalize(l+diskOffset(l,j,stochastic?16:taps,radius,pattern));
         }
-        vec3 v=beamFilter(p,d,limit,NO_OWNER,mask,true,gl_RayFlagsTerminateOnFirstHitEXT,proxyMin);
+        vec3 v=beamFilter(p,d,limit,NO_OWNER,mask,true,gl_RayFlagsTerminateOnFirstHitEXT,proxyMin,true);
         if(taps==1)return v;
         if(k==0)first=v;
         else if(k<3)same=same && all(equal(v,first));

@@ -25,7 +25,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
                           boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
                           int nightBrightness, int fillLightStrength, boolean rtao, int aoStrength, int aoRadius,
-                          int glassTintStrength,
+                          int glassTintStrength, int subsurfaceScattering,
                           int oreGlow, int particleGlow, int portalGlow, boolean progressive, int offlineSamples,
                           int lensFlare, int bloomStrength) {}
     public enum MaterialMode {
@@ -216,7 +216,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                         number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
                         number(p,"nightBrightness",0,200),number(p,"fillLightStrength",0,200),
                         enabled(p,"rtao"),number(p,"aoStrength",0,100),number(p,"aoRadius",25,250),
-                        number(p,"glassTintStrength",0,200),number(p,"oreGlow",0,300),
+                        number(p,"glassTintStrength",0,200),number(p,"subsurfaceScattering",0,200),
+                        number(p,"oreGlow",0,300),
                         number(p,"particleGlow",0,300),number(p,"portalGlow",0,300),
                         enabled(p,"progressive"),number(p,"offlineSamples",64,4096),number(p,"lensFlare",0,200),
                         number(p,"bloomStrength",0,200)),
@@ -352,6 +353,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     aoStrength=%d
                     aoRadius=%d
                     glassTintStrength=%d
+                    subsurfaceScattering=%d
                     oreGlow=%d
                     particleGlow=%d
                     portalGlow=%d
@@ -400,7 +402,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             effects.atmosphere,effects.fogDensity,effects.skySaturation,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
                             effects.rtao,effects.aoStrength,effects.aoRadius,
-                            effects.glassTintStrength,effects.oreGlow,effects.particleGlow,
+                            effects.glassTintStrength,effects.subsurfaceScattering,effects.oreGlow,effects.particleGlow,
                             effects.portalGlow,effects.progressive,effects.offlineSamples,effects.lensFlare,effects.bloomStrength,
                             lens.depthOfField,lens.autoFocus,lens.focusDistance,lens.dofStrength,lens.catEye,lens.catEyeStrength,
                             grading.toneMap,grading.autoExposure,grading.exposureTenths,grading.contrast,grading.saturation,

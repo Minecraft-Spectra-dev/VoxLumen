@@ -291,7 +291,9 @@ vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float e
         else {
             site=reserveReflection(hit);
             vec3 local=site==0u?localLight(hit,s.normal,pixel,false):vec3(0);
-            vec3 lit=surfaceSun(hit,s.normal,wet,top)+local+lodLamp(s);
+            vec3 sunOrigin=hit,sunResponse=s.normal;
+            if(!wet)local+=scatterSun(s,d,hitPos,sunOrigin,sunResponse);
+            vec3 lit=surfaceSun(sunOrigin,sunResponse,wet,top)+local+lodLamp(s);
             if(!wet)lit+=lightningLight(hit,s.normal,mask);
             if(canReflect && ((s.flags&METAL)!=0u || s.lab.g>0. || scene.puddleRadius>0u)) {
                 float metal,film;
@@ -720,10 +722,8 @@ void main() {
 #ifndef SHELTERED
             if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
 #endif
-            if(labScatter(hit)>0. && !underwater && (hit.flags&CUTOUT)!=0u) {
-                vec3 back=surfaceSun(offset-2.*BIAS*hit.face,-n,false,top,rayMask);
-                direct+=response*back*(.55*labScatter(hit));
-            }
+            vec3 sunOrigin=offset,sunResponse=n;
+            if(!underwater)direct+=response*scatterSun(hit,direction,p,sunOrigin,sunResponse);
             float sunFactor=hit.reliefSun;
             if(conductor) {
                 vec3 light=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
@@ -737,7 +737,7 @@ void main() {
             vec3 sun;
             float intensity;
             vec2 pattern=rrSunPattern(pixel,rrMode && pcf);
-            vec3 incident=surfaceSun(offset,n,underwater,top,rayMask,pcf,pattern,sun,intensity);
+            vec3 incident=surfaceSun(sunOrigin,sunResponse,underwater,top,rayMask,pcf,pattern,sun,intensity);
             if(pcf) {
                 irradiance=intensity*sunFactor;
                 if(rrMode) {

@@ -38,6 +38,8 @@ public final class Geometry {
     // ICE always comes with GLASS. On dry faces this bit selects a five-bit
     // finish instead of a dye, flame or portal. See integratedSurface in hit.glsl.
     static final int FINISH=ICE, GRATE=FINISH|28<<24;
+    // Non-metal finishes. Leave the three fire bits clear for the cutout fast path.
+    static final int LEAF=FINISH|8<<24, HERB=FINISH|16<<24;
     // Only non-glass faces can reuse the five dye bits. The light level and
     // owner still come from the block instance, including the unlit state.
     static final int FIRE_KIND=GLASS|7<<24, FLAME=1<<24, WICK=2<<24, TORCH=3<<24,
@@ -487,12 +489,38 @@ public final class Geometry {
         if (id.contains("water_still") || id.contains("water_flow") || id.endsWith("/water_overlay")) flags |= WATER | GLASS;
         if (id.equals("block/ice") || id.startsWith("block/frosted_ice_") || id.startsWith("block/brittle_ice_")) flags |= ICE|GLASS;
         if((flags&GLASS)==0)flags|=finish(id);
+        if((flags&(GLASS|DYNAMIC|FINISH|31<<24))==0)flags|=foliage(id);
         if (id.contains("lava_") || id.contains("glowstone") || id.contains("sea_lantern")
                 || id.contains("shroomlight") || id.contains("fire_") || id.endsWith("lantern")
                 || id.endsWith("torch") || id.contains("redstone_lamp_on") || id.endsWith("froglight")
                 || id.endsWith("_froglight_side") || id.endsWith("_froglight_top")
                 || id.endsWith("furnace_front_on")) emission = Math.max(13, emission);
         return flags | Math.clamp(emission,0,15) << EMISSION;
+    }
+
+    // Also called with flags=0 to index UVs for Sodium. Only the shader knows
+    // whether a given sprite is on a thin cutout or an opaque terrain face.
+    private static int foliage(String id) {
+        if(!id.startsWith("block/"))return 0;
+        if(id.endsWith("_leaves") || id.equals("block/bamboo_singleleaf"))return LEAF;
+        if(id.endsWith("_sapling") || id.endsWith("_tulip") || id.startsWith("block/wheat_stage") ||
+                id.startsWith("block/beetroots_stage") || id.startsWith("block/carrots_stage") ||
+                id.startsWith("block/potatoes_stage") || id.startsWith("block/sweet_berry_bush_stage"))return HERB;
+        return switch(id) {
+            case "block/vine","block/cave_vines","block/cave_vines_plant","block/hanging_roots",
+                 "block/pale_hanging_moss","block/pale_hanging_moss_tip","block/bush","block/red_shrub",
+                 "block/fern","block/large_fern_top","block/large_fern_bottom","block/short_grass",
+                 "block/short_dry_grass","block/tall_grass_bottom","block/tall_grass_top","block/tall_dry_grass",
+                 "block/big_dripleaf_top","block/small_dripleaf_top","block/azalea_side","block/azalea_top",
+                 "block/flowering_azalea_side","block/flowering_azalea_top","block/sugar_cane","block/lily_pad",
+                 "block/mangrove_propagule","block/mangrove_propagule_hanging","block/poppy","block/dandelion",
+                 "block/allium","block/azure_bluet","block/oxeye_daisy","block/lily_of_the_valley","block/cornflower",
+                 "block/pink_petals","block/wildflowers","block/blue_orchid","block/torchflower","block/cactus_flower",
+                 "block/sunflower_top","block/sunflower_bottom","block/sunflower_front","block/sunflower_back",
+                 "block/lilac_top","block/lilac_bottom","block/rose_bush_top","block/rose_bush_bottom",
+                 "block/peony_top","block/peony_bottom" -> HERB;
+            default -> 0;
+        };
     }
 
     // Match sprites, including shared slab/stair and waxed models. A mixed

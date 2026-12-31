@@ -467,7 +467,7 @@ public final class MenuChecks {
             }
             pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
-        require(widgets.size() == 113 && new HashSet<>(widgets.values()).size() == 111
+        require(widgets.size() == 114 && new HashSet<>(widgets.values()).size() == 112
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
@@ -505,7 +505,7 @@ public final class MenuChecks {
             require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
             checkSchemaPage(menu, widgets, bound);
         }
-        require(bound.size() == 113 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 114 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -643,7 +643,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 14, 11, 10, 8, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 11, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -681,6 +681,7 @@ public final class MenuChecks {
                 require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
                 require(saved.effects().rtao()!=original.effects().rtao() && saved.effects().aoStrength()==20*i
                         && saved.effects().aoRadius()==25+45*i, "Ambient occlusion controls");
+                require(saved.effects().subsurfaceScattering()==40*i, "Subsurface scattering strength");
                 require(saved.materialMode()!=original.materialMode(), "Material mode cycle");
                 require(saved.effects().oreGlow()==(saved.labPbr() ? original.effects().oreGlow() : 60*i),
                         "Ore glow only changes in integrated PBR");
@@ -748,6 +749,8 @@ public final class MenuChecks {
                 var materials = page(second, "materials").list.controls;
                 var sky = page(second, "sky").list.controls;
                 var volumes = page(second, "volumes").list.controls;
+                require(materials.get(8) instanceof AbstractSliderButton && materials.get(8).text.endsWith(saved.effects().subsurfaceScattering()+"%"),
+                        "Reopen subsurface scattering");
                 require(((CycleButton)materials.get(0)).value == saved.materialMode()
                         && materials.get(1).active != saved.labPbr() && materials.get(1).text.endsWith(saved.effects().oreGlow()+"%")
                         && materials.get(2) instanceof CycleButton relief && relief.value.equals(saved.parallaxMode())
@@ -803,6 +806,7 @@ public final class MenuChecks {
                 var heat = page(second, "materials").list.controls;
                 require(((CycleButton)heat.get(0)).value == Config.MaterialMode.INTEGRATED && heat.get(1).active
                         && !heat.get(2).active && !heat.get(3).active, "Reset materials");
+                require(((AbstractSliderButton)heat.get(8)).value==.5, "Reset subsurface scattering");
                 require(((CycleButton)heat.get(6)).value.equals(false) && ((CycleButton)heat.get(7)).value.equals(false),
                         "Reset fire and lava");
                 var defaultsWater = page(second, "waves").list.controls;
@@ -835,7 +839,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 111 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 112 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

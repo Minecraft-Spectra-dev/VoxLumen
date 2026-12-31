@@ -160,6 +160,8 @@ float oreGlow() { return 1.+scene.materialGain.x; }
 float particleGlow() { return 1.+scene.materialGain.y; }
 float portalGlow() { return 1.+scene.materialGain.z; }
 float glassTintStrength() { return 1.+scene.materialGain.w; }
+// Signed percentage offset in bits 22..29. All-zero headers retain full strength.
+float scatteringGain() { return 1.+float(bitfieldExtract(int(scene.effects),22,8))*.01; }
 float fillLightStrength() { return 1.+scene.environmentGain.z; }
 float endSkyDetail() { return 1.+scene.environmentGain.x; }
 float endDragonDarkening() { return scene.environmentGain.y; }

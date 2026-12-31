@@ -17,8 +17,8 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Read the lighting guides before tone mapping and exposure. */
 final class LabPbrProbe implements AutoCloseable {
-    static final int FRAMES=11, ATLAS=128;
-    private static final int GLOSSY=7, SINGLE=8, SUN=9, OFF=10;
+    static final int FRAMES=15, ATLAS=128;
+    private static final int GLOSSY=7, SINGLE=8, SUN=9, BACK=10, BACK_AIR=11, CANOPY=12, NO_SCATTER=13, OFF=14;
     private final LabPbr materials=new LabPbr();
     private final Identifier blocks=Identifier.parse("probe:textures/atlas/blocks.png");
     private final Identifier item=Identifier.parse("probe:textures/entity/test.png");
@@ -78,8 +78,11 @@ final class LabPbrProbe implements AutoCloseable {
         var data=frame.sceneUpload.mapped;
         data.putLong(176,0).putFloat(108,0);
         if(f==4 || f==5)data.putInt(Frame.EFFECTS,(30<<7)|((f-4)<<6));
-        if(f==0 || f>=3 && f!=SUN)data.putLong(128,0).putLong(136,0).putFloat(124,0);
-        if(f==GLOSSY || f==SUN) {
+        boolean back=f>=BACK && f<=NO_SCATTER;
+        if(f==NO_SCATTER)data.putInt(Frame.EFFECTS,((-100)&255)<<Frame.SCATTER_SHIFT);
+        if(f==0 || f>=3 && f!=SUN && !back)data.putLong(128,0).putLong(136,0).putFloat(124,0);
+        if(back)data.putFloat(112,0).putFloat(116,.6f).putFloat(120,-.8f);
+        if(f==GLOSSY || f==SUN || f==BACK_AIR) {
             data.putInt(Frame.FLAGS_OFFSET,(4<<8)|2|NativeTiles.AIR_PRIMARY).putFloat(Frame.SHADOW_OFFSET+12,1);
             if(f==SUN) {
                 // Sun aligned with the mirror ray of tile 3, away from tile 6.
@@ -142,13 +145,24 @@ final class LabPbrProbe implements AutoCloseable {
                     new LabPbr.Region(iron,48,0,16,16,null,1),
                     new LabPbr.Region(iron,96,0,16,16,null,1)));
             old.retire();
+        } else if(f==BACK) {
+            var old=published;
+            var regions=new ArrayList<LabPbr.Region>();
+            int[] blue={0,65,255,255};
+            for(int i=0;i<blue.length;i++) {
+                var name=Identifier.parse("probe:textures/block/back"+i);
+                files.put(name.withSuffix("_s.png"),LabPbrChecks.png(4,4,0xff000000|blue[i]));
+                regions.add(new LabPbr.Region(name,16*i,0,16,16,null,1));
+            }
+            published=LabPbr.publish(blocks,ATLAS,16,regions);
+            old.retire();
         }
         int slot=f==0?5:9;
         materials.refresh(gpu,f!=OFF);
         var slots=Map.of(blocks,0,item,slot);
         var resources=ResourceProvider.fromMap(files);
         long end=System.nanoTime()+5_000_000_000L;
-        while(!materials.bind(gpu,cmd,data,slots,resources,null) && (f==0 || f==4 || f==GLOSSY)) {
+        while(!materials.bind(gpu,cmd,data,slots,resources,null) && (f==0 || f==4 || f==GLOSSY || f==BACK)) {
             if(System.nanoTime()>end)throw new AssertionError("Atlas never uploaded");
             Thread.sleep(1);
         }
@@ -158,7 +172,14 @@ final class LabPbrProbe implements AutoCloseable {
         for(int i=0;i<8;i++) {
             int flags=i==2?DYNAMIC|(slot<<TEXTURE):0;
             if(i==5 && f>=4)flags=material(CUTOUT,"block/copper_grate",0);
-            int tint=f>=GLOSSY && f<OFF && i<=1?0xff208044:-1;
+            if(back)flags=switch(i) {
+                case 0,1,4 -> material(CUTOUT,"block/oak_leaves",0);
+                case 5,6 -> material(CUTOUT,"block/short_grass",0);
+                case 3 -> 0;
+                default -> CUTOUT;
+            };
+            if(f==CANOPY && i==5)flags|=240<<12;
+            int tint=f>=GLOSSY && f<=SUN && i<=1?0xff208044:-1;
             for(int k=0;k<4;k++) {
                 float u=k==0||k==3?0:1,v=k<2?1:0;
                 b.putFloat(i%4-2+u).putFloat(1-i/4-v).putFloat(-2)
@@ -166,6 +187,25 @@ final class LabPbrProbe implements AutoCloseable {
             }
         }
         if(f==SUN)return 8;
+        if(back) {
+            // Block the sun behind tile 5 only. The same grass on tile 6 is clear.
+            for(int k=0;k<4;k++) {
+                float u=k==0||k==3?0:1,v=k<2?1:0;
+                b.putFloat(-1+u).putFloat(.3f-v).putFloat(-2.4f)
+                        .putFloat(.94f).putFloat(.5f).putInt(-1).putInt(0);
+            }
+            if(f==CANOPY) {
+                // Behind tile 4 the _s map disables leaf transmission. Two
+                // copies at one boundary behind tile 2 must attenuate once.
+                int leaves=material(CUTOUT,"block/oak_leaves",0);
+                for(int layer=0;layer<3;layer++)for(int k=0;k<4;k++) {
+                    float u=k==0||k==3?0:1,v=k<2?1:0;
+                    b.putFloat((layer==0?-2:0)+u).putFloat((layer==0?.3f:1.3f)-v).putFloat(-2.4f)
+                            .putFloat(layer==0?.0625f:.3125f).putFloat(.5f).putInt(-1).putInt(leaves);
+                }
+            }
+            return b.position()/QUAD;
+        }
         // Place a white emitter behind the camera in the conductor's reflection.
         // Blue skylight alone may dominate the conductor's spectral response.
         for(int k=0;k<4;k++) {
@@ -254,11 +294,26 @@ final class LabPbrProbe implements AutoCloseable {
         } else if(!(direct>2 && value(guides,6,0)<direct*.3f))
             throw new AssertionError("Directional sun "+direct+" vs "+value(guides,6,0));
     }
+    private static float clearBack;
     static void pixels(ByteBuffer guides,ByteBuffer samples,int f) {
         if(f==3) {
             near(value(guides,0,0),2.75f);
         } else if(f>=4 && f<=6) {
             relief(guides,samples,f);
+        } else if(f==BACK || f==BACK_AIR) {
+            // White cards. Explicit B=0/65 disable the default leaf, B=255
+            // transmits on the cutout only. Neither the wall nor shade leaks.
+            for(int i:new int[]{0,1,3,5,7})near(value(guides,i,0),0);
+            for(int i:new int[]{2,4,6})if(!(value(guides,i,0)>.05f))
+                throw new AssertionError("No transmitted daylight at tile "+i+" in frame "+f);
+            if(f==BACK)clearBack=value(guides,2,0);
+        } else if(f==CANOPY) {
+            near(value(guides,4,0),0);
+            float ratio=value(guides,2,0)/clearBack;
+            if(!(ratio>.56f && ratio<.62f && value(guides,5,0)>.02f))
+                throw new AssertionError("Leaf boundary "+ratio+" or diffuse scatter "+value(guides,5,0));
+        } else if(f==NO_SCATTER) {
+            for(int i=0;i<8;i++)near(value(guides,i,0),0);
         } else if(f>=GLOSSY && f<OFF) {
             reflection(guides,samples,f);
         } else if(f==OFF) {
@@ -287,6 +342,8 @@ final class LabPbrProbe implements AutoCloseable {
         }
         System.out.println("LabPBR "+List.of("emission and AO","normals and metal","air path",
                 "animated emission","sharp walls and wrap","smooth relief and wrap","zero depth",
-                "grazing tint and glossy reflection","single-ray metal","metal sun lobe and PCF","fallback").get(f)+" PASS");
+                "grazing tint and glossy reflection","single-ray metal","metal sun lobe and PCF",
+                "transmitted daylight","transmitted daylight and PCF","leaf boundaries and sky scatter",
+                "disabled scattering","fallback").get(f)+" PASS");
     }
 }

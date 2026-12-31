@@ -126,7 +126,8 @@
         {"id": "stainedGlassTexture", "property": "stainedGlassTexture", "type": "toggle", "label": "voxlumen.stainedGlassTexture", "preview": true},
         {"id": "effects.glassTintStrength", "property": "glassTintStrength", "type": "slider", "label": "voxlumen.glassTintStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "volumetricFire", "property": "volumetricFire", "type": "toggle", "label": "voxlumen.volumetricFire", "preview": true},
-        {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "preview": true}
+        {"id": "enhancedLava", "property": "enhancedLava", "type": "toggle", "label": "voxlumen.enhancedLava", "preview": true},
+        {"id": "effects.subsurfaceScattering", "property": "subsurfaceScattering", "type": "slider", "label": "voxlumen.subsurfaceScattering", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"}
       ]}
     ]},
     {"id": "waves", "label": "voxlumen.page.waves", "groups": [

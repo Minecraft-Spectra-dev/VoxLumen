@@ -17,6 +17,7 @@ bool beaconBeam(uint material) {
 const uint FULL_GLASS=1u<<18, ICE_GLASS=1u<<19, GLASS_JOIN=1u<<20, ICE=1u<<29, SEALED=1u<<30;
 const uint LAVA=1u<<31;
 const uint FINISH=ICE, GRATE=FINISH|(28u<<24);
+const uint LEAF=FINISH|(8u<<24), HERB=FINISH|(16u<<24);
 const uint FIRE_KIND=GLASS|(7u<<24), FLAME=1u<<24, WICK=2u<<24, TORCH=3u<<24,
            CANDLE=4u<<24, LOG=5u<<24, LANTERN=6u<<24, ITEM_TORCH=7u<<24;
 const uint SOUL=1u<<27, COPPER=1u<<28;
@@ -83,6 +84,7 @@ vec4 integratedSurface(uint code) {
     return vec4(float(code)*(10./255.),255.,0.,0.);
 }
 #ifdef LAB_PBR
+float leafChannel(vec2 uv);
 void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,float pixelWidth,inout vec2 uv,inout Surface hit);
 #endif
 const uint NO_OWNER=0x3ffffffu;
@@ -398,7 +400,7 @@ bool opaqueBlocker(vec3 p,vec3 d,float limit,uint owner,uint mask,inout uint rem
 // Unordered shadow queries, shared by surface lights and participating
 // media. Glass is not a committed hit: a wall or cutout behind it must still
 // be able to block the entire beam. Geometry-only probes skip the tint.
-vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
+vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin,bool solar) {
     if(limit<2*BIAS)return vec3(1);
 #ifdef DENSE_OPEN_RR
     // openDiffuseRr excludes the distant mesh, including its proxy mask.
@@ -414,6 +416,8 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
     else rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
 #endif
     vec3 tint=vec3(1);
+    float foliage=1.;
+    vec2 layers=vec2(-1.);
     while (rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
         uint group=rayQueryGetIntersectionGeometryIndexEXT(q,false);
@@ -447,15 +451,37 @@ vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint f
             }
             continue;
         }
-        if(acceptShadow(material,id,group,prim,rayQueryGetIntersectionBarycentricsEXT(q,false),d))
-            rayQueryConfirmIntersectionEXT(q);
+        vec2 bary=rayQueryGetIntersectionBarycentricsEXT(q,false);
+        if(!acceptShadow(material,id,group,prim,bary,d))continue;
+        if(solar && !pairedGrass(material) &&
+           (material&(0xff000000u|GLASS|DYNAMIC|METAL|CUTOUT))==(LEAF|CUTOUT)) {
+            // Neighbouring leaf blocks can submit the same boundary twice.
+            // Keep up to two distinct crossings in any traversal order. Deeper
+            // foliage receives diffuse sky scatter instead of a direct beam.
+            float t=rayQueryGetIntersectionTEXT(q,false);
+            if(any(lessThan(abs(layers-t),vec2(.0003))))continue;
+            if(layers.y<0.) {
+                float fraction=mix(.59,.29,smoothstep(.8,3.8,t));
+#ifdef LAB_PBR
+                if(any(notEqual(scene.materials[0],uvec2(0)))) {
+                    Vertex a,b,c;
+                    triangle(id,group,prim,a,b,c);
+                    fraction*=leafChannel(interpUv(a,b,c,bary));
+                }
+#endif
+                layers=vec2(t,layers.x);
+                foliage*=min(.79,scatteringGain()*fraction);
+                if(foliage>0.)continue;
+            }
+        }
+        rayQueryConfirmIntersectionEXT(q);
     }
     if(rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT)return vec3(0);
-    if(!color || all(equal(tint,vec3(1))))return tint;
-    return glassTransmission(tint);
+    if(!color || all(equal(tint,vec3(1))))return tint*foliage;
+    return glassTransmission(tint)*foliage;
 }
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags) {
-    return beamFilter(p,d,limit,owner,mask,color,flags,0.);
+    return beamFilter(p,d,limit,owner,mask,color,flags,0.,false);
 }
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask) {
     return beamFilter(p,d,limit,owner,mask,true,shadowFlags(owner));
@@ -661,6 +687,13 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     bool grass=pairedGrass(a.material);
     hit.flags=grass ? a.material&0x3fu : a.material;
     if((hit.flags&DYNAMIC)==0u)hit.flags&=~FRONT_ONLY;
+    // Keep integrated foliage diffuse, even in the specialized shore shaders.
+    // Only provide a fallback B channel. A real _s overrides it, including B=0.
+    uint plant=hit.flags&(0xff000000u|DYNAMIC|GLASS|METAL);
+    if(plant==LEAF || plant==HERB) {
+        hit.flags&=~(63u<<24);
+        hit.lab.b=plant==LEAF?185.:211.;
+    } else if(plant==BERRIES)hit.lab.b=211.;
 #ifdef SHORE_RECEIVER
     // The integrated path uses both near hits only as diffuse receivers.
     // A real near hit always wins the LOD refinement. Retry the full path

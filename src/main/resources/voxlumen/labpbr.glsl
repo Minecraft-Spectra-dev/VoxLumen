@@ -1,5 +1,5 @@
 // LabPBR 1.3. MaterialAtlas writes a sparse grid of sprite rectangles followed
-// by independent normal and specular sheets. Nothing is sampled on shadow rays.
+// by independent normal and specular sheets. Leaf shadows only need the specular B channel.
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer LabMaps { uint data[]; };
 uvec2 labPair(uint v) { return uvec2(v&65535u,v>>16); }
 
@@ -128,6 +128,33 @@ bool labIntersect(LabMaps maps,LabGrid grid,bool linear,vec2 uv,vec2 travel,
     return false;
 }
 
+// Resolve the sprite once, using the same atlas bounds for camera and shadow rays.
+uint labSprite(LabMaps maps,uvec2 size,vec2 pos,out vec2 start,out vec2 extent) {
+    uvec2 cell=min(uvec2(pos),size-1u)/maps.data[3];
+    uint entry=maps.data[4u+cell.y*maps.data[2]+cell.x];
+    while(entry!=0u) {
+        start=vec2(labPair(maps.data[entry]));
+        extent=vec2(labPair(maps.data[entry+1]));
+        if(all(greaterThanEqual(pos,start)) && all(lessThan(pos,start+extent)))break;
+        entry=maps.data[entry+3];
+    }
+    return entry==0u?0u:maps.data[entry+2];
+}
+
+#ifdef LAB_PBR
+float leafChannel(vec2 uv) {
+    LabMaps maps=LabMaps(scene.materials[0]);
+    uvec2 size=uvec2(maps.data[0],maps.data[1]);
+    vec2 pos=fract(uv)*vec2(size),start,extent;
+    uint pair=labSprite(maps,size,pos,start,extent);
+    if(pair==0u)return 1.;
+    uint spec=maps.data[pair+1];
+    if(spec==0u)return 1.;
+    vec4 s=labRead(maps,spec,(pos-start)/extent,0.,true);
+    return s.g>=229.5/255. ? 0. : clamp((round(s.b*255.)-65.)/120.,0.,1.);
+}
+#endif
+
 // Use the actual UV derivatives, including mirrored faces. V increases down
 // the PNG, matching the green channel of a DirectX normal map.
 void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,float pixelWidth,inout vec2 uv,inout Surface hit) {
@@ -138,18 +165,9 @@ void labSurface(Vertex a,Vertex b,Vertex c,vec3 ray,bool primary,bool waterSun,f
     if(all(equal(address,uvec2(0))))return;
     LabMaps maps=LabMaps(address);
     uvec2 size=uvec2(maps.data[0],maps.data[1]);
-    vec2 pos=fract(uv)*vec2(size);
-    uvec2 cell=min(uvec2(pos),size-1u)/maps.data[3];
-    uint entry=maps.data[4u+cell.y*maps.data[2]+cell.x];
-    vec2 start,extent;
-    while(entry!=0u) {
-        start=vec2(labPair(maps.data[entry]));
-        extent=vec2(labPair(maps.data[entry+1]));
-        if(all(greaterThanEqual(pos,start)) && all(lessThan(pos,start+extent)))break;
-        entry=maps.data[entry+3];
-    }
-    if(entry==0u)return;
-    uint pair=maps.data[entry+2];
+    vec2 pos=fract(uv)*vec2(size),start,extent;
+    uint pair=labSprite(maps,size,pos,start,extent);
+    if(pair==0u)return;
     uint normal=maps.data[pair],spec=maps.data[pair+1];
     vec2 local=(pos-start)/extent;
     vec2 scale=vec2(size)/extent;

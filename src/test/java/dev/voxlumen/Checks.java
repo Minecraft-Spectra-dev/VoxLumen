@@ -1038,6 +1038,16 @@ public final class Checks {
         check(cfg.effects().rtao() && cfg.effects().aoStrength()==70 && cfg.effects().aoRadius()==100 &&
                 aoView.getFloat(ambient)==.7f && aoView.getFloat(ambient+4)==1f && aoView.getLong(ambient+8)==0,
                 "RTAO defaults and GPU layout");
+        check(cfg.effects().subsurfaceScattering()==100,"Subsurface default");
+        for(int value:new int[]{-3,0,37,100,162,200,210}) {
+            var properties=cfg.properties();
+            properties.setProperty("subsurfaceScattering",Integer.toString(value));
+            properties.setProperty("stageDebug","true");
+            View.writeEffects(aoView.clear(),Config.parse(properties));
+            int word=aoView.getInt(0);
+            check(((byte)(word>>>Frame.SCATTER_SHIFT))+100==Math.clamp(value,0,200)
+                    && (word&~(255<<Frame.SCATTER_SHIFT))==(base|Frame.STAGE_DEBUG),"Subsurface gain overlaps render flags");
+        }
         var ao=cfg.properties();
         ao.setProperty("aoStrength","108");
         ao.setProperty("aoRadius","300");
@@ -2144,6 +2154,20 @@ public final class Checks {
         }
         check(Geometry.glass("glass") == Geometry.GLASS && Geometry.glass("spyglass") == 0, "Clear glass");
         check(Geometry.glass("tinted_glass") == (Geometry.GLASS | 17 << 24), "Tinted glass");
+        for(String name:List.of("oak_leaves","flowering_azalea_leaves","bamboo_singleleaf",
+                "poppy","tall_grass_top","fern","cave_vines","cave_vines_plant","cherry_sapling")) {
+            String id="block/"+name;
+            int plant=name.endsWith("_leaves") || name.equals("bamboo_singleleaf") ? Geometry.LEAF:Geometry.HERB;
+            check(Geometry.material(0,id,0)==plant,"Missing indexed foliage "+id);
+            int flags=Geometry.material(Geometry.CUTOUT,id,0);
+            check(flags==(plant|Geometry.CUTOUT) && (flags&Geometry.FIRE_KIND)==0 &&
+                    Geometry.instanceMaterial(flags,0x80000000)==flags &&
+                    Geometry.cornerMaterial(flags,0xf0,0xb,0)==(flags|0xbf0000),"Lost plant or light "+id);
+            int dynamic=Geometry.CUTOUT|Geometry.DYNAMIC;
+            check(Geometry.material(dynamic,id,0)==dynamic,"Unexpected dynamic plant "+id);
+        }
+        for(String name:List.of("grass_block_top","cobweb","moss_block","flower_pot","bamboo_stalk"))
+            check(Geometry.material(0,"block/"+name,0)==0,"False plant "+name);
         for(String name:List.of("polished_deepslate","polished_blackstone_bricks","polished_basalt",
                 "polished_unknown","iron_ore","copper_ore","copper_bulb","redstone_block","lapis_block",
                 "not_iron_block","custom_gold_block","wool","stone","oak_planks"))

@@ -264,7 +264,10 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
         bool metal=hit.lab.r<0. && (hit.flags&METAL)!=0u;
         vec3 specular;
         vec3 diffuse=labResponse(hit,direction,false,specular)*(metal?.26:1.);
-        vec3 exitant=directSun(origin,n,true)+lodLamp(hit);
+        vec3 sunOrigin=origin,sunResponse=n;
+        vec3 exitant=lodLamp(hit);
+        if(medium==IN_AIR)exitant+=scatterSun(hit,direction,p,sunOrigin,sunResponse);
+        exitant+=directSun(sunOrigin,sunResponse,true);
         if(glossy && bounce==1u && medium==IN_AIR) {
             // The last bounce in a reflection needs the same sky access
             // as a mirror ray. Do not brighten enclosed rooms.

@@ -159,7 +159,7 @@ final class TerrainProbe {
             mesh.write(out.clear());
             for(int i=0;i<mesh.count();i++)for(int k=0;k<4;k++) {
                 int material=out.getInt(i*QUAD+k*STRIDE+24);
-                require(material==(CUTOUT|((i==0 || i==2)?FRONT_ONLY:0)),"Cutout face pairing "+i);
+                require(material==(CUTOUT|HERB|((i==0 || i==2)?FRONT_ONLY:0)),"Cutout face pairing "+i);
             }
         }
     }

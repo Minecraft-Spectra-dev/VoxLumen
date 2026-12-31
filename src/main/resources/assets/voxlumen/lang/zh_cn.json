@@ -335,6 +335,7 @@
   "voxlumen.rtao": "光追环境光遮蔽 (RTAO)",
   "voxlumen.aoStrength": "环境光遮蔽强度",
   "voxlumen.aoRadius": "环境光遮蔽半径",
+  "voxlumen.subsurfaceScattering": "次表面散射强度",
   "voxlumen.glassTintStrength": "彩色玻璃透光染色",
   "voxlumen.oreGlow": "矿脉发光",
   "voxlumen.particleGlow": "粒子发光",

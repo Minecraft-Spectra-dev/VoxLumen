@@ -52,7 +52,7 @@ layout(set=0,binding=13,std430) buffer PathNormal { vec4 data[]; } normals;
 // One free surface, a first-order reflection and a refracted diffuse hit.
 // Keep tracer loops, animated materials and multi-interface paths in trace.
 bool ordinary(Surface s) {
-    return !s.animated && !labMirror(s) && labScatter(s)==0. && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
+    return !s.animated && !labMirror(s) && (s.flags&(GLASS|LAVA|METAL|DYNAMIC))==0u;
 }
 
 bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint index,out vec3 color,out float distanceToHit) {
@@ -78,7 +78,9 @@ bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint ind
     vec3 offset=point+s.face*surfaceBias(point);
     // Use the original pixel index and the same unfiltered light samples
     // as the first reflected hop in trace.comp.
-    vec3 lit=directSun(offset,s.normal,false)+localLight(offset,s.normal,index,false)+lodLamp(s);
+    vec3 sunOrigin=offset,sunResponse=s.normal;
+    vec3 lit=scatterSun(s,d,point,sunOrigin,sunResponse);
+    lit+=directSun(sunOrigin,sunResponse,false)+localLight(offset,s.normal,index,false)+lodLamp(s);
     color=reflectedDiffuse(s,lit,travel+s.distance,d);
     float visibility=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(origin,d,s.distance);
     if(visibility<1.)color=mix(skyLight(d,false),color,visibility);

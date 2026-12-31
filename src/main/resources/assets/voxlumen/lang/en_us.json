@@ -335,6 +335,7 @@
   "voxlumen.rtao": "Ray-traced ambient occlusion (RTAO)",
   "voxlumen.aoStrength": "Ambient occlusion strength",
   "voxlumen.aoRadius": "Ambient occlusion radius",
+  "voxlumen.subsurfaceScattering": "Subsurface scattering strength",
   "voxlumen.glassTintStrength": "Stained glass transmission",
   "voxlumen.oreGlow": "Ore glow",
   "voxlumen.particleGlow": "Particle glow",

@@ -198,6 +198,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (e.progressive()) flags |= Frame.PROGRESSIVE;
         if (e.restirGI()) flags |= Frame.RESTIR_GI;
         if (cfg.stageDebug()) flags |= Frame.STAGE_DEBUG;
+        flags |= ((e.subsurfaceScattering()-100)&255)<<Frame.SCATTER_SHIFT;
         if (cfg.water().vanilla()) flags |= Frame.VANILLA_WATER;
         // Bits 4..5 carry the sky occlusion level. Keep these in the cached view.
         if (cfg.labPbr()) flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);
