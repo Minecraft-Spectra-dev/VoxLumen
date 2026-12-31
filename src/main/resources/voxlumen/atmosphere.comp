@@ -118,14 +118,15 @@ vec3 skyColor(float y,float mu,float sy,float haze) {
     vec3 residual=vec3(.008,.027,.040)*shadow*dusk*exp2(-6.2*y)*smoothstep(.01,.155,y);
     sky+=(vec3(.014,.028,.041)*belt*(1.-haze)+residual)*hazeStrength(molecularDensity());
     float neutral=.20*day*(1.-dusk*haze)+.28*dusk*(1.-haze);
-    // Compress just the blue daylight lobe, leaving the warm sunset belt
-    // and night sky intact. Shift cyan toward a paler blue at equal luma.
-    float daylightBlue=smoothstep(.06,.20,sy)*(1.-.60*haze);
+    // Let the short-wave lobe grade from blue at the zenith to a pale
+    // cyan horizon. Leave the sunset belt and night sky intact.
+    float daylightBlue=smoothstep(.11,.36,sy);
     float value=luma(sky);
-    neutral+=.21*daylightBlue*smoothstep(0.,.75,(sky.b-sky.r)/max(value,.001));
+    neutral+=.18*daylightBlue*(1.-.6*haze)*smoothstep(0.,.75,(sky.b-sky.r)/max(value,.001));
     sky=mix(sky,vec3(value),neutral);
-    float shift=.05*daylightBlue*max(0.,sky.b-sky.r);
-    sky+=vec3(1.,-.2126/.7152,0.)*shift;
+    float shift=daylightBlue*max(0.,sky.b-sky.r);
+    sky+=vec3(-.012,.126,-.08)*shift;
+    sky*=1.-.105*daylightBlue*haze;
     return skyChroma(sky+night);
 }
 void main(){
