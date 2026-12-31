@@ -79,9 +79,11 @@ void main(){
     if(!sky)l=vec3(0,1,0);
     float surface=sky?zt.y:eye.y;
     float top=surface+scene.tide.z;
-    // A weak broad lobe makes side scattering visible even when looking past the sun.
-    const float g=.6;
-    float phase=(.26+.74*(1.-g*g)/pow(max(.001,1.+g*g-2.*g*dot(d,l)),1.5))/(4.*PI);
+    // A diffuse lobe retains light crossing the view between shafts. Keep
+    // both lobes normalized so narrowing the solar peak cannot add energy.
+    const float g=.74;
+    float v=max(.001,1.+g*g-2.*g*dot(d,l));
+    float phase=(.28+.72*(1.-g*g)*inversesqrt(v)/v)/(4.*PI);
     float span=min(24.,len);
 #ifdef WATER_VOLUME_GRID
     const int quality=0;
@@ -184,17 +186,26 @@ void main(){
     if(len<.008){
         sea.paths[id]=uvec4(0);return;
     }
+    float openSteps=0.;
     for(int i=0;i<samples;i++){
         int slot=base+i;
         if(sky) {
             vec4 beam=directBelow[slot];
             sum+=trans*beam.rgb*beam.w;
+            openSteps+=float(beam.w>0.);
         }
         if(sampleLocal)local+=camera*localSamples[base+(pair?(i&~1):i)];
         camera*=stepTrans;
         trans*=ratio;
     }
     vec3 scatter=local*ds*vec3(.032,.044,.047);
-    if(sky)scatter+=sum*ds*vec3(.092,.128,.133)*beamEnergy()*phase*sunStrength();
+    if(sky) {
+        // Give isolated shafts a broader visible lobe. Count geometric
+        // openings, not RGB energy, so glass dye and caustics cannot make
+        // the contrast vary with colour or wave brightness.
+        float openPath=smoothstep(.38,1.,openSteps/float(samples));
+        vec3 albedo=mix(vec3(.139,.53,.59),vec3(.028,.068,.088),openPath);
+        scatter+=sum*ds*(extinction*albedo)*beamEnergy()*phase*sunStrength();
+    }
     sea.paths[id]=floatBitsToUint(vec4(scatter*scene.volumeLight.w,len));
 }

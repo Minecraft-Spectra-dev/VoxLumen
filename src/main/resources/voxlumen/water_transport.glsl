@@ -60,9 +60,14 @@ vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
         float w=apron(local);
         if(w>0.)visible=mix(visible,surfaceSky(local,top),w);
     }
-    float depth=max(0.,top-scene.tide.z-origin.y-3.);
+    float depth=max(0.,top-scene.tide.z-origin.y);
     float illumination=mix(.024*nightBrightness(),1.,daylight())*mix(.48,1.,scene.sun.w);
-    return vec3(.006,.066,.102)*(visible*illumination*exp(-.072*depth));
+    // Approximate the upper layer's broad sky lobe when no directional
+    // volume is configured. Keep the same sky occlusion in both modes.
+    vec3 ambient=vec3(.00045,.0026,.0041);
+    if(scene.volumeLight.w==0. || scene.volumeLight.x==0.)
+        ambient+=vec3(.005,.050,.074)*(1.-smoothstep(0.,3.65,depth));
+    return ambient*(visible*illumination*exp(-.072*depth));
 }
 
 // Integrate all wet segments. Keep the first visible one for the spatially

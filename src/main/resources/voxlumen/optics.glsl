@@ -1,6 +1,6 @@
 // One representative path per 4x4 group of internal pixels. The same allocation holds
 // input and output; each integration invocation owns exactly one entry.
-const vec3 extinction=vec3(.292,.107,.066);
+const vec3 extinction=vec3(.258,.132,.104);
 const int REDUCTION=4;
 ivec2 volumeSize(){return (ivec2(scene.dims.xy)+REDUCTION-1)/REDUCTION;}
 uint pathIndex(ivec2 p){return uint(p.y*volumeSize().x+p.x);}
@@ -69,7 +69,9 @@ vec3 focusAt(vec2 q,int depth){
                mix(irradianceTap(p+ivec2(0,1),depth),irradianceTap(p+1,depth),f.x),f.y);
 }
 vec3 caustics(vec2 local,float top,float depth,vec3 beam,float distanceToEye,float fade){
-    float weight=fade*smoothstep(.06,.84,depth)*(1.-smoothstep(3.,10.,depth));
+    // The footprint needs some distance from the interface to converge.
+    // Keep the mean flux as the shallow receiver approaches the surface.
+    float weight=fade*smoothstep(.12,2.25,depth)*(1.-smoothstep(3.,10.,depth));
     // Integer turns keep the rotated projection continuous across band wraps.
     vec3 band=sea.bands[1].xyz;
     float footprint=2.*scene.upY.w*distanceToEye*band.z*4.8*FOCUS/float(scene.dims.y);
