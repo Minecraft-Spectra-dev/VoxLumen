@@ -902,10 +902,11 @@ final class Kernels implements AutoCloseable {
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(ao));
             }
             paths(cmd, indirectProgram, images, reuse);
-            // Open-sky RR writes noisy pixels and guides. With tile reuse
-            // excluded, water_volume reads neither output and writes only
-            // sea.paths. Both passes can share the barrier below.
-            boolean independent = open && (indirectProgram == indirectOpen || indirectProgram == indirectOpenDense);
+            // Layered and open-sky RR both exclude tile reuse. Indirect light
+            // writes noisy pixels and guides, while water_volume consumes only
+            // the primary water paths and writes its results back to sea.paths.
+            // The barrier after scatter makes both results visible to RR.
+            boolean independent = layered || open && (indirectProgram == indirectOpen || indirectProgram == indirectOpenDense);
             if (!independent || !scatter || localMode != 0) next(cmd);
         }
         frame.mark(cmd, FrameStats.Stage.INDIRECT);
