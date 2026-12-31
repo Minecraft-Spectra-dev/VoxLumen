@@ -73,7 +73,7 @@ void fineFocus(ivec2 p){
             // concentrated in a white core, even at near-grazing incidence.
             float eta=k==0?1./1.330:1./1.338;
             vec2 delta=(refractedSlope(n,eta)-ray)*(FOCUS/FINE_SPAN);
-            delta*=3.85*dispersion*inversesqrt(1.+12.*dot(delta,delta));
+            delta*=4.15*dispersion*inversesqrt(1.+14.*dot(delta,delta));
             splat(origin+shift+delta,0,k);
             splat(origin+1.48*(shift+delta),1,k);
         }

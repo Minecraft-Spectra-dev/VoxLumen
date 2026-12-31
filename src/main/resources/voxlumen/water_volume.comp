@@ -79,11 +79,9 @@ void main(){
     if(!sky)l=vec3(0,1,0);
     float surface=sky?zt.y:eye.y;
     float top=surface+scene.tide.z;
-    // A diffuse lobe retains light crossing the view between shafts. Keep
-    // both lobes normalized so narrowing the solar peak cannot add energy.
-    const float g=.74;
-    float v=max(.001,1.+g*g-2.*g*dot(d,l));
-    float phase=(.28+.72*(1.-g*g)*inversesqrt(v)/v)/(4.*PI);
+    // beamEnergy already contains the Lambertian 1/pi. Use the same
+    // radiance convention as the air pass, including at the waterline.
+    float phase=scatterPhase(dot(d,l),.69);
     float span=min(24.,len);
 #ifdef WATER_VOLUME_GRID
     const int quality=0;
@@ -204,7 +202,7 @@ void main(){
         // openings, not RGB energy, so glass dye and caustics cannot make
         // the contrast vary with colour or wave brightness.
         float openPath=smoothstep(.38,1.,openSteps/float(samples));
-        vec3 albedo=mix(vec3(.139,.53,.59),vec3(.028,.068,.088),openPath);
+        vec3 albedo=mix(vec3(.116,.42,.54),vec3(.046,.164,.227),openPath);
         scatter+=sum*ds*(extinction*albedo)*beamEnergy()*phase*sunStrength();
     }
     sea.paths[id]=floatBitsToUint(vec4(scatter*scene.volumeLight.w,len));

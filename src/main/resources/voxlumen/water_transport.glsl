@@ -77,13 +77,14 @@ vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
         if(w>0.)visible=mix(visible,surfaceSky(local,top),w);
     }
     float depth=max(0.,top-scene.tide.z-origin.y);
-    float illumination=mix(.024*nightBrightness(),1.,daylight())*mix(.48,1.,scene.sun.w);
-    // Approximate the upper layer's broad sky lobe when no directional
-    // volume is configured. Keep the same sky occlusion in both modes.
-    vec3 ambient=vec3(.00045,.0026,.0041);
+    // A broad sky lobe survives outside the direct solar shafts. The
+    // diffuse downward path is longer than a vertical beam. Apply the
+    // view path exactly once in throughWater, including after reflection.
+    float illumination=mix(.019*nightBrightness(),1.,daylight())*mix(.54,1.,scene.sun.w);
+    vec3 ambient=vec3(.009,.092,.159);
     if(scene.volumeLight.w==0. || scene.volumeLight.x==0.)
-        ambient+=vec3(.005,.050,.074)*(1.-smoothstep(0.,3.65,depth));
-    return ambient*(visible*illumination*exp(-.072*depth));
+        ambient+=vec3(.004,.041,.062)*(1.-smoothstep(0.,3.65,depth));
+    return ambient*(visible*illumination)*exp(-extinction*(1.22*depth));
 }
 
 // Integrate all wet segments. Keep the first visible one for the spatially

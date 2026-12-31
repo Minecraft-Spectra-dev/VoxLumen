@@ -252,6 +252,11 @@ vec4 wavesAt(vec2 relative,float y,vec2 footprint,out float farFoam) {
     if((scene.water.x&WIND_ENABLED)!=0u){
         if(localWeight<1.)field+=swellAt(relative,.92,footprint)*((1.-localWeight)*scene.waveStrength);
         vec4 fine=windBand(relative+field.xy*.36,2,footprint);
+        // Reflection doubles the angle of a normal perturbation. Filter the
+        // sub-cell slopes over the reflected footprint without damping crests.
+        float grazing=footprint.x/max(1e-6,footprint.y);
+        float resolved=inversesqrt(1.+180.*footprint.y*footprint.y);
+        fine.xy*=mix(.31,.84,smoothstep(.02,.68,grazing))*resolved;
         field+=fine*(clamp(.63+5.4*field.z,.21,1.24)*scene.waveStrength);
     }
     return vec4(clamp(field.xy,vec2(-.81),vec2(.81)),clamp(field.z,-.21,.21),field.w);
