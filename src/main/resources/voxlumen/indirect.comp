@@ -155,7 +155,7 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
             // Diffuse bounce integrates a broader, less saturated patch of daylight.
             float clearDay=daylight()*scene.sky.w*scene.sun.w;
-            light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay);
+            light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay)*diffuseSkyGain();
             break;
         }
         if(segment==0) {

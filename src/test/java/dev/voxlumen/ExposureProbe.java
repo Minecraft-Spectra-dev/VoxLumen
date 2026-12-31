@@ -25,7 +25,11 @@ final class ExposureProbe {
         new Shot(2550,1,CENTER_WEIGHTED,0), new Shot(2650,1,CENTER_WEIGHTED,10), // night, manual +1
         new Shot(2750,1,OFF,0), new Shot(2850,1,HISTOGRAM,0), // enclosed room
         new Shot(2950,1,HISTOGRAM,10), new Shot(3050,1,HISTOGRAM,0), // bias, then weak skylight
-        new Shot(3150,1,HISTOGRAM,0), new Shot(3250,1,HISTOGRAM,0) // approach the opening
+        new Shot(3150,1,HISTOGRAM,0), new Shot(3250,1,HISTOGRAM,0), // approach the opening
+        new Shot(3350,1,OFF,0), new Shot(3450,1,HISTOGRAM,0), // low clear sun
+        new Shot(3550,1,HISTOGRAM,10), new Shot(3650,1,OFF,0),
+        new Shot(3750,1,HISTOGRAM,0), new Shot(3850,1,OFF,0), // sunset
+        new Shot(3950,1,HISTOGRAM,0) // same card under overcast skies
     };
     private static final Config.AutoExposure[] modes=Config.AutoExposure.values();
     private static final int CENTER=shots.length, EDGE=CENTER+modes.length;
@@ -55,11 +59,17 @@ final class ExposureProbe {
         scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(Frame.FLAGS_OFFSET,View.flags(config));
         // The same dim, emissive card with the sun or moon tangent to it.
         // Compare with the skyless case above and reset adaptation between runs.
-        if(f>=21 && f<CENTER) {
+        if(f>=21 && f<=30) {
             scene.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.SUN_OFFSET,0)
                     .putFloat(Frame.SUN_OFFSET+4,f==21 || f>=25?1:-1).putFloat(Frame.SUN_OFFSET+8,0);
         }
-        if(f>=25 && f<CENTER) {
+        if(f>=31 && f<CENTER) {
+            float height=f==35?0:.215f;
+            scene.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.SUN_OFFSET,(float)Math.sqrt(1-height*height))
+                    .putFloat(Frame.SUN_OFFSET+4,height).putFloat(Frame.SUN_OFFSET+8,0)
+                    .putFloat(Frame.SUN_OFFSET+12,f==37?0:1);
+        }
+        if(f>=25 && f<=30) {
             var sky=new SkyOcclusion();
             sky.locate(new net.minecraft.world.phys.Vec3(8,8,8));
             sky.eyeSky=Math.max(0,f-27);
@@ -134,6 +144,10 @@ final class ExposureProbe {
             case 26 -> check(Math.abs(ev[f])<.001 && Math.abs(gray[f]-gray[25])<=2,"sealed room lost contrast");
             case 27 -> check(Math.abs(ev[f]-ev[26])<.001 && gray[f]>gray[26]+8,"manual room compensation ignored");
             case 28,29,30 -> check(ev[f]>ev[f-1] && ev[f]-ev[f-1]<.5,"abrupt adaptation at the cave entrance");
+            case 32 -> check(ev[f]>=0 && ev[f]<.4 && gray[f]<gray[21]-15,"backlit terrain overexposed");
+            case 33 -> check(Math.abs(ev[f]-ev[32])<.001 && gray[f]>gray[32]+10,"manual sunset compensation ignored");
+            case 35 -> check(ev[f]>ev[32]+.75 && ev[f]<ev[21],"sunset ceiling did not adapt");
+            case 37 -> check(Math.abs(ev[f]-ev[1])<.02,"overcast card retained clear-sky ceiling");
         }
     }
     private static void compareModes() {

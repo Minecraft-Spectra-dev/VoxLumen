@@ -8,7 +8,7 @@ import static dev.voxlumen.AtmosphereProbe.W;
 final class SkyProbe {
     private enum Shot {
         CLEAR, THIN, DENSE, SIMPLE, MONO, NO_HALO, NO_FOG, THICK_FOG,
-        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON
+        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON, AFTERGLOW
     }
     static final int FRAMES=Shot.values().length;
     private static int clearUpper,clearRing,clearOuter,clearHorizon,clearFog,day,night,nightSky;
@@ -46,6 +46,7 @@ final class SkyProbe {
         float z=-1f/(float)Math.sqrt(1+.45*.45);
         float y=-.45f*z;
         switch(shot) {
+            case AFTERGLOW -> { y=-.137f; z=-(float)Math.sqrt(1-y*y); }
             case SUNLIT -> { y=.6f; z=.8f; }
             case MOONLIT, DARK, BRIGHT_NIGHT -> { y=-.6f; z=-.8f; }
             case NOON, BARE_NOON -> {
@@ -136,6 +137,12 @@ final class SkyProbe {
                 int near=green(data[(H/2-4)*W+W/4]);
                 int above=green(data[(H/2+4)*W+W/4]);
                 check(tangent>below+6 && Math.abs(above-near)<=3,"Sky discontinuity or flat lower hemisphere");
+            }
+            case AFTERGLOW -> {
+                // The center is occupied by the paired haze cards.
+                check(red(horizon)>green(horizon)+20 && green(horizon)>blue(horizon)+12,
+                        "Late twilight lost the orange band at the horizon");
+                check(green(upper)<32 && blue(upper)>red(upper),"Upper sky remained bright after sunset");
             }
             case MOONLIT -> {
                 check(card>4 && card<day/2 && green(horizon)<green(clearHorizon)/3,"Moonlight too bright or absent");

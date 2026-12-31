@@ -94,9 +94,13 @@ float skyReach(float access) {
 }
 // A low-frequency estimate of the daylight lost at the diffuse path limit.
 vec3 diffuseDaylight(float access,float up) {
-    float amount=skyReach(access)*daylight()*scene.sky.w*mix(.24,1.,scene.sun.w)*fillLightStrength();
+    float amount=skyReach(access)*scene.sky.w*mix(.24,1.,scene.sun.w)*fillLightStrength();
+    // Warm diffuse light still arrives from the horizon when the disc is
+    // below it. Sky access suppresses this term inside enclosed rooms.
+    float horizon=smoothstep(-.27,-.115,scene.sun.y)*(1.-smoothstep(-.1,.0,scene.sun.y));
+    float light=daylight()*diffuseSkyGain()+.125*horizon*scene.sun.w;
     vec3 tint=mix(vec3(1.,.48,.29),vec3(1.,.77,.65),access);
-    return tint*(amount*(1.+.82*min(0.,up)));
+    return tint*(amount*light*(1.+.82*min(0.,up)));
 }
 
 // Use the same area samples throughout the smoothing range. Resolve filters

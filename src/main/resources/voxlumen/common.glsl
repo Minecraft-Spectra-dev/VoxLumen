@@ -365,7 +365,9 @@ vec3 sunEnergy() {
     if(inEnd()) return vec3(.56,.45,.84)*endLightScale();
     float h=scene.sun.y;
     // Ground illumination changes sides at the horizon. Fade out before the switch.
-    if(h<=0) return vec3(.032,.048,.079)*(nightBrightness()*smoothstep(0,.21,-h));
+    // Low moonlight crosses a long atmospheric column. Fade it in after
+    // sunset so west-facing shadowed surfaces do not abruptly turn blue.
+    if(h<=0) return vec3(.040,.053,.076)*(nightBrightness()*smoothstep(.105,.32,-h));
     vec3 sunlight=vec3(2.4,2.19,1.85)*solarBeam(h+.012);
     return sunlight*smoothstep(0,.105,h);
 }

@@ -116,6 +116,15 @@ void main() {
     // normal adaptation range. Fade the limit in gradually through twilight.
     float night=scene.sky.w*(1.-smoothstep(-.28,.08,scene.sun.y));
     float ceiling=2.5-1.5*night;
+    // As the sun approaches the horizon, protect bright sky detail without
+    // metering the backlit terrain up to middle grey. Release the ceiling
+    // smoothly as the disc sets and the sky itself becomes dimmer.
+    if(scene.mode.w==IN_AIR) {
+        float h=scene.sun.y;
+        float sunset=scene.sky.w*scene.sun.w*smoothstep(-.20,-.03,h)*(1.-smoothstep(.18,.60,h));
+        float limit=mix(1.6,.12,smoothstep(.0,.17,h));
+        ceiling=mix(ceiling,min(ceiling,limit),sunset);
+    }
     // An enclosed room has only a weak residual fill. Metering it as
     // daylight makes the room look illuminated even with every lamp out.
     // The sky guard is active for levels 0..3. Rejoin the outdoor limit at 4.

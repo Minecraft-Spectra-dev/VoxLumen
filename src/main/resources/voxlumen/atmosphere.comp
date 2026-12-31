@@ -75,25 +75,46 @@ vec3 scatter(float y,float mu,float sunY){
     float depression=max(0.,-sunY);
     float shadow=.5*EARTH*depression*depression;
     float belt=exp(-shadow/115.)*exp(-y*7.)*exp(-3.6*(1.-mu));
-    vec3 tangent=solarBeam(.036+.40*max(sunY,0.));
-    return radiance+tangent*(.34*belt*twilight()*hazeStrength(molecularDensity()));
+    // Light scattered back from the upper belt crossed a shorter aerosol
+    // column than a direct horizontal beam at the observer.
+    float path=.049+.040*max(0.,molecularDensity()-1.)+.40*max(sunY,0.);
+    vec3 tangent=solarBeam(path+.017*smoothstep(.06,.18,depression));
+    return radiance+tangent*(.40*belt*twilight()*hazeStrength(molecularDensity()));
 }
 // Bake the broad sky response once for primary, reflected and diffuse rays.
 // Weather is blended at lookup time so changing rain needs no new table.
 vec3 skyColor(float y,float mu,float sy,float haze) {
     float day=daylight();
-    vec3 night=mix(vec3(.003,.006,.013),vec3(.010,.016,.029),haze);
     if(!atmosphereEnabled()) {
+        vec3 night=mix(vec3(.003,.006,.013),vec3(.010,.016,.029),haze);
         vec3 simple=mix(vec3(.068,.13,.23),vec3(.245,.315,.41),haze);
         return skyChroma(mix(night*nightBrightness(),simple,day));
     }
+    // Night airglow builds up along the longer path to the horizon.
+    vec3 night=mix(vec3(.00065,.0011,.0036),vec3(.016,.020,.029),haze*haze);
     night+=vec3(.012,.020,.039)*exp2(-57.*(1.+mu))*(1.-smoothstep(-.28,-.04,sy));
     night*=nightBrightness()*hazeStrength(molecularDensity())*(1.-day)*(1.-.78*haze*twilight());
-    // Rayleigh scattering already favors short wavelengths. Use a nearly
-    // neutral response above the horizon and soften only the daylight tint.
-    vec3 response=mix(vec3(6.95,7.25,7.33),vec3(4.30,5.38,6.99),day*haze);
+    // Keep the blue upper sky separate from the less saturated horizon.
+    // All angular work stays in the sky table, shared by every ray.
+    float sunset=smoothstep(.005,.10,sy)*(1.-smoothstep(.25,.52,sy));
+    vec3 response=mix(vec3(6.25,5.86,7.75),vec3(6.68,6.19,8.45),day*haze);
     vec3 sky=scatter(y,mu,sy)*response;
-    return skyChroma(mix(sky,vec3(luma(sky)),.24*day)+night);
+    // As Earth's shadow climbs, the remaining illuminated layer subtends
+    // a steadily thinner arc. Keep the aureole near the horizon.
+    float shadow=smoothstep(.015,.15,-sy);
+    sky*=1.-.66*sunset*(1.-haze);
+    sky*=exp2(-shadow*(.55+7.*y));
+    float forward=exp2(-22.*max(0.,1.-mu));
+    sky+=solarBeam(sy+.055)*sunset*sunHalo()*forward*.74;
+    float dusk=twilight()*(1.-smoothstep(.0,.17,sy));
+    float belt=dusk*smoothstep(-.125,-.018,sy);
+    // The Earth's shadow cuts off the direct contribution first. A faint
+    // diffuse band survives above the horizon before merging into night.
+    // The long tangent path extinguishes the blue end of this band.
+    vec3 residual=vec3(.008,.027,.040)*shadow*dusk*exp2(-6.2*y)*smoothstep(.01,.155,y);
+    sky+=(vec3(.014,.028,.041)*belt*(1.-haze)+residual)*hazeStrength(molecularDensity());
+    float neutral=.20*day*(1.-dusk*haze)+.28*dusk*(1.-haze);
+    return skyChroma(mix(sky,vec3(luma(sky)),neutral)+night);
 }
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);

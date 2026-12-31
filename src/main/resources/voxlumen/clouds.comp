@@ -48,9 +48,14 @@ vec4 lowerLayer(vec3 d) {
     vec3 sun=scene.sun.y>-.155?scene.sun.xyz:-scene.sun.xyz;
     float angle=max(0,dot(d,sun));
     vec3 ambient=mix(vec3(.0045,.0075,.017)*nightBrightness(),vec3(.54,.61,.73),day);
-    ambient+=.33*solarBeam(.062+max(scene.sun.y,0.))*dusk*scene.sun.w;
+    // A low sun outlines the cloud edge while the dense underside sees
+    // mostly skylight. Preserve the moon's highlights on clear nights.
+    float grazing=1.-smoothstep(.005,.37,scene.sun.y);
+    ambient*=1.-.64*dusk;
+    float rimLight=dusk*smoothstep(-.135,.0,scene.sun.y)*scene.sun.w;
+    ambient+=.033*solarBeam(.15+max(scene.sun.y,0.))*rimLight;
     vec3 beam=vec3(1.62,1.56,1.43)*solarBeam(max(.04,scene.sun.y+.065));
-    beam=beam*smoothstep(-.155,.08,scene.sun.y)+vec3(.016,.025,.046)*(moon*nightBrightness());
+    beam=beam*smoothstep(-.035,.115,scene.sun.y)+vec3(.079,.094,.135)*(moon*nightBrightness());
     beam*=scene.sun.w;
     beam*=.82+.54*pow(angle,6)+2.3*pow(angle,45);
     vec3 factor=vec3(scene.cloudShape.x,1/depth,scene.cloudShape.x);
@@ -98,7 +103,7 @@ vec4 lowerLayer(vec3 d) {
         // A narrow direct lobe and a longer diffuse path give the
         // illuminated rim a gradual transition to the shadowed interior.
         float tau=optical*shadow;
-        float sunlight=.78*exp(-tau)+.22*exp(-.32*tau);
+        float sunlight=mix(.78,.96,grazing)*exp(-tau)+mix(.22,.04,grazing)*exp(-.32*tau);
         float intercept=1-exp(-optical*density*width/depth);
         vec3 scattering=beam*sunlight+ambient*(.24+.58*pos.y+.11*(1-density));
         // Dense cloud bases get little light. Preserve the brighter, thinner
