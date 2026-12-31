@@ -11,7 +11,7 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Match the full optical path at the same wave phase and random ordinal.
  * Frame two seeds the ordinary refresh list. Other frames form pairs. */
 final class ShoreProbe {
-    static final int W=383,H=215,RR=13,BOUNDS=RR+4,FRAMES=BOUNDS+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
+    static final int W=383,H=215,LIT=11,SR=LIT+4,RR=SR+2,BOUNDS=RR+4,FRAMES=BOUNDS+4,META_BYTES=16*((W+7)/8)*((H+7)/8);
     private static final Vec3 EYE=new Vec3(0,1.25,0);
     private final NativeTiles tiles=new NativeTiles();
     private final int[] reference=new int[W*H];
@@ -22,7 +22,8 @@ final class ShoreProbe {
     private static boolean optimized(int f) {return f==1 || (f>=4 && (f&1)==0);}
 
     int mesh(Frame frame,int f,WaterPass water,RenderSize size) {
-        int phase=f<3?0:(f-1)/2;
+        // Keep the original wave phase for the following SR and RR comparisons.
+        int phase=f<3?0:(f-1-Math.clamp(f-LIT,0,SR-LIT))/2;
         var out=frame.dynamicUpload.mapped.clear();
         // A broad water sheet, a diffuse receiver and an object poking
         // out of the water. The submerged pane needs a second interface.
@@ -51,7 +52,7 @@ final class ShoreProbe {
         water.prepare(frame,EYE,size,8.+phase*.17,new Config.Water(true,105,100,100,2,100,85,125),
                 changed,true,false,null);
         require(water.sun()!=deep && water.scatter()!=deep,"Unexpected shore lighting");
-        if(f>=11) {
+        if(f>=SR) {
             // Cut a dry opening through several water tiles, including a
             // mixed edge. The SR pass must agree with full optical clipping.
             int start=out.position();
@@ -68,21 +69,24 @@ final class ShoreProbe {
 
     void schedule(Frame frame,int f) {
         var view=frame.sceneUpload.mapped;
-        if(f>=11) {
+        if(f>=SR) {
             // Exercise both kinds of frame with the same water geometry:
             // a provider mesh in shallow water, ordinary terrain in deep water.
             view.putFloat(92,1);
             if(f==RR || f==RR+1)view.putInt(Frame.EFFECTS,view.getInt(Frame.EFFECTS)|DistantTerrain.RAY_MESH);
+        }
+        if(f>=LIT) {
             var lights=new LightSet();
-            for(int i=0;i<8;i++)
+            int count=f<LIT+2?1:8;
+            for(int i=0;i<count;i++)
                 lights.add(new Light(i-3.5f,i<4?-2:.6f,-6,2,1,.25f,.1f,0),0,0,0);
             lights.write(view);
             lights.append(view);
-            require(view.getInt(Frame.VIEW_BYTES-8)!=0,"Dense shore lighting");
+            require((view.getInt(Frame.VIEW_BYTES-8)!=0)==(count==8),"Shore light count");
         }
         tiles.plan(view,frame.gpu.maxStorage);
         int flags=view.getInt(Frame.FLAGS_OFFSET);
-        int expected=f<2 || f>=11?NativeTiles.AIR_PRIMARY:f==2?NativeTiles.SEED:NativeTiles.REUSE;
+        int expected=f<2 || f>=LIT?NativeTiles.AIR_PRIMARY:f==2?NativeTiles.SEED:NativeTiles.REUSE;
         require((flags&expected)!=0 && ((flags&NativeTiles.SHORE)!=0)==(f!=2),"Shore routing "+f);
         if(f>=RR)require((flags&View.RR_MODE_BIT)!=0 && (flags&NativeTiles.TRACK)==0,"RR routing "+f);
         // Compare the same resolve and indirect work in both paths, with
@@ -110,7 +114,7 @@ final class ShoreProbe {
             require(((flags&(1<<27))!=0)==holding(f),"Expected actual hand coverage at the waterline "+f);
         }
         if(f>=RR)verifyInput(f,inputs,marks);
-        if(f>=4 && f<11) {
+        if(f>=4 && f<LIT) {
             // Full water hits include a positive depth. Only the specialized
             // path can produce a live water tile with zero depth metadata.
             int fast=0;

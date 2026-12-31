@@ -44,7 +44,8 @@ final class NativeTiles {
         if (view.getInt(MEDIUM)!=CameraMedium.AIR.ordinal()
                 || view.getFloat(Frame.SKY_OFFSET+12)<.5f || view.getFloat(Frame.ORBIT+12)!=0
                 || ((effects&Frame.SPECTATOR)!=0 && (!sr || view.getFloat(SkyOcclusion.INDEX)!=0))
-                || (!sr && (view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0))
+                || (!sr && (view.getFloat(Frame.VIEW_BYTES-4)>=8 || view.getInt(Frame.VIEW_BYTES-8)!=0)
+                    && !nativeShore(view))
                 || view.getFloat(Frame.WEATHER_OFFSET+12)!=0 || view.getInt(PuddleMap.META)!=0
                 || view.getFloat(Frame.SHADOW_OFFSET+12)<=0) return false;
         if(view.getFloat(Frame.VIEW_BYTES-24)==0)return true;
@@ -59,6 +60,12 @@ final class NativeTiles {
         return altitude+far<bottom || altitude-far>top;
     }
 
+    private static boolean nativeShore(ByteBuffer view) {
+        // Shore shades the reflected light directly. The refracted receiver
+        // continues through indirect just like the full optical path.
+        return (view.getInt(Frame.WATER_OFFSET)&(WaterPass.LOCAL|WaterPass.BOATS))==WaterPass.LOCAL;
+    }
+
     private static int primary(ByteBuffer view,int flags,boolean sr) {
         if((flags&SEED)!=0 || !clearAir(view,sr))return flags;
         // At rest the native refresh pass already queues visible water.
@@ -67,7 +74,7 @@ final class NativeTiles {
         // A distant ocean still has a wave field when the 32x32 grid under
         // the camera contains no water. Only native tile reuse needs that grid.
         if(sr ? (water&(WaterPass.LOCAL|WaterPass.WIND|WaterPass.WAKES))!=0
-                : (water&(WaterPass.LOCAL|WaterPass.BOATS))==WaterPass.LOCAL && view.getFloat(Frame.VIEW_BYTES-4)==0)
+                : nativeShore(view))
             flags|=SHORE;
         return flags;
     }

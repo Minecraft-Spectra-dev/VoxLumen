@@ -271,7 +271,10 @@ public final class Checks {
         plan.plan(view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL|WaterPass.BOATS),Integer.MAX_VALUE);
         check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)==0,"Boat clipping requires full water trace");
         plan.plan(view.putInt(Frame.WATER_OFFSET,WaterPass.LOCAL).putFloat(Frame.VIEW_BYTES-4,1),Integer.MAX_VALUE);
-        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)==0,"Local lighting requires full reflection");
+        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)!=0,"Sparse lights on water");
+        plan.plan(view.putFloat(Frame.VIEW_BYTES-4,8).putInt(Frame.VIEW_BYTES-8,1),Integer.MAX_VALUE);
+        check((view.getInt(Frame.FLAGS_OFFSET)&NativeTiles.SHORE)!=0,"Dense lights on water");
+        view.putInt(Frame.WATER_OFFSET,0).putInt(Frame.VIEW_BYTES-8,0);
         view.putFloat(Frame.VIEW_BYTES-4,0);
         for(int[] diff:new int[][] {
                 {172,CameraMedium.ICE.ordinal()}, {Frame.EFFECTS,2}, {Frame.EFFECTS,4}, {Frame.EFFECTS,8},
