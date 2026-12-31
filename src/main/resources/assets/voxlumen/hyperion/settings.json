@@ -213,7 +213,8 @@
           {"value": "ACES", "label": "voxlumen.toneMap.aces"},
           {"value": "AGX", "label": "voxlumen.toneMap.agx"},
           {"value": "REINHARD", "label": "voxlumen.toneMap.reinhard"},
-          {"value": "LINEAR", "label": "voxlumen.toneMap.linear"}
+          {"value": "LINEAR", "label": "voxlumen.toneMap.linear"},
+          {"value": "NATURAL", "label": "voxlumen.toneMap.natural"}
         ]},
         {"id": "grading.autoExposure", "property": "autoExposure", "type": "choice", "label": "voxlumen.autoExposure", "preview": true, "values": [
           {"value": "OFF", "label": "voxlumen.autoExposure.off"},

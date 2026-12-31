@@ -332,7 +332,7 @@ public final class ArchiveVerifier {
                         "normal", "depth", "flags", "contribution", "composite", "rr", "accumulated")) {
                     require(nonEmptyString(messages, "voxlumen.stage." + stage), "Missing debug stage " + stage);
                 }
-                for (String tone : List.of("aces", "agx", "reinhard", "linear")) {
+                for (String tone : List.of("aces", "agx", "reinhard", "linear", "natural")) {
                     require(nonEmptyString(messages, "voxlumen.toneMap." + tone), "Missing mapper " + tone);
                 }
                 require(nonEmptyString(messages, "voxlumen.autoExposure"), "Missing auto exposure control");

@@ -718,7 +718,7 @@ public final class MenuChecks {
                         1 + (int)Math.round(127 * i / 5.), 40 * i, !lens.catEye(), 20 * i)), "Focus and bokeh controls");
                 var grading = saved.grading();
                 require(grading.autoExposure().ordinal() == (original.grading().autoExposure().ordinal()+1)%6, "metering cycle");
-                require(grading.toneMap().ordinal() == (original.grading().toneMap().ordinal() + 1) % 4, "tone mapper");
+                require(grading.toneMap().ordinal() == (original.grading().toneMap().ordinal() + 1) % Config.ToneMap.values().length, "tone mapper");
                 require(grading.exposureTenths() == 16 * i - 40 && grading.contrast() == 50 + 20 * i && grading.saturation() == 40 * i, "grading sliders");
                 require(grading.shadows() == 40 * i - 100 && grading.highlights() == 40 * i - 100, "tonal ranges");
                 require(grading.temperature() == 40 * i - 100 && grading.tint() == 40 * i - 100 && grading.hue() == 72 * i - 180

@@ -1310,6 +1310,14 @@ public final class Checks {
         Path path = directory.resolve("test.properties");
         try {
             var metering=Config.AutoExposure.values();
+            var toneMaps=Config.ToneMap.values();
+            for (var tone : toneMaps) {
+                var properties=cfg.properties();
+                properties.setProperty("toneMap", tone.name());
+                var graded=Config.parse(properties);
+                check(graded.grading().toneMap()==tone && tone.name().equals(graded.properties().getProperty("toneMap")),
+                        "Tone map round trip " + tone);
+            }
             for (var type : Reconstruction.values()) {
                 var upscaler = Upscaler.Backend.values()[type.ordinal() % Upscaler.Backend.values().length];
                 var fg = FrameGen.Backend.values()[type.ordinal() % FrameGen.Backend.values().length];
@@ -1325,7 +1333,7 @@ public final class Checks {
                         new Config.Water(false, 170, 300, 0, 2, 235, 72, 139,true),
                         new Config.Clouds(true, 2, 76, 92, 87, 900, 390, 117, 5, 42, 2, false, 1, 56, 75, 600, 110,true),
                         cfg.effects(), new Config.Lens(true,false,39,126,true,77),
-                        new Config.Grading(Config.ToneMap.values()[type.ordinal() % 4], metering[type.ordinal() % metering.length], -7, 113, 141,
+                        new Config.Grading(toneMaps[type.ordinal() % toneMaps.length], metering[type.ordinal() % metering.length], -7, 113, 141,
                                 16, -38, -42, 17, 164, 47, 82, 121, 99));
                 setting.write(path);
                 p.clear();

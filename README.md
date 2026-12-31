@@ -26,7 +26,7 @@ DLSS 和 DLAA 需要 NVIDIA RTX 显卡。开发版的厂商运行库按需下载
 
 DLSS 帧生成会自动开启 NVIDIA Reflex，可选「开启」或「增强」。FSR 帧生成期间 Reflex 不可用。关闭帧生成后恢复此前的 Reflex 设置。
 
-开发版的原生菜单和 Hyperion 共用十个分类。**光追与性能** 可分别调整间接光的光路深度和镜面反射次数。景深默认关闭，可在 **曝光与镜头** 中开启。
+开发版的原生菜单和 Hyperion 共用十个分类。**光追与性能** 可分别调整间接光的光路深度和镜面反射次数。**曝光与镜头** 中可选「自然」色调映射，让亮部过渡更柔和并保留光源颜色。景深默认关闭。
 
 在 **天空与天气 → 雾效模式** 选择「团雾」或「云海」。雾底高度使用世界 Y 坐标，厚度决定雾顶范围。想看山峰穿出云海，可先将雾底设为 58、厚度设为 36，站到 Y=100 以上俯瞰。覆盖率控制空隙，浓度控制通透度，流速设为 0 可让雾静止。
 
@@ -60,6 +60,6 @@ python src/tools/python/fetch_sdks.py
 
 ---
 
-体积云的视觉效果参考了 [Violet Shader](https://github.com/G2F1SH/Violet-Shader/tree/fa4b3cc8dda9320ec2729b241699a29c5d87a4d5)。第三方组件及许可见 [NOTICE.txt](src/main/resources/voxlumen/NOTICE.txt)。
+体积云的视觉效果参考了 [Violet Shader](https://github.com/G2F1SH/Violet-Shader/tree/fa4b3cc8dda9320ec2729b241699a29c5d87a4d5)。云雾、水体和调色也参考了春 v2、Foxy 和 Vibroscat 的游戏画面。第三方组件及许可见 [NOTICE.txt](src/main/resources/voxlumen/NOTICE.txt)。
 
 This software contains source code provided by NVIDIA Corporation.

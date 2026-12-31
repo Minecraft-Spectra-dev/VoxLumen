@@ -7,7 +7,7 @@ import java.util.Arrays;
 final class AtmosphereProbe {
     private static final String[] ADJUSTMENTS={"baseline","temperature","tint","redGain","greenGain","blueGain",
             "hue","vibrance","shadows","highlights","monochrome"};
-    private static final int EXTRA=ADJUSTMENTS.length*2;
+    private static final int EXTRA=ADJUSTMENTS.length*2+1;
     static final int W=960,H=540,GRADING_FRAMES=9+EXTRA;
     private static final int CONTROLS=GRADING_FRAMES+26;
     static final int FRAMES=CONTROLS+SkyProbe.FRAMES;
@@ -40,15 +40,15 @@ final class AtmosphereProbe {
         scene.putFloat(108,0).putInt(164,1);
         scene.position(13*16);
         if(f<GRADING_FRAMES) {
-            var mode=f<4?Config.ToneMap.values()[f]:Config.ToneMap.ACES;
-            View.writeGrading(scene,f>=9?adjustment(f-9):new Config.Grading(mode,f==4?-10:f==5?10:0,f==7?150:f==8?50:100,f==6?0:100));
+            var mode=f<4?Config.ToneMap.values()[f]:f==9?Config.ToneMap.NATURAL:Config.ToneMap.ACES;
+            View.writeGrading(scene,f>=10?adjustment(f-10):new Config.Grading(mode,f==4?-10:f==5?10:0,f==7?150:f==8?50:100,f==6?0:100));
             scene.putFloat(140,0).position(Frame.HEADER);
             for(int column=0;column<8;column++) {
                 int level=new int[]{0,1,2,3,5,8,15,4}[column];
                 for(int i=0;i<4;i++) {
                     float x=(column+(i==0 || i==3?0:1)-4)*.9f;
                     dst.putFloat(x).putFloat(i<2?-3:3).putFloat(-3).putFloat(0).putFloat(0)
-                        .putInt(column==7?(f>=9?0xffa0b8d0:0xff4080ff):-1).putInt(level<<Geometry.EMISSION);
+                        .putInt(column==7?(f>=10?0xffa0b8d0:0xff4080ff):-1).putInt(level<<Geometry.EMISSION);
                 }
             }
             return 8;
@@ -160,6 +160,7 @@ final class AtmosphereProbe {
         else check(red(color)>blue(color)+18,"Lost color");
         if(f==7) check(mids[f]>mids[0]+4,"Contrast increase");
         if(f==8) check(mids[f]<mids[0]-4,"Contrast decrease");
+        if(f==9) check(ramp[1]>0 && ramp[5]<ramp[6] && mids[f]!=mids[0],"Natural toe and shoulder");
     }
     static void pixels(ByteBuffer src,int f) {
         var data=new int[W*H];
@@ -169,8 +170,8 @@ final class AtmosphereProbe {
             SkyProbe.pixels(data,f-CONTROLS);
             return;
         }
-        if(f<9) { grading(data,f); return; }
-        if(f<GRADING_FRAMES) { checkAdjustment(data,f-9); return; }
+        if(f<10) { grading(data,f); return; }
+        if(f<GRADING_FRAMES) { checkAdjustment(data,f-10); return; }
         f-=EXTRA;
         if(f!=20 && f!=22)save(f,data);
         int horizon=data[(H/2+3)*W+W/2], upper=data[(H-5)*W+W/4];

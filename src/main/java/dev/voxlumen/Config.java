@@ -51,7 +51,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
     public boolean labPbr() { return materialMode == MaterialMode.LAB_PBR; }
 
     public enum ToneMap {
-        ACES, AGX, REINHARD, LINEAR;
+        ACES, AGX, REINHARD, LINEAR, NATURAL;
         static ToneMap parse(String name) {
             try { return valueOf(name.strip().toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException ex) { return ACES; }
@@ -377,7 +377,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     dofStrength=%d
                     catEye=%s
                     catEyeStrength=%d
-                    # ACES, AGX, REINHARD, LINEAR.
+                    # ACES, AGX, REINHARD, LINEAR, NATURAL.
                     toneMap=%s
                     # OFF, HISTOGRAM, LOG_AVERAGE, CENTER_WEIGHTED, SPOT, HIGHLIGHT_PRIORITY
                     autoExposure=%s

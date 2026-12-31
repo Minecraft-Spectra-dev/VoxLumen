@@ -165,6 +165,7 @@
   "voxlumen.toneMap.agx": "AgX",
   "voxlumen.toneMap.reinhard": "Reinhard",
   "voxlumen.toneMap.linear": "Linear",
+  "voxlumen.toneMap.natural": "Natural",
   "voxlumen.autoExposure": "Auto exposure",
   "voxlumen.autoExposure.off": "Off",
   "voxlumen.autoExposure.histogram": "Histogram",

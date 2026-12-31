@@ -15,11 +15,24 @@ vec3 agx(vec3 x) {
     vec3 curve=((((((15.5*v-40.14)*v+31.96)*v-6.868)*v+.4298)*v+.1191)*v-.00232);
     return toRGB*pow(max(vec3(0),outset*curve),vec3(2.2));
 }
+// Share part of the shoulder between channels. Independent compression
+// would turn bright foliage yellow and colored lamps white too quickly.
+vec3 naturalFilm(vec3 x) {
+    float y=luma(x);
+    vec4 v=vec4(x,y);
+    vec4 curve=v*(1.82*v+.215)/(v*(1.82*v+.77)+.176);
+    vec3 chroma=x-y;
+    float scale=curve.a/max(y,1e-6);
+    float headroom=max(0.,1.-curve.a)/max(1e-6,max(chroma.r,max(chroma.g,chroma.b)));
+    vec3 preserved=curve.a+chroma*min(scale,headroom);
+    return mix(curve.rgb,preserved,.27+.28*smoothstep(.33,2.,y));
+}
 vec3 toneMap(vec3 x) {
     switch(int(scene.grading.x)) {
         case 1: return agx(x);
         case 2: return x/(1+x);
         case 3: return x;
+        case 4: return naturalFilm(x);
         default: return x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
     }
 }
