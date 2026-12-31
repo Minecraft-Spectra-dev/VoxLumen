@@ -27,6 +27,20 @@ final class LabPbrChecks {
         var seq=new AtlasTransfers.Sequence(new int[]{1,0},new int[]{2,3},1,true);
         atlas.add(resources,name,24,8,16,16,seq,2);
         atlas.add(ResourceProvider.EMPTY,name,0,0,8,8,null,1);
+        var coverage=atlas.coverage();
+        var quads=ByteBuffer.allocate(Geometry.QUAD).position(Geometry.QUAD);
+        int material=Geometry.DYNAMIC|3<<Geometry.TEXTURE;
+        for(int i=0;i<Geometry.QUAD;i+=Geometry.STRIDE)
+            quads.putFloat(i+12,.1f).putFloat(i+16,.5f).putInt(i+24,material);
+        if(coverage.used(quads,3) || !coverage.used(quads,0))throw new AssertionError("Unmapped item or terrain");
+        quads.putFloat(3*Geometry.STRIDE+12,.8f);
+        if(!coverage.used(quads,3) || coverage.used(quads,4))throw new AssertionError("Interior UV coverage or slot");
+        quads.putInt(24,material|Geometry.PARTICLE);
+        if(!coverage.used(quads,3))throw new AssertionError("Second triangle uses material");
+        quads.putInt(2*Geometry.STRIDE+24,material|Geometry.PARTICLE);
+        if(coverage.used(quads,3))throw new AssertionError("Particle atlas bypass");
+        quads.putInt(24,material).putFloat(3*Geometry.STRIDE+12,1.1f);
+        if(!coverage.used(quads,3))throw new AssertionError("Wrapped UV");
         var data=IntBuffer.allocate(128);
         if(atlas.prepare(()->true)!=null)throw new AssertionError("Cancelled reload produced data");
         var animations=atlas.write(data,0,0,()->false);

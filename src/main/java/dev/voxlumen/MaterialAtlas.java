@@ -256,14 +256,55 @@ final class MaterialAtlas {
                 MemoryUtil.memFree(pixels);
                 return null;
             }
-            return new Prepared(pixels.limit(out.position()*4),animations,tiles.size(),shift);
+            return new Prepared(pixels.limit(out.position()*4),animations,tiles.size(),shift,coverage());
         } catch(Throwable error) {
             MemoryUtil.memFree(pixels);
             throw error;
         }
     }
 
-    record Prepared(ByteBuffer pixels,List<Animation> animations,int sprites,int shift) implements AutoCloseable {
+    // An item atlas can have thousands of sprites but only a handful of
+    // companion maps. Keep their original UV ranges without retaining sheets.
+    Coverage coverage() {
+        if(tiles.size()>32)return null;
+        var bounds=new float[4*tiles.size()];
+        int i=0;
+        for(var tile:tiles) {
+            bounds[i++]=(float)tile.x/width;
+            bounds[i++]=(float)tile.y/height;
+            bounds[i++]=(float)(tile.x+tile.w)/width;
+            bounds[i++]=(float)(tile.y+tile.h)/height;
+        }
+        return new Coverage(bounds);
+    }
+
+    record Coverage(float[] bounds) {
+        boolean used(ByteBuffer quads,int slot) {
+            // Terrain also samples slot zero, independently of the dynamic mesh.
+            if(slot==0 || quads==null)return true;
+            int mask=Geometry.DYNAMIC|Geometry.PARTICLE|(127<<Geometry.TEXTURE);
+            int match=Geometry.DYNAMIC|(slot<<Geometry.TEXTURE);
+            for(int i=0;i<quads.position();i+=Geometry.QUAD) {
+                // Triangle material words come from vertices 0 and 2.
+                if((quads.getInt(i+24)&mask)!=match && (quads.getInt(i+2*Geometry.STRIDE+24)&mask)!=match)continue;
+                float u0=1,v0=1,u1=0,v1=0;
+                for(int j=i;j<i+Geometry.QUAD;j+=Geometry.STRIDE) {
+                    float u=quads.getFloat(j+12),v=quads.getFloat(j+16);
+                    u0=Math.min(u0,u); v0=Math.min(v0,v);
+                    u1=Math.max(u1,u); v1=Math.max(v1,v);
+                }
+                // Enclose the interpolated UV, including rounding at tile
+                // edges. Wrapped or non-finite coordinates keep the full path.
+                float pad=1e-5f;
+                if(!(u0>pad && v0>pad && u1<1-pad && v1<1-pad))return true;
+                for(int j=0;j<bounds.length;j+=4)
+                    if(u1+pad>=bounds[j] && v1+pad>=bounds[j+1] && u0-pad<=bounds[j+2] && v0-pad<=bounds[j+3])return true;
+            }
+            return false;
+        }
+    }
+
+    record Prepared(ByteBuffer pixels,List<Animation> animations,int sprites,int shift,Coverage coverage) implements AutoCloseable {
         LabPbr.Material upload(Gpu gpu,VkCommandBuffer cmd,LabPbr.Atlas atlas,Identifier id) {
             int bytes=pixels.remaining();
             var staging=gpu.upload(bytes,Gpu.UPLOAD);
@@ -276,7 +317,7 @@ final class MaterialAtlas {
                 Gpu.copy(cmd,staging,0,buffer,0,bytes);
                 if(atlas!=null)Config.LOG.info("LabPBR | {} | {} sprites, {} animated maps, {} KiB, scale 1/{}",
                         id,sprites,animations.size(),bytes/1024,1<<shift);
-                return new LabPbr.Material(buffer,atlas,animations);
+                return new LabPbr.Material(buffer,atlas,animations,atlas==null?null:coverage);
             } finally {
                 gpu.later(staging::close);
             }

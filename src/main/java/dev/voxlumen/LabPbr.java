@@ -97,7 +97,8 @@ public final class LabPbr implements AutoCloseable {
         pending.clear();
     }
 
-    boolean bind(Gpu gpu,VkCommandBuffer cmd,ByteBuffer scene,Map<Identifier,Integer> slots,ResourceProvider resources) {
+    boolean bind(Gpu gpu,VkCommandBuffer cmd,ByteBuffer scene,Map<Identifier,Integer> slots,ResourceProvider resources,
+            ByteBuffer quads) {
         for(int i=Frame.MATERIALS;i<Frame.LIGHT_GRID;i+=8)scene.putLong(i,0);
         if(!enabled)return false;
         boolean changed=false;
@@ -126,6 +127,7 @@ public final class LabPbr implements AutoCloseable {
                 cache.put(id,material);
             }
             if(material.buffer==null)continue;
+            if(material.coverage!=null && !material.coverage.used(quads,entry.getValue()))continue;
             material.animate(cmd);
             scene.putLong(Frame.MATERIALS+8*entry.getValue(),material.buffer.address);
         }
@@ -153,8 +155,8 @@ public final class LabPbr implements AutoCloseable {
         }
     }
 
-    record Material(Gpu.Buffer buffer,Atlas atlas,List<MaterialAtlas.Animation> animations) {
-        static final Material EMPTY=new Material(null,null,List.of());
+    record Material(Gpu.Buffer buffer,Atlas atlas,List<MaterialAtlas.Animation> animations,MaterialAtlas.Coverage coverage) {
+        static final Material EMPTY=new Material(null,null,List.of(),null);
         void animate(VkCommandBuffer cmd) {
             if(animations.isEmpty())return;
             long time=atlas==null?0:atlas.ticks;

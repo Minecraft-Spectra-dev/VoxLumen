@@ -148,7 +148,7 @@ final class LabPbrProbe implements AutoCloseable {
         var slots=Map.of(blocks,0,item,slot);
         var resources=ResourceProvider.fromMap(files);
         long end=System.nanoTime()+5_000_000_000L;
-        while(!materials.bind(gpu,cmd,data,slots,resources) && (f==0 || f==4 || f==GLOSSY)) {
+        while(!materials.bind(gpu,cmd,data,slots,resources,null) && (f==0 || f==4 || f==GLOSSY)) {
             if(System.nanoTime()>end)throw new AssertionError("Atlas never uploaded");
             Thread.sleep(1);
         }

@@ -248,7 +248,8 @@ public final class PathRenderer implements AutoCloseable {
         Gpu.sync(cmd);
         frame.start(cmd, stats, config.diagnostics());
         frame.exportFrameMillis = flashback == null ? 0 : flashback.frameMillis();
-        if(materials.bind(gpu,cmd,frame.sceneUpload.mapped,dynamic.textureSlots(),minecraft.getResourceManager()))
+        if(materials.bind(gpu,cmd,frame.sceneUpload.mapped,dynamic.textureSlots(),minecraft.getResourceManager(),
+                frame.dynamicUpload.mapped))
             previous=null;
 
         float limit = Scene.traceDistance(level);
