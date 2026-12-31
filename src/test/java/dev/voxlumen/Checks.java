@@ -1836,6 +1836,39 @@ public final class Checks {
         }
         testCrowdedLights(lights,data);
         testLightRelabel();
+        testStationaryLights();
+    }
+
+    private static void testStationaryLights() {
+        var cached = new LightSet();
+        var reference = new LightSet();
+        var a = ByteBuffer.allocate(Frame.HEADER + LightGrid.MAX_BYTES).order(ByteOrder.nativeOrder());
+        var b = ByteBuffer.allocate(a.capacity()).order(ByteOrder.nativeOrder());
+        var red = new Geometry.Light(.5f,1,.5f,3,1,0,0,0);
+        var portal = new Geometry.Light(3,2,1,1,0,0,1,0,true);
+        var mutable = new ArrayList<>(Collections.nCopies(96,red));
+        mutable.set(0,portal);
+        var fixed = List.copyOf(mutable);
+        var extra = List.of(red);
+        for (int turn = 0; turn < 15; turn++) {
+            if (turn == 11) mutable.set(37,portal);
+            var input = turn == 10 || turn == 11 ? mutable : fixed;
+            for (var set : List.of(cached,reference)) {
+                // Include an abandoned frame before returning to the same eye position.
+                if (turn == 13) set.reset(1,17,0,0);
+                set.reset(turn == 4 ? 0 : 1,turn >= 12 ? 17 : 0,0,0);
+                if (turn == 6) set.hand(red);
+                if (turn == 8) set.add(portal,5,0,0);
+                set.section(set == cached ? input : new ArrayList<>(input),turn == 3 ? 16 : 0,0,0,turn == 5 ? 2 : 1);
+                if (turn != 9) set.section(extra,32,0,0,3);
+                var target = set == cached ? a : b;
+                target.clear().position(Frame.HEADER);
+                set.write(target);
+                set.append(target);
+                target.flip();
+            }
+            check(a.mismatch(b) == -1, "Stale stationary lights or history signature at turn " + turn);
+        }
     }
 
     private static void testLightRelabel() {

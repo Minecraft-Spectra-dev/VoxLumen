@@ -31,6 +31,7 @@ final class LightGrid {
     private final BitSet occupied = new BitSet(CELLS);
     private int count, indexedCount, total, held, previousHeld, largest;
     private boolean dirty;
+    private int cachedSignature;
     private float ox, oy, oz;
 
     // Converting section offsets to eye space and back changes low bits even
@@ -83,6 +84,7 @@ final class LightGrid {
     }
 
     void begin(float[] nearest, int[] masks, int hands, float x, float y, float z) {
+        cachedSignature = 0;
         dirty = indexedCount == 0 || held != hands;
         ox = x; oy = y; oz = z;
         held = hands;
@@ -96,6 +98,7 @@ final class LightGrid {
 
     void add(float x, float y, float z, float power, Geometry.Light light, int tag) {
         if (count == LIMIT) return;
+        cachedSignature = 0;
         int i = count * 8;
         update(count, x, y, z);
         sources[i] = Float.floatToRawIntBits(x);
@@ -280,6 +283,7 @@ final class LightGrid {
         System.arraycopy(neighbors, 0, previousBits, 0, count);
         previousHeld = held;
         indexedCount = count;
+        dirty = false;
     }
 
     // xyz contain the world phase. The low byte of w is the largest
@@ -312,12 +316,7 @@ final class LightGrid {
         return data.getInt(table + 4*cell(x,y,z)) & 255;
     }
 
-    void append(ByteBuffer data) {
-        if (dirty || indexedCount != count) rebuild();
-        int start = (data.position()-Frame.HEADER)/16;
-        int table = start + count*2 + 1;
-        data.putInt(Frame.LIGHT_GRID, table).putInt(Frame.LIGHT_GRID+4, start)
-                .putInt(Frame.LIGHT_GRID+8, table+CELLS/4);
+    private int signature() {
         // The fixed list tracks small hand movements with a tolerance.
         int signature = count;
         for (int id = 0; id < held; id++)
@@ -327,9 +326,19 @@ final class LightGrid {
             signature = signature*(31*31*31*31) + sources[i]*(31*31*31) +
                     sources[i+1]*(31*31) + sources[i+2]*31 + sources[i+3];
         }
+        return signature == 0 ? 1 : signature;
+    }
+
+    void append(ByteBuffer data) {
+        if (dirty || indexedCount != count) rebuild();
+        int start = (data.position()-Frame.HEADER)/16;
+        int table = start + count*2 + 1;
+        data.putInt(Frame.LIGHT_GRID, table).putInt(Frame.LIGHT_GRID+4, start)
+                .putInt(Frame.LIGHT_GRID+8, table+CELLS/4);
+        if (cachedSignature == 0) cachedSignature = signature();
         data.asIntBuffer().put(sources, 0, count*8);
         data.position(data.position()+count*32);
-        data.putInt(Frame.LIGHT_GRID+12, signature == 0 ? 1 : signature);
+        data.putInt(Frame.LIGHT_GRID+12, cachedSignature);
         data.putFloat(ox).putFloat(oy).putFloat(oz).putInt(largest);
         data.asIntBuffer().put(ranges);
         data.position(data.position()+CELLS*4);

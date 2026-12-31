@@ -11,6 +11,8 @@ final class LightSet {
     private int count, worst, held;
     private final ArrayList<Section> sections = new ArrayList<>();
     private int used, requested;
+    private int previousSections, previousWorst;
+    private boolean unchanged, reusable;
     private static final class Section {
         List<Geometry.Light> lights;
         float x,y,z;
@@ -23,10 +25,18 @@ final class LightSet {
     void reset() { reset(1); }
     void reset(float portalGain) { reset(portalGain,0,0,0); }
     void reset(float portalGain,double x,double y,double z) {
+        // Only retain a complete, immutable section list with no free or held lights.
+        float px=(float)(x%1024), py=(float)(y%512), pz=(float)(z%1024);
+        unchanged=reusable && used==0 && same(portalGain,this.portalGain)
+                && same(px,ox) && same(py,oy) && same(pz,oz);
+        reusable=false;
         count=0; worst=0; held=0; used=0; requested=0; indexed=false;
         this.portalGain=portalGain;
         // Anchor cells to the world's section boundaries without losing precision far from spawn.
-        ox=(float)(x%1024); oy=(float)(y%512); oz=(float)(z%1024);
+        ox=px; oy=py; oz=pz;
+    }
+    private static boolean same(float a, float b) {
+        return Float.floatToRawIntBits(a)==Float.floatToRawIntBits(b);
     }
     void hand(Geometry.Light light) {
         add(light,0,0,0);
@@ -37,6 +47,8 @@ final class LightSet {
         if (lights.isEmpty()) return;
         if (used==sections.size()) sections.add(new Section());
         Section s=sections.get(used++);
+        if (unchanged && (s.lights!=lights || s.instance!=instance ||
+                !same(s.x,x) || !same(s.y,y) || !same(s.z,z))) unchanged=false;
         s.lights=lights;
         s.x=x; s.y=y; s.z=z; s.instance=instance;
         requested+=lights.size();
@@ -57,6 +69,15 @@ final class LightSet {
     }
 
     private void collect() {
+        if (unchanged && count==0 && used==previousSections) {
+            count=Frame.LIGHTS;
+            worst=previousWorst;
+            indexed=true;
+            reusable=true;
+            used=requested=0;
+            return;
+        }
+        boolean cache=count==0 && requested>Frame.LIGHTS;
         int cap=sectionLimit();
         for (int i=0;i<used;i++) {
             Section s=sections.get(i);
@@ -65,8 +86,14 @@ final class LightSet {
                 int index=keep==n?k:(k*n+n/2)/keep;
                 add(s.lights.get(index),s.x,s.y,s.z,s.instance);
             }
-            s.lights=null;
+            // Already immutable terrain snapshots keep their identity. Copy
+            // mutable callers so a later in-place edit cannot look unchanged.
+            s.lights=cache ? List.copyOf(s.lights) : null;
         }
+        for (int i=used;i<previousSections;i++) sections.get(i).lights=null;
+        reusable=cache && indexed;
+        previousSections=cache ? used : 0;
+        previousWorst=worst;
         used=requested=0;
     }
     void add(Geometry.Light light,float x,float y,float z) {
@@ -74,6 +101,7 @@ final class LightSet {
     }
     void add(Geometry.Light light,float x,float y,float z,int instance) {
         if(light.portal() && portalGain==0)return;
+        reusable=false;
         int owner=instance<0 ? 0x3ffffff :
                 (instance<<12) | ((int) light.z()<<8) | ((int)light.y()<<4) | (int)light.x();
         x+=light.x(); y+=light.y(); z+=light.z();
