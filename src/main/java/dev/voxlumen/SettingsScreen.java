@@ -376,7 +376,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 pair(category("upscaling"), category("performance"));
                 pair(category("shadows"), category("volumes"));
                 pair(category("materials"), category("waves"));
-                pair(category("sky"), category("cloudLayers"));
+                pair(category("sky"), category("fogBanks"));
+                pair(category("cloudLayers"), category("upperClouds"));
                 pair(category("exposure"), category("color"));
             }
             case "upscaling" -> {
@@ -471,13 +472,6 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "sky" -> {
                 toggle("atmosphere");
                 slider("skySaturation", 0, 200, 1, "%");
-                choice("fogMode", "fogMode", 0, 1, 2);
-                slider("fogDensity", 0, 200, 1, "%");
-                slider("fogCoverage", 0, 100, 1, "%");
-                slider("fogHeight", -64, 320, 1, "");
-                slider("fogThickness", 4, 160, 1, "");
-                slider("fogSize", 16, 256, 1, "");
-                slider("fogSpeed", 0, 400, 1, "%");
                 slider("celestialTilt", -80, 80, 1, "°");
                 slider("sunHalo", 0, 200, 1, "%");
                 pair(toggleButton("precipitation"), toggleButton("lightning"));
@@ -485,6 +479,15 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("puddleDistance", 1, 32, 1, "");
                 slider("endSkyDetail", 0, 200, 1, "%");
                 slider("endDragonDarkening", 0, 80, 1, "%");
+            }
+            case "fogBanks" -> {
+                choice("fogMode", "fogMode", 0, 1, 2);
+                slider("fogDensity", 0, 200, 1, "%");
+                slider("fogCoverage", 0, 100, 1, "%");
+                slider("fogHeight", -64, 320, 1, "");
+                slider("fogThickness", 4, 160, 1, "");
+                slider("fogSize", 16, 256, 1, "");
+                slider("fogSpeed", 0, 400, 1, "%");
             }
             case "cloudLayers" -> {
                 pair(toggleButton("volumetricClouds"), choiceButton("cloudQuality", "quality", 0, 1, 2));
@@ -499,6 +502,8 @@ public final class SettingsScreen extends OptionsSubScreen {
                 slider("cloudSpeed", 0, 400, 1, "%");
                 slider("cloudNoiseDensity", 0, 100, 1, "%");
                 slider("cloudDetail", 1, 6, 1, "");
+            }
+            case "upperClouds" -> {
                 toggle("highClouds");
                 choice("highCloudType", "highCloudType", 0, 1);
                 slider("highCloudCoverage", 0, 100, 1, "%");

@@ -243,7 +243,7 @@ public final class ArchiveVerifier {
             var schemaKeys = new HashSet<String>();
             var properties = new HashSet<String>();
             var pages = List.of("upscaling", "performance", "shadows", "volumes", "materials",
-                    "waves", "sky", "cloudLayers", "exposure", "color");
+                    "waves", "sky", "fogBanks", "cloudLayers", "upperClouds", "exposure", "color");
             var menus = schema.getAsJsonArray("menus");
             require(schema.get("version").getAsInt() == 1 && menus.size() == pages.size(),
                     "Unsupported Hyperion settings layout");

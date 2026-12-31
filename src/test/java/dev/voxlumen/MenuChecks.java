@@ -18,7 +18,7 @@ import java.lang.invoke.MethodHandles;
 public final class MenuChecks {
     private static final List<String> PAGES = List.of(
             "upscaling", "performance", "shadows", "volumes", "materials",
-            "waves", "sky", "cloudLayers", "exposure", "color");
+            "waves", "sky", "fogBanks", "cloudLayers", "upperClouds", "exposure", "color");
     static Config saved;
     private static final Map<RuntimeLibraries.Pack, RuntimeLibraries.Status> downloads =
             new EnumMap<>(RuntimeLibraries.Pack.class);
@@ -439,7 +439,7 @@ public final class MenuChecks {
         var menuRoot = (OptionsSubScreen) hyperionPageCtor.newInstance(null, options, "", defaultProps.clone());
         menuRoot.addOptions(); menuRoot.addFooter();
         require(menuRoot.list.controls.size() == PAGES.size() && menuRoot.list.headers.isEmpty()
-                && menuRoot.list.pairs == 5, "Five rows of two categories");
+                && menuRoot.list.pairs == 6, "Six rows of two categories");
         var widgets = new LinkedHashMap<String, AbstractWidget>();
         var pageProperties = new ArrayList<List<String>>();
         for (int i = 0; i < PAGES.size(); i++) {
@@ -643,7 +643,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 17, 19, 14, 8};
+                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 10, 7, 13, 6, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -766,11 +766,12 @@ public final class MenuChecks {
                 require(((CycleButton)lighting.get(3)).value.equals(saved.effects().rtao())
                         && lighting.get(4).text.endsWith(saved.effects().aoStrength()+"%")
                         && lighting.get(5).text.endsWith(saved.effects().aoRadius()+" cm"), "Reopen RTAO");
-                require(sky.get(2) instanceof CycleButton mode && mode.value.equals(fog.fogMode())
-                        && sky.get(5).text.endsWith("  "+fog.fogHeight()), "Reopen fog layer");
-                require(sky.get(9).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
-                require(sky.get(13) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
-                        sky.get(14) instanceof AbstractSliderButton range &&
+                var fogControls = page(second, "fogBanks").list.controls;
+                require(fogControls.get(0) instanceof CycleButton mode && mode.value.equals(fog.fogMode())
+                        && fogControls.get(3).text.endsWith("  "+fog.fogHeight()), "Reopen fog layer");
+                require(sky.get(2).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
+                require(sky.get(6) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
+                        sky.get(7) instanceof AbstractSliderButton range &&
                         range.text.endsWith("  " + saved.puddleDistance()), "reopen puddle settings");
                 require(volumes.get(0) instanceof CycleButton shafts && shafts.value.equals(saved.volumes().enabled()) &&
                         volumes.get(1) instanceof CycleButton quality && quality.value.equals(saved.volumes().quality()) &&
@@ -807,10 +808,10 @@ public final class MenuChecks {
                 var defaultSky = page(second, "sky").list.controls;
                 require(((AbstractSliderButton) defaultLight.get(0)).value == .04, "reset width");
                 require(((AbstractSliderButton) defaultLight.get(1)).value == 1, "reset PCF");
-                require(((CycleButton)defaultSky.get(2)).value.equals(1), "Reset fog mode");
-                require(((AbstractSliderButton) defaultSky.get(9)).value == 89.0/160.0, "reset tilt");
-                require(((CycleButton) defaultSky.get(13)).value.equals(true)
-                        && ((AbstractSliderButton) defaultSky.get(14)).value == 1, "reset puddles");
+                require(((CycleButton)page(second, "fogBanks").list.controls.get(0)).value.equals(1), "Reset fog mode");
+                require(((AbstractSliderButton) defaultSky.get(2)).value == 89.0/160.0, "reset tilt");
+                require(((CycleButton) defaultSky.get(6)).value.equals(true)
+                        && ((AbstractSliderButton) defaultSky.get(7)).value == 1, "reset puddles");
                 var heat = page(second, "materials").list.controls;
                 require(((CycleButton)heat.get(0)).value == Config.MaterialMode.INTEGRATED && heat.get(1).active
                         && !heat.get(2).active && !heat.get(3).active, "Reset materials");
@@ -847,7 +848,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 118 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 12 native categories, 118 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);
