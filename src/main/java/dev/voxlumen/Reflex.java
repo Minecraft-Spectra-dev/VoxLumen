@@ -374,12 +374,9 @@ public final class Reflex {
             try (var s = MemoryStack.stackPush()) {
                 var info = VkSetLatencyMarkerInfoNV.calloc(s).sType$Default()
                         .presentID(presentId).marker(marker);
-                FrameGen.QUEUE_LOCK.lock();
-                try {
-                    vkSetLatencyMarkerNV(device, swapchain, info);
-                } finally {
-                    FrameGen.QUEUE_LOCK.unlock();
-                }
+                // Markers may run alongside presentation. LOCK already excludes
+                // swapchain teardown, so a queued present need not stall input.
+                vkSetLatencyMarkerNV(device, swapchain, info);
             }
         }
     }
