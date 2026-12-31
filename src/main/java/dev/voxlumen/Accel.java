@@ -278,12 +278,15 @@ final class Accel implements AutoCloseable {
     }
     static void writeInstance(ByteBuffer dst,int custom,int mask,long address,float x,float y,float z) {
         // VkAccelerationStructureInstanceKHR is row-major, followed by two 24+8 bitfield words.
-        dst.putFloat(1).putFloat(0).putFloat(0).putFloat(x);
-        dst.putFloat(0).putFloat(1).putFloat(0).putFloat(y);
-        dst.putFloat(0).putFloat(0).putFloat(1).putFloat(z);
-        dst.putInt(custom | (mask<<24));
-        dst.putInt(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR<<24);
-        dst.putLong(address);
+        // Advance the mapped buffer once per instance. Write the full basis
+        // and flags even if this slot was forced opaque on the previous frame.
+        int base = dst.position();
+        dst.putFloat(base,1).putLong(base+4,0L).putFloat(base+12,x);
+        dst.putFloat(base+16,0).putFloat(base+20,1).putFloat(base+24,0).putFloat(base+28,y);
+        dst.putLong(base+32,0L).putFloat(base+40,1).putFloat(base+44,z);
+        dst.putInt(base+48,custom | (mask<<24));
+        dst.putInt(base+52,VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR<<24);
+        dst.putLong(base+56,address).position(base+64);
     }
     @Override public void close() {
         if (index!=null) index.close();

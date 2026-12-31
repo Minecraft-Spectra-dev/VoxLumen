@@ -868,13 +868,16 @@ public final class Checks {
         check((Geometry.material(0, "block/torch", 0) >> 8) >= 13, "torch");
         check((Geometry.material(0, "block/gold_block", 0) & Geometry.METAL) != 0, "metal");
         try (var s = MemoryStack.stackPush()) {
-            ByteBuffer data = s.calloc(64).order(ByteOrder.nativeOrder());
+            ByteBuffer data = s.malloc(64).order(ByteOrder.nativeOrder());
+            for (int i = 0; i < 64; i += 8) data.putLong(i, -1L);
             Accel.writeInstance(data, 0x123456, 2, 0x1234567890L, -4.25f, 64.125f, 1.5f);
             check(data.position() == VkAccelerationStructureInstanceKHR.SIZEOF, "TLAS instance bytes");
             var instance = new VkAccelerationStructureInstanceKHR(data.flip());
             check(instance.instanceCustomIndex() == 0x123456 && instance.mask() == 2, "mask or custom index");
             check(instance.accelerationStructureReference() == 0x1234567890L, "BLAS address");
             check(instance.flags() == 1 && instance.instanceShaderBindingTableRecordOffset() == 0, "AS flags");
+            for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++)
+                check(instance.transform().matrix(4*row+col) == (row == col ? 1 : 0), "TLAS basis");
             check(instance.transform().matrix(3) == -4.25f && instance.transform().matrix(7) == 64.125f
                     && instance.transform().matrix(11) == 1.5f, "TLAS transform");
         }
