@@ -392,6 +392,11 @@ public final class GpuSmoke {
                     throw new AssertionError("Unexpected shadow TLAS on frame " + f);
                 if (shore && (scene.getLong(Frame.SHADOWS + 8) != 0) != (f == ShoreProbe.RR + 1 || f == ShoreProbe.HELD + 1))
                     throw new AssertionError("Unexpected shadow cell buffer on frame " + f);
+                if (shore && (f == ShoreProbe.RR || f == ShoreProbe.RR + 1)) {
+                    int phase=Frame.HEADER + 16*scene.getInt(Frame.LIGHT_GRID) - 4;
+                    if ((scene.getInt(phase)>>>8 != 0) != (f == ShoreProbe.RR + 1))
+                        throw new AssertionError("Unexpected scattering index on frame " + f);
+                }
                 int genCount = 0;
                 if (fg != null) {
                     fg.captureWorld(cmd, output.image, image.depthImage(), image.motionImage(), currentView, prevView, reset);

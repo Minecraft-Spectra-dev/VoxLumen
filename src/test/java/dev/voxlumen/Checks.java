@@ -1743,6 +1743,14 @@ public final class Checks {
             int indices=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+8);
             check(sources==start && data.position()%16==0 && data.position()<=start+LightGrid.MAX_BYTES,"Light index boundaries");
             check(LightGrid.eyeCount(data)==80,"Eye section count at a wrapped negative coordinate");
+            int end=data.position();
+            check(data.getInt(table-4)==LightGrid.largestCell(data) &&
+                    LightGrid.reserveScatter(data,end+LightGrid.SCATTER_BYTES-1)==0,
+                    "Short scene or stale scatter-cell offset");
+            int largest=LightGrid.largestCell(data);
+            check(LightGrid.reserveScatter(data,end+LightGrid.SCATTER_BYTES)==end &&
+                    data.position()==end && LightGrid.largestCell(data)==largest &&
+                    (data.getInt(table-4)>>>8)*16+Frame.HEADER==end,"Scatter cells overlap the scene upload");
             check(!LightingWork.wantCells(data,false) && LightingWork.wantCells(data,true) &&
                     LightingWork.wantCells(data.putFloat(SkyOcclusion.INDEX,1),false),
                     "Crowded underground receivers must not depend on the water projection");
@@ -2126,7 +2134,7 @@ public final class Checks {
     }
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
-                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
+                "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order", "scatter_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2186,7 +2194,7 @@ public final class Checks {
                 case "shadow_bounds" -> Set.of();
                 case "shadow_mark" -> Set.of(1, 6, 13);
                 case "shadow_visibility" -> Set.of(1, 2, 3);
-                case "reflection_order" -> Set.of(1);
+                case "reflection_order", "scatter_cells" -> Set.of(1);
                 case "resolve" -> Set.of(1, 4, 5, 6, 8, 12);
                 case "progressive" -> Set.of(1, 4, 5, 6, 8);
                 case "water_light", "water_contact" -> Set.of(0, 1, 2, 3, 12);

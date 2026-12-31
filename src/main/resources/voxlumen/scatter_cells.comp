@@ -1,0 +1,50 @@
+#version 460
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "common.glsl"
+
+layout(buffer_reference,std430,buffer_reference_align=16) writeonly buffer Cells { uvec4 data[]; };
+layout(push_constant) uniform Cluster { uvec2 dst; } pc;
+
+// One workgroup shares the same ordered section list. For each subcell,
+// bound the original .001 power test over its entire padded volume.
+void main() {
+    ivec3 g=ivec3(gl_WorkGroupID);
+    vec3 phase=uintBitsToFloat(scene.objects[scene.lightGrid.x-1u].xyz);
+    vec3 origin=(floor(phase/16.)+vec3(g-SCATTER_SIDE/2))*16.-phase;
+    uvec2 range=lightRange(origin+vec3(8.));
+    if(range.y==0u)return;
+    uint lane=gl_LocalInvocationIndex;
+    vec3 p=origin+vec3(uvec3(lane,lane>>2u,lane>>4u)&3u)*4.+2.;
+    uvec4 inside=uvec4(0),keep=uvec4(0),nearby=uvec4(0),flags=uvec4(0);
+    for(uint base=0u;base<range.y;base+=32u) {
+        uint possible=0u,sure=0u,closeMask=0u,idBits=0u;
+        uint n=min(32u,range.y-base);
+        for(uint k=0u;k<n;k++) {
+            int id=lightId(range,int(base+k));
+            uint bit=1u<<k;
+            if((id&(1<<int(lane&3u)))!=0)idBits|=bit;
+            vec4 emitter=lightAt(id).centerPower;
+            // Phase wraps every 1024 blocks. Pad well beyond the rounding
+            // error of the cell lookup, and keep threshold ties ambiguous.
+            vec3 span=abs(p-emitter.xyz);
+            vec3 lo=max(span-2.004,vec3(0)),hi=span+2.004;
+            float near2=dot(lo,lo),far2=dot(hi,hi);
+            if(emitter.w*(1.-near2/225.)<.001*(.65+near2)-.00001)continue;
+            possible|=bit;
+            if(emitter.w*(1.-far2/225.)>.001*(.65+far2)+.00001)sure|=bit;
+            if(near2<=1.001 || dot(emitter.xyz,emitter.xyz)<=.101)closeMask|=bit;
+        }
+        keep[base>>5]=possible;
+        inside[base>>5]=sure;
+        nearby[base>>5]=closeMask;
+        flags[base>>5]=idBits;
+    }
+    Cells tile=Cells(pc.dst);
+    uint offset=scatterSection(g);
+    if(lane<4u)tile.data[offset+lane]=flags;
+    offset+=4u+3u*lane;
+    tile.data[offset]=keep;
+    tile.data[offset+1u]=inside;
+    tile.data[offset+2u]=nearby;
+}

@@ -10,6 +10,9 @@ final class LightGrid {
     static final int LIMIT = 32768;
     private static final int CELLS = 64 * 32 * 64, PER_CELL = 128;
     static final int MAX_BYTES = 16 + CELLS * 4 + LIMIT * (32 + 27 * 2);
+    // Four ID bit planes, then three 128-bit masks per 4x4x4 block cell.
+    static final int SCATTER_SIDE = 6;
+    static final int SCATTER_BYTES = SCATTER_SIDE*SCATTER_SIDE*SCATTER_SIDE*(4+3*64)*16;
 
     private final int[] sources = new int[LIMIT * 8];
     private final int[] ranges = new int[CELLS];
@@ -171,9 +174,24 @@ final class LightGrid {
         indexedCount = count;
     }
 
-    // The shader reads only xyz of the phase vector before the cell table.
+    // xyz contain the world phase. The low byte of w is the largest
+    // section count. Its upper bits are zero in every fresh upload.
     static int largestCell(ByteBuffer data) {
-        return data.getInt(Frame.HEADER + 16*data.getInt(Frame.LIGHT_GRID) - Integer.BYTES);
+        return data.getInt(Frame.HEADER + 16*data.getInt(Frame.LIGHT_GRID) - Integer.BYTES) & 255;
+    }
+
+    // The device writes its index into the unused tail of this frame's
+    // scene buffer. No host copy, larger scene allocation or history.
+    static int reserveScatter(ByteBuffer data, int bytes) {
+        int table = data.getInt(Frame.LIGHT_GRID);
+        if (table == 0) return 0;
+        int tag = Frame.HEADER + 16*table - Integer.BYTES;
+        int largest = data.getInt(tag) & 255;
+        int start = (data.position()+15) & -16;
+        if (largest < 16 || start > bytes-SCATTER_BYTES || start <= tag) return 0;
+        int offset = (start-Frame.HEADER)/16;
+        data.putInt(tag, largest | (offset << 8));
+        return start;
     }
 
     // Match lightRange(vec3(0)) in common.glsl. The largest cell in the

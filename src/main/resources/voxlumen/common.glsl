@@ -110,6 +110,13 @@ Emitter lightAt(int id) {
     return Emitter(uintBitsToFloat(scene.objects[start]),uintBitsToFloat(extra.xyz),extra.w);
 }
 
+// LightGrid.SCATTER_SIDE sections per axis. Each section starts with
+// four emitter ID bit planes and has three masks per four-block cell.
+const int SCATTER_SIDE=6;
+uint scatterSection(ivec3 g) {
+    return uint(g.x+SCATTER_SIDE*(g.y+SCATTER_SIDE*g.z))*(4u+3u*64u);
+}
+
 // Binding 9. Keep the cached sky at a fixed address as the cloud maps resize.
 const ivec2 SKY_RES=ivec2(128,80);
 // Share the horizon texels between 64 elevation intervals and 15 below it.

@@ -17,7 +17,7 @@ final class LightingWork implements AutoCloseable {
     private final Gpu gpu;
     private final long layout, reflectionLight, volumeSites, volumeLight;
     long shadowBounds;
-    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense, reflectionOrder;
+    private long shadowMark, shadowVisibility, shadowIndirect, shadowReflection, shoreDense, reflectionOrder, scatterCells;
     private int cellOffset;
     private Gpu.Buffer scratch;
     private int idle;
@@ -30,6 +30,11 @@ final class LightingWork implements AutoCloseable {
         reflectionLight = gpu.pipeline(layout, "reflection_light");
         volumeSites = gpu.pipeline(layout, "volume_sites");
         volumeLight = gpu.pipeline(layout, "volume_light");
+        try {
+            scatterCells = gpu.pipeline(layout, "scatter_cells");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("Volume light index unavailable, scanning the original emitter lists", ex);
+        }
         try {
             shadowBounds = gpu.pipeline(layout, "shadow_bounds");
             shadowMark = gpu.pipeline(layout, "shadow_mark");
@@ -205,6 +210,18 @@ final class LightingWork implements AutoCloseable {
         if (cellOffset != 0) view.putLong(Frame.SHADOWS+8, scratch.address+cellOffset);
         if (width > 0) {
             if (scratch == null || scratch.bytes < (pairs + PLANES) * planeBytes) pairs = 0;
+            if (pairs > 0 && scatterCells != 0 && frame.replaySource == null &&
+                    (view.getInt(Frame.FLAGS_OFFSET) & View.RR_MODE_BIT) != 0 &&
+                    (view.getInt(Frame.EFFECTS) & Frame.PROGRESSIVE) == 0) {
+                int start = LightGrid.reserveScatter(view, frame.scene.bytes);
+                if (start != 0) try (var s = MemoryStack.stackPush()) {
+                    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(frame.scene.address+start));
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, scatterCells);
+                    int side = LightGrid.SCATTER_SIDE;
+                    vkCmdDispatch(cmd, side, side, side);
+                    Kernels.next(cmd);
+                }
+            }
             try (var s = MemoryStack.stackPush()) {
                 long address = pairs == 0 ? 0 : scratch.address;
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
@@ -298,6 +315,7 @@ final class LightingWork implements AutoCloseable {
 
     @Override public void close() {
         if (scratch != null) scratch.close();
+        if (scatterCells != 0) vkDestroyPipeline(gpu.d, scatterCells, null);
         if (reflectionOrder != 0) vkDestroyPipeline(gpu.d, reflectionOrder, null);
         if (shoreDense != 0) vkDestroyPipeline(gpu.d, shoreDense, null);
         if (shadowReflection != 0) vkDestroyPipeline(gpu.d, shadowReflection, null);

@@ -41,7 +41,7 @@ Sources sourcesAlong(vec3 origin,vec3 d,float len) {
 
 // LightGrid.PER_CELL is 128. Store cell slots in the mask, but always use the
 // full light id for the phase so crossing a cell boundary cannot rotate a lamp.
-uvec4 gridSources(uvec2 range,vec3 p,int phase,out int stride) {
+uvec4 scanSources(uvec2 range,vec3 p,int phase,out int stride) {
     uvec4 pending=uvec4(0);
     int count=0;
     for(int i=0;i<int(range.y);i++) {
@@ -58,6 +58,53 @@ uvec4 gridSources(uvec2 range,vec3 p,int phase,out int stride) {
     }
     stride=scatterStride(count);
     return pending;
+}
+
+int countLights(uvec4 bits) {
+    ivec4 n=bitCount(bits);
+    return n.x+n.y+n.z+n.w;
+}
+
+uvec4 gridSources(uvec2 range,vec3 p,int phase,out int stride) {
+    if(range.y==0u){stride=1;return uvec4(0);}
+    uvec4 info=scene.objects[scene.lightGrid.x-1u];
+    uint start=info.w>>8u;
+    vec3 offset=uintBitsToFloat(info.xyz);
+    ivec3 sub=ivec3(floor((p+offset)*.25));
+    ivec3 g=(sub>>2)-ivec3(floor(offset/16.))+SCATTER_SIDE/2;
+    if(start==0u || any(greaterThanEqual(uvec3(g),uvec3(SCATTER_SIDE))))
+        return scanSources(range,p,phase,stride);
+    uint base=start+scatterSection(g);
+    ivec3 c=sub&3;
+    uint i=base+4u+3u*uint(c.x+4*c.y+16*c.z);
+    uvec4 keep=scene.objects[i],inside=scene.objects[i+1u],nearby=scene.objects[i+2u];
+    // Only lights crossing the edge of the cell can change the count.
+    // When both bounds give the same stride, even that count is irrelevant.
+    stride=scatterStride(countLights(inside));
+    if(stride!=scatterStride(countLights(keep))) {
+        uvec4 partial=keep&~inside;
+        for(int j=0;j<4;j++) {
+            uint todo=partial[j],live=inside[j];
+            while(todo!=0u) {
+                int k=findLSB(todo);
+                todo&=todo-1u;
+                vec4 source=lightAt(lightId(range,j*32+k)).centerPower;
+                vec3 r=source.xyz-p;
+                float r2=dot(r,r);
+                if(source.w*(1.-r2/225.)>.001*(.65+r2))live|=1u<<k;
+            }
+            keep[j]=live;
+        }
+        stride=scatterStride(countLights(keep));
+    }
+    // The original phase test uses the emitter ID, not its cell index.
+    // Keep the nearby and held-light exceptions for the exact test below.
+    uvec4 sequence=uvec4(~0u);
+    for(int j=0;j<findMSB(stride);j++) {
+        uvec4 bits=scene.objects[base+uint(j)];
+        sequence&=(phase&(1<<j))!=0 ? bits : ~bits;
+    }
+    return keep & (nearby | sequence);
 }
 
 vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int phase) {
@@ -89,7 +136,7 @@ vec3 scatteredLocal(Sources sources,vec3 p,vec3 d,float g,vec3 extinction,int ph
         Emitter light=lightAt(id);
         vec3 r=light.centerPower.xyz-p;
         float r2=dot(r,r);
-        if(r2>=225.)continue;
+        if(r2>=225. || (grid && light.centerPower.w*(1.-r2/225.)<=.001*(.65+r2)))continue;
         uint exposed=light.tag&63u;
         if(exposed!=0u && visibleFaces(-r,exposed)==0)continue;
         float power=light.centerPower.w*(1.-r2/225.)/(.65+r2);
