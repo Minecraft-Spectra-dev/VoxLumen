@@ -304,7 +304,7 @@ public final class GpuSmoke {
                 var caster = blas;
                 if (shore && f == ShoreProbe.RR + 1) {
                     int count = ShadowCasters.prefix(frame.dynamicUpload.mapped, 0, quads, opaque);
-                    if (count != 4 || hands != 0) throw new AssertionError("Expected floor, wall, tinted pane and cutout");
+                    if (count != 6 || hands != 0) throw new AssertionError("Expected floor, wall, tinted pane and three cutouts");
                     frame.beginCasters();
                     var build = accel.new Build(s, false, count, opaque, false);
                     caster = frame.hands.fit(build);

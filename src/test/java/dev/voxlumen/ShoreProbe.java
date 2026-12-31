@@ -65,6 +65,15 @@ final class ShoreProbe {
             quad(out,-1,CUTOUT|(4<<EMISSION)|(7<<12),-4,-3,-6,4,-3,-6,4,-1,-6,-4,-1,-6);
             for(int i=0;i<4;i++)out.putFloat(first+i*STRIDE+12,i==0||i==3?1:0)
                     .putFloat(first+i*STRIDE+16,i<2?0:1);
+            // Two windings of a slanted flame. Mirror its atlas holes on the
+            // reverse winding so the wrong side cannot silently cast a shadow.
+            for(int side=0;side<2;side++)for(int i=0;i<4;i++) {
+                int corner=side==0?i:3-i;
+                float u=corner==0||corner==3?0:1,v=corner<2?0:1;
+                out.putFloat(-2.85f+1.5f*u).putFloat(-2.75f+2.5f*v).putFloat(-4.875f+1.5f*u)
+                        .putFloat(side==0?u:1-u).putFloat(v).putInt(-1)
+                        .putInt(CUTOUT|FRONT_ONLY|(4<<EMISSION)|(8<<12));
+            }
         }
         quad(out,0xffe4763f,GLASS|WATER|(240<<12),-96,sheet,-96,-96,sheet,3,96,sheet,3,96,sheet,-96);
         if(wet)quad(out,0xffede0aa,METAL,.5f,-2,-4,1.6f,-2,-4,1.6f,-.5f,-4,.5f,-.5f,-4);

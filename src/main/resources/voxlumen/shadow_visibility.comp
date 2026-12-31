@@ -60,6 +60,7 @@ bool opaquePatch(SurfaceBox box,int k,vec3 mid,vec3 margin,vec3 a,vec3 b) {
 // bound the whole footprint. Keep both ends clear of the ray biases.
 bool blockedPlane(vec3 a,vec3 b,vec3 p,vec3 d,vec3 r,float s,SurfaceBox box) {
     int k=box.plane>=0?box.plane:(-2-box.plane)&3;
+    if(k==3)return false;
     float z=(a[k]-p[k])*sign(d[k]),dz=abs(d[k]);
     if(z<=r[k]+.002 || dz-z<=s+.002)return false;
     float nearT=(z-r[k])/(dz-r[k]+s);
@@ -86,6 +87,87 @@ bool touches(vec3 a,vec3 b,vec3 p,vec3 l,vec3 d,vec3 r,float s,vec3 fwd,vec3 rev
 }
 
 const int BLOCKED=0, UNRESOLVED=1, CLEAR=2;
+// A signed distance interval for the entire receiver and light disk.
+// CLEAR here means only that this one slanted primitive cannot occlude.
+// Other casters (including current-frame actors) must still be visited.
+int cutoutCoverage(SurfaceBox box,vec3 a,vec3 center,vec3 d,vec3 r,float s) {
+    uint instance=box.owner>>12u;
+    uint base=uint(-2-box.plane)&~3u;
+    Vertices mesh=Vertices(scene.objects[instance].xy);
+    Vertex t0=mesh.v[base],t1=mesh.v[base+1u],t2=mesh.v[base+2u],t3=mesh.v[base+3u];
+    vec3 p0=positionOf(t0),ex=positionOf(t1)-p0,ey=positionOf(t3)-p0;
+    vec3 v0=a+(p0-min(p0,positionOf(t2)));
+    vec3 m=normalize(cross(ex,ey));
+    vec3 start=center-v0;
+    float z=-dot(m,start),end=z-dot(m,d);
+    float sr=dot(abs(m),r)+.0005;
+    float sl=dot(abs(m),vec3(s))+.0005;
+    // Both endpoint boxes need to stay off the plane and outside BIAS.
+    if(!(abs(z)>sr+.002 && abs(end)>sl+.002))return UNRESOLVED;
+    if((z>0.)==(end>0.))return CLEAR;
+    // On a paired cutout only the front winding can stop a shadow. The
+    // endpoint intervals above guarantee the same orientation for all rays.
+    if((t0.material&FRONT_ONLY)!=0u && z>0.)return CLEAR;
+    float a0=abs(z)-sr,a1=abs(z)+sr;
+    float nearT=a0/(a0+abs(end)+sl);
+    float farT=a1/(a1+abs(end)-sl);
+    ex/=dot(ex,ex);
+    ey/=dot(ey,ey);
+    vec2 startXY=vec2(dot(ex,start),dot(ey,start));
+    vec2 slopeXY=vec2(dot(ex,d),dot(ey,d));
+    vec2 rx=vec2(dot(abs(ex),r),dot(abs(ey),r));
+    vec2 ry=vec2(dot(abs(ex),vec3(s)),dot(abs(ey),vec3(s)));
+    vec2 left=startXY+nearT*slopeXY,right=startXY+farT*slopeXY;
+    vec2 r0=mix(rx,ry,nearT),r1=mix(rx,ry,farT);
+    // Covers the fixed-point world coordinates and float translations even
+    // for the shortest allowed edges. Never turn an edge tie into a proof.
+    vec2 pad=.00055*sqrt(vec2(dot(ex,ex),dot(ey,ey)))+.0002;
+    vec2 lo=min(left-r0,right-r1)-pad,hi=max(left+r0,right+r1)+pad;
+    if(any(lessThan(hi,vec2(0))) || any(greaterThan(lo,vec2(1))))return CLEAR;
+    bool inside=all(greaterThan(lo,vec2(0))) && all(lessThan(hi,vec2(1)));
+    lo=max(lo,vec2(0));hi=min(hi,vec2(1));
+    vec2 uv0=vec2(t0.u,t0.v),uv1=vec2(t1.u,t1.v),uv2=vec2(t2.u,t2.v),uv3=vec2(t3.u,t3.v);
+    if(!all(greaterThanEqual(min(min(uv0,uv1),min(uv2,uv3)),vec2(0))) ||
+       !all(lessThanEqual(max(max(uv0,uv1),max(uv2,uv3)),vec2(1))))return UNRESOLVED;
+    vec2 x=uv1-uv0,y=uv3-uv0;
+    vec2 mid=uv0+x*((lo.x+hi.x)*.5)+y*((lo.y+hi.y)*.5);
+    // Even an atlas quad with a skewed fourth UV is safe: on either
+    // triangle its deviation from the affine extension is bounded by this.
+    vec2 radius=abs(x)*((hi.x-lo.x)*.5)+abs(y)*((hi.y-lo.y)*.5)+abs(uv2-uv0-x-y)+.000002;
+    vec2 size=vec2(textureSize(sampler2D(atlas[0],atlasSampler),0));
+    vec2 lower=(mid-radius)*size-.04,upper=(mid+radius)*size+.04;
+    // The atlas sampler uses nearest magnification for level-zero
+    // alpha tests. Include a texel margin on both sides of the interval.
+    vec2 first=floor(lower),last=floor(upper);
+    if(!all(greaterThanEqual(first,vec2(0))) || !all(lessThan(last,size)))return UNRESOLVED;
+    vec2 span=last-first;
+    if(any(greaterThan(span,vec2(3))))return UNRESOLVED;
+    if(all(equal(span,vec2(0)))) {
+        float alpha=texelFetch(sampler2D(atlas[0],atlasSampler),ivec2(first),0).a;
+        if(alpha<.279)return CLEAR;
+        return inside && alpha>.281?BLOCKED:UNRESOLVED;
+    }
+    // Gather order does not matter. Use only consistent all-opaque or
+    // all-transparent blocks; near threshold and mixed footprints fall back.
+    vec4 low=textureGather(sampler2D(atlas[0],atlasSampler),(first+1.)/size,3);
+    vec4 high=low;
+    if(span.x>1.) {
+        vec4 q=textureGather(sampler2D(atlas[0],atlasSampler),(first+vec2(3,1))/size,3);
+        low=min(low,q);high=max(high,q);
+    }
+    if(span.y>1.) {
+        vec4 q=textureGather(sampler2D(atlas[0],atlasSampler),(first+vec2(1,3))/size,3);
+        low=min(low,q);high=max(high,q);
+        if(span.x>1.) {
+            q=textureGather(sampler2D(atlas[0],atlasSampler),(first+3.)/size,3);
+            low=min(low,q);high=max(high,q);
+        }
+    }
+    if(inside && all(greaterThan(low,vec4(.281))))return BLOCKED;
+    if(all(lessThan(high,vec4(.279))))return CLEAR;
+    return UNRESOLVED;
+}
+
 int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
     faces=uvec4(0u);
     uint count=0u;
@@ -121,6 +203,15 @@ int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
         vec3 shift=rayQueryGetIntersectionObjectToWorldEXT(q,false)[3]+info.shift;
         vec3 a=vec3(box.ax,box.ay,box.az)+.16+shift;
         vec3 b=vec3(box.bx,box.by,box.bz)-.16+shift;
+        if(box.plane<-1 && ((-2-box.plane)&3)==3) {
+            if(!touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev))continue;
+            int verdict=cutoutCoverage(box,a,center,d,r,s);
+            if(verdict==BLOCKED)return BLOCKED;
+            if(verdict==CLEAR)continue;
+            faces.w=4u;
+            state=UNRESOLVED;
+            continue;
+        }
         if(box.plane!=-1 && blockedPlane(a,b,center,d,r,s,box))return BLOCKED;
         if((state==CLEAR || collect) && touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev)) {
             // Non-rectangles, tinted glass, animated cutouts, moving
