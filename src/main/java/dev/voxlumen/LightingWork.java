@@ -51,10 +51,17 @@ final class LightingWork implements AutoCloseable {
     boolean useVisibility(Frame frame, View camera) {
         ByteBuffer view = frame.sceneUpload.mapped;
         int flags = view.getInt(Frame.FLAGS_OFFSET);
-        return enabled && !failed && !visibilityFailed && frame.water != null
-                && (view.getInt(Frame.EFFECTS) & DistantTerrain.ENABLED) == 0
-                && view.getInt(Frame.LIGHT_GRID) != 0 && (flags & 255) == 2 && LightGrid.eyeCount(view) >= 64
-                && Kernels.diffuseRr(view,flags) && dense(view) && broadWater(frame.water.map,camera);
+        if (!enabled || failed || visibilityFailed || (view.getInt(Frame.EFFECTS) & DistantTerrain.ENABLED) != 0
+                || view.getInt(Frame.LIGHT_GRID) == 0 || (flags & 255) != 2 || !Kernels.diffuseRr(view,flags)
+                || !dense(view)) return false;
+        // A roof with many emitters can cost more diffuse shadow rays than
+        // the reflection pass, even when looking away from the water.
+        frame.visibility.broad = frame.water != null && broadWater(frame.water.map,camera);
+        return wantCells(view, frame.visibility.broad);
+    }
+
+    static boolean wantCells(ByteBuffer view, boolean broad) {
+        return (broad || view.getFloat(SkyOcclusion.INDEX) > 0) && LightGrid.eyeCount(view) >= 64;
     }
 
     static boolean dense(ByteBuffer view) {
@@ -105,11 +112,19 @@ final class LightingWork implements AutoCloseable {
                 HEADER + (cells ? CELL_BYTES : 0) + sites*SITE_BYTES);
     }
 
+    // Keep space for dynamic receivers but avoid reserving a full image
+    // of reflections just for the diffuse visibility table. Overflowing
+    // receivers still evaluate the same light sequence inline.
+    static int indoorBytes(RenderSize size) {
+        long sites = Math.ceilDiv((long) size.width() * size.height(), 4);
+        return (int) Math.min(16 << 20, HEADER + CELL_BYTES + sites * SITE_BYTES);
+    }
+
     // A second interface discards the single-bed result. Under a roof with
     // many local lights this also repeats expensive shadow work. Send those
     // pixels straight to trace, which can queue every reflected receiver.
-    static int primaryFlags(ByteBuffer view, int flags) {
-        if ((flags & NativeTiles.SHORE) != 0 && view.getLong(Frame.SHADOWS+8) != 0 && view.getInt(Frame.WATER_OFFSET+4) > 1 &&
+    static int primaryFlags(ByteBuffer view, int flags, boolean broad) {
+        if (broad && (flags & NativeTiles.SHORE) != 0 && view.getLong(Frame.SHADOWS+8) != 0 && view.getInt(Frame.WATER_OFFSET+4) > 1 &&
                 view.getFloat(SkyOcclusion.INDEX) > 0 && view.getFloat(Frame.LENS+12) >= 2)
             return flags & ~(NativeTiles.AIR_PRIMARY | NativeTiles.SHORE);
         return flags;
@@ -175,7 +190,8 @@ final class LightingWork implements AutoCloseable {
         boolean dense = enabled && dense(view);
         boolean cells = dense && frame.visibility.root != 0 && frame.replaySource == null;
         boolean queue = cells || dense && frame.water != null && broadWater(frame.water.map, camera);
-        int bytes = queue ? reflectionBytes(size, cells, !limited && view.getFloat(Frame.LENS+12) >= 2) : 0;
+        int bytes = cells && !frame.visibility.broad ? indoorBytes(size) :
+                queue ? reflectionBytes(size, cells, !limited && view.getFloat(Frame.LENS+12) >= 2) : 0;
         int pairs = enabled ? volumePairs(view, dense) : 0;
         float unlit = pairs > 0 ? unlitRadius(view) : 0;
         if (unlit > view.getFloat(Volumetrics.AIR + 4)) pairs = 0;

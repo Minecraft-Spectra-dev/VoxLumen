@@ -105,6 +105,7 @@ final class Frame implements AutoCloseable {
         finishOffline=false;
         water=null;
         visibility.root=0;
+        visibility.broad=false;
         skyOcclusion=null;
         lightning=null;
         puddles=null;

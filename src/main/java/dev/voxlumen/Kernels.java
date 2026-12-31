@@ -804,7 +804,7 @@ final class Kernels implements AutoCloseable {
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
         int reflectionCapacity = lighting.prepare(cmd, frame, viewState);
         // The layered path depends on a successful shadow table allocation.
-        int primary = LightingWork.primaryFlags(view, flags);
+        int primary = LightingWork.primaryFlags(view, flags, frame.visibility.broad);
         if (primary != flags) {
             flags = primary;
             view.putInt(Frame.FLAGS_OFFSET, flags);

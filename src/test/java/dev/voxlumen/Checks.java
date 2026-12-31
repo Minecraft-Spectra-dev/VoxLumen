@@ -264,11 +264,12 @@ public final class Checks {
         check((ocean&(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE))==(NativeTiles.AIR_PRIMARY|NativeTiles.SHORE)
                 && Kernels.diffuseRr(view,ocean),"RR shore uses the current primary interface");
         view.putInt(Frame.WATER_OFFSET+4,2).putFloat(Frame.LENS+12,3).putLong(Frame.SHADOWS+8,16);
-        check(LightingWork.primaryFlags(view,ocean)==ocean,"Keep exposed water on the split path");
+        check(LightingWork.primaryFlags(view,ocean,true)==ocean,"Keep exposed water on the split path");
         view.putFloat(SkyOcclusion.INDEX,1);
-        check(LightingWork.primaryFlags(view,ocean)==rr && LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,0),ocean)==ocean,
+        check(LightingWork.primaryFlags(view,ocean,false)==ocean,"Diffuse-only shadow table changed the shore path");
+        check(LightingWork.primaryFlags(view,ocean,true)==rr && LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,0),ocean,true)==ocean,
                 "Only accelerate layered caves with active shadow cells, retaining RR and every sample");
-        check(LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,16).putInt(Frame.WATER_OFFSET+4,1),ocean)==ocean,
+        check(LightingWork.primaryFlags(view.putLong(Frame.SHADOWS+8,16).putInt(Frame.WATER_OFFSET+4,1),ocean,true)==ocean,
                 "Keep single-sheet caves on the split path");
         view.putFloat(SkyOcclusion.INDEX,0).putFloat(Frame.LENS+12,0).putInt(Frame.WATER_OFFSET+4,0).putLong(Frame.SHADOWS+8,0);
         view.putFloat(Frame.WEATHER_OFFSET+12,10).putInt(PuddleMap.META,2);
@@ -1721,6 +1722,9 @@ public final class Checks {
         check(LightingWork.reflectionBytes(input,true,true)-normal==64*(1281*721/2),
                 "Keep room for additional reflection sites on odd-sized inputs");
         var large = new RenderSize(3840,2160);
+        check(LightingWork.indoorBytes(large)==(16<<20) && LightingWork.indoorBytes(input)<normal &&
+                LightingWork.indoorBytes(new RenderSize(17,17))-LightingWork.indoorBytes(new RenderSize(16,16))==9*64,
+                "Compact indoor queue must retain the table and round up partial groups");
         check(LightingWork.reflectionBytes(large,true,true)==(96<<20) &&
                 LightingWork.reflectionBytes(large,false,true)==(64<<20) &&
                 LightingWork.reflectionBytes(large,true,false)==(64<<20),"Bound the reflection work buffers");
@@ -1739,6 +1743,10 @@ public final class Checks {
             int indices=Frame.HEADER+16*data.getInt(Frame.LIGHT_GRID+8);
             check(sources==start && data.position()%16==0 && data.position()<=start+LightGrid.MAX_BYTES,"Light index boundaries");
             check(LightGrid.eyeCount(data)==80,"Eye section count at a wrapped negative coordinate");
+            check(!LightingWork.wantCells(data,false) && LightingWork.wantCells(data,true) &&
+                    LightingWork.wantCells(data.putFloat(SkyOcclusion.INDEX,1),false),
+                    "Crowded underground receivers must not depend on the water projection");
+            data.putFloat(SkyOcclusion.INDEX,0);
             // A negative-coordinate corner straddles three section planes. One remote
             // source must reach all eight neighbors even with 80 closer emitters.
             for(int x=-9;x<=-8;x++)for(int y=3;y<=4;y++)for(int z=-7;z<=-6;z++) {

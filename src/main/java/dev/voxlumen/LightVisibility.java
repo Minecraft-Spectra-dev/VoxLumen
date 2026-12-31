@@ -20,9 +20,14 @@ final class LightVisibility implements AutoCloseable {
     private int count, idle, sections, builtSections;
     private long terrainAddress;
     private Accel.Structure[] meshes;
+    private int[] instances;
+    // Descriptor bytes whose static bounds and owner IDs still match the
+    // resident GPU table. Moving geometry is always outside this prefix.
+    private int cleanBytes, terrainBytes;
     private Vec3 anchor;
     private float dx, dy, dz;
     long root;
+    boolean broad;
 
     LightVisibility(Accel accel) {
         terrain = accel.new Reusable();
@@ -55,15 +60,17 @@ final class LightVisibility implements AutoCloseable {
     }
 
     Vec3 begin(Gpu gpu, Vec3 eye) {
-        idle = count = sections = 0;
+        idle = count = sections = terrainBytes = 0;
         if (groups == null) {
             groups = gpu.upload(GROUPS * STRIDE, Gpu.STORAGE);
             meshes = new Accel.Structure[GROUPS];
+            instances = new int[GROUPS];
         }
         groups.mapped.clear();
         if (anchor == null || !covers(anchor, eye)) {
             anchor = eye;
             terrainAddress = 0;
+            cleanBytes = 0;
         }
         dx = (float)(anchor.x-eye.x);
         dy = (float)(anchor.y-eye.y);
@@ -77,8 +84,15 @@ final class LightVisibility implements AutoCloseable {
     boolean addTerrain(Accel.Structure mesh, long address, int id, int faces, int opaque, float x, float y, float z) {
         if (sections == meshes.length) return false;
         if (meshes[sections] != mesh) terrainAddress = 0;
-        meshes[sections++] = mesh;
-        return add(address, id, faces, opaque, x, y, z, true);
+        int end = groups.mapped.position() + Math.ceilDiv(faces,64)*STRIDE;
+        if (end <= cleanBytes && meshes[sections] == mesh && instances[sections] == id) {
+            groups.mapped.position(end);
+            count += faces;
+        } else if (!add(address, id, faces, opaque, x, y, z, true)) return false;
+        meshes[sections] = mesh;
+        instances[sections++] = id;
+        terrainBytes = end;
+        return true;
     }
 
     boolean rebuildTerrain() {
@@ -98,6 +112,9 @@ final class LightVisibility implements AutoCloseable {
     private boolean add(long address, int id, int faces, int opaque, float x, float y, float z, boolean terrain) {
         ByteBuffer out = groups.mapped;
         if (faces > LIMIT-count || Math.ceilDiv(faces,64)*STRIDE > out.remaining()) return false;
+        // Invalidate on the first overwrite, even if a later allocation or
+        // section fails and this frame falls back to individual shadows.
+        cleanBytes = Math.min(cleanBytes, out.position());
         for (int first = 0; first < faces; first += 64) {
             int n = Math.min(64, faces-first);
             out.putLong(address + (long)first*Geometry.QUAD).putInt(count).putInt((id<<8)|n);
@@ -117,17 +134,21 @@ final class LightVisibility implements AutoCloseable {
             var larger = gpu.buffer(capacity*STRIDE, Gpu.STORAGE | Gpu.INPUT);
             if (boxes != null) boxes.close();
             boxes = larger;
+            cleanBytes = 0;
         }
         try (var s = MemoryStack.stackPush()) {
-            // The BLAS only captures the six bounds floats. Refresh the
-            // side data every frame since light owner IDs can be renumbered
-            // even when the nearby bounds remain identical.
-            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,shader);
-            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,s.longs(groups.address,boxes.address));
-            vkCmdDispatch(cmd,groups.mapped.position()/STRIDE,1,1);
-            Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            // The BLAS only captures the six bounds floats. Renumbered
+            // owners need new side data even without a terrain rebuild.
+            int dirty = groups.mapped.position()-cleanBytes;
+            if (dirty > 0) {
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,shader);
+                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,s.longs(groups.address+cleanBytes,boxes.address));
+                vkCmdDispatch(cmd,dirty/STRIDE,1,1);
+                Gpu.barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            }
+            cleanBytes = terrainBytes;
             int terrainFaces = count - moving;
             if (rebuildTerrain()) {
                 var build = accel.new Build(s,terrainFaces,STRIDE);
@@ -166,6 +187,8 @@ final class LightVisibility implements AutoCloseable {
         if (groups != null) groups.close();
         instance = boxes = groups = null;
         meshes = null;
+        instances = null;
+        cleanBytes = 0;
         anchor = null;
         builtSections = 0;
         terrainAddress = root = 0;
