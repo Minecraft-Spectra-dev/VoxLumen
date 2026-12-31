@@ -81,7 +81,10 @@ void main(){
     float top=surface+scene.tide.z;
     // beamEnergy already contains the Lambertian 1/pi. Use the same
     // radiance convention as the air pass, including at the waterline.
-    float phase=scatterPhase(dot(d,l),.69);
+    // Forward scattering by suspended particles remains concentrated
+    // around the refracted sun. Keep a broad lobe for side illumination.
+    float cosine=dot(d,l);
+    float phase=mix(scatterPhase(cosine,.62),scatterPhase(cosine,.87),.55);
     float span=min(24.,len);
 #ifdef WATER_VOLUME_GRID
     const int quality=0;
@@ -202,7 +205,7 @@ void main(){
         // openings, not RGB energy, so glass dye and caustics cannot make
         // the contrast vary with colour or wave brightness.
         float openPath=smoothstep(.38,1.,openSteps/float(samples));
-        vec3 albedo=mix(vec3(.116,.42,.54),vec3(.046,.164,.227),openPath);
+        vec3 albedo=mix(vec3(.081,.268,.455),vec3(.028,.095,.177),openPath);
         scatter+=sum*ds*(extinction*albedo)*beamEnergy()*phase*sunStrength();
     }
     sea.paths[id]=floatBitsToUint(vec4(scatter*scene.volumeLight.w,len));

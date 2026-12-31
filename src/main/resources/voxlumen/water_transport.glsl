@@ -81,9 +81,12 @@ vec3 waterAmbient(vec3 origin,float top,float surfaceAccess,float dy,float len,v
     // diffuse downward path is longer than a vertical beam. Apply the
     // view path exactly once in throughWater, including after reflection.
     float illumination=mix(.019*nightBrightness(),1.,daylight())*mix(.54,1.,scene.sun.w);
-    vec3 ambient=vec3(.0065,.078,.111);
+    // Diffuse sky and the directed beam have independent source terms.
+    // A low green backscatter keeps the blue depth gradient visible when
+    // the solar contribution is reconstructed on top of this integral.
+    vec3 ambient=vec3(.0036,.039,.076);
     if(scene.volumeLight.w==0. || scene.volumeLight.x==0.)
-        ambient+=vec3(.004,.041,.062)*(1.-smoothstep(0.,3.65,depth));
+        ambient+=vec3(.003,.028,.052)*(1.-smoothstep(0.,3.65,depth));
     // Integrate exp(-k*t) times sky transmission exp(-k*m*(depth-dy*t)).
     // Endpoints stay bounded when looking up into the waterline. At m*dy
     // close to 1 the integral tends to k*len times the incident light.
