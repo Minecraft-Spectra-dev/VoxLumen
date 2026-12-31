@@ -99,11 +99,17 @@ uint ownerOf(uint instance,uint flags) {
     if((flags&DYNAMIC)!=0u || (flags&GRASS_PAIR)==GRASS_PAIR || ((flags>>8)&15u)==0u) return NO_OWNER;
     return (instance<<12)|((flags>>12)&4095u);
 }
+// The linear step alone leaves visible screen-space bands when a sampler
+// consumes only a few bits. Use the PCG output permutation for both paths.
+uint randomBits(inout uint state) {
+    state=state*747796405u+2891336453u;
+    uint x=((state>>((state>>28u)+4u))^state)*277803737u;
+    return (x>>22u)^x;
+}
+uint sampleHash(uint index) { return randomBits(index); }
 uint seed;
 float random01() {
-    seed=seed*747796405u+2891336453u;
-    uint x=((seed>>((seed>>28u)+4u))^seed)*277803737u;
-    return float((x>>22u)^x)*(1.0/4294967296.0);
+    return float(randomBits(seed))*(1.0/4294967296.0);
 }
 vec3 sphere() {
     float phi=2*PI*random01(), z=2*random01()-1;

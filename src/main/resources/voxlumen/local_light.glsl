@@ -1,3 +1,9 @@
+vec2 lightPhase(uint pixel) {
+    uint h=sampleHash(pixel);
+    vec2 turn=progressiveRendering()?pathPhase(scene.mode.x):vec2(.754877666,.569840296)*float(scene.mode.x&1023u);
+    return fract(vec2(h&65535u,h>>16u)/65536.+turn);
+}
+
 // Integrate the projected solid angle of a nearby unoccluded square. A center-point
 // inverse-square estimate produces a dark seam where a cube touches a receiving floor.
 vec3 edgeIntegral(vec3 a,vec3 b) {
@@ -30,14 +36,7 @@ vec3 faceLight(vec3 p,vec3 n,vec3 delta,int face,uint pixel,bool temporal,uint r
     int taps=filtering ? (d2<16 ? (blur==3u?6:4) : (d2<49 ? 2:1))
             : ((scene.mode.z&255u)==0u ? 9 : (d2<16 ? (blur==3u?9:4) : (d2<49 ? 4:1)));
     float spread=scene.shadow.y;
-    vec2 phase=vec2(0);
-    if(filtering && blur!=0u) {
-        uint h=(pixel+uint(face)*101u)*747796405u+2891336453u;
-        h=((h>>((h>>28u)+4u))^h)*277803737u;
-        h=(h>>22u)^h;
-        vec2 turn=progressiveRendering()?pathPhase(scene.mode.x):vec2(.754877666,.569840296)*float(scene.mode.x&1023u);
-        phase=fract(vec2(h&65535u,h>>16)/65536.0+turn);
-    }
+    vec2 phase=filtering && blur!=0u ? lightPhase(pixel+uint(face)*101u) : vec2(0);
     float total=0;
     vec3 visible=vec3(0);
     // A sharp shadow uses the centre without the soft filter's plane bias.
@@ -88,7 +87,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask) {
         bool single=temporal && taps>1;
         int first=0;
         if(single) {
-            uint h=pixel*747796405u+2891336453u;
+            uint h=sampleHash(pixel);
             // An unchanged tile may be visited exactly once per 16 frames.
             // Rotate its phase too, or it will see only two of the 32 taps.
             uint cycle=scene.mode.x+((scene.mode.z&CACHE_REUSE)!=0u?scene.mode.x>>4u:0u);
@@ -161,9 +160,8 @@ vec3 localLight(vec3 p,vec3 n,uint pixel,bool filtered,uint rayMask) {
     int stepSize=gather ? (filtered ? (count+7)/8 : (count+15)/16) : 1;
     float phase=.5;
     if(gather && filtered) {
-        uint h=pixel*747796405u+2891336453u;
-        h=((h>>((h>>28u)+4u))^h)*277803737u;
-        phase=fract(float((h^(h>>22u))&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
+        uint h=sampleHash(pixel);
+        phase=fract(float(h&65535u)/65536.0+float(scene.mode.x&1023u)*.754877666);
     }
     bool temporal=filtered && (gather || (scene.mode.z&255u)!=0u || progressiveRendering());
     vec3 sum=vec3(0);
