@@ -7,6 +7,12 @@
 #include "hit.glsl"
 #include "shadow_cells.glsl"
 #include "shadow_faces.glsl"
+struct ActorBounds { vec3 lo; float pad0; vec3 hi; float pad1; };
+layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer ShadowRegion {
+    uvec2 boxes; uint count,pad;
+    vec3 shift; float reserved;
+    ActorBounds actors[];
+};
 layout(push_constant) uniform RegionInfo { uvec2 data; uvec2 tlas; } region;
 layout(set=0,binding=2) uniform texture2D atlas[64];
 layout(set=0,binding=3) uniform sampler atlasSampler;
@@ -101,17 +107,18 @@ int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
     vec3 fwd=1./mix(vec3(1),d+(s-r)*sign(d),moving);
     vec3 rev=1./mix(vec3(1),d-(s-r)*sign(d),moving);
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,accelerationStructureEXT(region.tlas),gl_RayFlagsNoneEXT,1u,center,0.,d,1.);
+    ShadowRegion info=ShadowRegion(region.data);
+    rayQueryInitializeEXT(q,accelerationStructureEXT(region.tlas),gl_RayFlagsNoneEXT,1u,center-info.shift,0.,d,1.);
     // A candidate can rule out a clear path even when it cannot prove
     // full occlusion. Query only the independent, padded AABB hierarchy.
     int state=CLEAR;
     while(rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false)+rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
-        SurfaceBox box=Boxes(region.data).data[id];
+        SurfaceBox box=Boxes(info.boxes).data[id];
         if(owner!=NO_OWNER && owner==box.owner)continue;
-        // Static boxes are anchored at the last rebuild. The actor instance
-        // is already eye-relative, so its translation is exactly zero.
-        vec3 shift=rayQueryGetIntersectionObjectToWorldEXT(q,false)[3];
+        // Either the instance or the cached tree supplies the terrain
+        // translation. Moving instances are always eye-relative.
+        vec3 shift=rayQueryGetIntersectionObjectToWorldEXT(q,false)[3]+info.shift;
         vec3 a=vec3(box.ax,box.ay,box.az)+.16+shift;
         vec3 b=vec3(box.bx,box.by,box.bz)-.16+shift;
         if(box.plane!=-1 && blockedPlane(a,b,center,d,r,s,box))return BLOCKED;
@@ -121,6 +128,18 @@ int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
             if(box.plane>=0 && count<3u)faces[count++]=id;
             else faces.w=4u;
             state=UNRESOLVED;
+        }
+    }
+    // Actors cannot certify darkness. Visit them only if a clear path
+    // could still be reported here or by the later rectangle test.
+    if(state==CLEAR || (collect && count!=0u && faces.w==0u)) {
+        for(uint i=0u;i<info.count;i++) {
+            ActorBounds actor=info.actors[i];
+            if(touches(actor.lo,actor.hi,center,l,d,r,s,fwd,rev)) {
+                faces.w=4u;
+                state=UNRESOLVED;
+                break;
+            }
         }
     }
     faces.w|=count;

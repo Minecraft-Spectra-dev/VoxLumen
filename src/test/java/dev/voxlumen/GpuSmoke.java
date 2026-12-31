@@ -362,9 +362,15 @@ public final class GpuSmoke {
                         throw new AssertionError("Missing shore shadow geometry");
                     if (frame.visibility.rebuildTerrain() != seed)
                         throw new AssertionError("Unexpected terrain shadow rebuild");
-                    if (!frame.visibility.add(frame.dynamic.address + (long) quads * Geometry.QUAD, 1, self, 0, 0, 0, 0))
+                    int moving = self;
+                    if (f >= ShoreProbe.HELD) {
+                        var data = frame.dynamicUpload.mapped;
+                        if (!frame.visibility.groupActors(data.slice(quads * Geometry.QUAD, self * Geometry.QUAD)
+                                .order(data.order()), self)) throw new AssertionError("Missing grouped shore actor");
+                        moving = 0;
+                    } else if (!frame.visibility.add(frame.dynamic.address + (long) quads * Geometry.QUAD, 1, self, 0, 0, 0, 0))
                         throw new AssertionError("Missing shore shadow actor");
-                    frame.visibility.build(cmd, gpu, accel, kernels.layout, kernels.lighting.shadowBounds, self);
+                    frame.visibility.build(cmd, gpu, accel, kernels.layout, kernels.lighting.shadowBounds, moving);
                 } else if (shore && f == ShoreProbe.RR + 2) {
                     frame.visibility.begin(gpu, net.minecraft.world.phys.Vec3.ZERO);
                     if (!frame.visibility.rebuildTerrain()) throw new AssertionError("Stale shadow terrain after removal");

@@ -12,7 +12,9 @@ final class LightingWork implements AutoCloseable {
     // The 32-byte header, 2^18 hash slots, 8192 reflection bins and
     // at most 65535 records of 48 bytes leave 16 bytes unused.
     private static final int BIN_BYTES = 8192 * Integer.BYTES;
-    private static final int CELL_BYTES = (4 << 20) + BIN_BYTES, TABLE_BYTES = (4 << 18) + BIN_BYTES;
+    private static final int TABLE_BYTES = (4 << 18) + BIN_BYTES;
+    private static final int REGION = (4 << 20) + BIN_BYTES;
+    private static final int CELL_BYTES = REGION + LightVisibility.REGION_BYTES;
     // Three vec4s per ray for the header and two 128-bit visibility masks.
     private static final int PLANES = 3, MAX_PAIRS = 64;
     private final Gpu gpu;
@@ -259,6 +261,7 @@ final class LightingWork implements AutoCloseable {
                 vkCmdUpdateBuffer(cmd, scratch.handle, 0, s.ints(0, 16, 1, 0));
                 if (cellOffset != 0) {
                     layers.initializeCells(cmd, s, scratch.handle, cellOffset, visibility);
+                    vkCmdUpdateBuffer(cmd, scratch.handle, cellOffset + REGION, visibility.region(s));
                     vkCmdFillBuffer(cmd, scratch.handle, cellOffset+CELL_HEADER, TABLE_BYTES, 0);
                 }
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -296,7 +299,7 @@ final class LightingWork implements AutoCloseable {
             Kernels.queueReady(cmd);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowVisibility);
             try (var s = MemoryStack.stackPush()) {
-                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(visibility.address(),visibility.root));
+                vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.longs(scratch.address + cellOffset + REGION, visibility.root));
                 vkCmdDispatchIndirect(cmd, scratch.handle, cellOffset);
                 long ptr = scratch.address;
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints((int)ptr,(int)(ptr>>>32),capacity,0));

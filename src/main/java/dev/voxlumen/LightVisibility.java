@@ -18,7 +18,10 @@ final class LightVisibility implements AutoCloseable {
     private final Accel.Reusable terrain, actors, top;
     private Gpu.Buffer groups, instance, boxes;
     private int count, idle, sections, builtSections;
-    private long terrainAddress;
+    private long terrainAddress, anchoredRoot;
+    static final int REGION_BYTES = 32 + MovingCasters.BYTES;
+    private final MovingCasters movers = new MovingCasters();
+    private boolean grouped;
     private Accel.Structure[] meshes;
     private int[] instances;
     // Descriptor bytes whose static bounds and owner IDs still match the
@@ -61,6 +64,7 @@ final class LightVisibility implements AutoCloseable {
 
     Vec3 begin(Gpu gpu, Vec3 eye) {
         idle = count = sections = terrainBytes = 0;
+        grouped = false;
         if (groups == null) {
             groups = gpu.upload(GROUPS * STRIDE, Gpu.STORAGE);
             meshes = new Accel.Structure[GROUPS];
@@ -97,6 +101,11 @@ final class LightVisibility implements AutoCloseable {
 
     boolean rebuildTerrain() {
         return terrainAddress == 0 || sections != builtSections;
+    }
+
+    boolean groupActors(ByteBuffer vertices, int faces) {
+        grouped = movers.collect(vertices, faces);
+        return grouped;
     }
 
     void skip() {
@@ -151,6 +160,7 @@ final class LightVisibility implements AutoCloseable {
             cleanBytes = terrainBytes;
             int terrainFaces = count - moving;
             if (rebuildTerrain()) {
+                anchoredRoot = 0;
                 var build = accel.new Build(s,terrainFaces,STRIDE);
                 var blas = terrain.fit(build);
                 build.record(cmd,blas,boxes.address);
@@ -158,7 +168,19 @@ final class LightVisibility implements AutoCloseable {
                 if (sections < builtSections) java.util.Arrays.fill(meshes,sections,builtSections,null);
                 builtSections = sections;
             }
-            if (instance == null) instance = gpu.upload(128,Gpu.INPUT);
+            if (instance == null) instance = gpu.upload(128, Gpu.INPUT);
+            // The grouped path keeps the terrain TLAS at its original anchor.
+            // Move the broad-phase ray into that frame, never the actor bounds.
+            if (grouped) {
+                if (anchoredRoot == 0) {
+                    Accel.writeInstance(instance.mapped.clear(), 0, 1, terrainAddress, 0, 0, 0);
+                    Accel.bottomReady(cmd);
+                    anchoredRoot = accel.rebuild(cmd, top, true, 1, instance.address).address;
+                }
+                root = anchoredRoot;
+                return;
+            }
+            anchoredRoot = 0;
             Accel.writeInstance(instance.mapped.clear(),0,1,terrainAddress,dx,dy,dz);
             // The custom index is the first box of this instance. Actor
             // geometry is always current and never inherits the camera shift.
@@ -176,12 +198,22 @@ final class LightVisibility implements AutoCloseable {
         }
     }
 
-    long address() { return boxes.address; }
+    // All workgroups consult this header. Keep it with the device-local
+    // cells so neither the ordinary nor the grouped path reads host memory.
+    ByteBuffer region(MemoryStack stack) {
+        var data = stack.malloc(REGION_BYTES);
+        data.putLong(boxes.address).putInt(grouped ? movers.count() : 0).putInt(0);
+        if (grouped) {
+            data.putFloat(dx).putFloat(dy).putFloat(dz).putInt(0);
+            movers.write(data);
+        } else data.putLong(0).putLong(0);
+        return data.flip();
+    }
 
     // Only static opaque rectangles are candidates. Apply the same
     // camera-relative translation as the terrain instance in build().
     void writeFaces(ByteBuffer target, int rows) {
-        target.putLong(address()).putInt(count).putInt(rows);
+        target.putLong(boxes.address).putInt(count).putInt(rows);
         target.putFloat(dx).putFloat(dy).putFloat(dz).putInt(0);
     }
 
@@ -198,6 +230,6 @@ final class LightVisibility implements AutoCloseable {
         cleanBytes = 0;
         anchor = null;
         builtSections = 0;
-        terrainAddress = root = 0;
+        anchoredRoot = terrainAddress = root = 0;
     }
 }

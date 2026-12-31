@@ -1687,6 +1687,22 @@ public final class Checks {
             float r = LightVisibility.radius(data, Geometry.QUAD, 1);
             check(r == 11 && LightVisibility.nearby(0, 0, 35, r) && !LightVisibility.nearby(0, 0, 35.1f, r),
                     "Section bounds must include overhanging faces");
+            var movers = new MovingCasters();
+            var body = ByteBuffer.allocate((MovingCasters.LIMIT + 1) * Geometry.QUAD);
+            int sprite = Geometry.DYNAMIC | Geometry.PARTICLE;
+            body.putInt(24, sprite).putInt(24 + Geometry.STRIDE * 2, sprite);
+            check(movers.collect(body, 1) && movers.count() == 0, "Only ignore fully transparent particles");
+            body.putInt(24, Geometry.DYNAMIC).putFloat(0, -.25f).putFloat(Geometry.QUAD + 3*Geometry.STRIDE + 8, .75f);
+            check(movers.collect(body, 2) && movers.count() == 1, "Include the casting triangle of a mixed quad");
+            var packed = ByteBuffer.allocate(MovingCasters.BYTES);
+            movers.write(packed);
+            check(packed.position() == 32 && packed.getFloat(0) < -.25f && packed.getFloat(24) > .75f,
+                    "Actor bounds enclose the whole group");
+            for (int i = 0; i <= MovingCasters.LIMIT; i++)
+                for (int j = 0; j < 4; j++) body.putFloat(i*Geometry.QUAD+j*Geometry.STRIDE, 2*i);
+            check(movers.collect(body, MovingCasters.LIMIT) && !movers.collect(body, MovingCasters.LIMIT+1),
+                    "Too many separate casters require the full actor index");
+            check(!movers.collect(body.putFloat(4, Float.NaN), 1), "Invalid actor positions require fallback");
             var eye = new net.minecraft.world.phys.Vec3(-352.5, -41.25, -327.5);
             check(LightVisibility.covers(eye, eye.add(.99,-.99,.99)) &&
                     !LightVisibility.covers(eye, eye.add(0,0,-1)) && !LightVisibility.covers(eye, eye.add(0,1,0)),

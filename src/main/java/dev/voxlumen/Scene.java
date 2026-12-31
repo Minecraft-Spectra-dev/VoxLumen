@@ -313,7 +313,10 @@ final class Scene implements AutoCloseable {
         }
         // Include the hidden avatar as well. A held lamp may ignore it but
         // we never certify a clear path through a potentially visible actor.
-        if (!visibility.add(frame.dynamic.address,id,moving,0,0,0,0)) return;
+        var header=frame.sceneUpload.mapped;
+        if (visibility.broad && header.getInt(Frame.WATER_OFFSET+4)>1 && header.getFloat(SkyOcclusion.INDEX)>0 &&
+                visibility.groupActors(frame.dynamicUpload.mapped,moving)) moving=0;
+        else if (!visibility.add(frame.dynamic.address,id,moving,0,0,0,0)) return;
         visibility.build(cmd,gpu,accel,kernels.layout,kernels.lighting.shadowBounds,moving);
     }
     int size() { return resident.size(); }
