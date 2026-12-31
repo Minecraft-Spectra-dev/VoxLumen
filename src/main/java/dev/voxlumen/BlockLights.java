@@ -42,6 +42,11 @@ public final class BlockLights {
         if(id.contains("end_rod") || id.equals("light")) return 0xfff2ff;
         if(id.contains("lava") || id.contains("magma") || id.contains("furnace") || id.contains("fire")) return 0xff6117;
         if(id.contains("glowstone") || id.contains("ochre") || id.contains("lamp")) return 0xffb353;
+        // LightSet stores linear energy. Keep the flame core near white in
+        // the material, with a warmer spectrum on diffuse receivers.
+        if(id.equals("torch") || id.equals("wall_torch")) return 0xff731e;
+        if(id.equals("lantern")) return 0xff8a32;
+        if(id.contains("candle")) return 0xff6618;
         return 0xff933d;
     }
     static Light source(String name,int level,float x,float y,float z,int mask) {

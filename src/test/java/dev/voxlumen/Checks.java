@@ -2253,6 +2253,13 @@ public final class Checks {
             float gain=id.equals("torch") || id.equals("wall_torch") ? .82f : 1f;
             check(Math.abs(source.intensity()-14*14*.026f*gain)<.00001f,"Emitter power " + id);
         }
+        var flame=BlockLights.source("torch",14,0,0,0,0);
+        check(flame.equals(BlockLights.source("wall_torch",14,0,0,0,0)) &&
+                flame.r()>2*flame.g() && flame.g()>3*flame.b(), "Warm torch irradiance");
+        check(BlockLights.color("lantern")>BlockLights.color("torch") &&
+                BlockLights.color("torch")>BlockLights.color("white_candle"), "Flame color order");
+        check(BlockLights.color("soul_lantern")==0x42ceff && BlockLights.color("redstone_torch")==0xff2714 &&
+                BlockLights.color("copper_wall_torch")==0x42ffb8, "Colored light variants");
         for (var id : List.of("torch", "soul_wall_torch", "lantern", "soul_lantern", "candle", "campfire", "end_rod")) {
             var states = new BlockLights.Emitter[4096];
             states[4095] = new BlockLights.Emitter(id, 10, false);
