@@ -257,8 +257,19 @@ public final class Checks {
         submerged.plan(view.putFloat(108,1),Integer.MAX_VALUE);
         check(view.getInt(Frame.FLAGS_OFFSET)==(2|(1<<8)|NativeTiles.AIR_PRIMARY),
                 "Submerged primaries use a fresh queue without temporal tile reuse");
+        int twoSamples=2|(2<<8);
+        submerged.plan(view.putInt(Frame.FLAGS_OFFSET,twoSamples),Integer.MAX_VALUE);
+        check(view.getInt(Frame.FLAGS_OFFSET)==(twoSamples|NativeTiles.AIR_PRIMARY)
+                && !Kernels.diffuseNative(view,view.getInt(Frame.FLAGS_OFFSET)),
+                "Submerged 2 spp split keeps the full diffuse sample count");
+        for(int mode:new int[]{twoSamples|View.RR_MODE_BIT,2|(4<<8),3|(2<<8),1|(2<<8)}) {
+            submerged.plan(view.putInt(Frame.FLAGS_OFFSET,mode),Integer.MAX_VALUE);
+            check(view.getInt(Frame.FLAGS_OFFSET)==mode,"Submerged full primary "+mode);
+        }
+        view.putInt(Frame.FLAGS_OFFSET,twoSamples);
         submerged.plan(view.putLong(Frame.MATERIALS,42),Integer.MAX_VALUE);
-        check(view.getInt(Frame.FLAGS_OFFSET)==(2|(1<<8)),"Submerged LabPBR must use full optics");
+        check(view.getInt(Frame.FLAGS_OFFSET)==twoSamples,"Submerged LabPBR must use full optics");
+        view.putInt(Frame.FLAGS_OFFSET,2|(1<<8));
         view.putInt(Frame.MEDIUM_OFFSET,0).putFloat(108,0).putLong(Frame.MATERIALS,0);
         check(Kernels.diffuseRr(view,rr),"Two-bounce RR diffuse path");
         check(Kernels.opticalRr(true,false,0) && !Kernels.opticalRr(false,false,0) &&

@@ -686,7 +686,18 @@ final class Kernels implements AutoCloseable {
     // Strong filter at one sample, shared by native and ordinary SR. Only native uses the tile cache.
     static boolean diffuseNative(java.nio.ByteBuffer view, int flags) {
         return (flags & (View.RR_MODE_BIT | 0x7ff)) == (2 | (1 << 8))
-                && (view.getInt(Frame.EFFECTS) & (Frame.RESTIR_GI | Frame.NO_ADAPTIVE |
+                && nativePair(view);
+    }
+
+    // The primary shader has no diffuse sample loop. Keep the 2 spp
+    // bounce pass on the ordinary pipeline, including optical retries.
+    static boolean submergedPrimary(java.nio.ByteBuffer view, int flags) {
+        int mode = flags & (View.RR_MODE_BIT | 0x7ff);
+        return (mode == (2 | (1 << 8)) || mode == (2 | (2 << 8))) && nativePair(view);
+    }
+
+    private static boolean nativePair(java.nio.ByteBuffer view) {
+        return (view.getInt(Frame.EFFECTS) & (Frame.RESTIR_GI | Frame.NO_ADAPTIVE |
                     DistantTerrain.ENABLED | DistantTerrain.RAY_MESH | DistantTerrain.OPAQUE)) == 0
                 && view.getInt(Frame.HEIGHTS + 12) == 0 && view.getInt(Frame.DISTANT + 12) == 0
                 && view.getFloat(SkyOcclusion.INDEX) == 0 && integratedPair(view);
@@ -855,7 +866,8 @@ final class Kernels implements AutoCloseable {
                     next(cmd);
                 }
                 if (split) {
-                    dispatch(cmd, integratedNative ? airNative : airPrimary, size.width(), size.height());
+                    boolean submerged = view.getInt(Frame.MEDIUM_OFFSET) == CameraMedium.WATER.ordinal();
+                    dispatch(cmd, integratedNative || submerged ? airNative : airPrimary, size.width(), size.height());
                 } else {
                     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, s.ints(0, 0, frame.skyPeriod, 1));
                     dispatch(cmd, refresh, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8));

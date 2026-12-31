@@ -113,7 +113,7 @@ final class NativeTiles {
             // resolve ordinary submerged receivers and queue optical rays.
             if(view.getFloat(VALID)>0 && view.getFloat(Frame.ORBIT+12)==0 &&
                     (sr || (w==view.getInt(DIMENSIONS+8) && h==view.getInt(DIMENSIONS+12))) &&
-                    Kernels.diffuseNative(view,flags))flags|=AIR_PRIMARY;
+                    Kernels.submergedPrimary(view,flags))flags|=AIR_PRIMARY;
             view.putInt(Frame.FLAGS_OFFSET,flags);
             return;
         }
