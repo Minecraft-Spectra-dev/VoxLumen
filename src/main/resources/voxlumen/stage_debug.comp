@@ -7,17 +7,21 @@
 #include "water.glsl"
 #include "optics.glsl"
 #include "water_resolve.glsl"
+#include "cloud_map.glsl"
+#include "air.glsl"
 #include "path.glsl"
 
 layout(set=0,binding=7,r32ui) uniform readonly uimage2D outputColor;
 layout(buffer_reference,std430,buffer_reference_align=4) buffer Grid { uint pixels[]; };
 layout(buffer_reference,std430,buffer_reference_align=4) readonly buffer Captions {
-    uint stride,rows,width[14],coverage[];
+    uint stride,rows,width[25],coverage[];
 };
 layout(push_constant) uniform DebugView { uvec2 grid,labels; } pc;
 
 const uint FINAL=0u, RAW=1u, FILTERED=2u, PRIMARY=3u, AO=4u, PCF=5u, RESPONSE=6u, NORMAL=7u,
            DEPTH=8u, FLAGS=9u, CONTRIBUTION=10u, COMPOSITE=11u, RR_INPUT=12u, ACCUMULATED=13u;
+const uint VOLUME=14u, CLOUDS=15u, SURFACE=16u, SCATTER=17u, CAUSTICS=18u, WAVES=19u,
+           SKY_MAP=20u, WATER_PATH=21u, AIR_LOSS=22u, CLOUD_OPACITY=23u, LUMINANCE=24u;
 const vec3 NO_SAMPLE=vec3(.085,.105,.125);
 
 // The fallback resolve keeps RR's packed noisy normals but replaces binding 6
@@ -41,6 +45,38 @@ uint stageFor(uint cell,bool rr) {
     return cell;
 }
 
+// Only expose buffers this view actually produced. Exclude alternatives
+// already used by the central grid, including the RR fallback path.
+uint extraStages(bool compact,bool rr) {
+    bool scatter=(scene.water.x&WATER_SCATTER)!=0u;
+    bool waves=(scene.water.x&WATER_ENABLED)!=0u;
+    bool water=waves || scatter || (scene.water.x&LOCAL_WATER)!=0u || scene.mode.w==IN_WATER;
+    uint mask=0u;
+    if(scene.volumeGrid.x>0u)mask|=(1u<<VOLUME)|(1u<<AIR_LOSS);
+    if(scene.cloudShape.z>0.)mask|=(1u<<CLOUDS)|(1u<<CLOUD_OPACITY);
+    if(water)mask|=1u<<SURFACE;
+    if(scatter)mask|=1u<<SCATTER;
+    if(causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u)mask|=1u<<CAUSTICS;
+    if(waves)mask|=1u<<WAVES;
+    if(scatter || (water && rr))mask|=1u<<WATER_PATH;
+    if(mask==0u)return 0u;
+    if(scene.sky.w>=.5)mask|=1u<<SKY_MAP;
+    if(compact)mask|=1u<<PRIMARY;
+    if(compact || stageFor(AO,rr)!=FLAGS)mask|=1u<<FLAGS;
+    if(!compact && stageFor(PCF,rr)!=CONTRIBUTION)mask|=1u<<CONTRIBUTION;
+    uint combined=rr && !resolvedRR()?RR_INPUT:COMPOSITE;
+    if(compact || stageFor(FILTERED,rr)!=combined)mask|=1u<<combined;
+    return mask|(1u<<LUMINANCE);
+}
+
+uint extraStage(uint mask,uint slot) {
+    const uint order[]=uint[](VOLUME,CLOUDS,SURFACE,SCATTER,CAUSTICS,WAVES,WATER_PATH,
+                              SKY_MAP,AIR_LOSS,CLOUD_OPACITY,PRIMARY,FLAGS,CONTRIBUTION,COMPOSITE,RR_INPUT);
+    for(int i=0;i<order.length();i++)
+        if((mask&(1u<<order[i]))!=0u && slot--==0u)return order[i];
+    return LUMINANCE;
+}
+
 // Use the same fixed curve on both sides of the denoiser. No exposure, grading or bloom.
 vec3 lightPreview(vec3 x) {
     x=max(vec3(0),x);
@@ -54,13 +90,32 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
         at.y=scene.dims.w-1u-at.y;
         return unpackUnorm4x8(imageLoad(outputColor,ivec2(at)).x).rgb;
     }
+    if(stage==CAUSTICS) {
+        vec2 uv=(vec2(local)+.5)/vec2(span);
+        if(local.x==span.x/2u)return vec3(.09,.12,.15);
+        return lightPreview(focusAt(vec2(fract(2.*uv.x),1.-uv.y)*FOCUS-.5,int(2.*uv.x)));
+    }
+    if(stage==SKY_MAP) {
+        uvec2 at=(2u*local+1u)*uvec2(SKY_RES)/(2u*span);
+        return lightPreview(cloudTexel(SKY_BASE+(SKY_RES.y-1-int(at.y))*SKY_RES.x+int(at.x)).rgb);
+    }
     vec2 source=(vec2(local)+.5)*vec2(scene.dims.xy)/vec2(span)-scene.jitter.xy*vec2(1,-1);
     ivec2 p=clamp(ivec2(floor(source)),ivec2(0),ivec2(scene.dims.xy)-1);
     p.y=int(scene.dims.y)-1-p.y;
+    if(stage==CLOUDS || stage==CLOUD_OPACITY) {
+        vec4 cloud=viewClouds(rayDirection(p),false);
+        return stage==CLOUDS?lightPreview(cloud.rgb):vec3(cloud.a);
+    }
     uint i=addressOf(p);
     Sample raw=decodeSample(meterSource.data[i]);
     uint flags=geometryOf(raw.packed);
     bool sky=(flags&SKY_BIT)!=0u;
+    if(stage==VOLUME || stage==AIR_LOSS) {
+        vec2 uv=(vec2(p)+.5+scene.jitter.xy)/vec2(scene.dims.xy);
+        vec4 v=airAt(uv,sky?scene.air.y:max(0.,raw.depth),sky);
+        // Fixed inspection gains reveal weak shafts without changing the output.
+        return stage==VOLUME?lightPreview(v.rgb*48.):sqrt(vec3(clamp(sky?v.a:1.-exp(-v.a),0.,1.)));
+    }
     if(stage==DEPTH) return vec3(sky?0.:1.-log2(1.+max(0.,raw.depth))/log2(1.+max(1.,scene.forwardFar.w)));
     if(stage==NORMAL) {
         if(sky) return NO_SAMPLE;
@@ -88,6 +143,21 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
     }
     if(stage==FILTERED || stage==ACCUMULATED) return lightPreview(decodeSample(filtered.data[i]).rgb);
     uvec4 guide=guides.data[i];
+    bool wet=(guide.w&WET_GUIDE)!=0u;
+    bool surface=wet && (guide.w&WATER_SURFACE)!=0u;
+    if(stage==SURFACE && !surface)return NO_SAMPLE;
+    if(stage==WAVES) {
+        if(!surface)return NO_SAMPLE;
+        float velocity=clamp(verticalSpeed(guide.w)*3.,-1.,1.);
+        return mix(vec3(.24),velocity<0.?vec3(.13,.62,1.):vec3(1.,.61,.15),abs(velocity));
+    }
+    if(stage==WATER_PATH) return wet?vec3(1.-exp(-.32*transmittedLength(guide.w))):NO_SAMPLE;
+    if(stage==SCATTER) {
+        if(!wet)return NO_SAMPLE;
+        float len=float(min(guide.w&16383u,WET_SCATTER_LIMIT))/512.;
+        float weight=float((guide.w>>14)&255u)/255.;
+        return len<.01 || weight==0.?vec3(0):lightPreview(24.*waterScattering(p,len,weight));
+    }
     if(rr && !resolvedRR() && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
             (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(p,guide);
     vec3 direct,response;
@@ -99,7 +169,8 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
         vec3 light=(rr || frozenScene())?raw.rgb:decodeSample(filtered.data[i]).rgb;
         return lightPreview(response*light);
     }
-    return lightPreview(composeLight(p,filtered.data[i],guide));
+    vec3 combined=rr && !resolvedRR()?direct+response*raw.rgb:composeLight(p,filtered.data[i],guide);
+    return lightPreview(stage==LUMINANCE?vec3(luma(combined)):combined);
 }
 
 vec3 caption(vec3 color,uint stage,uvec2 local,uvec2 span) {
@@ -123,14 +194,39 @@ void main() {
     // UI coordinates run from the top left, while both render targets start at the bottom.
     uvec2 screen=uvec2(p.x,dims.y-1u-p.y);
     // A single segment with no emitters has no noisy or filtered light to compare.
-    uint side=scene.mode.y<2u && scene.lightCount==0.?2u:3u;
-    uvec2 tile=screen*side/dims;
-    uvec2 start=(tile*dims+side-1u)/side,span=((tile+1u)*dims+side-1u)/side-start;
-    uvec2 local=screen-start;
+    bool compact=scene.mode.y<2u && scene.lightCount==0.;
     bool rr=(scene.mode.z&RR_MODE_BIT)!=0u;
-    const uint compact[4]=uint[](FINAL,RESPONSE,NORMAL,DEPTH);
-    uint cell=tile.y*side+tile.x;
-    uint stage=side==2u?compact[cell]:stageFor(cell,rr);
+    uint extras=extraStages(compact,rr);
+    uint base=compact?2u:3u;
+    uint side=base+uint(extras!=0u);
+    uvec2 tile=screen*side/dims;
+    const uint small[4]=uint[](FINAL,RESPONSE,NORMAL,DEPTH);
+    uint stage,extent=1u;
+    if(side==4u && bitCount(extras)<7) {
+        // Merge four cells per large preview. The other eight original
+        // stages still fit, with four extra views or one large extra view.
+        bool pair=bitCount(extras)<4;
+        if(tile.y<2u && (tile.x<2u || pair)) {
+            extent=2u;
+            tile=tile/2u*2u;
+            stage=tile.x==0u?FINAL:extraStage(extras,0u);
+        } else if(pair) {
+            stage=stageFor(1u+(tile.y-2u)*4u+tile.x,rr);
+        } else if(tile.y==3u) {
+            stage=extraStage(extras,tile.x);
+        } else {
+            uint cell=tile.y==2u?5u+tile.x:tile.y*2u+tile.x-1u;
+            stage=stageFor(cell,rr);
+        }
+    } else if(tile.x<base && tile.y<base) {
+        uint cell=tile.y*base+tile.x;
+        stage=compact?small[cell]:stageFor(cell,rr);
+    } else {
+        uint slot=tile.y==base?base+tile.x:tile.y;
+        stage=extraStage(extras,slot);
+    }
+    uvec2 start=(tile*dims+side-1u)/side,span=((tile+extent)*dims+side-1u)/side-start;
+    uvec2 local=screen-start;
     vec3 color=caption(preview(stage,local,span,rr),stage,local,span);
     if((tile.x!=0u && local.x==0u) || (tile.y!=0u && local.y==0u)) color=vec3(.09,.12,.15);
     Grid(pc.grid).pixels[p.y*dims.x+p.x]=packUnorm4x8(vec4(color,1));

@@ -10,9 +10,11 @@ import static org.lwjgl.vulkan.VK12.*;
 
 /** Keep the display history intact. Only the copy to Minecraft sees the grid. */
 final class StageDebug implements AutoCloseable {
-    // Indices match stage_debug.comp. The last five replace stages that are not running.
+    // Indices match stage_debug.comp.
     private static final String[] NAMES = {"final", "raw", "filtered", "primary", "ao", "shadow",
-            "response", "normal", "depth", "flags", "contribution", "composite", "rr", "accumulated"};
+            "response", "normal", "depth", "flags", "contribution", "composite", "rr", "accumulated",
+            "volume", "clouds", "water", "scatter", "caustics", "waves", "sky", "waterPath",
+            "airLoss", "cloudOpacity", "luminance"};
     private final int width, height;
     private final Gpu.Buffer pixels;
     private Gpu.Buffer labels;

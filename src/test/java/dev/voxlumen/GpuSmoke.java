@@ -107,7 +107,7 @@ public final class GpuSmoke {
              var replay = progressive ? new Frame(gpu, accel, kernels.descriptors, 1024) : null;
              var image = kernels.new Images(w, h, upscalerBackend, mode, useFg);
              var accumulation = progressive ? new ProgressiveProbe(gpu) : null;
-             var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater ? new WaterPass(gpu) : null;
+             var liquid = weather || ice || storm || caustics || volumetric || shore || vanillaWater || stages ? new WaterPass(gpu) : null;
              var marks = shore ? gpu.upload(ShoreProbe.META_BYTES, Gpu.COPY) : null;
              var shoreInputs = shore ? gpu.upload(2*image.guides.bytes, Gpu.COPY) : null;
              var radiance = tiles || heat || storm || caustics || volumetric || emission || labPbr || mirrors || lod || integrated ? gpu.upload(image.guides.bytes, Gpu.COPY) : null;
@@ -204,7 +204,7 @@ public final class GpuSmoke {
                     quads = IceProbe.mesh(frame, f, liquid, size);
                     x = 0;
                 } else if (stages) {
-                    quads = StageDebugProbe.mesh(frame, image, f);
+                    quads = StageDebugProbe.mesh(frame, image, liquid, f);
                 } else if (ao) {
                     quads = aoProbe.mesh(frame, f);
                     self = frame.dynamicUpload.mapped.position() / Geometry.QUAD - quads;

@@ -2026,7 +2026,7 @@ public final class Checks {
                 case "glare" -> Set.of(1, 4, 13);
                 case "exposure" -> Set.of(1, 4, 6, 8, 12);
                 case "upscale" -> Set.of(1, 4, 6, 7, 8, 13);
-                case "stage_debug" -> Set.of(1, 4, 6, 7, 8, 12);
+                case "stage_debug" -> Set.of(1, 4, 6, 7, 8, 9, 12);
                 default -> throw new AssertionError("Missing shader layout check for " + name);
             };
             check(bindings.equals(expected), name + " descriptor bindings " + bindings);
