@@ -9,6 +9,8 @@ import java.util.BitSet;
 final class LightGrid {
     static final int LIMIT = 32768;
     private static final int CELLS = 64 * 32 * 64, PER_CELL = 128;
+    private static final int MIN_RELABEL_SOURCES = 1024, MAX_CHANGED_CELLS = 1024;
+    private static final int[][] OFFSETS = neighborOffsets();
     static final int MAX_BYTES = 16 + CELLS * 4 + LIMIT * (32 + 27 * 2);
     // Four ID bit planes, then three 128-bit masks per 4x4x4 block cell.
     static final int SCATTER_SIDE = 6;
@@ -17,12 +19,17 @@ final class LightGrid {
     private final int[] sources = new int[LIMIT * 8];
     private final int[] ranges = new int[CELLS];
     private final short[] ids = new short[LIMIT * 27];
+    // Old source indices are linked by home section, then translated to new IDs.
+    private final int[] previousHome = new int[LIMIT], previousBits = new int[LIMIT];
+    private final int[] links = new int[LIMIT], heads = new int[CELLS];
+    private final BitSet changed = new BitSet(CELLS);
+    private short[] saved = new short[0];
     private final int[] home = new int[LIMIT], neighbors = new int[LIMIT];
     private final float[] classified = new float[LIMIT * 4];
     // No source can reach a cell twice, even across a wrapped edge.
     private final char[] counts = new char[CELLS];
     private final BitSet occupied = new BitSet(CELLS);
-    private int count, indexedCount, total, held, largest;
+    private int count, indexedCount, total, held, previousHeld, largest;
     private boolean dirty;
     private float ox, oy, oz;
 
@@ -104,12 +111,96 @@ final class LightGrid {
 
     static int cell(int x, int y, int z) { return (x & 63) | (y & 31) << 6 | (z & 63) << 11; }
 
-    private void index(boolean fill) {
+    // At either end of an axis a neighbour can wrap around the packed
+    // section coordinates. Each axis has just three possible wrap patterns.
+    private static int boundary(int x, int mask) { return x == 0 ? 0 : x == mask ? 2 : 1; }
+
+    private static int[][] neighborOffsets() {
+        int[] horizontal = {0, 1, 63}, vertical = {0, 1, 31};
+        int[][] offsets = new int[27][27];
+        int key = 0;
+        for (int z : horizontal) for (int y : vertical) for (int x : horizontal) {
+            for (int i = 0; i < 27; i++)
+                offsets[key][i] = cell(x + i%3 - 1, y + i/3%3 - 1, z + i/9 - 1) - cell(x, y, z);
+            key++;
+        }
+        return offsets;
+    }
+
+    private static int[] offsets(int center) {
+        return OFFSETS[boundary(center & 63, 63) + 3*boundary((center >> 6) & 31, 31) + 9*boundary(center >> 11, 63)];
+    }
+
+    private void invalidate(int center, int bits) {
+        if (bits == 0) return;
+        int[] offset = offsets(center);
+        for (; bits != 0; bits &= bits-1)
+            changed.set(center + offset[Integer.numberOfTrailingZeros(bits)]);
+    }
+
+    // Link old IDs by home cell. Relabel a row only when the old and new
+    // streams have exactly the same membership, local/neighbor split, held
+    // prefix and ordering. Every other row goes through the ordinary sampler.
+    private boolean relabel() {
+        // A sparse list costs less to index directly than to compare.
+        if (indexedCount == 0 || count < MIN_RELABEL_SOURCES) return false;
+        changed.clear();
+        Arrays.fill(heads, 0);
+        for (int id = indexedCount - 1; id >= 0; id--) {
+            int cell = previousHome[id];
+            links[id] = heads[cell];
+            heads[cell] = id + 1;
+        }
+        int last = -1;
         for (int id = 0; id < count; id++) {
-            int center = home[id], x = center & 63, y = (center >> 6) & 31, z = center >> 11;
-            for (int bits = neighbors[id]; bits != 0; bits &= bits-1) {
-                int n = Integer.numberOfTrailingZeros(bits);
-                int cell = cell(x + n%3 - 1, y + n/3%3 - 1, z + n/9 - 1);
+            int cell = home[id], old = heads[cell] - 1;
+            if (old < 0) {
+                invalidate(cell, neighbors[id]);
+                continue;
+            }
+            heads[cell] = links[old];
+            // A negative link marks a match, including source zero.
+            links[old] = ~id;
+            int before = previousBits[old], now = neighbors[id];
+            // An out-of-order source may change the in-place partition in
+            // crowded(). Untouched rows must map to strictly increasing IDs.
+            if (old < last || (old < previousHeld) != (id < held))
+                invalidate(cell, before | now);
+            else invalidate(cell, before ^ now);
+            last = Math.max(last, old);
+        }
+        for (int id = 0; id < indexedCount; id++)
+            if (links[id] >= 0) invalidate(previousHome[id], previousBits[id]);
+        // On a scene change rebuild the whole table instead of walking
+        // thousands of invalidation masks and copying the previous list.
+        if (changed.cardinality() > MAX_CHANGED_CELLS) return false;
+        // Reuse the heads as masks. If the source is at offset j from a
+        // changed receiver, the receiver is at offset 26-j from that source.
+        Arrays.fill(heads, 0);
+        for (int row = changed.nextSetBit(0); row >= 0; row = changed.nextSetBit(row+1)) {
+            int[] delta = offsets(row);
+            for (int j = 0; j < 27; j++) heads[row + delta[j]] |= 1 << (26 - j);
+        }
+        // Keep only the compact prefix. The new and old rows can overlap.
+        if (saved.length < total) saved = new short[Math.min(ids.length, total + total/4)];
+        System.arraycopy(ids, 0, saved, 0, total);
+        return true;
+    }
+
+    private void index(boolean fill, boolean partial) {
+        int previous = -1;
+        int[] table = OFFSETS[0];
+        for (int id = 0; id < count; id++) {
+            int center = home[id];
+            int bits = neighbors[id];
+            if (partial) bits &= heads[center];
+            if (bits == 0) continue;
+            if (center != previous) {
+                table = offsets(center);
+                previous = center;
+            }
+            for (; bits != 0; bits &= bits-1) {
+                int cell = center + table[Integer.numberOfTrailingZeros(bits)];
                 if (fill) ids[ranges[cell]++] = (short)id;
                 else if (counts[cell]++ == 0) occupied.set(cell);
             }
@@ -144,13 +235,27 @@ final class LightGrid {
     }
 
     private void rebuild() {
-        index(false);
+        boolean partial = relabel();
+        // For partial work keep the old rows, even those that lost their
+        // last source. index() adds new receivers to the same set.
+        if (!partial) occupied.clear();
+        index(false, partial);
         int cursor = 0;
         for (int i = occupied.nextSetBit(0); i >= 0; i = occupied.nextSetBit(i+1)) {
-            ranges[i] = cursor;
-            cursor += counts[i];
+            if (partial && !changed.get(i)) {
+                // Reuse the final selection in its original order; these
+                // rows already fit PER_CELL and must not be sampled twice.
+                int oldStart = ranges[i] >>> 8;
+                int n = ranges[i] & 255;
+                counts[i] = (char)n;
+                for (int j = oldStart; j < oldStart+n; j++) ids[cursor++] = (short)~links[saved[j]];
+                ranges[i] = cursor;
+            } else {
+                ranges[i] = cursor;
+                cursor += counts[i];
+            }
         }
-        index(true);
+        index(true, partial);
         total = largest = 0;
         int from = 0;
         for (int i = occupied.nextSetBit(0); i >= 0; i = occupied.nextSetBit(i+1)) {
@@ -159,6 +264,7 @@ final class LightGrid {
             from = i + 1;
             int n = counts[i], end = ranges[i], start = end - n;
             counts[i] = 0;
+            if (n == 0) occupied.clear(i);
             ranges[i] = total << 8;
             if (n > PER_CELL) crowded(i, start, end);
             else {
@@ -170,7 +276,9 @@ final class LightGrid {
             largest = Math.max(largest, kept);
         }
         Arrays.fill(ranges, from, CELLS, total << 8);
-        occupied.clear();
+        System.arraycopy(home, 0, previousHome, 0, count);
+        System.arraycopy(neighbors, 0, previousBits, 0, count);
+        previousHeld = held;
         indexedCount = count;
     }
 

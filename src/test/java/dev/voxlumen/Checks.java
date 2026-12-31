@@ -1832,6 +1832,38 @@ public final class Checks {
             data.putLong(Frame.SHADOWS,0);
         }
         testCrowdedLights(lights,data);
+        testLightRelabel();
+    }
+
+    private static void testLightRelabel() {
+        var retained = new LightSet();
+        var warm = ByteBuffer.allocate(Frame.HEADER + LightGrid.MAX_BYTES).order(ByteOrder.nativeOrder());
+        var cold = ByteBuffer.allocate(warm.capacity()).order(ByteOrder.nativeOrder());
+        var lamp = new Geometry.Light(.5f,.5f,.5f,4,1,.5f,0,63);
+        // Adding a remote section shifts IDs in crowded cells that still
+        // have exactly the same local and neighboring lights. Also reorder
+        // adjacent sections, cross wrapped edges and change the held prefix.
+        for (int turn = 0; turn < 7; turn++) {
+            var fresh = new LightSet();
+            for (var set : List.of(retained, fresh)) {
+                set.reset();
+                if (turn == 2 || turn == 3) set.hand(lamp);
+                if (turn == 1 || turn == 4) set.add(lamp, 320, 0, 0);
+                for (int k = 0; k < 12; k++) {
+                    int section = turn == 3 ? 11-k : k;
+                    int x = (section-6)*16;
+                    for (int i = 0; i < 128; i++)
+                        set.add(lamp, x+(i&15), (i>>4)-4, (i&7)-4, section);
+                }
+                if (turn != 5) set.add(lamp, 1023, -513, -1025);
+                var target = set == retained ? warm : cold;
+                target.clear().position(Frame.HEADER);
+                set.write(target);
+                set.append(target);
+                target.flip();
+            }
+            check(warm.mismatch(cold) == -1, "Relabeled light grid differs from fresh grid at turn " + turn);
+        }
     }
     private static void testCrowdedLights(LightSet lights,ByteBuffer data) {
         var red=new Geometry.Light(.5f,.5f,.5f,4,1,0,0,63);
