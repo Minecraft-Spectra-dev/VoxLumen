@@ -21,7 +21,7 @@ final class VolumeProbe {
         MIX_COOL, MIX_WARM, MIX_REVERSED, MIX_BLOCKED, MIX_DENSE,
         WET_OFF, WET_SUN, WET_FILTER, WET_SUBMERGED, WET_ZERO, WET_MOON, WET_MOON_ZERO, WET_LAMP, WET_LAMP_ZERO,
         WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL,
-        FLASH_OFF, FLASH, MUTED_OFF, MUTED, BACKLIT, BACKLIT_HIGH
+        FLASH_OFF, FLASH, MUTED_OFF, MUTED, BACKLIT, BACKLIT_HIGH, SUNSET_WALL
     }
     static final int FRAMES=Shot.values().length;
     private static final float[] SLITS={-20,-1.65f,-.92f,.35f,1.45f,2.6f,3.18f,4.45f,5.3f,20};
@@ -134,6 +134,13 @@ final class VolumeProbe {
         switch(shot) {
             case OFF, WET_OFF, WET_CLEAR_POOL, WET_RED_POOL, WET_SOLID_POOL, WET_TINTED_POOL ->
                     props.setProperty("volumetricLighting","false");
+            case SUNSET_WALL -> {
+                props.setProperty("volumeQuality","0");
+                props.setProperty("volumeSun","150");
+                props.setProperty("volumeDensity","190");
+                props.setProperty("volumeAnisotropy","50");
+                props.setProperty("volumeDistance","32");
+            }
             case STRONG -> props.setProperty("volumeSun","200");
             case DENSE -> props.setProperty("volumeDensity","200");
             case ISOTROPIC -> props.setProperty("volumeAnisotropy","0");
@@ -189,6 +196,12 @@ final class VolumeProbe {
             plane(b,2.27f,-64,near,left,far,0xff000000,0);
             plane(b,2.27f,right,near,64,far,0xff000000,0);
             return 5;
+        }
+        if(shot==Shot.SUNSET_WALL) {
+            // A ridge below a low sun at the far end of the Low preset air grid.
+            view.putFloat(112,0).putFloat(116,.20f).putFloat(120,-(float)Math.sqrt(.96));
+            quad(b,0xff000000,0,-64,-16,-32,64,-16,-32,64,5,-32,-64,5,-32);
+            return 1;
         }
         if(shot==Shot.BACKLIT || shot==Shot.BACKLIT_HIGH) {
             // A dark wall six blocks away, with the sun just above it.
@@ -476,6 +489,8 @@ final class VolumeProbe {
             // Hidden flashes retain the dim discharge itself.
             case MUTED_OFF -> muted=blue;
             case MUTED -> check(blue==muted && blue<.00001,"Hidden lightning still scattered");
+            case SUNSET_WALL -> check(green>.0001 && peak<.025 && red>green && green>blue,
+                    "Sunset scatter obscured the ridge or lost the warm beam");
             case BACKLIT -> {
                 backlit=green;
                 check(green>.0001 && peak<.025,"Clear air washed out a nearby silhouette");

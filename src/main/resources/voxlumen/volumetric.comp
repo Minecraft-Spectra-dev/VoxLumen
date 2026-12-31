@@ -79,13 +79,20 @@ void main() {
     float shoulder=max(0.,forwardScatter-1.45);
     float bounded=min(1.45,forwardScatter)+shoulder*inversesqrt(1.+.90*shoulder*shoulder);
     float grazing=clamp(1.-scene.sun.y,0.,1.);
-    float twilight=scene.sun.y>0.?1.+1.8*pow(grazing,5.):1.;
-    vec3 beam=beamEnergy()*(strength*twilight*bounded);
+    // Near the horizon most of the forward lobe is already in the sky.
+    // Reserve the grazing boost for light breaking through an occluder.
+    float openSky=scene.sun.y>0.?mix(.08,1.,smoothstep(.21,.69,scene.sun.y)):1.;
+    float shaftBoost=scene.sun.y>0.?1.+1.8*pow(grazing,5.):1.;
+    vec3 beam=beamEnergy()*(strength*bounded);
     if(scene.sun.y<0.)beam*=1.4;
     float concentration=scene.air.x*exp2(-max(0.,scene.cloudOrigin.z-64.)*.0012);
     // Preserve short shafts seen from a dark interior. Ease out at the
     // entrance, and avoid a second boost when looking toward the sun.
     float dark=scene.environmentGain.w>0. ? 1.-smoothstep(0.,4.,float((scene.effects>>4)&3u)) : 0.;
+    // At low elevation a distant tree can block just the first part of
+    // an outdoor ray. Do not give that whole column a window's contrast.
+    float outdoor=scene.sun.y>0.?(1.-dark)*(1.-smoothstep(.13,.36,scene.sun.y)):0.;
+    shaftBoost=mix(shaftBoost,openSky+.16,outdoor*smoothstep(.48,.94,mu));
     float shaft=dark*11./(1.+2.*forwardScatter);
     bool celestial=any(greaterThan(beam,vec3(.00001)));
     bool localGrid=scene.lightGrid.x!=0u && scene.volumeLight.y>0.;
@@ -165,7 +172,8 @@ void main() {
             float intercepted=trans*(1.-attenuation);
             // Extra contrast belongs to light breaking through shadow. A
             // completely open sightline never gets the indoor shaft boost.
-            float gain=1.+max(4.*blocked/max(.00001,blocked+lit),shaft*max(0.,1.-48.*lit));
+            float contrast=max(4.*blocked/max(.00001,blocked+lit),shaft*max(0.,1.-48.*lit));
+            float gain=mix(openSky,shaftBoost,min(1.,contrast))+contrast*shaftBoost;
             increment=vec4(intercepted*(beam*visibility.rgb*gain+other),density*ds);
             light+=increment.rgb;
             extra+=intercepted*other;
