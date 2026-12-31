@@ -19,28 +19,10 @@ vec3 stars(vec3 d) {
     vec3 tint=mix(vec3(.62,.76,1),vec3(1,.84,.63),float((key*178391u)>>24)/255.0);
     return tint*(.31+2.16*bright)*falloff*(size*size/variance);
 }
-vec3 skyRadiance(vec3 d){
-    float cosAzimuth=dot(d.xz,scene.sun.xz)*inversesqrt(max(1e-12,dot(d.xz,d.xz)*dot(scene.sun.xz,scene.sun.xz)));
-    vec2 scale=vec2(SKY_RES.x-1,d.y<0.?-SKY_HORIZON:float(SKY_RES.y-1)-SKY_HORIZON);
-    vec2 uv=sqrt(clamp(vec2(.5-.5*cosAzimuth,abs(d.y)),vec2(0),vec2(1)))*scale+vec2(0,SKY_HORIZON);
-    ivec2 base=min(ivec2(uv),SKY_RES-2);
-    vec2 f=uv-vec2(base);
-    int i=SKY_BASE+base.y*SKY_RES.x+base.x;
-    vec4 sky=mix(mix(cloudTexel(i),cloudTexel(i+1),f.x),
-                 mix(cloudTexel(i+SKY_RES.x),cloudTexel(i+SKY_RES.x+1),f.x),f.y);
-    if(scene.sun.w>=1. && scene.weather.y<=0.)return sky.rgb;
-    float day=daylight(),haze=sky.a;
-    vec3 overcast=mix(vec3(.003,.005,.010)*nightBrightness(),vec3(.23,.272,.332),day)*(.66+.34*haze);
-    vec3 storm=mix(vec3(.002,.003,.006)*nightBrightness(),vec3(.075,.103,.15),day)*(.46+.54*haze);
-    float density=atmosphereEnabled()?hazeStrength(molecularDensity()):1.;
-    vec3 weather=mix(overcast*(1.-scene.sun.w),storm,scene.weather.y);
-    return sky.rgb*(scene.sun.w*(1.-scene.weather.y))+skyChroma(weather)*density;
-}
 vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
     if(!primary) return color;
-    vec3 broad=color;
     float mu=clamp(dot(scene.sun.xyz,d),-1.,1.);
     float horizon=smoothstep(-.007,.007,d.y);
     float clear=scene.sun.w*scene.sun.w*horizon;
@@ -73,25 +55,15 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if(visibility>0) color+=stars(d)*visibility*(1-moon);
     vec4 c=viewClouds(d,waterReflection);
     vec3 background=color*(1.-c.a)+c.rgb;
-    // The volume's last slice already shadows the sky. Fill only the
-    // low-angle sky here, even with shafts off. Leave sunlight on surfaces,
-    // the disc, water glints and the diffuse path independent of this veil.
+    // Keep the distant aerosol lobe behind the decks. Local fog is
+    // integrated on the actual camera or reflection segment.
     if(!waterReflection && atmosphereEnabled() && scene.sun.y>.06) {
         float day=smoothstep(.06,.20,scene.sun.y)*scene.sun.w*(1.-scene.weather.y);
-        float aerosol=day*hazeStrength(airDensity());
         // The low sun illuminates a broad, cool haze behind the cloud decks.
         float dusk=1.-smoothstep(.26,.46,scene.sun.y);
         float backlight=dusk*smoothstep(.08,.96,mu);
-        // Molecular scattering remains when local fog is thin. The forward
-        // lobe is occluded by clouds; the near column below also covers them.
         float column=day*hazeStrength(molecularDensity());
         background+=skyChroma(vec3(.90,1.,1.47))*(.19*backlight*column*sunHalo()*(1.-c.a));
-        // Near the horizon the local column also lies in front of the clouds.
-        // Attenuate their premultiplied radiance and the broad sky only once.
-        float opacity=.17*fogDensity()*mix(aerosol,column,.72*dusk)*(1.-smoothstep(.03,.36,abs(d.y)));
-        float scatter=(.12+.50*sunHalo()*smoothstep(.65,1.,mu))/max(1.,airDensity());
-        vec3 veil=vec3(min(1.15,luma(broad))+scatter);
-        background+=opacity*(veil-(broad*(1.-c.a)+c.rgb));
     }
     return background+lightningSky(d);
 }

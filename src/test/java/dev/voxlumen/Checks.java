@@ -488,6 +488,7 @@ public final class Checks {
         var p=ProbeSettings.baseline();
         p.setProperty("volumetricLighting","true");
         p.setProperty("volumeQuality","2");
+        p.setProperty("fogMode","1");
         p.setProperty("highClouds","true");
         p.setProperty("cloudResolution","100");
         var eye=new net.minecraft.world.phys.Vec3(0,70,0);
@@ -515,6 +516,7 @@ public final class Checks {
         p.setProperty("cloudResolution","50");
         p.setProperty("highClouds","false");
         p.setProperty("volumetricLighting","false");
+        p.setProperty("fogMode","0");
         View.writeAtmosphere(scene.position(13*16),eye,0,Config.parse(p),true);
         Volumetrics.plan(scene,1<<27);
         check(scene.getFloat(CloudHistory.SIDE)==448 && Volumetrics.bytes(scene)==8*(Volumetrics.SKY_PIXELS+448*448),
@@ -554,6 +556,34 @@ public final class Checks {
                 "Block deck stops at its real top");
         p.setProperty("volumetricClouds","false");
         check(atmosphere(64,2,Config.parse(p),true,false).getFloat(CloudHistory.SIDE)==0,"Cloud master hides blocks");
+        p.setProperty("fogMode","2");
+        p.setProperty("fogSpeed","0");
+        p.setProperty("fogHeight","-30");
+        var sea=Config.parse(p);
+        var stationary=atmosphere(100,0,sea,true,false);
+        check(stationary.getLong(Frame.FOG)==atmosphere(100,200,sea,true,false).getLong(Frame.FOG)
+                && stationary.getFloat(Frame.FOG+12)==2 && stationary.getFloat(Frame.FOG+16)==-30,"Stationary cloud sea");
+        check(atmosphere(100,0,sea,false,true).getFloat(Frame.FOG+12)==0 &&
+                atmosphere(100,0,sea,false,false).getFloat(Frame.FOG+12)==0,"Cloud sea outside overworld");
+        View.writeAtmosphere(scene.position(13*16),eye,0,sea,true);
+        Volumetrics.plan(scene,1<<27);
+        int g=Frame.FOG_GRID;
+        check(scene.getInt(g)==320 && scene.getInt(g+4)==200 && scene.getInt(g+8)==20 &&
+                scene.getInt(g+12)==Volumetrics.SKY_PIXELS && Volumetrics.bytes(scene)==8*(Volumetrics.SKY_PIXELS+320*200*20),
+                "Independent sea without shafts or upper clouds");
+        Volumetrics.plan(scene,1<<20);
+        check(scene.getInt(g)>0 && Volumetrics.bytes(scene)<=1<<20,"Fog grid exceeds storage range");
+        p.setProperty("fogSpeed","100");
+        var mobile=Config.parse(p);
+        check(atmosphere(64,1,mobile,true,false).getLong(Frame.FOG)!=stationary.getLong(Frame.FOG),
+                "Bank wind lost at world border");
+        for(String key:List.of("fogMode","fogCoverage","fogDensity")) {
+            p.setProperty(key,"0");
+            View.writeAtmosphere(scene.position(13*16),eye,0,Config.parse(p),true);
+            Volumetrics.plan(scene,1<<27);
+            check(scene.getInt(g)==0 && Volumetrics.bytes(scene)==8*Volumetrics.SKY_PIXELS,"Disabled fog allocated "+key);
+            p.remove(key);
+        }
     }
     private static ByteBuffer atmosphere(double y,double time,Config cfg,boolean sky,boolean end) {
         var scene=ByteBuffer.allocate(Frame.VIEW_BYTES).order(ByteOrder.nativeOrder());
@@ -2328,7 +2358,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "fog", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
                     "trace_layers", "trace_sheltered", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "indirect_beams", "scatter_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
@@ -2376,7 +2406,7 @@ public final class Checks {
                 case "atmosphere" -> Set.of(1, 9);
                 case "coverage" -> Set.of(2, 3, 4);
                 case "refresh" -> Set.of(1, 4, 5);
-                case "clouds" -> Set.of(1, 9, 10, 11);
+                case "clouds", "fog" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_native", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
                 case "mirror_links" -> Set.of(1, 4, 8);
                 case "beam_list" -> Set.of(1, 6, 13);

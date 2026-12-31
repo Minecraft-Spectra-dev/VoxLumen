@@ -23,9 +23,11 @@ layout(set=0,binding=4,std430) buffer Noisy { uvec4 data[]; } noisy;
 layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
 #include "cloud_map.glsl"
 #include "air.glsl"
+#include "fog_view.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
 #include "lightning.glsl"
+#include "sky_lookup.glsl"
 #include "radiance.glsl"
 #include "path.glsl"
 #include "primary.glsl"
@@ -55,15 +57,17 @@ vec4 torchSample(ivec2 pixel,vec2 offset,float distance) {
     // already carries its own opacity. Apply weather to the tip only.
     vec3 air=vec3(0),weight=vec3(1.-hit.smoke);
     float prefix=0.;
-    if(hit.glow.a>0. && scene.volumeGrid.x!=0u) {
+    if(hit.glow.a>0. && (scene.volumeGrid.x!=0u || scene.fogGrid.x!=0u)) {
         prefix=hit.fireDepth;
         throughAir(pixel,0.,prefix,1.,air,weight);
+        cameraFog(pixel,ray,0.,prefix,found?hit.skyAccess:1.,air,weight);
     }
     vec3 light=weight*hit.glow.rgb;
     float alpha=hit.glow.a;
     if(emitter) {
-        float reach=segmentVisibility(0.,hit.distance,hit.skyAccess);
+        float reach=1.;
         throughAir(pixel,prefix,hit.distance-prefix,reach,air,weight);
+        cameraFog(pixel,ray,prefix,hit.distance,hit.skyAccess,air,weight);
         reach*=weatherVisibility(vec3(0),ray,hit.distance)*cloudVisibility(vec3(0),ray,hit.distance);
         vec3 source=emitted(hit);
         light+=weight*(1.-alpha)*reach*source;

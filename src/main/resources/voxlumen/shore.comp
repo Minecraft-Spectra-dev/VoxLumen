@@ -39,11 +39,15 @@ layout(set=0,binding=13,std430) buffer PathNormal { vec4 data[]; } normals;
 #include "cache.glsl"
 #include "cloud_map.glsl"
 #include "air.glsl"
+#include "fog_view.glsl"
+#include "fog_layer.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
 #include "local_light.glsl"
 #include "lightning.glsl"
+#include "sky_lookup.glsl"
 #include "radiance.glsl"
+#include "fog_scatter.glsl"
 #include "distant.glsl"
 #include "path.glsl"
 #include "primary.glsl"
@@ -65,6 +69,11 @@ bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint ind
         bool sky=reachesSky(origin,d,min(limit,2.*scene.forwardFar.w));
         distanceToHit=sky?65000.:0.;
         color=sky?skyLight(d,true,true):vec3(0);
+        if(sky) {
+            vec3 air=vec3(0),weight=vec3(1);
+            pathFog(origin,d,travel,FOG_LIMIT,1.,air,weight);
+            color=air+weight*color;
+        }
         return true;
     }
     if(!ordinary(s))return false;
@@ -82,10 +91,11 @@ bool reflection(vec3 origin,vec3 d,float travel,float eyeCos,float minT,uint ind
     vec3 lit=scatterSun(s,d,point,sunOrigin,sunResponse);
     lit+=directSun(sunOrigin,sunResponse,false)+localLight(offset,s.normal,index,false)+lodLamp(s);
     color=reflectedDiffuse(s,lit,travel+s.distance,d);
-    float visibility=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(origin,d,s.distance);
+    float visibility=weatherVisibility(origin,d,s.distance);
     if(visibility<1.)color=mix(skyLight(d,false),color,visibility);
-    if(lodEnabled() && travel+s.distance>scene.forwardFar.w) {
+    if(scene.fogGrid.x>0u || (lodEnabled() && travel+s.distance>scene.forwardFar.w)) {
         vec3 air=vec3(0),weight=vec3(1);
+        pathFog(origin,d,travel,s.distance,s.skyAccess,air,weight);
         distantHaze(d,travel,s.distance,air,weight);
         color=air+weight*color;
     }
@@ -129,9 +139,10 @@ bool shadeWater(ivec2 pixel,uint index,vec3 ray,vec4 face,vec4 material) {
             crest=surface.y;
         }
     }
-    float visibility=segmentVisibility(0.,depth,material.w);
+    float visibility=1.;
     vec3 direct=vec3(0),weight=vec3(1);
     throughAir(pixel,0.,depth,visibility,direct,weight);
+    cameraFog(pixel,ray,0.,depth,material.w,direct,weight);
     visibility*=weatherVisibility(vec3(0),ray,depth);
     if(visibility<=0.)return false;
     if(visibility<1.)direct+=weight*(1.-visibility)*skyLight(ray,false);

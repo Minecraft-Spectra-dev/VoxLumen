@@ -45,6 +45,8 @@ layout(set=0,binding=6,std430) writeonly buffer PathOrigin { uvec4 data[]; } ori
 layout(set=0,binding=13,std430) writeonly buffer PathNormal { vec4 data[]; } normals;
 #include "cloud_map.glsl"
 #include "air.glsl"
+#include "fog_view.glsl"
+#include "fog_layer.glsl"
 #include "optics.glsl"
 #include "shadow.glsl"
 #include "local_light.glsl"
@@ -60,7 +62,9 @@ vec3 skyRadiance(vec3 d);
 #include "end_ring.glsl"
 #include "orbit.glsl"
 #endif
+#include "sky_lookup.glsl"
 #include "radiance.glsl"
+#include "fog_scatter.glsl"
 #include "distant.glsl"
 #include "portal.glsl"
 #include "path.glsl"
@@ -206,6 +210,7 @@ vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float e
             if(guide)hitDist=sky?65000.:0.;
             vec3 bg=wet?waterAmbient(p,top,waterSky):
                     sky?skyLight(d,true,waterReflection && hop==0):vec3(0);
+            if(sky && medium==IN_AIR)pathFog(p,d,travel,FOG_LIMIT,1.,accum,atten);
             return accum+atten*bg;
         }
         vec3 hitPos=p+d*s.distance;
@@ -306,7 +311,10 @@ vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float e
         }
         if(!wet) {
             float visible=cloudVisibility(p,d,s.distance);
-            if(medium==IN_AIR)visible*=segmentVisibility(travel,s.distance,s.skyAccess)*weatherVisibility(p,d,s.distance);
+            if(medium==IN_AIR) {
+                pathFog(p,d,travel,s.distance,s.skyAccess,accum,atten);
+                visible*=weatherVisibility(p,d,s.distance);
+            }
             if(visible<1) {
                 color=mix(scatteredSky(d),color,visible);
                 specular*=visible;
@@ -502,9 +510,10 @@ void main() {
         // remainder of this segment starts at the same optical depth.
         float airPrefix=0.;
         if(!foreground && hit.glow.a>0.) {
-            if(medium==IN_AIR && !reflected && scene.volumeGrid.x!=0u) {
+            if(medium==IN_AIR && !reflected && (scene.volumeGrid.x!=0u || scene.fogGrid.x!=0u)) {
                 airPrefix=hit.fireDepth;
                 throughAir(pixel,travel,airPrefix,1.,direct,weight);
+                cameraFog(pixel,direction,travel,travel+airPrefix,found?hit.skyAccess:1.,direct,weight);
             }
             direct+=weight*hit.glow.rgb;
             weight*=1.-hit.glow.a;
@@ -533,6 +542,10 @@ void main() {
                     // Straight-through panes can still see the camera layer. Reflections
                     // and bent rays must never sample the terrain behind their pixel.
                     bool cameraRay=segment==0 || (!reflected && dot(direction,rayDirection(pixel))>.999999);
+                    if(medium==IN_AIR) {
+                        if(cameraRay)cameraFog(pixel,direction,travel+airPrefix,FOG_LIMIT,1.,direct,weight);
+                        else pathFog(origin,direction,travel,FOG_LIMIT,1.,direct,weight);
+                    }
                     float surface=scene.forwardFar.w;
                     uint normal=SKY_BIT;
                     direct+=weight*cameraBackground(pixel,direction,cameraRay,surface,normal);
@@ -568,8 +581,13 @@ void main() {
         if(underwater && !foreground)
             throughWater(origin,direction,hit.distance,top,waterSky,recordPath,direct,weight,wetGuide,waterPath);
         if(!foreground) {
-            float visibility=medium==IN_AIR?segmentVisibility(travel,hit.distance,hit.skyAccess):1.;
+            float visibility=1.;
             if(medium==IN_AIR && !reflected)throughAir(pixel,travel+airPrefix,hit.distance-airPrefix,visibility,direct,weight);
+            if(medium==IN_AIR && scene.fogGrid.x!=0u) {
+                if(segment==0 || (!reflected && dot(direction,rayDirection(pixel))>.999999))
+                    cameraFog(pixel,direction,travel+airPrefix,travel+hit.distance,hit.skyAccess,direct,weight);
+                else pathFog(origin+direction*airPrefix,direction,travel+airPrefix,hit.distance-airPrefix,hit.skyAccess,direct,weight);
+            }
             if(!underwater && !ice && !crossesClouds(direction,travel,hit.distance))
                 visibility*=mix(cloudVisibility(origin,direction,hit.distance),1.,max(scene.orbit.w,0.));
             if(medium==IN_AIR)visibility*=weatherVisibility(origin,direction,hit.distance);

@@ -319,10 +319,11 @@ void distantHaze(vec3 d,float travel,float distance,inout vec3 direct,inout vec3
     float slope=abs(d.y);
     float column=min(distance,travel+distance-scene.forwardFar.w)/(1.+abs(distance*d.y)/460.);
     float air=column*haze;
-    // Continue the near clear-air extinction (~0.16 per 512 blocks).
+    // Only the far molecular column remains here. The bank grid
+    // already contains the path through the low altitude layer.
     // Rain and thunder retain their own, much shorter visibility ranges.
     float optical=2.3*(1.-exp(-air*.00014));
-    float visibility=exp(-optical-air*(.0024*scene.weather.x+.0028*scene.weather.y));
+    float visibility=exp(-optical*smoothstep(256.,2048.,column)-air*(.0024*scene.weather.x+.0028*scene.weather.y));
     vec3 fog=skyLight(d,false);
     vec4 layer=vec4(0);
     if(crossesClouds(d,travel,distance) && scene.orbit.w<1.)layer=viewClouds(d,false);

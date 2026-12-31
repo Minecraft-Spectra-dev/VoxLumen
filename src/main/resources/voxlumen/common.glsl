@@ -33,6 +33,9 @@ layout(set=0,binding=1,std430) readonly buffer Scene {
     uvec4 volumeGrid;   // columns, rows, depth slices, base index after sky and active cloud maps
     vec4 highCloud;   // wind-relative upper xz, coverage, extinction (zero disables the layer)
     vec4 cloudProfile;// upper base, upper thickness, lower type, upper type
+    vec4 fogOrigin;   // wind-relative XZ, inverse bank size and mode (0 off, 1 banks, 2 cloud sea)
+    vec4 fogLayer;    // base Y, thickness, coverage, extinction scale
+    uvec4 fogGrid;    // width, height, slices, first texel after the air grid
     vec4 orbit;       // cloud deck xz, ring revolutions, altitude blend (0..1) or End (-1)
     vec4 cloudOrigin; // periodic wind-relative eye xz, eye altitude, shadow strength
     vec4 cloudLayer;  // bottom, thickness, coverage, extinction

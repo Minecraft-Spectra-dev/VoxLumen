@@ -48,6 +48,7 @@ layout(push_constant) uniform Capture { uvec2 ao; } capture;
 #include "beam_queue.glsl"
 #endif
 #include "lightning.glsl"
+#include "sky_lookup.glsl"
 #include "radiance.glsl"
 #include "path.glsl"
 

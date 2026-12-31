@@ -7,11 +7,12 @@ import static dev.voxlumen.AtmosphereProbe.W;
 /** Compare atmosphere controls with shafts, clouds and screen-space glare disabled. */
 final class SkyProbe {
     private enum Shot {
-        CLEAR, THIN, DENSE, SIMPLE, MONO, NO_HALO, NO_FOG, THICK_FOG,
+        CLEAR, THIN, DENSE, SIMPLE, MONO, NO_HALO, BANKS, THICK_FOG, SEA,
+        SHELTERED, NO_FOG, NO_COVER, BELOW_LAYER, ABOVE_LAYER,
         SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON, AFTERGLOW
     }
     static final int FRAMES=Shot.values().length;
-    private static int clearUpper,clearRing,clearOuter,clearHorizon,clearFog,day,night,nightSky;
+    private static int clearUpper,clearRing,clearOuter,clearHorizon,bankFog,day,night,nightSky;
 
     static int mesh(Frame frame,int index) {
         Shot shot=Shot.values()[index];
@@ -21,6 +22,13 @@ final class SkyProbe {
         p.setProperty("lensFlare","0");
         p.setProperty("bloomStrength","0");
         p.setProperty("atmosphere","true");
+        switch(shot) {
+            case BANKS, THICK_FOG, NO_FOG, NO_COVER, BELOW_LAYER, ABOVE_LAYER -> p.setProperty("fogMode","1");
+            case SEA, SHELTERED -> p.setProperty("fogMode","2");
+        }
+        p.setProperty("fogCoverage","100");
+        p.setProperty("fogHeight","60");
+        p.setProperty("fogThickness","40");
         p.setProperty("fogDensity","100");
         p.setProperty("skySaturation","100");
         p.setProperty("sunHalo","100");
@@ -32,6 +40,9 @@ final class SkyProbe {
             case MONO -> p.setProperty("skySaturation","0");
             case NO_HALO, BARE_NOON -> p.setProperty("sunHalo","0");
             case NO_FOG -> p.setProperty("fogDensity","0");
+            case NO_COVER -> p.setProperty("fogCoverage","0");
+            case BELOW_LAYER -> p.setProperty("fogHeight","90");
+            case ABOVE_LAYER -> p.setProperty("fogHeight","0");
             case THICK_FOG -> p.setProperty("fogDensity","200");
             case DARK -> p.setProperty("nightBrightness","0");
             case BRIGHT_NIGHT -> p.setProperty("nightBrightness","200");
@@ -60,6 +71,10 @@ final class SkyProbe {
         scene.putFloat(Frame.SUN_OFFSET,0).putFloat(Frame.SUN_OFFSET+4,y).putFloat(Frame.SUN_OFFSET+8,z);
         scene.position(13*16);
         View.writeAtmosphere(scene,new Vec3(0,70,0),0,cfg,true);
+        if(shot==Shot.SHELTERED) {
+            frame.skyOcclusion=new SkyOcclusion();
+            frame.skyOcclusion.locate(new Vec3(0,70,0));
+        }
         scene.position(Frame.HEADER);
         var vertices=frame.dynamicUpload.mapped.clear();
         // Equidistant black cards isolate the effect of sky access on haze.
@@ -111,12 +126,13 @@ final class SkyProbe {
         int card=green(data[(H/2-130)*W+W/2]);
         System.out.printf("Sky %s | upper %08x horizon %08x sun R %d/%d/%d fog G %d cave G %d card G %d%n",
                 shot,upper,horizon,disc,ring,outer,fog,cave,card);
-        check(cave<3,"Distance haze leaked into an unlit cave");
+        if(shot==Shot.SHELTERED)check(cave<3 && fog>bankFog,"Fog leaked into a cave or vanished at its exit");
+        else check(Math.abs(cave-fog)<=5,"Surface shadow punched a hole in outdoor fog");
         switch(shot) {
             case CLEAR -> {
                 check(disc>ring && ring>outer+22,"Missing radial solar glow");
-                check(fog>20 && fog<green(horizon),"Distant card outside the fog gradient");
-                clearUpper=upper; clearRing=ring; clearOuter=outer; clearHorizon=horizon; clearFog=fog;
+                check(fog<3,"Fog persisted with fog mode off");
+                clearUpper=upper; clearRing=ring; clearOuter=outer; clearHorizon=horizon;
             }
             case THIN -> check(blue(upper)>blue(clearUpper)/2 && green(upper)<green(clearUpper)-18 && fog<3
                     && disc>ring && ring>outer+22,"Zero local haze must retain the solar disc and aureole");
@@ -126,14 +142,21 @@ final class SkyProbe {
                     "Sky or halo switch removed the disc or retained its glow");
             case MONO -> check(Math.abs(red(upper)-blue(upper))<=2 && Math.abs(green(upper)-red(upper))<=2,
                     "Atmospheric saturation did not reach neutral");
-            case NO_FOG -> {
-                check(fog<3 && upper==clearUpper,"Fog disable affected the upper sky or left distance haze");
-                check(red(horizon)<red(clearHorizon)-2,"Fog disable left the low sky unchanged");
+            case BANKS -> {
+                check(fog>20 && fog<green(horizon),"Fog banks missing on sky-lit geometry with shafts disabled");
+                check(horizon!=clearHorizon,"Fog missed sky rays inside the layer");
+                bankFog=fog;
             }
             case THICK_FOG -> {
-                check(fog>clearFog+12 && upper==clearUpper,"Fog density did not narrow the clear range");
-                check(red(horizon)>red(clearHorizon)+2,"Thicker fog missed the low sky");
+                check(fog>bankFog+12,"Higher density did not increase extinction");
             }
+            case SEA -> check(fog>bankFog+12 && Math.abs(fog-green(horizon))<22,
+                    "Sea of clouds did not obscure distant cards");
+            case NO_FOG, NO_COVER -> check(fog<3 && upper==clearUpper && horizon==clearHorizon,
+                    "An empty layer altered the terrain or sky");
+            case BELOW_LAYER -> check(fog<3 && upper!=clearUpper,"Fog below its configured base or missing overhead");
+            case ABOVE_LAYER -> check(fog<3 && upper==clearUpper && horizon==clearHorizon,
+                    "Fog leaked above its configured ceiling");
             case SUNLIT -> {
                 day=card;
                 // Sample clear sky well outside the test cards. A downward

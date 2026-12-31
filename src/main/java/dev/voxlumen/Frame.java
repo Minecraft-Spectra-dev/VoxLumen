@@ -19,7 +19,8 @@ final class Frame implements AutoCloseable {
     static final int FROZEN=1<<21, SAMPLE_INDEX=10*16, JITTER=11*16;
     static final int SCATTER_SHIFT=22; // Signed percentage offset, bits 22..29. Bit 31 is the debug view.
     static final int VOLUME_OFFSET=EFFECTS+EFFECT_BYTES, HIGH_CLOUD=VOLUME_OFFSET+3*16;
-    static final int ORBIT=HIGH_CLOUD+2*16, VIEW_BYTES=ORBIT+5*16;
+    static final int FOG=HIGH_CLOUD+2*16, FOG_GRID=FOG+2*16;
+    static final int ORBIT=FOG_GRID+16, VIEW_BYTES=ORBIT+5*16;
     static final int LIGHTS = 64, WEATHER_OFFSET = VIEW_BYTES + LIGHTS*32;
     static final int SPLASHES=Weather.END+Lightning.LIMIT*Lightning.STRIDE;
     static final int MATERIALS=SPLASHES+444*4;

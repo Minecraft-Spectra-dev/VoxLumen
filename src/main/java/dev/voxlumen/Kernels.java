@@ -11,7 +11,7 @@ final class Kernels implements AutoCloseable {
     private final StorageImage noise;
     private Gpu.Buffer weatherMap;
     private int weatherBytes;
-    private final long volumetric, atmosphere, coverage, refresh, airPrimary, shore, torch, lodMesh, glareSource, glare;
+    private final long volumetric, atmosphere, fog, coverage, refresh, airPrimary, shore, torch, lodMesh, glareSource, glare;
     private float lastSunY=Float.NaN, lastAltitude;
     private long progressive, offlineResolve;
     private long stageDebug;
@@ -54,6 +54,7 @@ final class Kernels implements AutoCloseable {
         atmosphere = gpu.pipeline(layout, "atmosphere");
         glareSource = gpu.pipeline(layout, "glare_source");
         glare = gpu.pipeline(layout, "glare");
+        fog = gpu.pipeline(layout, "fog");
         emptyWater = gpu.buffer(16, Gpu.STORAGE);
         water = new WaterPass.Programs(gpu, layout);
         lighting = new LightingWork(gpu, layout);
@@ -826,12 +827,14 @@ final class Kernels implements AutoCloseable {
             flags = primary;
             view.putInt(Frame.FLAGS_OFFSET, flags);
         }
+        int banks = view.getInt(Frame.FOG_GRID);
+        if (banks > 0) dispatch(cmd, fog, banks, view.getInt(Frame.FOG_GRID+4));
         if (view.getInt(Volumetrics.GRID) > 0) {
             int columns = view.getInt(Volumetrics.GRID);
             if ((flags & NativeTiles.REUSE) != 0) columns = Math.ceilDiv(columns, 2);
             dispatch(cmd, volumetric, columns, view.getInt(Volumetrics.GRID + 4));
-            next(cmd);
         }
+        if (banks > 0 || view.getInt(Volumetrics.GRID) > 0) next(cmd);
         frame.mark(cmd, FrameStats.Stage.VOLUME);
         boolean orbital = view.getFloat(Frame.ORBIT + 12) != 0;
         boolean split = (flags & NativeTiles.AIR_PRIMARY) != 0;
@@ -1034,6 +1037,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, lodMesh, null);
         emptyWater.close();
         vkDestroyPipeline(gpu.d, atmosphere, null);
+        vkDestroyPipeline(gpu.d, fog, null);
         vkDestroyPipeline(gpu.d, clouds, null);
         vkDestroyPipeline(gpu.d, volumetric, null);
         if (weatherMap != null) weatherMap.close();

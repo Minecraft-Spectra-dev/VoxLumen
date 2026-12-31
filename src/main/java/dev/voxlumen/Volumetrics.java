@@ -20,10 +20,22 @@ final class Volumetrics {
 
     // Called after the emitters and bolts are known, before uploading the frame.
     static void plan(ByteBuffer view,int maxStorage) {
+        view.putLong(Frame.FOG_GRID,0).putLong(Frame.FOG_GRID+8,0);
         planGrid(view,maxStorage);
         int focus=CloudHistory.focusPixels(view);
         if(focus>0 && 8*focus<=maxStorage-bytes(view))
             view.putInt(GRID+12,view.getInt(GRID+12)+focus);
+        if(view.getFloat(Frame.FOG+12)>0) {
+            // Fog has its own altitude interval and continues beyond the local light grid.
+            int quality=view.getInt(GRID+8);
+            int layers=quality==12?12:quality==24?16:20;
+            int w=Math.min(layers*16, Math.ceilDiv(view.getInt(Frame.DIMENSIONS),4));
+            int h=Math.min(layers*10, Math.ceilDiv(view.getInt(Frame.DIMENSIONS+4),4));
+            int base=bytes(view)/8;
+            while(w>0 && h>0 && base+w*h*layers>maxStorage/8) {w/=2;h/=2;}
+            if(w>0 && h>0) view.putInt(Frame.FOG_GRID,w).putInt(Frame.FOG_GRID+4,h)
+                    .putInt(Frame.FOG_GRID+8,layers).putInt(Frame.FOG_GRID+12,base);
+        }
     }
 
     private static void planGrid(ByteBuffer view,int maxStorage) {
@@ -68,6 +80,7 @@ final class Volumetrics {
     }
 
     static int bytes(ByteBuffer view) {
-        return 8*(view.getInt(GRID+12)+view.getInt(GRID)*view.getInt(GRID+4)*(1+view.getInt(GRID+8)));
+        int fog=view.getInt(Frame.FOG_GRID)*view.getInt(Frame.FOG_GRID+4)*view.getInt(Frame.FOG_GRID+8);
+        return 8*(view.getInt(GRID+12)+view.getInt(GRID)*view.getInt(GRID+4)*(1+view.getInt(GRID+8))+fog);
     }
 }

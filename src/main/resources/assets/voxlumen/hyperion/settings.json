@@ -152,7 +152,17 @@
       {"id": "sky", "label": "", "options": [
         {"id": "effects.atmosphere", "property": "atmosphere", "type": "toggle", "label": "voxlumen.atmosphere", "preview": true},
         {"id": "effects.skySaturation", "property": "skySaturation", "type": "slider", "label": "voxlumen.skySaturation", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.fogMode", "property": "fogMode", "type": "choice", "label": "voxlumen.fogMode", "preview": true, "values": [
+          {"value": 0, "label": "voxlumen.fogMode.0"},
+          {"value": 1, "label": "voxlumen.fogMode.1"},
+          {"value": 2, "label": "voxlumen.fogMode.2"}
+        ]},
         {"id": "effects.fogDensity", "property": "fogDensity", "type": "slider", "label": "voxlumen.fogDensity", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
+        {"id": "effects.fogCoverage", "property": "fogCoverage", "type": "slider", "label": "voxlumen.fogCoverage", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "effects.fogHeight", "property": "fogHeight", "type": "slider", "label": "voxlumen.fogHeight", "preview": true, "min": -64, "max": 320, "step": 1, "unit": ""},
+        {"id": "effects.fogThickness", "property": "fogThickness", "type": "slider", "label": "voxlumen.fogThickness", "preview": true, "min": 4, "max": 160, "step": 1, "unit": ""},
+        {"id": "effects.fogSize", "property": "fogSize", "type": "slider", "label": "voxlumen.fogSize", "preview": true, "min": 16, "max": 256, "step": 1, "unit": ""},
+        {"id": "effects.fogSpeed", "property": "fogSpeed", "type": "slider", "label": "voxlumen.fogSpeed", "preview": true, "min": 0, "max": 400, "step": 1, "unit": "%"},
         {"id": "celestialTilt", "property": "celestialTilt", "type": "slider", "label": "voxlumen.celestialTilt", "preview": true, "min": -80, "max": 80, "step": 1, "unit": "°"},
         {"id": "effects.sunHalo", "property": "sunHalo", "type": "slider", "label": "voxlumen.sunHalo", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.precipitation", "property": "precipitation", "type": "toggle", "label": "voxlumen.precipitation", "preview": true},

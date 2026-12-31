@@ -471,7 +471,13 @@ public final class SettingsScreen extends OptionsSubScreen {
             case "sky" -> {
                 toggle("atmosphere");
                 slider("skySaturation", 0, 200, 1, "%");
+                choice("fogMode", "fogMode", 0, 1, 2);
                 slider("fogDensity", 0, 200, 1, "%");
+                slider("fogCoverage", 0, 100, 1, "%");
+                slider("fogHeight", -64, 320, 1, "");
+                slider("fogThickness", 4, 160, 1, "");
+                slider("fogSize", 16, 256, 1, "");
+                slider("fogSpeed", 0, 400, 1, "%");
                 slider("celestialTilt", -80, 80, 1, "°");
                 slider("sunHalo", 0, 200, 1, "%");
                 pair(toggleButton("precipitation"), toggleButton("lightning"));

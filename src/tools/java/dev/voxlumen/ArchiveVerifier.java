@@ -33,7 +33,7 @@ public final class ArchiveVerifier {
     private static final byte[] PNG_IHDR = HexFormat.of().parseHex("89504e470d0a1a0a0000000d49484452");
     private static final byte[] SPIRV_MAGIC = HexFormat.of().parseHex("03022307");
     private static final List<String> SHADERS = List.of(
-            "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local", "resolve", "progressive", "offline_resolve", "exposure", "precipitation",
+            "coverage", "refresh", "atmosphere", "clouds", "fog", "volumetric", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local", "resolve", "progressive", "offline_resolve", "exposure", "precipitation",
             "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
             "trace_layers", "trace_sheltered", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "indirect_beams",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
@@ -288,8 +288,10 @@ public final class ArchiveVerifier {
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 114 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 120 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
+            require(defaultSet.containsAll(Set.of("fogMode=1","fogDensity=100","fogCoverage=46","fogHeight=58",
+                    "fogThickness=36","fogSize=80","fogSpeed=100")), "Missing fog bank defaults");
             require(defaultSet.containsAll(Set.of("cartoonClouds=false","cloudType=0","highClouds=true","cloudQuality=2","cloudCoverage=40",
                     "cloudDensity=148","cloudNoiseDensity=31","cloudHeight=1808","cloudThickness=1980",
                     "cloudShadows=0","highCloudType=1","highCloudCoverage=24","highCloudDensity=15",

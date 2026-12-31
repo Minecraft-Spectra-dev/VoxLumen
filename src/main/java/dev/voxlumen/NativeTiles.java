@@ -10,7 +10,7 @@ final class NativeTiles {
     private static final int CLOUD=Frame.VIEW_BYTES-64, WEATHER=Frame.WEATHER_OFFSET;
     private final int[] last=new int[Weather.WATER_CLOCK/4];
     private int age, revision, renderFlags, scatter, puddleRadius, lightGrid;
-    private float sunX, sunY, sunZ, windX, windZ, highX, highZ, phase;
+    private float sunX, sunY, sunZ, windX, windZ, highX, highZ, fogX, fogZ, phase;
     private int skyPeriod=8;
 
     static long metadataBytes(int w,int h) {
@@ -137,7 +137,8 @@ final class NativeTiles {
                 & unchanged(view,Frame.PATH_DEPTH_OFFSET,Frame.FLAGS_OFFSET)
                 & unchanged(view,MEDIUM,Frame.WATER_OFFSET)
                 & unchanged(view,Frame.WATER_OFFSET+Frame.WATER_BYTES,Frame.HIGH_CLOUD)
-                & unchanged(view,Frame.HIGH_CLOUD+8,Frame.ORBIT)
+                & unchanged(view,Frame.HIGH_CLOUD+8,Frame.FOG)
+                & unchanged(view,Frame.FOG+8,Frame.ORBIT)
                 & unchanged(view,Frame.ORBIT+12,CLOUD)
                 & unchanged(view,CLOUD+8,Frame.VIEW_BYTES-16);
         int lightEnd=Frame.VIEW_BYTES+32*(int)view.getFloat(Frame.VIEW_BYTES-4);
@@ -179,8 +180,16 @@ final class NativeTiles {
                 pixels=Math.max(pixels,projection*turn*16);
                 same &= turn<.005f;
             }
+            if(view.getInt(Frame.FOG_GRID)>0) {
+                float shift=displacement(view.getFloat(Frame.FOG),view.getFloat(Frame.FOG+4),fogX,fogZ,256);
+                float depth=distance(view.getFloat(CLOUD+8),view.getFloat(Frame.FOG+16),view.getFloat(Frame.FOG+20));
+                pixels=Math.max(pixels,projection*shift/Math.max(.0001f,depth*view.getFloat(Frame.FOG+8)));
+                same &= shift<.25f;
+            }
             skyPeriod=pixels>.55f?1:pixels>.2f?2:pixels>.08f?4:8;
         }
+        fogX=view.getFloat(Frame.FOG);
+        fogZ=view.getFloat(Frame.FOG+4);
         windX=u; windZ=v; highX=highU; highZ=highV; phase=orbit;
         float x=view.getFloat(Frame.SUN_OFFSET),y=view.getFloat(Frame.SUN_OFFSET+4),z=view.getFloat(Frame.SUN_OFFSET+8);
         if(!same || Math.abs(x-sunX)>.002f || Math.abs(y-sunY)>.002f || Math.abs(z-sunZ)>.002f ||

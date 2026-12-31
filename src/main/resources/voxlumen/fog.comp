@@ -1,0 +1,79 @@
+#version 460
+#include "common.glsl"
+#include "atmosphere.glsl"
+#include "block_clouds.glsl"
+#include "cloud_density.glsl"
+#define BUILD_AIR
+#include "cloud_map.glsl"
+#include "sky_lookup.glsl"
+#include "fog_layer.glsl"
+
+// Store integrated radiance and transmittance, starting at the actual
+// entry plane. A camera hundreds of blocks above a thin layer still gets
+// all the depth samples. Never snap the march to a world-height slice.
+void main() {
+    uvec2 xy=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(xy,scene.fogGrid.xy)))return;
+    vec2 uv=2.*(vec2(xy)+.5)/vec2(scene.fogGrid.xy)-1.;
+    vec3 d=normalize(scene.forwardFar.xyz+scene.rightX.xyz*(uv.x*scene.rightX.w)+scene.upY.xyz*(uv.y*scene.upY.w));
+    vec2 span=fogSpan(scene.cloudOrigin.z,d.y,FOG_LIMIT);
+    uint stride=scene.fogGrid.x*scene.fogGrid.y;
+    uint id=scene.fogGrid.w+xy.y*scene.fogGrid.x+xy.x;
+    float width=span.y-span.x;
+    uint slices=scene.fogGrid.z;
+    float sigma=fogAbsorption();
+    vec3 l=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
+    float up=scene.fogLayer.y/max(.28,abs(l.y));
+    float attenuation=min(6.,up*sigma+1.2);
+    vec3 dim=fogColor(d,0.),bright=fogColor(d,1.);
+    vec3 aerial=span.y>384. && width>0.?skyRadiance(d):vec3(0.);
+    vec4 sum=vec4(0.,0.,0.,1.);
+    // The march is independent of the logarithmic storage planes. At a
+    // grazing angle their spacing changes rapidly with elevation. Rounding
+    // the sample count per plane used to move whole rows of samples at once.
+    vec2 front=fogNearRange(width,float(slices));
+    float scale=log2(1.+(width-front.x)/24.)/(float(slices)-front.y);
+    float pitch=max(.00025,min(.09/scene.fogOrigin.z,width/float(slices)));
+    float cursor=span.x;
+    float last=cursor;
+    float sigmaT=0.;
+    vec3 source=vec3(0.);
+    vec4 prior=sum;
+    for(uint i=1u;i<=slices;i++,id+=stride) {
+        float z=float(i);
+        float range=z<=front.y ? front.x*z/front.y : front.x+24.*(exp2(scale*(z-front.y))-1.);
+        float end=i==slices?span.y:min(span.y,span.x+range);
+        while(cursor<end && sum.a>.002) {
+            last=cursor;
+            prior=sum;
+            // Expand the sample footprint only once fine-scale variation
+            // becomes subpixel. Preserve thin decks seen from above.
+            float offset=cursor-span.x;
+            float stepSize=min(pitch,1.8+.12*offset);
+            float ds=min(max(stepSize,.052*offset),span.y-cursor);
+            cursor=min(span.y,cursor+ds);
+            float t=.5*(last+cursor);
+            vec3 p=d*t;
+            float depth;
+            float footprint=max(ds,t*.008)*scene.fogOrigin.z;
+            float density=fogBody(p,footprint,depth);
+            sigmaT=density*sigma*smoothstep(2.,20.,t)*(1.-smoothstep(1280.,FOG_LIMIT,t));
+            if(sigmaT<=0.)continue;
+            float sunDepth;
+            float occupied=fogBody(p+l*(up*.16),footprint,sunDepth);
+            float shade=exp(-(.64*depth+.22*occupied+.58*sunDepth)*attenuation);
+            source=mix(mix(dim,bright,shade),aerial,smoothstep(384.,1740.,t));
+            float opacity=1.-exp(-sigmaT*(cursor-last));
+            sum.rgb+=sum.a*opacity*source;
+            sum.a*=1.-opacity;
+        }
+        // Reintegrate the partial segment from its front face. Inverting
+        // transmittance from its back would be unstable in opaque banks.
+        vec4 value=sum;
+        if(cursor>end) {
+            float part=prior.a*(1.-exp(-sigmaT*max(0.,end-last)));
+            value=prior+vec4(source,-1.)*part;
+        }
+        clouds.pixels[id]=uvec2(packHalf2x16(value.rg),packHalf2x16(value.ba));
+    }
+}

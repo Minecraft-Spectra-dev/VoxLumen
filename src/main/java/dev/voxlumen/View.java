@@ -176,6 +176,16 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         // Profile 3 is reserved for the single block deck. Toggling it invalidates all four cloud phases.
         out.putFloat(cloud.upperBase()).putFloat(cloud.upperDepth()).putFloat(blocks ? 3 : cloud.type()).putFloat(cloud.highType());
         double rise = sky ? Math.clamp((eye.y - top - 640) / 7200., 0., 1.) : 0;
+        var fog=cfg.effects();
+        boolean banks=sky && !end && rise<1 && fog.fogMode()!=0 && fog.fogDensity()>0 && fog.fogCoverage()>0;
+        if (banks) {
+            double speed=seconds*fog.fogSpeed()*.01, size=fog.fogSize();
+            out.putFloat(wrap((eye.x-1.2*speed)/size,256)).putFloat(wrap((eye.z-.46*speed)/size,256))
+               .putFloat((float)(1./size)).putFloat(fog.fogMode());
+            out.putFloat(fog.fogHeight()).putFloat(fog.fogThickness()).putFloat(fog.fogCoverage()*.01f)
+               .putFloat(fog.fogDensity()*.01f);
+        } else out.putLong(0).putLong(0).putLong(0).putLong(0);
+        out.putLong(0).putLong(0); // Volumetrics.plan appends the fog grid after the light shafts.
         // Keep the End marker separate from sky.w, which scales daylight and weather effects.
         float orbit = end ? -1 : (float) (rise * rise * (3 - 2 * rise));
         double seaScale = frequency / 35.; // Same noise lattice as the curved deck in orbit.glsl.
@@ -202,7 +212,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
         if (cfg.water().vanilla()) flags |= Frame.VANILLA_WATER;
         // Bits 4..5 carry the sky occlusion level. Keep these in the cached view.
         if (cfg.labPbr()) flags |= (cfg.parallaxMode()<<6) | (cfg.parallaxDepth()<<7);
-        out.putInt(flags).putFloat((e.fogDensity()-100)*.01f).putFloat((e.skySaturation()-100)*.01f)
+        out.putInt(flags).putFloat(e.fogMode()==0 ? -1 : (e.fogDensity()-100)*.01f).putFloat((e.skySaturation()-100)*.01f)
            .putFloat((cfg.volumes().density()-100)*.01f);
         out.putFloat((e.sunHalo()-100)*.01f).putFloat((e.nightBrightness()-100)*.01f)
            .putFloat((e.lensFlare()-100)*.01f).putFloat((e.bloomStrength()-100)*.01f);

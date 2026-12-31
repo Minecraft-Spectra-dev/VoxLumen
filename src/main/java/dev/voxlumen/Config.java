@@ -23,7 +23,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                        boolean catEye, int catEyeStrength) {}
     public record Effects(boolean adaptiveRendering, boolean restirGI, boolean precipitation, boolean lightning,
                           int cloudResolution, int endSkyDetail, int endDragonDarkening,
-                          boolean atmosphere, int fogDensity, int skySaturation, int sunHalo,
+                          boolean atmosphere, int fogMode, int fogDensity, int fogCoverage, int fogHeight,
+                          int fogThickness, int fogSize, int fogSpeed, int skySaturation, int sunHalo,
                           int nightBrightness, int fillLightStrength, boolean rtao, int aoStrength, int aoRadius,
                           int glassTintStrength, int subsurfaceScattering,
                           int oreGlow, int particleGlow, int portalGlow, boolean progressive, int offlineSamples,
@@ -212,7 +213,9 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             new Effects(enabled(p,"adaptiveRendering"),enabled(p,"restirGI"),enabled(p,"precipitation"),
                         enabled(p,"lightning"),number(p,"cloudResolution",50,150),
                         number(p,"endSkyDetail",0,200),number(p,"endDragonDarkening",0,80),
-                        enabled(p,"atmosphere"),number(p,"fogDensity",0,200),
+                        enabled(p,"atmosphere"),number(p,"fogMode",0,2),number(p,"fogDensity",0,200),
+                        number(p,"fogCoverage",0,100),number(p,"fogHeight",-64,320),
+                        number(p,"fogThickness",4,160),number(p,"fogSize",16,256),number(p,"fogSpeed",0,400),
                         number(p,"skySaturation",0,200),number(p,"sunHalo",0,200),
                         number(p,"nightBrightness",0,200),number(p,"fillLightStrength",0,200),
                         enabled(p,"rtao"),number(p,"aoStrength",0,100),number(p,"aoRadius",25,250),
@@ -343,7 +346,13 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     endSkyDetail=%d
                     endDragonDarkening=%d
                     atmosphere=%s
+                    fogMode=%d
                     fogDensity=%d
+                    fogCoverage=%d
+                    fogHeight=%d
+                    fogThickness=%d
+                    fogSize=%d
+                    fogSpeed=%d
                     skySaturation=%d
                     sunHalo=%d
                     nightBrightness=%d
@@ -399,7 +408,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                             clouds.type,clouds.high,clouds.highType,clouds.highCoverage,clouds.highDensity,clouds.highGap,clouds.highSpeed,
                             effects.adaptiveRendering,effects.restirGI,effects.precipitation,effects.lightning,
                             effects.cloudResolution,effects.endSkyDetail,effects.endDragonDarkening,
-                            effects.atmosphere,effects.fogDensity,effects.skySaturation,
+                            effects.atmosphere,effects.fogMode,effects.fogDensity,effects.fogCoverage,
+                            effects.fogHeight,effects.fogThickness,effects.fogSize,effects.fogSpeed,effects.skySaturation,
                             effects.sunHalo,effects.nightBrightness,effects.fillLightStrength,
                             effects.rtao,effects.aoStrength,effects.aoRadius,
                             effects.glassTintStrength,effects.subsurfaceScattering,effects.oreGlow,effects.particleGlow,

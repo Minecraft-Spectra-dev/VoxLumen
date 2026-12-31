@@ -467,7 +467,7 @@ public final class MenuChecks {
             }
             pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
-        require(widgets.size() == 114 && new HashSet<>(widgets.values()).size() == 112
+        require(widgets.size() == 120 && new HashSet<>(widgets.values()).size() == 118
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
@@ -505,7 +505,7 @@ public final class MenuChecks {
             require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
             checkSchemaPage(menu, widgets, bound);
         }
-        require(bound.size() == 114 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 120 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -643,7 +643,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 11, 19, 14, 8};
+                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 17, 19, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -682,6 +682,11 @@ public final class MenuChecks {
                 require(saved.effects().rtao()!=original.effects().rtao() && saved.effects().aoStrength()==20*i
                         && saved.effects().aoRadius()==25+45*i, "Ambient occlusion controls");
                 require(saved.effects().subsurfaceScattering()==40*i, "Subsurface scattering strength");
+                var fog=saved.effects();
+                require(fog.fogMode()==(original.effects().fogMode()+1)%3 &&
+                        fog.fogDensity()==40*i && fog.fogCoverage()==20*i && fog.fogSpeed()==80*i &&
+                        fog.fogHeight()==-64+Math.round(384*i/5.) && fog.fogThickness()==4+Math.round(156*i/5.)
+                        && fog.fogSize()==16+48*i, "Fog bank controls");
                 require(saved.materialMode()!=original.materialMode(), "Material mode cycle");
                 require(saved.effects().oreGlow()==(saved.labPbr() ? original.effects().oreGlow() : 60*i),
                         "Ore glow only changes in integrated PBR");
@@ -761,9 +766,11 @@ public final class MenuChecks {
                 require(((CycleButton)lighting.get(3)).value.equals(saved.effects().rtao())
                         && lighting.get(4).text.endsWith(saved.effects().aoStrength()+"%")
                         && lighting.get(5).text.endsWith(saved.effects().aoRadius()+" cm"), "Reopen RTAO");
-                require(sky.get(3).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
-                require(sky.get(7) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
-                        sky.get(8) instanceof AbstractSliderButton range &&
+                require(sky.get(2) instanceof CycleButton mode && mode.value.equals(fog.fogMode())
+                        && sky.get(5).text.endsWith("  "+fog.fogHeight()), "Reopen fog layer");
+                require(sky.get(9).text.endsWith(saved.celestialTilt() + "°"), "reopen tilt");
+                require(sky.get(13) instanceof CycleButton puddles && puddles.value.equals(saved.rainPuddles()) &&
+                        sky.get(14) instanceof AbstractSliderButton range &&
                         range.text.endsWith("  " + saved.puddleDistance()), "reopen puddle settings");
                 require(volumes.get(0) instanceof CycleButton shafts && shafts.value.equals(saved.volumes().enabled()) &&
                         volumes.get(1) instanceof CycleButton quality && quality.value.equals(saved.volumes().quality()) &&
@@ -800,9 +807,10 @@ public final class MenuChecks {
                 var defaultSky = page(second, "sky").list.controls;
                 require(((AbstractSliderButton) defaultLight.get(0)).value == .04, "reset width");
                 require(((AbstractSliderButton) defaultLight.get(1)).value == 1, "reset PCF");
-                require(((AbstractSliderButton) defaultSky.get(3)).value == 89.0/160.0, "reset tilt");
-                require(((CycleButton) defaultSky.get(7)).value.equals(true)
-                        && ((AbstractSliderButton) defaultSky.get(8)).value == 1, "reset puddles");
+                require(((CycleButton)defaultSky.get(2)).value.equals(1), "Reset fog mode");
+                require(((AbstractSliderButton) defaultSky.get(9)).value == 89.0/160.0, "reset tilt");
+                require(((CycleButton) defaultSky.get(13)).value.equals(true)
+                        && ((AbstractSliderButton) defaultSky.get(14)).value == 1, "reset puddles");
                 var heat = page(second, "materials").list.controls;
                 require(((CycleButton)heat.get(0)).value == Config.MaterialMode.INTEGRATED && heat.get(1).active
                         && !heat.get(2).active && !heat.get(3).active, "Reset materials");
@@ -839,7 +847,7 @@ public final class MenuChecks {
             reset.layout.footer.buttons.getFirst().press();
             reset.layout.footer.buttons.getLast().press();
             require(saved.equals(Config.defaults()), "Restore all default controls, including memory budgets");
-            System.out.println("  Settings PASS: 10 native categories, 112 controls, linked choices, runtime dialog, import and transfer states");
+            System.out.println("  Settings PASS: 10 native categories, 118 controls, linked choices, runtime dialog, import and transfer states");
         } finally {
             if (prevLibDir == null) System.clearProperty("voxlumen.libDir");
             else System.setProperty("voxlumen.libDir", prevLibDir);

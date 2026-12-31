@@ -20,6 +20,7 @@ final class ProbeSettings {
         p.setProperty("volumeSun","100");
         p.setProperty("volumeMoon","100");
         p.setProperty("volumeLocal","100");
+        p.setProperty("fogMode","0");
         p.setProperty("waveStrength","100");
         p.setProperty("interactionStrength","100");
         p.setProperty("waveScale","100");

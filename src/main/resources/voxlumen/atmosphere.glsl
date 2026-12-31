@@ -23,17 +23,26 @@ vec3 skyChroma(vec3 c) {
     if(gain*chroma>y) gain=y/max(chroma,1e-8);
     return max(vec3(0.),mix(vec3(y),c,gain));
 }
-// Apply only the additional column on this segment. The clear near range
-// keeps nearby surfaces unchanged. Never wash out unlit cave walls with sky.
-float segmentVisibility(float travel,float lengthToHit,float skyAccess) {
-    float end=scene.forwardFar.w;
-    float start=.5*end;
-    if(scene.sky.w<.5 || travel+lengthToHit<=start || skyAccess<=0.)return 1.;
-    float amount=.16*fogDensity()*airDensity()*smoothstep(0.,.65,skyAccess)*(1.-scene.orbit.w);
-    // With a second atmosphere column, a short vanilla distance must not
-    // squeeze all the haze of a 32-chunk horizon into the first few chunks.
-    if((scene.effects&(1u<<15))!=0u)amount*=min(1.,end/512.);
-    float before=1.-amount*smoothstep(start,end,travel);
-    float after=1.-amount*smoothstep(start,end,travel+lengthToHit);
-    return after/max(1e-5,before);
+// Clip every path in world Y. The radial limit is independent of the light
+// shaft grid and chunk radius, including where the ray misses terrain.
+const float FOG_LIMIT=2048.;
+// Keep foreground depths in the same cells across the horizon. A single
+// log range tied to the far exit plane moves the first cell by several
+// blocks between adjacent rays when the eye is inside a bank.
+vec2 fogNearRange(float width,float slices) {
+    return vec2(min(18.,width*.35),floor(slices*.35+.5));
+}
+// Outdoor banks lie in front of shadowed leaves and cave entrances.
+// Under a roof, restrict them to paths back into daylight.
+float fogExposure(float sky) {
+    if(scene.environmentGain.w==0.)return 1.;
+    float eye=float((scene.effects>>4)&3u);
+    return max(smoothstep(0.,4.,eye),smoothstep(0.,.58,sky));
+}
+
+vec2 fogSpan(float y,float dy,float distance) {
+    float bottom=scene.fogLayer.x-y,top=bottom+scene.fogLayer.y;
+    if(abs(dy)<1e-6)return bottom<0. && top>0.?vec2(0.,distance):vec2(0.);
+    vec2 t=vec2(bottom,top)/dy;
+    return clamp(vec2(min(t.x,t.y),max(t.x,t.y)),0.,distance);
 }
