@@ -106,26 +106,39 @@ vec3 scatterSun(Surface hit,vec3 ray,vec3 point,inout vec3 origin,inout vec3 res
         float phase=clamp(dot(ray,l),0.,1.);
         phase*=phase;
         float forward=phase*phase;
-        float transmit=strength*(.17+.64*forward);
+        float transmit=strength*(.26+.53*forward);
         response=wrap*l-transmit*mix(response,hit.face,.22);
         // Light scattered by surrounding leaves is diffuse. Estimate it from
         // the interpolated skylight, independent of the sun disk's visibility.
         // A roof with zero sky access stays dark, as does an unlit night.
         float access=skyReach(hit.skyAccess)*scene.sky.w*daylight()*mix(.3,1.,scene.sun.w);
-        return vec3(.91,1.,.88)*(access*strength*(.08+.26*forward)*max(0.,-dot(hit.face,l)));
+        float back=max(0.,-dot(hit.face,l));
+        return vec3(.93,1.,.84)*(access*strength*(.11+.23*forward)*sqrt(back));
     }
     return vec3(0);
 }
 
-// A low-frequency estimate of the daylight lost at the diffuse path limit.
-vec3 diffuseDaylight(float access,float up) {
-    float amount=skyReach(access)*scene.sky.w*mix(.24,1.,scene.sun.w)*fillLightStrength();
-    // Warm diffuse light still arrives from the horizon when the disc is
-    // below it. Sky access suppresses this term inside enclosed rooms.
-    float horizon=smoothstep(-.27,-.115,scene.sun.y)*(1.-smoothstep(-.1,.0,scene.sun.y));
-    float light=daylight()*diffuseSkyGain()+.125*horizon*scene.sun.w;
-    vec3 tint=mix(vec3(1.,.48,.29),vec3(1.,.77,.65),access);
-    return tint*(amount*light*(1.+.82*min(0.,up)));
+// The last diffuse segment sees a broad sky lobe and reflected sunlight
+// from the ground. Two fixed taps straddle the solar meridian at 41 degrees.
+// The sky's azimuth is undefined at noon, where their difference vanishes.
+vec3 diffuseDaylight(float access,vec3 n) {
+    float amount=skyReach(access)*scene.sky.w*fillLightStrength();
+    float day=smoothstep(-.22,.035,scene.sun.y);
+    if(amount<=0. || day<=0.)return vec3(0);
+    vec4 forward=cloudTexel(67*SKY_RES.x+48);
+    vec4 away=cloudTexel(67*SKY_RES.x+117);
+    vec3 sky=skyWeather(mix(away,forward,.5+.38*dot(n.xz,scene.sun.xz)));
+    // Limit the solid angle of the solar aureole. Retain the spectral
+    // response of overcast skies instead of tinting every shadow orange.
+    sky*=1./(1.+.48*luma(sky));
+    vec3 dome=mix(sky,vec3(luma(sky)),.22)*1.94;
+    float h=max(0.,scene.sun.y);
+    // Sun radiance times a warm, diffuse soil albedo. The ground lobe is
+    // strongest on vertical faces and occluded under downward-facing slabs.
+    vec3 ground=vec3(1.28,.92,.58)*(h*scene.sun.w*scene.sun.w)+.21*dome;
+    float skyFraction=(.5+.5*n.y)*(.22+.78*access);
+    float visibility=1.+.78*min(0.,n.y);
+    return mix(ground,dome,skyFraction)*(amount*day*visibility*diffuseSkyGain());
 }
 
 // Keep the native and indirect sample patterns. Only filtered primary

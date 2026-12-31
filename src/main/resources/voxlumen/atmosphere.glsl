@@ -10,8 +10,8 @@ float twilight(){
 float diffuseSkyGain() {
     float h=scene.sun.y;
     float solar=smoothstep(-.30,-.095,h)*scene.sky.w*scene.sun.w;
-    float dusk=mix(.165,.12,smoothstep(.0,.105,h));
-    return mix(1.,mix(dusk,.72,smoothstep(.08,.72,h)),solar);
+    float dusk=mix(.28,.21,smoothstep(.0,.135,h));
+    return mix(1.,mix(dusk,.72,smoothstep(.095,.66,h)),solar);
 }
 float hazeStrength(float density) {
     return 2.*density/(1.+density);

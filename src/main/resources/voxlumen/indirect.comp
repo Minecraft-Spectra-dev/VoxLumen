@@ -182,7 +182,11 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             }
             // Diffuse bounce integrates a broader, less saturated patch of daylight.
             float clearDay=daylight()*scene.sky.w*scene.sun.w;
-            light+=weight*mix(ambient,ambient*.83+vec3(.18,.203,.232),clearDay)*diffuseSkyGain();
+            // A cosine sample represents a finite patch of sky. Bound the
+            // aureole's energy, especially on low-sun, high-variance paths.
+            float peak=max(0.,luma(ambient)-1.);
+            ambient*=1./(1.+.36*peak);
+            light+=weight*mix(ambient,ambient*.86+vec3(.15,.189,.228),clearDay)*diffuseSkyGain();
             break;
         }
         if(segment==0) {
@@ -274,14 +278,17 @@ vec3 indirectPath(vec3 origin,vec3 direction,uint ordinal,uint bounce,uint mediu
             // as a mirror ray. Do not brighten enclosed rooms.
             float access=scene.sky.w>.5?skyReach(hit.skyAccess):1.;
             if(access>0.)exitant+=skyLight(n,false)*(access*(.06+.18*max(n.y,0.)));
-            if(OPEN_SKY_RR || bounce+1u>=scene.mode.y)exitant+=.13*diffuseDaylight(hit.skyAccess,n.y);
+            if(OPEN_SKY_RR || bounce+1u>=scene.mode.y)exitant+=.13*diffuseDaylight(hit.skyAccess,n);
         }
         // Keep the real sun term at its traced energy. The extra diffuse
         // estimate is local to a visible reflector, never carried across
         // water, glass or another bounce. No additional shadow ray is needed.
         if(segment==0 && fill>0. && hit.skyAccess>0.) {
             float range=smoothstep(.18,2.25,hit.distance)*(1.-smoothstep(5.,16.,hit.distance));
-            exitant+=fill*range*diffuseDaylight(hit.skyAccess,n.y);
+            // Short paths stop at this reflector before integrating its
+            // sky hemisphere. Do not add this part if the path continues.
+            float tail=OPEN_SKY_RR || bounce+1u>=scene.mode.y ? 1.92 : 1.;
+            exitant+=fill*range*tail*diffuseDaylight(hit.skyAccess,n);
         }
         light+=weight*diffuse*exitant;
 #if !defined(INTEGRATED_RR) && !defined(INTEGRATED_NATIVE)
@@ -378,7 +385,7 @@ vec3 ambientIrradiance(vec3 point,vec3 face,float access) {
     float shade=dot(face*face,vec3(.6,face.y>0.?1.:.5,.8))*max(0.,1.-access*(240./64.));
     float diffuse=shade*(.35+.65*shade)*(.92+.13*face.y);
     vec3 cave=vec3(.058,.066,.079)*(diffuse*fillLightStrength()/(1.+.00042*dot(point,point)));
-    return cave+.13*diffuseDaylight(access,face.y);
+    return cave+.13*diffuseDaylight(access,face);
 }
 
 void traceIndirect() {
@@ -558,7 +565,14 @@ void traceIndirect() {
 #endif
         vec3 path=indirectPath(offset,d,ordinal,1u,medium,glossy?rayMask:diffuseMask,fill,glossy,firstHit,blocker);
         distanceSum+=firstHit;
-        if(ambient)occlusion+=1.-smoothstep(0.,aoRadius(),blocker);
+        if(ambient) {
+            // A cosine-weighted query already incorporates the projected
+            // solid angle. Use a compact, smooth distance kernel with
+            // full weight near contact and no discontinuity at the radius.
+            float r=min(1.,blocker/aoRadius());
+            float support=1.-r*r;
+            occlusion+=support*support*support;
+        }
         // Soft outlier compression is applied only to stochastic secondary light.
         float y=luma(path);
         if (y>2.5 && (quality!=0u || rrMode)) path*=(2.5+log(1+y-2.5))/y;

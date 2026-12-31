@@ -734,7 +734,7 @@ void main() {
             uint ambient=dryReceiver && !foreground && !glossy ? ambientPath(hit) : 0u;
             vec3 fill=ambient==0u ? shadowFill(hit,travel)+lodLamp(hit) : lodLamp(hit);
             if(ambient==0u && dryReceiver && !glossy && (pathDepth>1u || conductor))
-                fill+=.13*diffuseDaylight(hit.skyAccess,n.y);
+                fill+=.13*diffuseDaylight(hit.skyAccess,n);
             if(conductor && !glossy && dryReceiver && pathDepth==1u && scene.sky.w>.5)
                 fill+=skyLight(n,false)*skyReach(hit.skyAccess);
             direct+=response*fill;

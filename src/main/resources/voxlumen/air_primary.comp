@@ -195,7 +195,7 @@ uint shadeAir(ivec2 pixel,uint index) {
             direct+=weight*emitted(hit);
             response=weight*labResponse(hit,ray);
             uint ambient=ambientPath(hit);
-            vec3 fill=ambient==0u ? shadowFill(hit,distanceToHit)+lodLamp(hit)+.13*diffuseDaylight(hit.skyAccess,n.y)
+            vec3 fill=ambient==0u ? shadowFill(hit,distanceToHit)+lodLamp(hit)+.13*diffuseDaylight(hit.skyAccess,n)
                                   : lodLamp(hit);
             direct+=response*fill;
             vec3 offset=p+hit.face*surfaceBias(p);
