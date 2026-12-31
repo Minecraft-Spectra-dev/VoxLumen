@@ -1608,8 +1608,14 @@ public final class Checks {
         }
         check(ShadowCasters.prefix(mesh, base, 4, 0) == 0 && ShadowCasters.prefix(mesh, base, 4, 2) == 2,
                 "Only non-opaque water can be omitted from shadow queries");
+        check(ShadowCasters.onlyWater(mesh, base, 4, 0) && ShadowCasters.onlyWater(mesh, base, 4, 2)
+                && !ShadowCasters.onlyWater(mesh, base, 4, 4), "Require a nonempty water suffix");
         for (int corner : new int[]{0, 2}) {
             int m = base + 2 * Geometry.QUAD + 24 + corner * Geometry.STRIDE;
+            check(ShadowCasters.onlyWater(mesh.putInt(m, water | 0xf0 << 12), base, 4, 2), "Allow liquid skylight");
+            for (int extra : new int[]{Geometry.SEALED, Geometry.DYNAMIC, Geometry.CUTOUT, Geometry.ICE, 1 << Geometry.EMISSION})
+                check(!ShadowCasters.onlyWater(mesh.putInt(m, water | extra), base, 4, 2), "Keep complex water programmable");
+            check(!ShadowCasters.onlyWater(mesh.putInt(m, Geometry.GLASS), base, 4, 2), "Keep glass programmable");
             for (int material : new int[]{Geometry.GLASS, Geometry.GLASS | Geometry.ICE, Geometry.FIRE_VOLUME,
                     water | 1 << Geometry.GLASS_COLOR, Geometry.GLASS | Geometry.SEALED | 17 << Geometry.GLASS_COLOR})
                 check(ShadowCasters.prefix(mesh.putInt(m, material), base, 4, 0) == 0, "Transparent shadow suffix");
@@ -1620,6 +1626,13 @@ public final class Checks {
             mesh.putInt(m, water);
         }
         try (var stack = MemoryStack.stackPush()) {
+            var instances = stack.calloc(128);
+            Accel.writeInstance(instances.position(64), 131, 9, 0x123400L, 1, 2, 3);
+            int original = instances.getInt(116);
+            Accel.forceOpaque(instances, 1);
+            check(instances.getInt(116) == (original | org.lwjgl.vulkan.KHRAccelerationStructure.VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR << 24)
+                    && instances.getInt(52) == 0 && instances.getInt(112) == (9 << 24 | 131)
+                    && instances.getLong(120) == 0x123400L && instances.position() == 128, "Preserve TLAS identity and culling");
             long indices = 0x124000L, vertices = 0x288000L;
             for (int i = 0; i < 32; i++) {
                 int quads = 128 + i, solid = switch (i % 3) { case 0 -> 0; case 1 -> quads; default -> 16; };

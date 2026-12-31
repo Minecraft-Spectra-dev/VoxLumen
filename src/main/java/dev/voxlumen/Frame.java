@@ -39,6 +39,7 @@ final class Frame implements AutoCloseable {
     private final Accel.Reusable casterTlas;
     private Gpu.Buffer casterInstances;
     private boolean collectCasters, reduced;
+    private final java.util.BitSet waterInstances = new java.util.BitSet();
     final LightVisibility visibility;
     final DistantMesh distant;
     final long set, coverageSet, distantSet, pool, timestamps;
@@ -193,7 +194,11 @@ final class Frame implements AutoCloseable {
     void beginCasters() {
         if (casterInstances==null) casterInstances=gpu.upload(MAX_INSTANCES*64,Gpu.INPUT);
         casterInstances.mapped.clear();
+        waterInstances.clear();
         collectCasters=true;
+    }
+    void markWater(int instance) {
+        if (collectCasters) waterInstances.set(instance);
     }
     void buildCasters(VkCommandBuffer cmd,Accel accel) {
         if (!reduced) return;
@@ -201,6 +206,11 @@ final class Frame implements AutoCloseable {
         var root=accel.rebuild(cmd,casterTlas,true,count,casterInstances.address);
         // Like the shadow cell address this is part of the pending scene upload.
         sceneUpload.mapped.putLong(SHADOWS,root.address);
+        // Only modify the camera instances after the separate shadow
+        // hierarchy succeeded. A hull must still be able to reject water.
+        if ((sceneUpload.mapped.getInt(WATER_OFFSET) & WaterPass.BOATS) != 0) return;
+        for (int id = waterInstances.nextSetBit(0); id >= 0; id = waterInstances.nextSetBit(id+1))
+            Accel.forceOpaque(instances.mapped, id);
     }
     void add(Accel.Structure blas, long vertices, int opaque, int mask, float x,float y,float z,int opaqueOwners,
              Accel.Structure shadow) {

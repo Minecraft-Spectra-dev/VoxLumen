@@ -270,6 +270,12 @@ final class Accel implements AutoCloseable {
             vkCmdBuildAccelerationStructuresKHR(cmd,builds,ranges.flip());
         }
     }
+
+    static void forceOpaque(ByteBuffer instances, int id) {
+        // Only the high byte of the second packed word stores instance flags.
+        int flags = id * 64 + 52;
+        instances.putInt(flags, instances.getInt(flags) | (VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR << 24));
+    }
     static void writeInstance(ByteBuffer dst,int custom,int mask,long address,float x,float y,float z) {
         // VkAccelerationStructureInstanceKHR is row-major, followed by two 24+8 bitfield words.
         dst.putFloat(1).putFloat(0).putFloat(0).putFloat(x);

@@ -13,7 +13,11 @@
 // in trace.comp so the 5 Hz light cache never drags stale blocky shadows across wakes.
 float clearance(vec3 p,vec3 d,float limit,bool trackDye){
     rayQueryEXT q;
-    rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,8u,p,.006,d,limit);
+    // Optical water can be a fixed-function hit in the camera hierarchy.
+    // Use the separate casters to keep light passing through the surface.
+    if(any(notEqual(scene.shadows.xy,uvec2(0))))
+        rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),gl_RayFlagsNoneEXT,8u,p,.006,d,limit);
+    else rayQueryInitializeEXT(q,world,gl_RayFlagsNoneEXT,8u,p,.006,d,limit);
     bool dyed=false;
     while(rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);

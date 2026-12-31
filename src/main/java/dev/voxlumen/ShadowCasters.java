@@ -39,8 +39,23 @@ final class ShadowCasters implements AutoCloseable {
         return quads;
     }
 
-    record Mesh(Accel.Structure blas, Arena.Slice slice) {
-        static final Mesh EMPTY = new Mesh(null, null);
+    // With no boat hull to clip, each ordinary liquid triangle is a
+    // guaranteed optical hit. Check both windings and tolerate only the
+    // per-corner skylight bits. Mixed foliage, glass and fire stay programmable.
+    static boolean onlyWater(ByteBuffer vertices, int start, int quads, int opaque) {
+        for (int i = opaque; i < quads; i++) {
+            int p = start + i * QUAD + 24;
+            if (!water(vertices.getInt(p)) || !water(vertices.getInt(p + 2 * STRIDE))) return false;
+        }
+        return opaque < quads;
+    }
+
+    private static boolean water(int flags) {
+        return (flags & ~(255 << 12)) == (GLASS | WATER);
+    }
+
+    record Mesh(Accel.Structure blas, Arena.Slice slice, boolean waterOnly) {
+        static final Mesh EMPTY = new Mesh(null, null, false);
         void free() {
             if (blas != null) {
                 blas.close();
@@ -50,20 +65,22 @@ final class ShadowCasters implements AutoCloseable {
     }
     record Upload(Mesh mesh, Accel.Build build) {}
     private static final Upload EMPTY = new Upload(Mesh.EMPTY, null);
+    private static final Upload WATER_ONLY = new Upload(new Mesh(null, null, true), null);
 
     // null reuses the full BLAS, EMPTY omits this instance from shadow queries.
     Upload prepare(MemoryStack stack, ByteBuffer vertices, int start, int quads, int opaque) {
         if (failed) return null;
         int count = prefix(vertices, start, quads, opaque);
         if (count == quads) return null;
-        if (count == 0) return EMPTY;
+        boolean water = count == opaque && onlyWater(vertices, start, quads, opaque);
+        if (count == 0) return water ? WATER_ONLY : EMPTY;
         Arena.Slice slice = null;
         try {
             var build = accel.new Build(stack, false, count, opaque, false);
             slice = pages.allocate(build.bytes);
             if (slice == null) return null;
             var blas = accel.new Structure(slice.buffer(), slice.offset(), build.bytes, false);
-            return new Upload(new Mesh(blas, slice), build);
+            return new Upload(new Mesh(blas, slice, water), build);
         } catch (IllegalStateException ex) {
             if (slice != null) slice.release();
             disable(ex);

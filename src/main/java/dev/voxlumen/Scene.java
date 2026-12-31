@@ -232,6 +232,8 @@ final class Scene implements AutoCloseable {
             float x=(float)(bx-eye.x),y=(float)(by-eye.y),z=(float)(bz-eye.z);
             frame.add(entry.blas,entry.slice.address(),entry.terrain.opaque(),1|WaterPass.STATIC_MASK,x,y,z,
                     entry.opaqueOwners,entry.shadow==null?entry.blas:entry.shadow.blas());
+            if (entry.shadow!=null && entry.shadow.waterOnly() && LightVisibility.nearby(x,y,z,entry.radius))
+                frame.markWater(frame.count()-1);
             lights.section(entry.terrain.lights(),x,y,z,frame.count()-1);
             if(view.medium()==CameraMedium.AIR && !entry.terrain.fireBounds().isEmpty())
                 torches.section(entry.terrain.fireBounds(),x,y,z,frame.count()-1);
@@ -289,8 +291,8 @@ final class Scene implements AutoCloseable {
             }
         } else frame.visibility.skip();
         Accel.bottomReady(cmd);
-        var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
         casters.build(cmd,frame);
+        var tlas=accel.rebuild(cmd,frame.tlas,true,frame.count(),frame.instances.address);
         Accel.topReady(cmd);
         return tlas;
     }
