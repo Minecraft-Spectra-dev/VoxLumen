@@ -57,7 +57,7 @@ final class SodiumQuads {
             }
             int pos=0;
             for(int axis=0;axis<3;axis++) {
-                int cell=owner(xyz,axis);
+                int cell=owner(xyz,axis,atlas,u*.25f,v*.25f);
                 pos|=SectionBufferBuilder.packPositionChannel(cell)<<(8*axis);
                 for(int k=0;k<4;k++) {
                     float local=(xyz[k*3+axis]-cell*UNIT)*(1f/UNIT);
@@ -97,10 +97,20 @@ final class SodiumQuads {
     // Positions are section-relative, without a block id. On an integer boundary,
     // winding selects the cell behind the face. Cross the diagonals so split quads
     // with two consecutive identical corners retain their surface orientation.
-    private static int owner(int[] p,int axis) {
+    private static int owner(int[] p,int axis,BlockSpriteIndex atlas,float s,float t) {
         int a=p[axis],b=p[axis+3],c=p[axis+6],d=p[axis+9];
-        int cell=(a+b+c+d)>>17;
-        if((a&(UNIT-1))==0 && a==b && a==c && a==d) {
+        int sum=a+b+c+d;
+        int cell=sum>>17;
+        boolean boundary=(a&(UNIT-1))==0 && a==b && a==c && a==d;
+        // A wall torch's tilted bottom straddles its support. Compact positions
+        // truncate by less than one unit, putting the centroid inside the wall.
+        // Recover the boundary before applying the usual winding test.
+        if(!boundary && axis!=1 && (a!=c || b!=d) && ((sum+3)&(4*UNIT-1))<4
+                && atlas.lookup(s,t).endsWith("torch")) {
+            cell=(sum+3)>>17;
+            boundary=true;
+        }
+        if(boundary) {
             int u=(axis+1)%3,v=(axis+2)%3;
             if((long)(p[u+6]-p[u])*(p[v+9]-p[v+3])>(long)(p[v+6]-p[v])*(p[u+9]-p[u+3]))cell--;
         }

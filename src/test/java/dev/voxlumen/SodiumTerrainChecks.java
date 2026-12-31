@@ -25,6 +25,7 @@ final class SodiumTerrainChecks {
     }
 
     static void run() throws InterruptedException {
+        wallTorches();
         var atlas=new BlockSpriteIndex();
         atlas.add(.125f,.25f,.1875f,.3125f,"block/glowstone");
         atlas.add(.625f,.25f,.6875f,.3125f,"block/water_still");
@@ -71,6 +72,36 @@ final class SodiumTerrainChecks {
         } catch(IllegalArgumentException expected) {}
         var liquid=new Terrain(null,null,wet);
         lifecycle(new SodiumTerrain.Snapshot(full,culled,null),flag->liquid);
+    }
+
+    private static void wallTorches() {
+        var atlas=new BlockSpriteIndex();
+        atlas.add(.125f,.25f,.1875f,.3125f,"block/torch");
+        // Bottom cap as encoded by Sodium, rotated around the support plane.
+        int unit=1<<15;
+        for(int turn=0;turn<4;turn++) {
+            var input=ByteBuffer.allocate(80).order(ByteOrder.nativeOrder());
+            for(int k=0;k<4;k++) {
+                int x=k==0 || k==3 ? -2048 : 2048;
+                int z=k<2 ? -1893 : 1892;
+                int y=k<2 ? 7951 : 6384;
+                for(int r=0;r<turn;r++) {int tmp=x; x=-z-1; z=tmp;}
+                x+=16*unit+((turn&1)==0 ? unit/2 : 0);
+                z+=16*unit+((turn&1)!=0 ? unit/2 : 0);
+                y+=12*unit;
+                input.putInt((x>>10)|((y>>10)<<10)|((z>>10)<<20));
+                input.putInt((x&1023)|((y&1023)<<10)|((z&1023)<<20));
+                input.putInt(-1).putInt(EAST[5*k+3]).putInt(0);
+            }
+            var mesh=SodiumQuads.decode(input.flip(),CUTOUT,atlas);
+            int key=(turn==1?7:8)|(4<<4)|((turn==2?7:8)<<8);
+            check(BlockLights.cell(mesh.faces()[0])==key,"Wall torch clipped into its support at turn "+turn);
+            var lights=new BlockLights.Emitter[4096];
+            lights[key]=new BlockLights.Emitter("wall_torch",14,false);
+            BlockLights.bind(lights,mesh);
+            int flags=instanceMaterial(mesh.materials()[0],mesh.faces()[0]);
+            check((flags>>12&4095)==key && (flags>>8&15)==14,"Wrong wall torch light owner");
+        }
     }
 
     private static void lifecycle(SectionLink first,SectionLink second) throws InterruptedException {
