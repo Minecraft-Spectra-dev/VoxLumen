@@ -33,7 +33,8 @@ uint patchKey(vec3 p,vec3 n) {
 uint patchHash(uint key){return (key*2654435769u)>>14;}
 // An empty, overflowing or colliding bucket is a miss. A receiver on a
 // section boundary must also have the exact same ordered emitter list.
-uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask) {
+uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask,out uint slot) {
+    slot=~0u;
     clearMask=uvec4(0u);
     uint key=patchKey(p,n);
     if(key==~0u)return uvec4(~0u);
@@ -42,10 +43,14 @@ uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask) {
     if(index>=65535u)return uvec4(~0u);
     ShadowCell cell=grid.cells[index];
     if(cell.key!=key || cell.start!=range.x || cell.count!=range.y)return uvec4(~0u);
+    slot=index;
     clearMask=uvec4(cell.clearA,cell.clearB);
     return uvec4(cell.liveA,cell.liveB);
 }
-
+uvec4 coveredLights(vec3 p,vec3 n,uvec2 range,out uvec4 clearMask) {
+    uint slot;
+    return coveredLights(p,n,range,clearMask,slot);
+}
 
 uint reflectionIndex() {
     return (gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationIndex;

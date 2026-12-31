@@ -14,6 +14,6 @@ struct MirrorPath {
 layout(buffer_reference,std430,buffer_reference_align=16) buffer MirrorPaths {
     uint groupsX,groupsY,groupsZ,count;
     uint retryX,retryY,retryZ,pad;
-    uvec4 reserved[2];
+    uvec4 reserved[4];
     MirrorPath paths[];
 };

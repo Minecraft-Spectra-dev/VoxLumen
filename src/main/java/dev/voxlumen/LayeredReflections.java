@@ -8,9 +8,10 @@ import static org.lwjgl.vulkan.VK12.*;
 /** Extra work only for layered water with a dense local light list. The mirror
  * paths and their shadow rays have disjoint lifetimes and share one allocation. */
 final class LayeredReflections implements AutoCloseable {
-    // Four 16-byte header slots, followed by either 80-byte mirror paths
-    // or light masks, packed source intervals and individual shadow results.
-    static final int HEADER = 64, PATH = 80, LIMIT = 128 << 20;
+    // Four dispatches and the surface box header. Once all mirror paths
+    // are consumed the tail holds rectangle indices for nearby shadows.
+    static final int HEADER = 96, PATH = 80, LIMIT = 128 << 20;
+    static final int ROW_SLOTS = 128;
     private final Gpu gpu;
     private final long layout;
     private long primary, mirror, link, select, shade, gather, indirectProgram;
@@ -43,8 +44,14 @@ final class LayeredReflections implements AutoCloseable {
         return (int) Math.min(LIMIT, HEADER + 96L * receivers);
     }
 
+    // Reserve at most 1/16 of the allocation for candidate faces. A row
+    // is 128 uvec4 entries. No additional device allocation is needed.
+    static int faceRows(int bytes) {
+        return (bytes - HEADER) / (16 * ROW_SLOTS * 16);
+    }
+
     static int beamSlots(int bytes) {
-        return (bytes - HEADER) / 16;
+        return (bytes - HEADER) / 16 - ROW_SLOTS * faceRows(bytes);
     }
 
     boolean active() { return active; }
@@ -81,9 +88,11 @@ final class LayeredReflections implements AutoCloseable {
     }
 
     // Shares the transfer barriers around LightingWork.beginReflections.
-    void initializeCells(VkCommandBuffer cmd, MemoryStack s, long queue, int offset) {
+    void initializeCells(VkCommandBuffer cmd, MemoryStack s, long queue, int offset, LightVisibility visibility) {
         if (!active) {
-            vkCmdUpdateBuffer(cmd, queue, offset, s.ints(0, 2, 1, 0));
+            // A turn can leave indoor shadow cells enabled after the
+            // layered path stopped. Never carry over its work address.
+            vkCmdUpdateBuffer(cmd, queue, offset, s.ints(0, 2, 1, 0, 0, 0, 0, 0));
             return;
         }
         vkCmdUpdateBuffer(cmd, queue, offset, s.ints(0, 2, 1, 0,
@@ -91,7 +100,10 @@ final class LayeredReflections implements AutoCloseable {
                 (work.bytes - HEADER) / PATH, beamSlots(work.bytes)));
         // The four indirect dispatches start empty. A single failing
         // pixel can request the retry pass without retracing any others.
-        vkCmdUpdateBuffer(cmd, work.handle, 0, s.ints(0, 16, 1, 0, 0, 1, 1, 0, 0, 16, 1, 0, 0, 16, 1, 0));
+        var header = s.malloc(HEADER);
+        header.asIntBuffer().put(s.ints(0, 16, 1, 0, 0, 1, 1, 0, 0, 16, 1, 0, 0, 16, 1, 0));
+        visibility.writeFaces(header.position(64), faceRows(work.bytes));
+        vkCmdUpdateBuffer(cmd, work.handle, 0, header.flip());
     }
 
     private static void indirect(VkCommandBuffer cmd, long shader, long buffer, int offset) {

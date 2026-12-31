@@ -6,6 +6,7 @@ layout(buffer_reference,std430,buffer_reference_align=16) buffer BeamList {
     uvec4 reserved[2];
     uint groupsX,groupsY,groupsZ,count;
     uint diffuseX,diffuseY,diffuseZ,diffuseCount;
+    uvec4 faceHeader[2];
     uvec4 data[];
 };
 

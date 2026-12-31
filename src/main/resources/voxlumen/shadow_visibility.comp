@@ -6,8 +6,7 @@
 #define VERTICES_ONLY
 #include "hit.glsl"
 #include "shadow_cells.glsl"
-struct SurfaceBox { float ax,ay,az,bx,by,bz; uint owner; int plane; };
-layout(buffer_reference,std430,buffer_reference_align=16) readonly buffer Boxes { SurfaceBox data[]; };
+#include "shadow_faces.glsl"
 layout(push_constant) uniform RegionInfo { uvec2 data; uvec2 tlas; } region;
 layout(set=0,binding=2) uniform texture2D atlas[64];
 layout(set=0,binding=3) uniform sampler atlasSampler;
@@ -81,7 +80,9 @@ bool touches(vec3 a,vec3 b,vec3 p,vec3 l,vec3 d,vec3 r,float s,vec3 fwd,vec3 rev
 }
 
 const int BLOCKED=0, UNRESOLVED=1, CLEAR=2;
-int classify(vec3 center,vec3 r,Emitter source) {
+int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
+    faces=uvec4(0u);
+    uint count=0u;
     vec3 l=source.centerPower.xyz;
     vec3 delta=l-center;
     float d2=dot(delta,delta);
@@ -114,8 +115,15 @@ int classify(vec3 center,vec3 r,Emitter source) {
         vec3 a=vec3(box.ax,box.ay,box.az)+.16+shift;
         vec3 b=vec3(box.bx,box.by,box.bz)-.16+shift;
         if(box.plane!=-1 && blockedPlane(a,b,center,d,r,s,box))return BLOCKED;
-        if(state==CLEAR && touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev))state=UNRESOLVED;
+        if((state==CLEAR || collect) && touches(a-.00007,b+.00007,center,l,d,r,s,fwd,rev)) {
+            // Non-rectangles, tinted glass, animated cutouts, moving
+            // actors and overflow all prevent a proof of unit visibility.
+            if(box.plane>=0 && count<3u)faces[count++]=id;
+            else faces.w=4u;
+            state=UNRESOLVED;
+        }
     }
+    faces.w|=count;
     return state;
 }
 
@@ -146,7 +154,12 @@ void main() {
             float proj=lamp.centerPower[axis]-p[axis];
             front=((side&1u)==0u?-proj:proj)>-r[axis];
         }
-        int state=front?classify(p,r,lamp):BLOCKED;
+        bool collect=any(notEqual(grid.work,uvec2(0)));
+        if(collect)collect=slot<ShadowFaces(grid.work).rows;
+        uvec4 faces;
+        int state=front?classify(p,r,lamp,collect,faces):BLOCKED;
+        if(collect && state==UNRESOLVED)
+            ShadowFaces(grid.work).entries[grid.beamSlots+slot*128u+i]=faces;
         if(state!=BLOCKED)atomicOr(alive[lane>>5],1u<<(lane&31u));
         if(state==CLEAR)atomicOr(clear[lane>>5],1u<<(lane&31u));
     }

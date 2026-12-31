@@ -3,6 +3,7 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #include "common.glsl"
 #include "shadow_cells.glsl"
+#include "shadow_faces.glsl"
 #define LIGHT_LIST_ONLY
 #include "local_light.glsl"
 #include "reflection_queue.glsl"
@@ -10,6 +11,46 @@
 #include "path.glsl"
 layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
 layout(set=0,binding=13,std430) readonly buffer PathNormals { vec4 data[]; } normals;
+
+// The low bits of list.w count full opaque rectangles. With other possible
+// casters (bit 2) a rectangle can still prove darkness, never a clear path.
+// Test the whole emitter disk, including both endpoint biases. Anything
+// touching an edge, or not proven either way, keeps the original samples.
+const int UNKNOWN=0, BLOCKED=1, CLEAR=2;
+int rectangleTest(ShadowFaces faces,uvec4 list,vec3 p,vec3 d) {
+    int count=int(list.w&3u);
+    if(count==0)return UNKNOWN;
+    int result=list.w>3u?UNKNOWN:CLEAR;
+    float s=(shadowBudget()==0u || dot(d,d)>LOCAL_DISK_RANGE*LOCAL_DISK_RANGE+.01 ? 0. : scene.shadow.z)+.0004;
+    for(int i=0;i<count;i++) {
+        if(list[i]>=faces.boxCount)return UNKNOWN;
+        SurfaceBox box=Boxes(faces.boxes).data[list[i]];
+        int k=box.plane;
+        if(uint(k)>2u)return UNKNOWN;
+        vec3 a=vec3(box.ax,box.ay,box.az)+.16+faces.shift;
+        vec3 b=vec3(box.bx,box.by,box.bz)-.16+faces.shift;
+        float plane=a[k]-p[k],den=abs(d[k]);
+        // A disk straddling the receiver's plane can change the sign
+        // of the ray component. Only reject an unreachable plane.
+        if(den<=s+.001) {
+            if(abs(plane)<=den+s+.0004)result=UNKNOWN;
+            continue;
+        }
+        float z=plane*sign(d[k]);
+        if(z<-.0004 || z>den+s+.0004)continue;
+        // Bound the crossing time z/(den +/- s) about the center ray,
+        // including rounding in the camera-relative box coordinates.
+        float t=z/den,dt=(abs(t)*s+.0004)/(den-s);
+        vec3 mid=p+d*t,radius=abs(d)*dt+s*(abs(t)+dt)+.0005;
+        vec3 edge=min(mid-a,b-mid);
+        edge[k]=0.;
+        radius[k]=0.;
+        if(any(lessThan(edge,-radius)))continue;
+        if(z>.002 && den-z>s+.002 && all(greaterThanEqual(edge,radius)))return BLOCKED;
+        result=UNKNOWN;
+    }
+    return result;
+}
 
 void main() {
     ReflectionQueue queue=ReflectionQueue(reflections.address);
@@ -35,9 +76,28 @@ void main() {
     }
     uvec2 range=lightRange(p);
     uvec4 clear;
-    uvec4 live=coveredLights(p,n,range,clear);
+    uint slot;
+    uvec4 live=coveredLights(p,n,range,clear,slot);
     uvec4 qualified=qualifiedLights(p,n,range,live);
     uvec4 pending=qualified&~clear;
+    ShadowFaces faces=ShadowFaces(grid.work);
+    if(slot<faces.rows) {
+        for(int base=0;base<int(range.y);base+=32) {
+            int part=base>>5;
+            uint word=pending[part];
+            while(word!=0u) {
+                int bit=findLSB(word);
+                word&=word-1u;
+                int j=base+bit;
+                uvec4 list=faces.entries[grid.beamSlots+slot*128u+uint(j)];
+                if((list.w&3u)==0u)continue;
+                vec3 d=lightAt(lightId(range,j)).centerPower.xyz-p;
+                int state=rectangleTest(faces,list,p,d);
+                if(state==BLOCKED)qualified[part]&=~(1u<<bit);
+                if(state!=UNKNOWN)pending[part]&=~(1u<<bit);
+            }
+        }
+    }
     ivec4 pop=bitCount(pending);
     uint count=uint(pop.x+pop.y+pop.z+pop.w);
     BeamList beams=BeamList(grid.work);

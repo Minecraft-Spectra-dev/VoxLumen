@@ -34,6 +34,12 @@ void main() {
     if(reflections.capacity!=0u) {
         ReflectionQueue queue=ReflectionQueue(reflections.address);
         uint i=(gl_GlobalInvocationID.y*gl_NumWorkGroups.x*8u+gl_GlobalInvocationID.x)*16u;
-        if(i<min(queue.count,reflections.capacity))note(queue.sites[i].position,queue.sites[i].normal);
+        uint count=min(queue.count,reflections.capacity);
+        if(i<count)note(queue.sites[i].position,queue.sites[i].normal);
+        // Layered reflections scatter adjacent rays over different cells.
+        // Cache the second half too when the shared beam queue is active.
+        i+=8u;
+        if(i<count && any(notEqual(ShadowCells(scene.shadows.zw).work,uvec2(0))))
+            note(queue.sites[i].position,queue.sites[i].normal);
     }
 }

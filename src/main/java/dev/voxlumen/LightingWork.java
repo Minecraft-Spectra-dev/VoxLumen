@@ -247,7 +247,7 @@ final class LightingWork implements AutoCloseable {
         return cellOffset != 0 ? shoreDense : ordinary;
     }
 
-    void beginReflections(VkCommandBuffer cmd, int capacity) {
+    void beginReflections(VkCommandBuffer cmd, int capacity, LightVisibility visibility) {
         try (var s = MemoryStack.stackPush()) {
             long address = 0;
             if (capacity != 0) {
@@ -258,7 +258,7 @@ final class LightingWork implements AutoCloseable {
                 // One X group per 1024 receivers (16 groups of 64 threads).
                 vkCmdUpdateBuffer(cmd, scratch.handle, 0, s.ints(0, 16, 1, 0));
                 if (cellOffset != 0) {
-                    layers.initializeCells(cmd, s, scratch.handle, cellOffset);
+                    layers.initializeCells(cmd, s, scratch.handle, cellOffset, visibility);
                     vkCmdFillBuffer(cmd, scratch.handle, cellOffset+CELL_HEADER, TABLE_BYTES, 0);
                 }
                 Gpu.barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,

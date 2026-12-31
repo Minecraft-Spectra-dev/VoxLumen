@@ -178,6 +178,13 @@ final class LightVisibility implements AutoCloseable {
 
     long address() { return boxes.address; }
 
+    // Only static opaque rectangles are candidates. Apply the same
+    // camera-relative translation as the terrain instance in build().
+    void writeFaces(ByteBuffer target, int rows) {
+        target.putLong(address()).putInt(count).putInt(rows);
+        target.putFloat(dx).putFloat(dy).putFloat(dz).putInt(0);
+    }
+
     @Override public void close() {
         top.close();
         terrain.close();

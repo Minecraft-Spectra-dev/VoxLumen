@@ -861,7 +861,7 @@ final class Kernels implements AutoCloseable {
         boolean fastOptics = traceRr != 0 && opticalRr(integratedRr, orbital, effects);
         boolean layered = lighting.layers.prepare(fastOptics && !split && !reuse && layeredWater,
                 reflectionCapacity);
-        lighting.beginReflections(cmd, reflectionCapacity);
+        lighting.beginReflections(cmd, reflectionCapacity, frame.visibility);
         if (layered) lighting.layers.trace(cmd, size, traceRr);
         else paths(cmd, fastOptics ? traceRr : orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         if (reflectionCapacity > 0) {

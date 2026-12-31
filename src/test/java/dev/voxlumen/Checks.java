@@ -1723,8 +1723,12 @@ public final class Checks {
             int paths = (bytes - LayeredReflections.HEADER) / LayeredReflections.PATH;
             int slots = LayeredReflections.beamSlots(bytes);
             check(bytes <= 128<<20 && paths > 0 && paths < 1<<21, "Bound mirror links and storage");
-            check(slots > sites && slots < 1<<23 && LayeredReflections.HEADER + 16*slots == bytes,
-                    "Reclaim mirror storage for unresolved light samples");
+            int rows = LayeredReflections.faceRows(bytes);
+            int faces = rows * LayeredReflections.ROW_SLOTS;
+            check(rows >= 0 && 16*faces <= bytes/16 && LayeredReflections.ROW_SLOTS == 128,
+                    "Bound shadow rectangle rows and match the light range");
+            check(slots > sites && slots < 1<<23 && LayeredReflections.HEADER + 16*(slots+faces) == bytes,
+                    "Keep shadow rays disjoint from the candidate rectangles");
         }
         for (int pixels : new int[]{1, 4, 1281*721, 1920*1080}) {
             int slots = pixels*5 + Math.ceilDiv(pixels, 4);
