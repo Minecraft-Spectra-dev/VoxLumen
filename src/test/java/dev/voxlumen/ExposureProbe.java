@@ -22,7 +22,10 @@ final class ExposureProbe {
         new Shot(2050,1,HIGHLIGHT_PRIORITY,0), // isolated hot pixels
         new Shot(2150,1,OFF,0), new Shot(2250,1,HIGHLIGHT_PRIORITY,0), // small saturated window
         new Shot(2350,1,CENTER_WEIGHTED,0), new Shot(2450,1,OFF,0), // day, reset
-        new Shot(2550,1,CENTER_WEIGHTED,0), new Shot(2650,1,CENTER_WEIGHTED,10) // night, manual +1
+        new Shot(2550,1,CENTER_WEIGHTED,0), new Shot(2650,1,CENTER_WEIGHTED,10), // night, manual +1
+        new Shot(2750,1,OFF,0), new Shot(2850,1,HISTOGRAM,0), // enclosed room
+        new Shot(2950,1,HISTOGRAM,10), new Shot(3050,1,HISTOGRAM,0), // bias, then weak skylight
+        new Shot(3150,1,HISTOGRAM,0), new Shot(3250,1,HISTOGRAM,0) // approach the opening
     };
     private static final Config.AutoExposure[] modes=Config.AutoExposure.values();
     private static final int CENTER=shots.length, EDGE=CENTER+modes.length;
@@ -54,7 +57,13 @@ final class ExposureProbe {
         // Compare with the skyless case above and reset adaptation between runs.
         if(f>=21 && f<CENTER) {
             scene.putFloat(Frame.SKY_OFFSET+12,1).putFloat(Frame.SUN_OFFSET,0)
-                    .putFloat(Frame.SUN_OFFSET+4,f==21?1:-1).putFloat(Frame.SUN_OFFSET+8,0);
+                    .putFloat(Frame.SUN_OFFSET+4,f==21 || f>=25?1:-1).putFloat(Frame.SUN_OFFSET+8,0);
+        }
+        if(f>=25 && f<CENTER) {
+            var sky=new SkyOcclusion();
+            sky.locate(new net.minecraft.world.phys.Vec3(8,8,8));
+            sky.eyeSky=Math.max(0,f-27);
+            frame.skyOcclusion=sky;
         }
         View.writeGrading(scene.position(13*16),config.grading());
         scene.position(Frame.HEADER);
@@ -121,6 +130,10 @@ final class ExposureProbe {
             case 22 -> check(Math.abs(gray[f]-gray[0])<=2,"fixed exposure changed at night");
             case 23 -> check(Math.abs(ev[f]-1)<.001 && gray[f]<gray[21]-8,"night auto exposure washed out the card");
             case 24 -> check(Math.abs(ev[f]-ev[23])<.001 && gray[f]>gray[23]+12,"manual night compensation ignored");
+            case 25 -> check(Math.abs(gray[f]-gray[0])<=2,"fixed exposure changed in a closed room");
+            case 26 -> check(Math.abs(ev[f])<.001 && Math.abs(gray[f]-gray[25])<=2,"sealed room lost contrast");
+            case 27 -> check(Math.abs(ev[f]-ev[26])<.001 && gray[f]>gray[26]+8,"manual room compensation ignored");
+            case 28,29,30 -> check(ev[f]>ev[f-1] && ev[f]-ev[f-1]<.5,"abrupt adaptation at the cave entrance");
         }
     }
     private static void compareModes() {

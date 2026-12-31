@@ -115,7 +115,15 @@ void main() {
     // Manual compensation stays independent and skyless worlds retain the
     // normal adaptation range. Fade the limit in gradually through twilight.
     float night=scene.sky.w*(1.-smoothstep(-.28,.08,scene.sun.y));
-    ev=clamp(ev,-2.,2.5-1.5*night);
+    float ceiling=2.5-1.5*night;
+    // An enclosed room has only a weak residual fill. Metering it as
+    // daylight makes the room look illuminated even with every lamp out.
+    // The sky guard is active for levels 0..3. Rejoin the outdoor limit at 4.
+    if(scene.environmentGain.w>0. && scene.mode.w==IN_AIR) {
+        float sky=float((scene.effects>>4)&3u);
+        ceiling*=smoothstep(0.,4.,sky);
+    }
+    ev=clamp(ev,-2.,ceiling);
     if(!reset) {
         float old=log2(exposureGain());
         float halfLife=ev>old ? .5 : .15;
