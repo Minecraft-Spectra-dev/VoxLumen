@@ -159,13 +159,36 @@ int chooseLight(vec3 p,vec3 n,uvec2 range,int begin,int end,inout float phase,ou
 }
 #endif
 
+#ifdef LIGHT_LIST_ONLY
+// Private to one beam_list invocation. The same receiver accounts for
+// all four words of its light list, including lights already known clear.
+vec3 receiverGain=vec3(0);
+float remainingRadiance=0.;
+#endif
 bool contributes(vec3 p,vec3 n,int id) {
+#ifdef LIGHT_LIST_ONLY
+    Emitter lamp=lightAt(id);
+    vec4 source=lamp.centerPower;
+#else
     vec4 source=lightAt(id).centerPower;
+#endif
     vec3 diff=source.xyz-p;
     float d2=dot(diff,diff);
     float cosine=dot(n,diff);
     if(d2>=225 || cosine<=0)return false;
     float w=cosine*inversesqrt(max(.001,d2))*source.w*(1-d2/225)/(d2+.65);
+#ifdef LIGHT_LIST_ONLY
+    // Disk samples only affect visibility. Unit visibility bounds the
+    // contribution in every channel outside the near-field clamp.
+    if(remainingRadiance>0. && w>=.0001 && (lamp.tag&63u)==0u && d2>=.001) {
+        vec3 rgb=abs(receiverGain*lamp.color);
+        float upper=w*max(rgb.r,max(rgb.g,rgb.b));
+        if(upper<remainingRadiance) {
+            remainingRadiance-=upper;
+            return false;
+        }
+    }
+#endif
     return w>=.0001;
 }
 

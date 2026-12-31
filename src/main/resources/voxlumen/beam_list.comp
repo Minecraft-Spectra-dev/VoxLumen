@@ -77,6 +77,12 @@ bool receiverLights(out uint i,out uint rows,out uvec2 range,out uvec4 qualified
     uvec4 clear;
     uint slot;
     uvec4 live=coveredLights(p,n,range,clear,slot);
+    // At most 2^-20 scene-linear RGB per queued receiver, before packing
+    // to FP16. Leave ordinary diffuse pixels and area emitters untouched.
+    if(!diffuse) {
+        receiverGain=queue.sites[i].gain;
+        remainingRadiance=1./1048576.;
+    }
     qualified=qualifiedLights(p,n,range,live);
     pending=qualified&~clear;
     ShadowFaces faces=ShadowFaces(grid.work);
