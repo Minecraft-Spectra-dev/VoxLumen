@@ -1315,7 +1315,7 @@ public final class GpuSmoke {
                 else if (nrd) device(instance, selected, sr, DenoiseProbe.W, DenoiseProbe.H, NrdProbe.FRAMES);
                 else if (restir) device(instance, selected, false, DirectProbe.W, DirectProbe.H, DirectProbe.FRAMES);
                 else if (ao) device(instance, selected, sr, StormProbe.W, StormProbe.H, AoProbe.FRAMES);
-                else if (stages) device(instance, selected, sr, StormProbe.W, StormProbe.H, StageDebugProbe.FRAMES);
+                else if (stages) device(instance, selected, sr, StormProbe.W, StormProbe.H, StageDebugProbe.frames(upscalerBackend));
                 else if (giEdge) device(instance, selected, false, IndirectProbe.W+2, IndirectProbe.H+2, IndirectProbe.EDGE_FRAMES);
                 else if (gi) device(instance, selected, false, IndirectProbe.W, IndirectProbe.H, IndirectProbe.FRAMES);
                 else if (orbit) device(instance, selected, sr, OrbitProbe.W, OrbitProbe.H, OrbitProbe.FRAMES);

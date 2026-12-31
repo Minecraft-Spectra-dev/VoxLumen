@@ -131,17 +131,22 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
            .putFloat(g.shadows() * .01f).putFloat(g.highlights() * .01f);
     }
 
-    // Preserve the old sampling footprints at 0, 33, 67 and 100 percent.
-    private static float footprint(int width, float low, float medium, float high) {
-        if (width <= 33) return low * (width / 33f);
-        if (width <= 67) return low + (medium - low) * ((width - 33) / 34f);
-        return medium + (high - medium) * ((width - 67) / 33f);
+    // Keep the 33/67 ray budgets in sync with shadowBudget() and openDiffuseRr().
+    static final float LOW_SUN_RADIUS = .018f;
+    private static float footprint(int width, float standard, float low, float medium, float high) {
+        if (width <= 4) return standard * (width * .25f);
+        if (width < 33) return standard + (low - standard) * ((width - 4) / 29f);
+        if (width < 67) return low + (medium - low) * ((width - 33) / 34f);
+        if (width < 100) return medium + (high - medium) * ((width - 67) / 33f);
+        return high;
     }
 
     static void writeShadows(ByteBuffer out, int width, int smoothing) {
-        out.putFloat(footprint(width, .0046f, .012f, .026f))
-           .putFloat(footprint(width, .42f, .78f, .998f))
-           .putFloat(footprint(width, .035f, .08f, .15f))
+        // Match the solar angular radius at 4%. Keep area samples on the
+        // emitter and point disks inside the shadow index padding.
+        out.putFloat(footprint(width, .00465f, LOW_SUN_RADIUS, .039f, .064f))
+           .putFloat(footprint(width, .20f, .52f, .82f, .998f))
+           .putFloat(footprint(width, .021f, .042f, .105f, .15f))
            .putFloat(smoothing * .01f);
     }
 

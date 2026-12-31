@@ -6,6 +6,7 @@
 #include "water_resolve.glsl"
 #define WRITE_EXPOSURE
 #include "output.glsl"
+#include "rr_sun.glsl"
 
 // Meter the HDR input used by the active reconstruction path in one 8x8 workgroup.
 layout(push_constant) uniform Adaptation { float seconds; } clockData;
@@ -61,6 +62,7 @@ void main() {
         if(rr && (scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
            (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(pixel,guide);
         unpackGuide(guide,direct,response);
+        if(rr && !frozenScene())filterRrSun(pixel,s,guide.w,response,direct);
         vec3 rgb=frozenScene()?s.rgb:direct+response*s.rgb;
         // Meter the same reference island before and after the fight.
         // Undo only the deliberate lighting change for these meter samples,

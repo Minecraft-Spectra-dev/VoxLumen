@@ -730,10 +730,23 @@ void main() {
                 if(underwater && top!=DRY && (scene.water.x&WATER_SUN)!=0u)light=sunlightDirection();
                 sunFactor*=labSunLobe(hit,direction,light);
             }
-            if(!rrMode && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u) {
-                comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
-                irradiance*=sunFactor;
-            } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask)*sunFactor;
+            bool smoothSun=dryReceiver && !glossy && !conductor && (packed&(SPEC_BIT|HAND_BIT|MOVING_BIT))==0u
+                    && (scene.environmentGain.w==0. || hit.skyAccess>0.);
+            // Keep one inlined shadow traversal in the primary pipeline.
+            bool pcf=(!rrMode || smoothSun) && !underwater && usePcf() && segment==0 && !foreground && fireGuide==0u;
+            vec3 sun;
+            float intensity;
+            vec2 pattern=rrSunPattern(pixel,rrMode && pcf);
+            vec3 incident=surfaceSun(offset,n,underwater,top,rayMask,pcf,pattern,sun,intensity);
+            if(pcf) {
+                irradiance=intensity*sunFactor;
+                if(rrMode) {
+                    // A subsequent reflection replaces this with its negative
+                    // reflectance code and retains its actual hit distance.
+                    if(irradiance>0.)rrReflectance=rrSunCode(sun);
+                } else comparison=shadowCode(sun);
+            }
+            if(rrMode || !pcf)direct+=response*incident*sunFactor;
 #ifdef SHELTERED
             if(needsFullTrace){retryPrimary(index);return;}
 #endif
@@ -910,7 +923,8 @@ void main() {
                 throughPane>0. ? min(throughPane,65000.) : rrReflectance;
     }
     guide.w=waterSurface || wetGuide.x>0. ? waterGuide(wetGuide,waterSurface,surfaceSpeed)
-            : (rrMode ? packHalf2x16(vec2(clamp(specHitDist,0.,65000.),roughness)) : floatBitsToUint(max(irradiance,throughPane)));
+            : (rrMode ? packHalf2x16(vec2(rrReflectance>0. ? irradiance : clamp(specHitDist,0.,65000.),roughness))
+                      : floatBitsToUint(max(irradiance,throughPane)));
     // Keep water and reflective surface guides intact. A diffuse RR
     // guide has no specular distance, so it can carry fire motion too.
     if(fireGuide!=0u && (packed&SPEC_BIT)==0u && (guide.w&WET_GUIDE)==0u &&

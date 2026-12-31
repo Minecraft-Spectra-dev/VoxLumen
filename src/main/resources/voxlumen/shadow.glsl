@@ -159,15 +159,35 @@ bool terrainShadow(vec3 p,vec3 l) {
 
 #endif
 
-vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
+// Four interleaved phases sum to one stratified disk under the 3x3 tent.
+// Both queues use the original screen pixel so work order and camera
+// jitter cannot change the pattern.
+vec2 rrSunPattern(ivec2 pixel,bool enabled) {
+    if(!enabled)return vec2(0);
+    int phase=((pixel.x^pixel.y)&1)*2+(pixel.y&1);
+    return vec2((float(phase)+.25)*(PI/6.),wideRrSun());
+}
+
+vec3 diskOffset(vec3 dir,int k,int taps,float radius,vec2 pattern) {
     vec3 a=normalize(cross(dir,abs(dir.y)<.9?vec3(0,1,0):vec3(1,0,0)));
     float phi=float(k)*2.39996323;
-    return (a*cos(phi)+cross(dir,a)*sin(phi))*radius*sqrt((float(k)+.5)/float(taps));
+    float r=sqrt((float(k)+.5)/float(taps));
+    if(pattern.y>0.) {
+        // j=6,7,8 probes the outer equilateral triangle first. The two
+        // inner triangles rotate by 15 and 30 degrees on mixed visibility.
+        float turn=pattern.x+float(k)*(2.*PI/3.)+(k>=6?0.:k>=3?PI/12.:PI/6.);
+        phi=mix(phi,turn,pattern.y);
+        r=mix(r,k>=6?.92:k>=3?.705:.39,pattern.y);
+    }
+    return (a*cos(phi)+cross(dir,a)*sin(phi))*radius*r;
+}
+vec3 diskOffset(vec3 dir,int k,int taps,float radius) {
+    return diskOffset(dir,k,taps,radius,vec2(0));
 }
 
 // Shared by ordinary surfaces and the sunlight samples above the water.
 // Trace the outer ring first and fill the disk only on mixed visibility.
-vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
+vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask,vec2 pattern) {
     uint blur=shadowBudget();
     float radius=scene.shadow.x;
     if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
@@ -202,7 +222,7 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
         vec3 d=l;
         if(blur!=0u) {
             int j=stochastic?int(random01()*16):(k<3?taps-3+k:k-3);
-            d=normalize(l+diskOffset(l,j,stochastic?16:taps,radius));
+            d=normalize(l+diskOffset(l,j,stochastic?16:taps,radius,pattern));
         }
         vec3 v=beamFilter(p,d,limit,NO_OWNER,mask,true,gl_RayFlagsTerminateOnFirstHitEXT,proxyMin);
         if(taps==1)return v;
@@ -213,4 +233,7 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     }
     return visibility/float(taps);
 #endif
+}
+vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
+    return sunDiskVisibilityMask(p,l,indirect,mask,vec2(0));
 }

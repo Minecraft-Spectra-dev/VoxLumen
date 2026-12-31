@@ -7,7 +7,15 @@ import static dev.voxlumen.StormProbe.*;
 /** Compare the tiled presentation with the untouched full-resolution image from the same submission. */
 final class StageDebugProbe {
     private enum Shot { GRID, BYPASS, ACCUMULATION, GI, NRD, LAKE, SIMPLE, STILL, AIR, RESTORED }
-    static final int FRAMES = 21;
+    private static int hardStep;
+
+    static int frames(Upscaler.Backend backend) {
+        return backend == Upscaler.Backend.DLSS_RR ? 25 : 21;
+    }
+
+    private static boolean sunEdge(Kernels.Images image, int f) {
+        return image.requestedBackend == Upscaler.Backend.DLSS_RR && f >= 19 && f <= 22;
+    }
 
     private static Shot shot(int f) {
         if (f < 8) return Shot.GRID;
@@ -23,7 +31,8 @@ final class StageDebugProbe {
     }
 
     static int mesh(Frame frame, Kernels.Images image, WaterPass water, int f) {
-        var shot = shot(f);
+        boolean sun = sunEdge(image, f);
+        var shot = sun ? Shot.GRID : shot(f);
         boolean lake = shot == Shot.LAKE || shot == Shot.SIMPLE;
         var p = new Properties();
         p.setProperty("stageDebug", Boolean.toString(shot != Shot.RESTORED));
@@ -55,8 +64,20 @@ final class StageDebugProbe {
         var b = frame.sceneUpload.mapped;
         View.writeEffects(b.duplicate().order(b.order()).position(Frame.EFFECTS), cfg);
         View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET), 50, shot == Shot.BYPASS ? 0 : 100);
-        b.putFloat(108, f == 0 || shot != shot(f - 1) ? 0 : 1)
+        b.putFloat(108, f == 0 || sunEdge(image, f - 1) || shot != shot(f - 1) ? 0 : 1)
                 .putInt(Frame.PATH_DEPTH_OFFSET, cfg.bounces()).putInt(Frame.FLAGS_OFFSET, View.flags(cfg));
+        if (sun) {
+            // The first pair isolates smoothing at zero radius. The second
+            // exercises the whole interleaved disk and its matched filter.
+            b.putFloat(108, 0).putFloat(112, .6f).putFloat(116, .35f).putFloat(120, .8f)
+                    .putInt(160, 0).putLong(176, 0).putLong(184, 0);
+            View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),
+                    f < 21 ? 0 : 100, (f & 1) == 0 ? 100 : 0);
+            var out = frame.dynamicUpload.mapped.clear();
+            wall(out, -3, 0xff808080, 0);
+            quad(out, -1, 0, 1.5f,-4,-1, 6,-4,-1, 6,4,-1, 1.5f,4,-1);
+            return out.position()/Geometry.QUAD;
+        }
         if (lake || shot == Shot.STILL || shot == Shot.AIR) {
             var eye = new net.minecraft.world.phys.Vec3(0, 1.25, 0);
             double time = 8. + f/30.;
@@ -89,10 +110,29 @@ final class StageDebugProbe {
     }
 
     static void verify(Frame frame, Kernels.Images image, ByteBuffer rgb, ByteBuffer original, int f) {
+        if (sunEdge(image, f)) {
+            check(image.isRayReconstruction(), "RR needed for solar edge probe");
+            // Direct lighting, first tile in row two. Read before DLSS and
+            // indirect bounces so temporal reconstruction cannot fake the blur.
+            int x0 = Math.ceilDiv(W, 3)/2, step = 0;
+            int bright = pixel(rgb, x0 - 12, H/2)&255, last = bright;
+            for (int x = x0 - 11; x <= x0 + 12; x++) {
+                int v = pixel(rgb, x, H/2)&255;
+                step = Math.max(step, Math.abs(last-v));
+                last = v;
+            }
+            check(bright > last + 24, "Missing direct solar edge");
+            if ((f & 1) != 0) hardStep = step;
+            else {
+                System.out.println("RR solar edge " + (f < 21 ? "hard" : "wide") + " | maximum step " + hardStep + " to " + step);
+                check(step < hardStep, "RR bypassed sun shadow smoothing");
+            }
+            return;
+        }
         var shot = shot(f);
         if (shot == Shot.RESTORED) {
             check(rgb.mismatch(original) == -1, "Debug view persisted after disable");
-            if (f == FRAMES - 1) System.out.println("Stages PASS " + image.mode() + " | full image restored");
+            if (f == frames(image.requestedBackend) - 1) System.out.println("Stages PASS " + image.mode() + " | full image restored");
             return;
         }
         boolean lake = shot == Shot.LAKE || shot == Shot.SIMPLE;

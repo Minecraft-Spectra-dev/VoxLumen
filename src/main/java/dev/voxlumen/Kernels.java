@@ -709,7 +709,7 @@ final class Kernels implements AutoCloseable {
     static boolean openDiffuseRr(java.nio.ByteBuffer view, int flags, boolean integratedRr) {
         float radius = view.getFloat(Frame.SHADOW_OFFSET);
         return opticalRr(integratedRr, view.getFloat(Frame.ORBIT + 12) != 0, view.getInt(Frame.EFFECTS))
-                && (flags & 0x7ff) == (2 << 8 | 2) && radius > 0 && radius <= .0046f
+                && (flags & 0x7ff) == (2 << 8 | 2) && radius > 0 && radius <= View.LOW_SUN_RADIUS
                 && view.getFloat(SkyOcclusion.INDEX) == 0 && view.getInt(Frame.HEIGHTS + 12) == 0;
     }
 

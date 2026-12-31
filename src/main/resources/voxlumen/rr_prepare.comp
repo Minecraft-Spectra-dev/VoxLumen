@@ -3,7 +3,8 @@
 #include "water.glsl"
 #include "optics.glsl"
 #include "water_resolve.glsl"
-layout(set=0,binding=4,std430) readonly buffer Noisy { uvec4 data[]; } noisy;
+#include "output.glsl"
+#include "rr_sun.glsl"
 layout(set=0,binding=8,std430) readonly buffer LightGuides { uvec4 data[]; } guides;
 layout(set=1,binding=0,rgba16f) uniform writeonly image2D hdr;
 layout(set=1,binding=1,r32f) uniform image2D depth;
@@ -34,7 +35,7 @@ bool terrainChanged(ivec2 p,vec3 point,float travel,vec3 albedo,vec2 motion) {
     // Require a continuous new surface across the reprojected footprint.
     const ivec2 steps[4]=ivec2[](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
     for(int i=0;i<4;i++) {
-        float other=uintBitsToFloat(noisy.data[addressOf(p+steps[i])].z);
+        float other=uintBitsToFloat(meterSource.data[addressOf(p+steps[i])].z);
         if(abs(other-travel)>max(.45,4.*pixel))return false;
     }
     return true;
@@ -91,7 +92,7 @@ void main() {
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p,ivec2(scene.dims.xy)))) return;
     uint idx=addressOf(p);
-    uvec4 raw=noisy.data[idx];
+    uvec4 raw=meterSource.data[idx];
     Sample s=decodeSample(raw);
     uvec4 guide=guides.data[idx];
     if ((scene.water.x&WATER_SCATTER)!=0u && (guide.w&WET_GUIDE)!=0u &&
@@ -117,8 +118,13 @@ void main() {
         hitDist=abs(s.age);
     } else if(!fireMotion) {
         vec2 aux=unpackHalf2x16(guide.w);
-        conductor=aux.x<0.;
-        hitDist=abs(aux.x);
+        if(filterRrSun(p,s,guide.w,response,direct)) {
+            // A filtered diffuse guide carries irradiance in the distance lane.
+            s.age=0.;
+        } else {
+            conductor=aux.x<0.;
+            hitDist=abs(aux.x);
+        }
         rough=clamp(aux.y,.02,1.0);
     }
 

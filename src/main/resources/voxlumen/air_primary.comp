@@ -194,11 +194,15 @@ uint shadeAir(ivec2 pixel,uint index) {
                                   : lodLamp(hit);
             direct+=response*fill;
             vec3 offset=p+hit.face*surfaceBias(p);
-            // RR bypasses the PCF resolve. Share its sun query but include
-            // the actual incident light in the guide, exactly as directSun.
-            vec3 sun=sunVisibility(offset,n,false,!rr,SCENE_MASK,irradiance);
+            // RR filters incident sunlight when reading the guide.
+            // A dry diffuse hit has no reflection distance.
+            bool smoothSun=usePcf() && (scene.environmentGain.w==0. || hit.skyAccess>0.);
+            vec2 pattern=rrSunPattern(pixel,rr && smoothSun);
+            vec3 sun=sunVisibility(offset,n,false,!rr || smoothSun,SCENE_MASK,pattern,irradiance);
             if(rr) {
                 direct+=response*(sunEnergy()*(irradiance*sun))*hit.reliefSun;
+                irradiance*=hit.reliefSun;
+                if(smoothSun && irradiance>0.)comparison=rrSunCode(sun);
                 roughness=hit.lab.r>=0.?labRoughness(hit):.90;
             } else {
                 comparison=shadowCode(sun);
@@ -216,7 +220,7 @@ uint shadeAir(ivec2 pixel,uint index) {
     }
     origins.data[index]=origin;
     uvec4 guide=primaryGuide(direct,response,packed);
-    guide.w=rr?packHalf2x16(vec2(0.,roughness)):floatBitsToUint(irradiance);
+    guide.w=rr?packHalf2x16(vec2(comparison>0. ? irradiance : 0.,roughness)):floatBitsToUint(irradiance);
     guides.data[index]=guide;
     noisy.data[index]=encodeSample(Sample(vec3(0),comparison,depth,packed));
     if((scene.water.x&WATER_SCATTER)!=0u && representative(pixel))

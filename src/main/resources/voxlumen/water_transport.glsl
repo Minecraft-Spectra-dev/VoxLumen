@@ -1,9 +1,12 @@
 // Inline optics for primary water interfaces. The first event evaluates both
 // dielectric branches. Subsequent segments reuse the scene's normal path budget.
-vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
+vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask,bool pcf,vec2 pattern,out vec3 visibility,out float irradiance) {
     float depth=top==DRY?5.:max(0.,top-scene.tide.z-p.y);
+    visibility=vec3(0);
+    irradiance=0.;
     if(!wet || (scene.water.x&WATER_SUN)==0u || top==DRY) {
-        vec3 incident=directSun(p,n,false,mask);
+        visibility=sunVisibility(p,n,false,pcf,mask,pattern,irradiance);
+        vec3 incident=sunEnergy()*(irradiance*visibility);
         return wet?incident*extinctionOver(depth):incident;
     }
     vec3 beam=sunlightDirection();
@@ -52,6 +55,11 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
         light*=caustics(local,top,depth,beam,length(p),w);
     return light;
 #endif
+}
+vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
+    vec3 visibility;
+    float irradiance;
+    return surfaceSun(p,n,wet,top,mask,false,vec2(0),visibility,irradiance);
 }
 vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     return surfaceSun(p,n,wet,top,SCENE_MASK);

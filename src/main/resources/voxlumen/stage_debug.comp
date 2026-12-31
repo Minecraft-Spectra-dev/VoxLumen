@@ -4,6 +4,7 @@
 #include "common.glsl"
 #include "reconstruct.glsl"
 #include "output.glsl"
+#include "rr_sun.glsl"
 #include "water.glsl"
 #include "optics.glsl"
 #include "water_resolve.glsl"
@@ -162,6 +163,7 @@ vec3 preview(uint stage,uvec2 local,uvec2 span,bool rr) {
             (scene.mode.w==IN_WATER || (flags&SPEC_BIT)!=0u)) guide=resolveWater(p,guide);
     vec3 direct,response;
     unpackGuide(guide,direct,response);
+    if(rr && !resolvedRR())filterRrSun(p,raw,guide.w,response,direct);
     if(stage==PRIMARY) return lightPreview(direct);
     if(stage==RESPONSE) return sqrt(max(vec3(0),response));
     if(stage==RR_INPUT) return lightPreview(direct+response*raw.rgb);

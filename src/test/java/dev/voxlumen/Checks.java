@@ -265,11 +265,11 @@ public final class Checks {
                 !Kernels.opticalRr(true,true,0) && !Kernels.opticalRr(true,false,DistantTerrain.ENABLED) &&
                 !Kernels.opticalRr(true,false,DistantTerrain.RAY_MESH),"RR optical pipeline exclusions");
         int open=View.RR_MODE_BIT|2|(2<<8);
-        view.putFloat(Frame.SHADOW_OFFSET,.0046f);
+        view.putFloat(Frame.SHADOW_OFFSET,View.LOW_SUN_RADIUS);
         check(Kernels.openDiffuseRr(view,open,true) && !Kernels.openDiffuseRr(view,open,false)
                 && !Kernels.openDiffuseRr(view,rr,true) && !Kernels.openDiffuseRr(view,open^3,true)
                 && !Kernels.openDiffuseRr(view,open+512,true),"Only specialize exact two-sample RR settings");
-        for(int[] change:new int[][]{{Frame.SHADOW_OFFSET,0},{Frame.SHADOW_OFFSET,Float.floatToIntBits(Math.nextUp(.0046f))},
+        for(int[] change:new int[][]{{Frame.SHADOW_OFFSET,0},{Frame.SHADOW_OFFSET,Float.floatToIntBits(Math.nextUp(View.LOW_SUN_RADIUS))},
                 {Frame.HEIGHTS+12,1},{SkyOcclusion.INDEX,Float.floatToIntBits(1)},
                 {Frame.EFFECTS,DistantTerrain.ENABLED},{Frame.EFFECTS,DistantTerrain.RAY_MESH},
                 {Frame.ORBIT+12,Float.floatToIntBits(1)}}) {
@@ -1076,6 +1076,12 @@ public final class Checks {
         float[] previous = {-1, -1, -1, -1};
         for (int i = 0; i <= 100; i++) {
             View.writeShadows(shadows.clear(), i, i);
+            float angle = shadows.getFloat(0);
+            check((angle <= View.LOW_SUN_RADIUS) == (i <= 33) && (angle <= .039f) == (i <= 67),
+                    "Shadow sampling budget " + i);
+            check(shadows.getFloat(4) < 1 && shadows.getFloat(8) <= .15f, "Bounded emitter disk");
+            if (i == 4) check(angle == .00465f && shadows.getFloat(8) < .03f, "Default daylight footprint");
+            if (i == 100) check(angle >= .06f, "Wide daylight penumbra");
             for (int j = 0; j < 4; j++) {
                 float value = shadows.getFloat(4 * j);
                 check(value > previous[j] && value <= 1 && (i > 0 || value == 0), "Shadow slider " + i + " channel " + j);

@@ -98,7 +98,7 @@ int classify(vec3 center,vec3 r,Emitter source,bool collect,out uvec4 faces) {
     if((source.tag&63u)!=0u || d2<.05)return UNRESOLVED;
     // A cell straddling the tap cutoff still needs the entire disk. Only
     // shrink the proof when every receiver already traces the center ray.
-    const float reach=LOCAL_DISK_RANGE+margin;
+    float reach=localDiskRange()+margin;
     float s=(shadowBudget()==0u || d2>reach*reach ? 0. : scene.shadow.z)+.0004;
     if(s>.155)return UNRESOLVED;
     uint owner=source.tag>>6;

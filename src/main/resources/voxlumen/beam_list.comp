@@ -21,7 +21,8 @@ int rectangleTest(ShadowFaces faces,uvec4 list,vec3 p,vec3 d) {
     int count=int(list.w&3u);
     if(count==0)return UNKNOWN;
     int result=list.w>3u?UNKNOWN:CLEAR;
-    float s=(shadowBudget()==0u || dot(d,d)>LOCAL_DISK_RANGE*LOCAL_DISK_RANGE+.01 ? 0. : scene.shadow.z)+.0004;
+    float reach=localDiskRange();
+    float s=(shadowBudget()==0u || dot(d,d)>reach*reach+.01 ? 0. : scene.shadow.z)+.0004;
     for(int i=0;i<count;i++) {
         if(list[i]>=faces.boxCount)return UNKNOWN;
         SurfaceBox box=Boxes(faces.boxes).data[list[i]];

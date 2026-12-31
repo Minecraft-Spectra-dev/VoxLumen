@@ -343,6 +343,9 @@ float verticalSpeed(uint tag){
         ? unpackSnorm4x8(tag>>22).x*2.5:0.;
 }
 bool usePcf() { return scene.shadow.w>0; }
+// Fade in both the wider filter and its matching sample pattern. Only
+// the nine-ray budget covers three complete rings of three directions.
+float wideRrSun() { return smoothstep(.039,.051,scene.shadow.x)*smoothstep(.65,.95,scene.shadow.w); }
 // PCF taps and the water cache each have one FP16 visibility word. Leave
 // neutral shadows exactly as before, including the negative non-PCF tags.
 // For colored transmission the 16,383 finite half values above 1 fit a
@@ -358,13 +361,25 @@ vec3 shadowRGB(float code) {
     vec3 c=vec3(k/625u,k/25u%25u,k%25u)*(1./24.);
     return c*c;
 }
-// Beyond this distance illuminate uses only the point at the disk center.
-const float LOCAL_DISK_RANGE=7.;
+// RR uses zero for ordinary dry receivers without a filter. Remap neutral
+// visibility to [.5,1] and leave the tagged colored values in (1,65504].
+// Positive transmission distances belong to SPEC_BIT, reflections are negative.
+float rrSunCode(vec3 v) {
+    float code=shadowCode(v);
+    return code<=1. ? .5+.5*code : code;
+}
+vec3 rrSunRGB(float code) {
+    return code<=1. ? vec3(2.*code-1.) : shadowRGB(code);
+}
 // Radius is continuous. Only the number of rays is discrete.
 uint shadowBudget() {
     if(OPEN_SKY_RR)return 1u;
-    return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.0046 ? 1u : scene.shadow.x<=.012 ? 2u : 3u;
+    return scene.shadow.x<=0 ? 0u : scene.shadow.x<=.018 ? 1u : scene.shadow.x<=.039 ? 2u : 3u;
 }
+// A temporal sample costs one ray at every distance. Wide settings keep
+// the same point disk out to the emitter cutoff. Both visibility proofs
+// must enclose every reachable disk, including cells straddling the cutoff.
+float localDiskRange() { return shadowBudget()>=2u ? 15. : 7.; }
 bool inEnd() { return scene.orbit.w<0.; }
 // Interpret the fight control as perceived dimming. A linear multiplier
 // in HDR nearly disappears under the display curve. Keep a little starlight
