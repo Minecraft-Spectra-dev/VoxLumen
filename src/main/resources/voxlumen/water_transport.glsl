@@ -68,7 +68,7 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
 // Scattering redistributes available light. Near the eye use the cached
 // sky probes, then fade to the actual water face's interpolated skylight.
 // A sealed pool can still receive local lights through water_volume.comp.
-vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
+vec3 waterAmbient(vec3 origin,float top,float surfaceAccess,float dy,float len,vec3 trans) {
     if(scene.sky.w<.5 || top==DRY)return vec3(0);
     vec3 visible=vec3(skyReach(surfaceAccess));
     if((scene.water.x&LOCAL_WATER)!=0u) {
@@ -81,10 +81,23 @@ vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
     // diffuse downward path is longer than a vertical beam. Apply the
     // view path exactly once in throughWater, including after reflection.
     float illumination=mix(.019*nightBrightness(),1.,daylight())*mix(.54,1.,scene.sun.w);
-    vec3 ambient=vec3(.009,.092,.159);
+    vec3 ambient=vec3(.0065,.078,.111);
     if(scene.volumeLight.w==0. || scene.volumeLight.x==0.)
         ambient+=vec3(.004,.041,.062)*(1.-smoothstep(0.,3.65,depth));
-    return ambient*(visible*illumination)*exp(-extinction*(1.22*depth));
+    // Integrate exp(-k*t) times sky transmission exp(-k*m*(depth-dy*t)).
+    // Endpoints stay bounded when looking up into the waterline. At m*dy
+    // close to 1 the integral tends to k*len times the incident light.
+    const float m=1.15;
+    vec3 a=exp(-extinction*(m*depth));
+    float end=dy>0. && dy*len>depth ? depth/dy : len;
+    float farDepth=max(0.,depth-dy*end);
+    vec3 b=exp(-extinction*(end+m*farDepth));
+    float shift=1.-m*dy;
+    vec3 integral=abs(shift)<.004 ? .5*(a+b)*(extinction*end) : (a-b)/shift;
+    return ambient*(visible*illumination)*clamp(integral,vec3(0),vec3(1)-trans);
+}
+vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
+    return waterAmbient(origin,top,surfaceAccess,0.,256.,vec3(0));
 }
 
 // Integrate all wet segments. Keep the first visible one for the spatially
@@ -92,8 +105,7 @@ vec3 waterAmbient(vec3 origin,float top,float surfaceAccess) {
 void throughWater(vec3 origin,vec3 direction,float len,float top,float surfaceAccess,bool representativeRay,
                   inout vec3 direct,inout vec3 weight,inout vec2 guide,inout uvec4 path) {
     vec3 trans=extinctionOver(len);
-    vec3 fog=waterAmbient(origin,top,surfaceAccess);
-    direct+=weight*fog*(1.-trans);
+    direct+=weight*waterAmbient(origin,top,surfaceAccess,direction.y,len,trans);
     if((scene.water.x&WATER_SCATTER)!=0u && guide.x==0. && len>.012 &&
        all(lessThan(abs(origin),vec3(65000.))) &&
        (top!=DRY || scene.mode.w==IN_WATER || (scene.lightCount>0. && scene.volumeLight.y>0.))) {

@@ -223,7 +223,7 @@ vec3 reflectedSegment(inout MirrorRay ray,vec3 primaryWeight,float start,float e
         }
         if (wet) {
             vec3 trans=extinctionOver(s.distance);
-            accum+=atten*waterAmbient(p,top,waterSky)*(1.-trans);
+            accum+=atten*waterAmbient(p,top,waterSky,d.y,s.distance,trans);
             atten*=trans;
         } else if (medium==IN_ICE) {
             atten*=exp(-iceExtinction*s.distance);
