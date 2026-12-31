@@ -9,11 +9,11 @@ import static org.lwjgl.vulkan.VK12.*;
  * paths and their shadow rays have disjoint lifetimes and share one allocation. */
 final class LayeredReflections implements AutoCloseable {
     // Four 16-byte header slots, followed by either 80-byte mirror paths
-    // or a uvec4 per occupied receiver and one per unresolved light.
+    // or light masks, packed source intervals and individual shadow results.
     static final int HEADER = 64, PATH = 80, LIMIT = 128 << 20;
     private final Gpu gpu;
     private final long layout;
-    private long primary, mirror, link, select, shade, gather;
+    private long primary, mirror, link, select, shade, gather, indirectProgram;
     private Gpu.Buffer work;
     private boolean active, failed;
     private int idle;
@@ -30,6 +30,12 @@ final class LayeredReflections implements AutoCloseable {
             gather = gpu.pipeline(layout, "reflection_gather");
         } catch (RuntimeException ex) {
             disable(ex);
+            return;
+        }
+        try {
+            indirectProgram = gpu.pipeline(layout, "indirect_beams");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("Diffuse light queue unavailable, using per-pixel light queries", ex);
         }
     }
 
@@ -83,9 +89,9 @@ final class LayeredReflections implements AutoCloseable {
         vkCmdUpdateBuffer(cmd, queue, offset, s.ints(0, 2, 1, 0,
                 (int)work.address, (int)(work.address >>> 32),
                 (work.bytes - HEADER) / PATH, beamSlots(work.bytes)));
-        // The three indirect dispatches start empty. A single failing
+        // The four indirect dispatches start empty. A single failing
         // pixel can request the retry pass without retracing any others.
-        vkCmdUpdateBuffer(cmd, work.handle, 0, s.ints(0, 16, 1, 0, 0, 1, 1, 0, 0, 16, 1, 0));
+        vkCmdUpdateBuffer(cmd, work.handle, 0, s.ints(0, 16, 1, 0, 0, 1, 1, 0, 0, 16, 1, 0, 0, 16, 1, 0));
     }
 
     private static void indirect(VkCommandBuffer cmd, long shader, long buffer, int offset) {
@@ -118,9 +124,30 @@ final class LayeredReflections implements AutoCloseable {
         return gather;
     }
 
+    static boolean fitsDiffuse(int slots, int pixels) {
+        // Keep room for all light masks, four packed spans per uvec4,
+        // and at least four results per pixel before starting a batch.
+        return 5L*pixels + Math.ceilDiv(pixels, 4) <= slots;
+    }
+
+    long diffuse(VkCommandBuffer cmd, RenderSize size, long original) {
+        if (!active || indirectProgram == 0 || !fitsDiffuse(beamSlots(work.bytes), size.width()*size.height())) return original;
+        // The last receiver has consumed its reflection. Use the same
+        // storage again, this time with each primary pixel's temporal seed.
+        try (var s = MemoryStack.stackPush()) {
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 12, s.ints(2));
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, select);
+        vkCmdDispatch(cmd, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8), 1);
+        Kernels.queueReady(cmd);
+        indirect(cmd, shade, work.handle, 48);
+        Kernels.next(cmd);
+        return indirectProgram;
+    }
+
     @Override public void close() {
         if (work != null) work.close();
-        for (long program : new long[]{primary, mirror, link, select, shade, gather})
+        for (long program : new long[]{primary, mirror, link, select, shade, gather, indirectProgram})
             if (program != 0) vkDestroyPipeline(gpu.d, program, null);
     }
 }

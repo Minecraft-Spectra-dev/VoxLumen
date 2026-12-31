@@ -7,29 +7,52 @@
 #include "local_light.glsl"
 #include "reflection_queue.glsl"
 #include "beam_queue.glsl"
+#include "path.glsl"
+layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=13,std430) readonly buffer PathNormals { vec4 data[]; } normals;
 
 void main() {
     ReflectionQueue queue=ReflectionQueue(reflections.address);
     ShadowCells grid=ShadowCells(scene.shadows.zw);
-    uint i=reflectionIndex();
-    uint rows=min(queue.count,reflections.capacity);
-    if(i>=rows)return;
-    ReflectionSite site=queue.sites[i];
-    uvec2 range=lightRange(site.position);
+    bool diffuse=reflections.combine==2u;
+    uint i,rows;
+    vec3 p,n;
+    if(diffuse) {
+        uvec2 xy=gl_GlobalInvocationID.xy;
+        if(any(greaterThanEqual(xy,scene.dims.xy)))return;
+        i=xy.y*scene.dims.x+xy.x;
+        uvec4 origin=origins.data[i];
+        if((origin.w&(PATH_ACTIVE|PATH_DEFERRED|PATH_DYNAMIC))!=PATH_ACTIVE)return;
+        p=uintBitsToFloat(origin.xyz);
+        n=normals.data[i].xyz;
+        rows=scene.dims.x*scene.dims.y;
+    } else {
+        i=reflectionIndex();
+        rows=min(queue.count,reflections.capacity);
+        if(i>=rows)return;
+        p=queue.sites[i].position;
+        n=queue.sites[i].normal;
+    }
+    uvec2 range=lightRange(p);
     uvec4 clear;
-    uvec4 live=coveredLights(site.position,site.normal,range,clear);
-    uvec4 qualified=qualifiedLights(site.position,site.normal,range,live);
+    uvec4 live=coveredLights(p,n,range,clear);
+    uvec4 qualified=qualifiedLights(p,n,range,live);
     uvec4 pending=qualified&~clear;
     ivec4 pop=bitCount(pending);
     uint count=uint(pop.x+pop.y+pop.z+pop.w);
     BeamList beams=BeamList(grid.work);
-    uint first=count==0u?0u:atomicAdd(beams.count,count);
+    uint first=0u;
+    if(count!=0u) {
+        if(diffuse)first=atomicAdd(beams.diffuseCount,count);
+        else first=atomicAdd(beams.count,count);
+    }
     // A receiver only uses the list if all its lights fit. Write any prefix
     // up to the limit so even that last partial batch has valid inputs.
-    uint limit=grid.beamSlots-rows;
-    // A beam now owns a lane, so the receivers do not need sorting.
-    // Reuse the order word for this receiver's contiguous interval.
-    queue.sites[i].order=first+count<=limit?first|(count<<23u):~0u;
+    uint baseIndex=diffuse?pixelBeamOffset(rows):rows;
+    uint limit=grid.beamSlots-baseIndex;
+    uint span=first+count<=limit?first|(count<<23u):~0u;
+    if(diffuse)beams.data[rows+(i>>2u)][i&3u]=span;
+    else queue.sites[i].order=span;
     beams.data[i]=qualified;
     for(int base=0;base<int(range.y) && first<limit;base+=32) {
         uint word=pending[base>>5];
@@ -37,8 +60,11 @@ void main() {
             int j=base+findLSB(word);
             word&=word-1u;
             uint id=uint(lightId(range,j));
-            if((first&1023u)==0u)atomicAdd(beams.groupsX,1u);
-            beams.data[rows+first++].xy=uvec2(i,id|(uint(j)<<16u));
+            if((first&1023u)==0u) {
+                if(diffuse)atomicAdd(beams.diffuseX,1u);
+                else atomicAdd(beams.groupsX,1u);
+            }
+            beams.data[baseIndex+first++].xy=uvec2(i,id|(uint(j)<<16u));
         }
     }
 }

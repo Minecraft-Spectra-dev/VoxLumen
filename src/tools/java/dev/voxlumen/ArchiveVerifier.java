@@ -35,7 +35,7 @@ public final class ArchiveVerifier {
     private static final List<String> SHADERS = List.of(
             "coverage", "refresh", "atmosphere", "clouds", "volumetric", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "lod_mesh", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local", "resolve", "progressive", "offline_resolve", "exposure", "precipitation",
             "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
-            "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather",
+            "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "indirect_beams",
             "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
             "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "fg_flip", "nrd_prepare", "nrd_finish",
             "volume_sites", "volume_light", "scatter_cells", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid");

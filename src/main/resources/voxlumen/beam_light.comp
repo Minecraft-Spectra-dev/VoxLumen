@@ -11,20 +11,39 @@
 #include "reflection_queue.glsl"
 #include "shadow_cells.glsl"
 #include "beam_queue.glsl"
+#include "path.glsl"
+layout(set=0,binding=6,std430) readonly buffer PathOrigin { uvec4 data[]; } origins;
+layout(set=0,binding=13,std430) readonly buffer PathNormals { vec4 data[]; } normals;
 
 void main() {
     ReflectionQueue queue=ReflectionQueue(reflections.address);
     ShadowCells grid=ShadowCells(scene.shadows.zw);
     BeamList beams=BeamList(grid.work);
     uint slot=reflectionIndex();
-    uint base=min(queue.count,reflections.capacity);
-    if(slot>=min(beams.count,grid.beamSlots-base))return;
+    bool diffuse=reflections.combine==2u;
+    uint pixels=scene.dims.x*scene.dims.y;
+    uint base=diffuse?pixelBeamOffset(pixels):min(queue.count,reflections.capacity);
+    uint count=diffuse?beams.diffuseCount:beams.count;
+    if(slot>=min(count,grid.beamSlots-base))return;
     uint dst=base+slot;
     uvec2 job=beams.data[dst].xy;
-    ReflectionSite site=queue.sites[job.x];
+    uint mask,pixel;
+    vec3 p,n;
+    if(diffuse) {
+        pixel=job.x;
+        uvec4 origin=origins.data[pixel];
+        p=uintBitsToFloat(origin.xyz);
+        n=normals.data[pixel].xyz;
+        mask=(origin.w&PATH_HAND)!=0u?WORLD_MASK:SCENE_MASK;
+    } else {
+        pixel=0u;
+        ReflectionSite site=queue.sites[job.x];
+        p=site.position;
+        n=site.normal;
+        mask=(site.previous&WORLD_ONLY)!=0u?WORLD_MASK:SCENE_MASK;
+    }
     int id=int(job.y&65535u);
-    uint mask=(site.previous&WORLD_ONLY)!=0u?WORLD_MASK:SCENE_MASK;
-    vec3 light=illuminate(site.position,site.normal,id,uint(id)*1307u,false,mask);
+    vec3 light=illuminate(p,n,id,pixel+uint(id)*1307u,diffuse,mask);
     // Keep the original list position. Neither sorting nor a repeated ID
     // can change the order in which a receiver adds its lights.
     beams.data[dst]=uvec4(floatBitsToUint(light),job.y>>16u);

@@ -56,6 +56,7 @@ public final class Spirv {
                         jobs.addLast(new Shader("shore_dense", source, "BED_FIRST"));
                     if (name.equals("indirect")) {
                         jobs.addLast(new Shader("indirect_open", source, "OPEN_RR"));
+                        jobs.addLast(new Shader("indirect_beams", source, "DIFFUSE_BEAMS"));
                         jobs.addLast(new Shader("indirect_gi", source, "RESTIR_GI"));
                     }
                     if (name.equals("indirect") || name.equals("reflection_light"))

@@ -4,6 +4,9 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef DIFFUSE_BEAMS
+#define SHADOW_CELLS
+#endif
 #if defined(SHADOW_CELLS) || defined(OPEN_RR)
 #define INTEGRATED_RR
 #endif
@@ -38,6 +41,9 @@ layout(push_constant) uniform Capture { uvec2 ao; } capture;
 #include "shadow_cells.glsl"
 #endif
 #include "local_light.glsl"
+#ifdef DIFFUSE_BEAMS
+#include "beam_queue.glsl"
+#endif
 #include "lightning.glsl"
 #include "radiance.glsl"
 #include "path.glsl"
@@ -371,7 +377,15 @@ vec3 ambientIrradiance(vec3 point,vec3 face,float access) {
 void traceIndirect() {
 #ifdef INTEGRATED_RR
     // RR dispatches the entire input, with no native tile reuse or adaptive merging.
-    uvec2 pos=gl_GlobalInvocationID.xy,originPixel=pos;
+    uvec2 pos=gl_GlobalInvocationID.xy;
+#ifdef DIFFUSE_BEAMS
+    // Group equal angular strata once the point shadows no longer depend
+    // on lane order. Every input pixel still owns its own seed and samples.
+    uvec2 tile=pos&~31u;
+    if(all(lessThanEqual(tile+32u,scene.dims.xy)))
+        pos=tile+((pos&7u)<<2u)+((pos>>3u)&3u);
+#endif
+    uvec2 originPixel=pos;
     uint quality=filterQuality();
     uint spp=OPEN_SKY_RR?2u:clamp((scene.mode.z>>8)&7u,1u,4u);
     bool motion=false,submerged=false,merged=false;
@@ -476,7 +490,11 @@ void traceIndirect() {
 #else
     bool gather=(scene.mode.z&CACHE_TILES)!=0u && scene.lightCount>=12.;
 #endif
+#ifdef DIFFUSE_BEAMS
+    vec3 nearby=dynamicHit || defer ? vec3(0) : gatherLights(index,offset,n,rayMask);
+#else
     vec3 nearby=(dynamicHit && !gather) || defer ? vec3(0) : localLight(offset,n,index,true,rayMask);
+#endif
     // At ground contact the diffuse origin can be INSIDE the hidden leg mesh.
     // Let the first diffuse ray see the same floor surroundings as the eye.
     // Keep the self mask for sun, local shadows, reflections and later bounces.

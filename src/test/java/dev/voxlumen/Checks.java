@@ -1726,6 +1726,11 @@ public final class Checks {
             check(slots > sites && slots < 1<<23 && LayeredReflections.HEADER + 16*slots == bytes,
                     "Reclaim mirror storage for unresolved light samples");
         }
+        for (int pixels : new int[]{1, 4, 1281*721, 1920*1080}) {
+            int slots = pixels*5 + Math.ceilDiv(pixels, 4);
+            check(LayeredReflections.fitsDiffuse(slots,pixels) &&
+                    !LayeredReflections.fitsDiffuse(slots-1,pixels), "Budget primary surface intervals and beams");
+        }
         int normal = LightingWork.reflectionBytes(input,true,false);
         check(LightingWork.reflectionBytes(input,true,true)-normal==64*(1281*721/2),
                 "Keep room for additional reflection sites on odd-sized inputs");
@@ -2143,7 +2148,7 @@ public final class Checks {
     static void testShaders() throws Exception {
         for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
-                    "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "scatter_cells",
+                    "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "indirect_beams", "scatter_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
                 "upscale", "stage_debug", "sr_prepare", "rr_prepare", "sr_finish", "native_finish", "nrd_prepare", "nrd_finish",
                 "fg_flip", "wind", "water_contact", "water_step", "water_wake", "water_normals", "water_light", "water_focus", "water_filter", "water_volume", "water_volume_grid")) {
@@ -2181,7 +2186,7 @@ public final class Checks {
                 check(inputs.equals(Set.of(0, 1, 2, 4, 5, 6, 7, 8)), "RR guide and frame motion layout");
             }
             check(ray == Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "trace_mirror",
-                    "beam_light", "reflection_gather", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch",
+                    "beam_light", "reflection_gather", "indirect_beams", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch",
                     "shadow_visibility", "indirect_cells", "reflection_cells", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local",
                     "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact")
                     .contains(name) && traceOp == ray, "Missing or misplaced hardware ray query in " + name);
@@ -2192,14 +2197,14 @@ public final class Checks {
                 case "clouds" -> Set.of(1, 9, 10, 11);
                 case "trace", "trace_native", "trace_orbit" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13);
                 case "mirror_links" -> Set.of(1, 4, 8);
-                case "beam_list" -> Set.of(1);
-                case "beam_light" -> Set.of(0, 1, 2, 3);
+                case "beam_list" -> Set.of(1, 6, 13);
+                case "beam_light" -> Set.of(0, 1, 2, 3, 6, 13);
                 case "trace_mirror" -> Set.of(0, 1, 2, 3, 4, 9, 10, 11, 12);
                 case "trace_rr", "trace_layers", "shore", "shore_rr", "shore_native", "shore_dense" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13);
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary", "air_primary_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
-                case "indirect_rr", "indirect_open", "indirect_cells" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
+                case "indirect_rr", "indirect_open", "indirect_cells", "indirect_beams" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect_native" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);

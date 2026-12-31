@@ -263,7 +263,7 @@ processResources {
 			entry.directory || entry.path in ['voxlumen/trace_orbit.spv', 'voxlumen/trace_rr.spv', 'voxlumen/indirect_rr.spv',
 					'voxlumen/indirect_native.spv', 'voxlumen/shore_native.spv',
 					'voxlumen/trace_native.spv', 'voxlumen/air_primary_native.spv',
-					'voxlumen/indirect_open.spv', 'voxlumen/indirect_cells.spv', 'voxlumen/reflection_cells.spv',
+					'voxlumen/indirect_open.spv', 'voxlumen/indirect_cells.spv', 'voxlumen/indirect_beams.spv', 'voxlumen/reflection_cells.spv',
 					'voxlumen/indirect_gi.spv', 'voxlumen/shore_rr.spv', 'voxlumen/shore_dense.spv', 'voxlumen/water_volume_grid.spv',
 					'voxlumen/volume_sites.spv', 'voxlumen/trace_layers.spv', 'voxlumen/trace_mirror.spv',
 					'voxlumen/reflection_gather.spv'] ||

@@ -73,7 +73,7 @@ vec3 illuminate(vec3 p,vec3 n,int id,uint pixel,bool temporal,uint rayMask,bool 
     float energy=emitter.w*max(0,1-d2/225);
     uint tag=light.tag;
     uint mask=tag&63u;
-#ifdef REFLECTION_GATHER
+#if defined(REFLECTION_GATHER) || defined(DIFFUSE_BEAMS)
     // The cell proof leaves every non-point source unresolved. Make that
     // invariant explicit so the clear path does not inline area-light rays.
     if(knownClear)mask=0u;

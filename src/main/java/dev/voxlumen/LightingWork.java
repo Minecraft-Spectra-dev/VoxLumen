@@ -314,7 +314,7 @@ final class LightingWork implements AutoCloseable {
         }
         vkCmdDispatchIndirect(cmd, scratch.handle, 0);
         Kernels.next(cmd);
-        return indirect;
+        return layers.diffuse(cmd, size, indirect);
     }
 
     @Override public void close() {

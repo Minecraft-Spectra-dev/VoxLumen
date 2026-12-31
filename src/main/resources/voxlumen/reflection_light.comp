@@ -19,35 +19,6 @@ layout(set=0,binding=8,std430) buffer LightGuides { uvec4 data[]; } guides;
 
 #ifdef REFLECTION_GATHER
 #include "beam_queue.glsl"
-vec3 gatherLights(uint i,vec3 p,vec3 n,uint mask) {
-    ShadowCells grid=ShadowCells(scene.shadows.zw);
-    BeamList beams=BeamList(grid.work);
-    ReflectionQueue queue=ReflectionQueue(reflections.address);
-    uint rows=min(queue.count,reflections.capacity);
-    uint span=queue.sites[i].order;
-    if(span==~0u)return localLight(p,n,0u,false,mask);
-    uint cursor=rows+(span&BEAM_START),end=cursor+(span>>23u);
-    uint next=cursor<end?beams.data[cursor].w:~0u;
-    uvec4 qualified=beams.data[i];
-    uvec2 range=lightRange(p);
-    vec3 sum=vec3(0);
-    for(int base=0;base<int(range.y);base+=32) {
-        uint word=qualified[base>>5];
-        while(word!=0u) {
-            int j=base+findLSB(word);
-            word&=word-1u;
-            if(uint(j)==next) {
-                sum+=uintBitsToFloat(beams.data[cursor++].xyz);
-                next=cursor<end?beams.data[cursor].w:~0u;
-            } else {
-                // Only unoccluded point sources can have a clear bit.
-                int id=lightId(range,j);
-                sum+=illuminate(p,n,id,uint(id)*1307u,false,mask,true);
-            }
-        }
-    }
-    return sum;
-}
 #endif
 
 void main() {
