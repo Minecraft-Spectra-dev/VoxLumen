@@ -1457,6 +1457,10 @@ public final class Checks {
         check(Reflex.inputWaitNs(0L, 50_000L, 250_000_000L) == 250_000_000L,
                 "No GPU timestamp uses the normal timeout");
         check(Reflex.inputWaitNs(900_000_000L, 0L, 250_000_000L) == 250_000_000L, "Bounded wait after stall");
+        check(Reflex.driverWaitNs(0) == 50_000_000L, "Bound uncapped Reflex input stalls");
+        check(Reflex.driverWaitNs(Reflex.computeMinimumIntervalUs(30)) == 283_334_000L &&
+                Reflex.driverWaitNs(Reflex.computeMinimumIntervalUs(1)) == 1_250_000_000L,
+                "Preserve the full interval and driver allowance for explicit frame caps");
         check(Reflex.computeMinimumIntervalUs(260) == 0, "Unlimited FPS yields 0us Reflex cap");
         check(Reflex.computeMinimumIntervalUs(120) == 8334, "120 FPS per-present interval at all FG rates");
         check(Reflex.computeMinimumIntervalUs(30) == 33334, "30 FPS AFK per-present interval");

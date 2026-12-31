@@ -71,6 +71,7 @@ public final class Reflex {
 
     private static long sleepSemaphore;
     private static long sleepValue;
+    private static boolean sleepTimedOut;
 
     private static long framePresentId;
     private static long claimedFramePresentId;
@@ -194,12 +195,31 @@ public final class Reflex {
         return Math.clamp(worldNs - lead - Math.max(0L, elapsedNs), 0L, maxNs);
     }
 
+    // Preserve explicit frame caps. An uncapped driver stall should not
+    // block input for a quarter of a second before we can poll its signal.
+    static long driverWaitNs(int intervalUs) {
+        return intervalUs == 0 ? 50_000_000L : SLEEP_TIMEOUT_NS + intervalUs * 1000L;
+    }
+
     /** Arm at most one driver sleep. An early graphics wake can leave it outstanding. */
     private static boolean armSleepLocked() {
         if (!ensureSleepSemaphoreLocked()) return false;
-        if (sleepValue > 0 && !FrameGen.Session.isTimelineSignaled(device, sleepSemaphore, sleepValue)) return true;
-        long next = sleepValue + 1;
         try (var s = MemoryStack.stackPush()) {
+            if (sleepValue > 0) {
+                var value = s.callocLong(1);
+                int status = vkGetSemaphoreCounterValue(device, sleepSemaphore, value);
+                if (status != VK_SUCCESS) {
+                    failLocked("vkGetSemaphoreCounterValue", status);
+                    return false;
+                }
+                if (value.get(0) < sleepValue) {
+                    // Only wait again after an early FG wake. A timed-out
+                    // request stays in flight until the driver signals it.
+                    if (sleepTimedOut) handlesLimit = false;
+                    return !sleepTimedOut;
+                }
+            }
+            long next = sleepValue + 1;
             var info = VkLatencySleepInfoNV.calloc(s).sType$Default().signalSemaphore(sleepSemaphore).value(next);
             int result;
             FrameGen.QUEUE_LOCK.lock();
@@ -213,6 +233,7 @@ public final class Reflex {
                 return false;
             }
             sleepValue = next;
+            sleepTimedOut = false;
             return true;
         }
     }
@@ -264,10 +285,16 @@ public final class Reflex {
         if (semToWait != 0L && devToWait != null) {
             var fg = intervalUs == 0 ? session : null;
             if (fg == null || !fg.waitForInput(devToWait, semToWait, valToWait, SLEEP_TIMEOUT_NS)) {
-                int result = FrameGen.Session.waitTimeline(devToWait, semToWait, valToWait,
-                        SLEEP_TIMEOUT_NS + intervalUs * 1000L);
+                int result = FrameGen.Session.waitTimeline(devToWait, semToWait, valToWait, driverWaitNs(intervalUs));
                 if (result != VK_SUCCESS) {
-                    synchronized (LOCK) { failLocked("vkWaitSemaphores", result); }
+                    synchronized (LOCK) {
+                        if (device == devToWait && sleepSemaphore == semToWait && sleepValue == valToWait) {
+                            if (result == VK_TIMEOUT) {
+                                sleepTimedOut = true;
+                                handlesLimit = false;
+                            } else failLocked("vkWaitSemaphores", result);
+                        }
+                    }
                 }
             }
         }
@@ -415,6 +442,7 @@ public final class Reflex {
         }
         sleepSemaphore = VK_NULL_HANDLE;
         sleepValue = 0L;
+        sleepTimedOut = false;
     }
 
     private static void failLocked(String op, int vkResult) {
