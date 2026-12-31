@@ -89,8 +89,12 @@ vec3 terrainRotate(vec3 v,vec4 basis) {
     return v;
 }
 
+// Kernels.pretestOpaque requires the ordered grid and a separate shadow
+// TLAS. Omit the fixed-list fallbacks only in that shader.
 uvec2 lightRange(vec3 p) {
+#ifndef DENSE_OPEN_RR
     if(scene.lightGrid.x==0u)return uvec2(0,uint(scene.lightCount));
+#endif
     vec3 phase=uintBitsToFloat(scene.objects[scene.lightGrid.x-1u].xyz);
     uvec3 section=uvec3(ivec3(floor((p+phase)/16.)))&uvec3(63,31,63);
     uint key=section.x|(section.y<<6)|(section.z<<11);
@@ -98,13 +102,17 @@ uvec2 lightRange(vec3 p) {
     return uvec2(span>>8,span&255u);
 }
 int lightId(uvec2 range,int i) {
+#ifndef DENSE_OPEN_RR
     if(scene.lightGrid.x==0u)return i;
+#endif
     uint k=range.x+uint(i);
     uint pair=scene.objects[scene.lightGrid.z+(k>>3)][(k>>1)&3u];
     return int((pair>>((k&1u)*16u))&65535u);
 }
 Emitter lightAt(int id) {
+#ifndef DENSE_OPEN_RR
     if(scene.lightGrid.x==0u)return scene.lights[id];
+#endif
     uint start=scene.lightGrid.y+2u*uint(id);
     uvec4 extra=scene.objects[start+1u];
     return Emitter(uintBitsToFloat(scene.objects[start]),uintBitsToFloat(extra.xyz),extra.w);

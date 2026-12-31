@@ -1832,6 +1832,9 @@ public final class Checks {
         lights.reset();
         lights.write(data);
         check(data.getInt(Frame.LIGHT_GRID)==0 && data.getInt(Frame.LIGHT_GRID+12)==0,"Stale light grid");
+        data.putLong(Frame.SHADOWS,16);
+        check(!Kernels.pretestOpaque(data),"The dense shadow variant requires an indexed light list");
+        data.putLong(Frame.SHADOWS,0);
         // A large world can have no section dense enough for direct reuse.
         // Keep the maximum through a cache hit, and shrink it on rebuild.
         for(int near:new int[]{23,24,24,1}) {

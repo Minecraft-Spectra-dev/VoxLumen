@@ -377,9 +377,7 @@ uint shadowFlags(uint owner) {
 bool opaqueBlocker(vec3 p,vec3 d,float limit,uint owner,uint mask,inout uint remaining) {
     rayQueryEXT q;
     const uint flags=gl_RayFlagsCullNoOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT;
-    if(any(notEqual(scene.shadows.xy,uvec2(0))))
-        rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
-    else rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
+    rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
     while(rayQueryProceedEXT(q)){}
     if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) {
         remaining=gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsCullOpaqueEXT;
@@ -403,13 +401,18 @@ bool opaqueBlocker(vec3 p,vec3 d,float limit,uint owner,uint mask,inout uint rem
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
     if(limit<2*BIAS)return vec3(1);
 #ifdef DENSE_OPEN_RR
-    if((flags&gl_RayFlagsNoOpaqueEXT)!=0u && (mask&32u)==0u &&
+    // openDiffuseRr excludes the distant mesh, including its proxy mask.
+    if((flags&gl_RayFlagsNoOpaqueEXT)!=0u &&
             opaqueBlocker(p,d,limit,owner,mask,flags))return vec3(0);
 #endif
     rayQueryEXT q;
+#ifdef DENSE_OPEN_RR
+    rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
+#else
     if(any(notEqual(scene.shadows.xy,uvec2(0))))
         rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
     else rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
+#endif
     vec3 tint=vec3(1);
     while (rayQueryProceedEXT(q)) {
         uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false);
