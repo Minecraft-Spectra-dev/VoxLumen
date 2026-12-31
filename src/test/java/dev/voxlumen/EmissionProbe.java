@@ -13,7 +13,8 @@ import static org.lwjgl.vulkan.VK12.*;
 final class EmissionProbe {
     private static final String[] SPRITES={"block/diamond_ore","block/deepslate_emerald_ore",
             "block/lapis_ore","block/deepslate_redstone_ore","block/gold_ore","block/nether_gold_ore","particle/glow",
-            "block/cave_vines_lit","block/cave_vines_plant_lit","item/glow_berries","block/cave_vines","block/glow_lichen"};
+            "block/cave_vines_lit","block/cave_vines_plant_lit","item/glow_berries","block/cave_vines","block/glow_lichen",
+            "block/torch"};
     static final int ATLAS=16*SPRITES.length;
     private static final int[][] source=new int[SPRITES.length][256];
     static final int FRUIT=3, EYES=4;
@@ -102,7 +103,11 @@ final class EmissionProbe {
             int slot=Math.min(i,6);
             int flags=i<6 ? instanceMaterial(material(0,SPRITES[i],0),i==3?0x89070707:0x80070707)
                     : CUTOUT|DYNAMIC|PARTICLE|particleMaterial(i==6?particleLight(0xf000f0,"glow"):0xf000f0,false,false);
-            if(f==FRUIT) {
+            if(f==FRUIT && i>=6) {
+                slot=12;
+                flags=i==6 ? instanceMaterial(material(CUTOUT,SPRITES[slot],0),0x8e070707)
+                           : material(CUTOUT|DYNAMIC,SPRITES[slot],14);
+            } else if(f==FRUIT) {
                 slot=7+Math.min(i,4);
                 flags=material(CUTOUT|(i==2 || i==5?DYNAMIC:0),SPRITES[slot],i>=4?7:i==2?8:14);
                 // Zero packed corner light must not make the fruit transparent.
@@ -116,9 +121,8 @@ final class EmissionProbe {
                 int corner=cornerMaterial(flags,0xf01f1e1d,k);
                 b.putFloat(i%4-2+u).putFloat(1-i/4-v0).putFloat(-2)
                  .putFloat((slot+u)/SPRITES.length).putFloat(v0)
-                 .putInt(cornerTint(i<6?-1:0xffff9933,flags,0,0,k)).putInt(corner);
+                 .putInt(cornerTint(i<6 || f==FRUIT?-1:0xffff9933,flags,0,0,k)).putInt(corner);
             }
-            if(f==FRUIT && i==5)break;
         }
         return b.position()/QUAD;
     }
@@ -156,7 +160,21 @@ final class EmissionProbe {
                 }
                 if(lit!=6)throw new AssertionError("Lichen tips "+lit);
             }
-            System.out.println("Emission | berries, vines, bare foliage and placed/held lichen PASS");
+            // Two remaining slots use the vanilla standing and item material paths.
+            for(int i=2;i<4;i++)for(int j=0;j<256;j++) {
+                int color=source[12][j];
+                if((color>>>24)==0)continue;
+                int p=(384*(105-j/16*5)+34+i*80+j%16*5)*16;
+                float red=Float.float16ToFloat(guides.getShort(p));
+                boolean tip=(color>>16&255)==255;
+                // The unlit side of a wooden handle catches a little diffuse
+                // spill, several stops below the hot tip. Preserve its texture.
+                float wood=(color>>16&255)/255f;
+                float handleRed=wood*wood*.28f*196/225;
+                if(tip ? !(red>3.85f && red<4.f) : !(Math.abs(red-handleRed)<.003f))
+                    throw new AssertionError("Vanilla torch "+i+" at "+j+" red "+red);
+            }
+            System.out.println("Emission | berries, vines, bare foliage, placed/held lichen and torches PASS");
             return;
         }
         if(f==EYES) {

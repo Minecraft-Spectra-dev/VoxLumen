@@ -2179,6 +2179,12 @@ public final class Checks {
         }
         int model = Geometry.material(Geometry.CUTOUT, "block/torch", 0);
         var layer = new PackedQuads(new int[]{0x070707, -1, 0, 0xe8e8e8, -1, 0}, corners, new int[]{model});
+        for (var id : List.of("torch","wall_torch","soul_torch","soul_wall_torch","redstone_torch",
+                "redstone_wall_torch","copper_torch","copper_wall_torch","lantern","candle")) {
+            var source=BlockLights.source(id,14,0,0,0,0);
+            float gain=id.equals("torch") || id.equals("wall_torch") ? .82f : 1f;
+            check(Math.abs(source.intensity()-14*14*.026f*gain)<.00001f,"Emitter power " + id);
+        }
         for (var id : List.of("torch", "soul_wall_torch", "lantern", "soul_lantern", "candle", "campfire", "end_rod")) {
             var states = new BlockLights.Emitter[4096];
             states[4095] = new BlockLights.Emitter(id, 10, false);

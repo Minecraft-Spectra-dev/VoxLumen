@@ -722,7 +722,9 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
     // Restore the atlas material for every ray, including mirrors and diffuse
     // paths. Leave the emitter's level, owner, glass dye and particle tags intact.
     if((scene.mode.z&VANILLA_LAVA)!=0u)hit.flags&=~LAVA;
-    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && (hit.flags&FIRE_KIND)!=0u &&
+    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&GLASS)==0u && animation!=0u &&
+       // The plain torch atlas still needs its hot-texel mask on every ray.
+       (hit.flags&(31u<<24))!=TORCH &&
        // Lichen and berries use the two adjacent non-fire tags 30 and 31.
        (hit.flags&LICHEN)!=LICHEN && heat==0.)
         hit.flags&=~(31u<<24);

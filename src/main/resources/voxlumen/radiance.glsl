@@ -202,6 +202,9 @@ vec3 builtinEmission(Surface hit) {
     if(kind==TORCH || kind==LOG || kind==LANTERN) {
         // Emission belongs to the hot texels, not the wood or metal frame.
         float hot=smoothstep(.41,.70,max(hit.base.r,max(hit.base.g,hit.base.b)));
+        // The vanilla tip supplies the whole flame. Keep its peak close to
+        // the original while the procedural version adds a separate volume.
+        if(kind==TORCH && (scene.mode.z&VANILLA_FIRE)!=0u) return hit.base*hot*(5.5*.82*e*e);
         return hit.base*hot*(1.2+e*.66);
     }
     return hit.base*(5.5*e*e);

@@ -54,7 +54,13 @@ public final class BlockLights {
             case "end_gateway" -> .45f;
             default -> 0f;
         };
-        float coverage=portalPower>0 ? portalPower : name.equals("glow_lichen") ? LICHEN_COVERAGE : 1f;
+        // Match standing, wall and hand torches without changing block levels,
+        // light ownership, or the power of redstone, soul and copper variants.
+        float coverage=portalPower>0 ? portalPower : switch(name) {
+            case "glow_lichen" -> LICHEN_COVERAGE;
+            case "torch", "wall_torch" -> .82f;
+            default -> 1f;
+        };
         return new Light(x,y,z,level*level*.026f*coverage,(c>>16)/255f,((c>>8)&255)/255f,(c&255)/255f,mask,portalPower>0);
     }
     static final class Emitter {

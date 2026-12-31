@@ -23,6 +23,13 @@ uint ambientPath(Surface hit) {
 }
 // Keep baked fill for single-segment, reflected and refracted views.
 vec3 shadowFill(Surface hit,float travel) {
+    // A point at the center of the stem cannot light its outward faces.
+    // Approximate the nearby flame's diffuse spill on plain wooden handles.
+    if((scene.mode.z&VANILLA_FIRE)!=0u && (hit.flags&(GLASS|BERRIES))==TORCH && hit.lab.r<0.) {
+        float level=float((hit.flags>>8)&15u)/15.;
+        float wood=1.-smoothstep(.41,.70,max(hit.base.r,max(hit.base.g,hit.base.b)));
+        return vec3(.28,.17,.08)*(wood*level*level);
+    }
     bool submergedCave=scene.mode.w==IN_WATER && scene.environmentGain.w>0.;
     if(scene.sky.w<.5 || (scene.mode.w!=IN_AIR && !submergedCave) || fillLightStrength()<=0.)return vec3(0);
     float shade=hit.shade;
