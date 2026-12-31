@@ -40,6 +40,7 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     if (scene.sky.w<.5) return max(vec3(.005),scene.sky.rgb*scene.sky.rgb*.54);
     vec3 color=skyRadiance(d);
     if(!primary) return color;
+    vec3 broad=color;
     float mu=clamp(dot(scene.sun.xyz,d),-1.,1.);
     float horizon=smoothstep(-.007,.007,d.y);
     float clear=scene.sun.w*scene.sun.w*horizon;
@@ -71,7 +72,28 @@ vec3 normalSky(vec3 d,bool primary,bool waterReflection) {
     float visibility=(1-smoothstep(-.27,-.07,scene.sun.y))*smoothstep(.025,.32,d.y)*clear;
     if(visibility>0) color+=stars(d)*visibility*(1-moon);
     vec4 c=viewClouds(d,waterReflection);
-    return color*(1-c.a)+c.rgb+lightningSky(d);
+    vec3 background=color*(1.-c.a)+c.rgb;
+    // The volume's last slice already shadows the sky. Fill only the
+    // low-angle sky here, even with shafts off. Leave sunlight on surfaces,
+    // the disc, water glints and the diffuse path independent of this veil.
+    if(!waterReflection && atmosphereEnabled() && scene.sun.y>.06) {
+        float day=smoothstep(.06,.20,scene.sun.y)*scene.sun.w*(1.-scene.weather.y);
+        float aerosol=day*hazeStrength(airDensity());
+        // The low sun illuminates a broad, cool haze behind the cloud decks.
+        float dusk=1.-smoothstep(.26,.46,scene.sun.y);
+        float backlight=dusk*smoothstep(.08,.96,mu);
+        // Molecular scattering remains when local fog is thin. The forward
+        // lobe is occluded by clouds; the near column below also covers them.
+        float column=day*hazeStrength(molecularDensity());
+        background+=skyChroma(vec3(.90,1.,1.47))*(.19*backlight*column*sunHalo()*(1.-c.a));
+        // Near the horizon the local column also lies in front of the clouds.
+        // Attenuate their premultiplied radiance and the broad sky only once.
+        float opacity=.17*fogDensity()*mix(aerosol,column,.72*dusk)*(1.-smoothstep(.03,.36,abs(d.y)));
+        float scatter=(.12+.50*sunHalo()*smoothstep(.65,1.,mu))/max(1.,airDensity());
+        vec3 veil=vec3(min(1.15,luma(broad))+scatter);
+        background+=opacity*(veil-(broad*(1.-c.a)+c.rgb));
+    }
+    return background+lightningSky(d);
 }
 vec3 skyLight(vec3 d,bool primary,bool waterReflection) {
 #ifdef ORBITAL_SKY

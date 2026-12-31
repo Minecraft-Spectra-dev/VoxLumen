@@ -102,7 +102,7 @@ vec3 skyColor(float y,float mu,float sy,float haze) {
     // As Earth's shadow climbs, the remaining illuminated layer subtends
     // a steadily thinner arc. Keep the aureole near the horizon.
     float shadow=smoothstep(.015,.15,-sy);
-    sky*=1.-.66*sunset*(1.-haze);
+    sky*=1.-.43*sunset*(1.-haze);
     sky*=exp2(-shadow*(.55+7.*y));
     float forward=exp2(-22.*max(0.,1.-mu));
     sky+=solarBeam(sy+.055)*sunset*sunHalo()*forward*.74;
@@ -114,7 +114,15 @@ vec3 skyColor(float y,float mu,float sy,float haze) {
     vec3 residual=vec3(.008,.027,.040)*shadow*dusk*exp2(-6.2*y)*smoothstep(.01,.155,y);
     sky+=(vec3(.014,.028,.041)*belt*(1.-haze)+residual)*hazeStrength(molecularDensity());
     float neutral=.20*day*(1.-dusk*haze)+.28*dusk*(1.-haze);
-    return skyChroma(mix(sky,vec3(luma(sky)),neutral)+night);
+    // Compress just the blue daylight lobe, leaving the warm sunset belt
+    // and night sky intact. Shift cyan toward a paler blue at equal luma.
+    float daylightBlue=smoothstep(.06,.20,sy)*(1.-.60*haze);
+    float value=luma(sky);
+    neutral+=.21*daylightBlue*smoothstep(0.,.75,(sky.b-sky.r)/max(value,.001));
+    sky=mix(sky,vec3(value),neutral);
+    float shift=.05*daylightBlue*max(0.,sky.b-sky.r);
+    sky+=vec3(1.,-.2126/.7152,0.)*shift;
+    return skyChroma(sky+night);
 }
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy);

@@ -126,8 +126,14 @@ final class SkyProbe {
                     "Sky or halo switch removed the disc or retained its glow");
             case MONO -> check(Math.abs(red(upper)-blue(upper))<=2 && Math.abs(green(upper)-red(upper))<=2,
                     "Atmospheric saturation did not reach neutral");
-            case NO_FOG -> check(fog<3 && upper==clearUpper,"Fog disable affected the sky or left distance haze");
-            case THICK_FOG -> check(fog>clearFog+12 && upper==clearUpper,"Fog density did not narrow the clear range");
+            case NO_FOG -> {
+                check(fog<3 && upper==clearUpper,"Fog disable affected the upper sky or left distance haze");
+                check(red(horizon)<red(clearHorizon)-2,"Fog disable left the low sky unchanged");
+            }
+            case THICK_FOG -> {
+                check(fog>clearFog+12 && upper==clearUpper,"Fog density did not narrow the clear range");
+                check(red(horizon)>red(clearHorizon)+2,"Thicker fog missed the low sky");
+            }
             case SUNLIT -> {
                 day=card;
                 // Sample clear sky well outside the test cards. A downward
