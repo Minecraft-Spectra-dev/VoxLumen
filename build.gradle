@@ -266,7 +266,7 @@ processResources {
 					'voxlumen/indirect_open.spv', 'voxlumen/indirect_open_dense.spv',
 					'voxlumen/indirect_cells.spv', 'voxlumen/indirect_beams.spv', 'voxlumen/reflection_cells.spv',
 					'voxlumen/indirect_gi.spv', 'voxlumen/shore_rr.spv', 'voxlumen/shore_dense.spv', 'voxlumen/water_volume_grid.spv',
-					'voxlumen/volume_sites.spv', 'voxlumen/trace_layers.spv', 'voxlumen/trace_mirror.spv',
+					'voxlumen/volume_sites.spv', 'voxlumen/trace_layers.spv', 'voxlumen/trace_sheltered.spv', 'voxlumen/trace_mirror.spv',
 					'voxlumen/reflection_gather.spv'] ||
 					(entry.name.endsWith('.spv') && file("src/main/resources/${entry.path.dropRight(4)}.comp").isFile())
 		}

@@ -878,7 +878,8 @@ final class Kernels implements AutoCloseable {
         boolean layered = lighting.layers.prepare(fastOptics && !split && !reuse && layeredWater,
                 reflectionCapacity);
         lighting.beginReflections(cmd, reflectionCapacity, frame.visibility);
-        if (layered) lighting.layers.trace(cmd, size, traceRr);
+        if (layered) lighting.layers.trace(cmd, size, traceRr,
+                LayeredReflections.sheltered(frame.skyOcclusion, flags, view.getInt(Lightning.COUNT)));
         else paths(cmd, fastOptics ? traceRr : orbital ? orbitalTrace : integratedNative ? traceNative : trace, images, split || reuse);
         if (reflectionCapacity > 0) {
             queueReady(cmd);

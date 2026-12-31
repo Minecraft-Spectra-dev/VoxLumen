@@ -43,6 +43,7 @@ public final class Spirv {
                     jobs.addFirst(new Shader("trace_orbit", source, "ORBITAL_SKY"));
                     jobs.addLast(new Shader("trace_rr", source, "TRACE_RR"));
                     jobs.addLast(new Shader("trace_layers", source, "TRACE_LAYERS"));
+                    jobs.addLast(new Shader("trace_sheltered", source, "SHELTERED"));
                     jobs.addLast(new Shader("trace_mirror", source, "TRACE_MIRROR"));
                 } else {
                     jobs.addLast(new Shader(name, source, null));
@@ -101,7 +102,7 @@ public final class Spirv {
                     // Avoid expanding the same material and light queries at each call
                     // site. Leave these large modules for the device compiler to optimize.
                     int optimization = switch (shader.name) {
-                        case "trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
+                        case "trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "trace_sheltered", "shore", "shore_rr", "shore_native", "shore_dense" -> shaderc_optimization_level_zero;
                         default -> shaderc_optimization_level_performance;
                     };
                     shaderc_compile_options_set_optimization_level(options, optimization);

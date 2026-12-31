@@ -569,6 +569,10 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
 #endif
 #ifdef TRACE_FIRE
     if(volumes && front.entry<limit) {
+#ifdef SHELTERED
+        needsFullTrace=true;
+        return false;
+#else
 #ifdef TORCH_COVERAGE
         // Leave overlapping volumes to the full optical path. In particular
         // a torch behind another flame must not shine through its centre.
@@ -585,6 +589,7 @@ bool traceSurface(vec3 p,vec3 d,uint mask,float minT,float maxT,bool primary,boo
         }
         if(primary && back.entry<limit && hit.glow.a<.97)
             hit.glow+=(1.-hit.glow.a)*integrateFire(back,p,d,minT,limit,false);
+#endif
     }
 #endif
     if (!found) return false;

@@ -4,6 +4,11 @@
 #extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_samplerless_texture_functions : require
+#ifdef SHELTERED
+#define TRACE_LAYERS
+// Only the primary path is specialized. Mirrors always use the full shader.
+bool needsFullTrace=false;
+#endif
 #if defined(TRACE_LAYERS) || defined(TRACE_MIRROR)
 #define TRACE_RR
 #endif
@@ -61,6 +66,17 @@ vec3 skyRadiance(vec3 d);
 #include "path.glsl"
 #include "primary.glsl"
 #include "water_transport.glsl"
+
+#ifdef TRACE_LAYERS
+// Retry the entire pixel before publishing a receiver or a terminal link.
+// Any provisional mirrors have no last link and trace_mirror skips them.
+void retryPrimary(uint index) {
+    MirrorPaths rays=MirrorPaths(ShadowCells(scene.shadows.zw).work);
+    atomicExchange(rays.retryX,gl_NumWorkGroups.x);
+    atomicExchange(rays.retryY,gl_NumWorkGroups.y);
+    noisy.data[index].w=RETRY_PRIMARY;
+}
+#endif
 
 // Use the broad sky response so a sun disk cannot shine through a solid wall.
 vec3 scatteredSky(vec3 d) {
@@ -452,6 +468,9 @@ void main() {
             if(maxDist>minT)found=traceSurface(origin,direction,mask,minT,maxDist,
                     true,true,!foreground && medium==IN_WATER && top!=DRY,foreground?0.:travel,eyeCos,hit);
             else { hit.smoke=0.; hit.glow=vec4(0); hit.fireDepth=0.; hit.fireGuide=0u; hit.animated=false; }
+#ifdef SHELTERED
+            if(needsFullTrace){retryPrimary(index);return;}
+#endif
             if(!foreground)break;
             if(segment==0)fireGuide=hit.fireGuide;
             direct+=weight*hit.glow.rgb;
@@ -489,8 +508,10 @@ void main() {
             weight*=1.-hit.glow.a;
         }
         if(medium==IN_AIR && !foreground) {
+#ifndef SHELTERED
             if(scene.strikeCount!=0u)
                 direct+=weight*discharge(origin,direction,found?hit.distance:1e5,travel);
+#endif
             if(!found && !reflected)throughAir(pixel,travel+airPrefix,scene.forwardFar.w,0.,direct,weight);
         }
         if(!found) {
@@ -504,6 +525,9 @@ void main() {
                 // This exception is only for the visible sky, never lighting.
                 bool cutaway=spectatorView() && !reflected && direction.y>0.;
                 if(cutaway || reachesSky(origin,direction,scene.forwardFar.w)) {
+#ifdef SHELTERED
+                    retryPrimary(index);return;
+#else
                     // Straight-through panes can still see the camera layer. Reflections
                     // and bent rays must never sample the terrain behind their pixel.
                     bool cameraRay=segment==0 || (!reflected && dot(direction,rayDirection(pixel))>.999999);
@@ -515,6 +539,7 @@ void main() {
                         packed=normal;
                         reactive=true;
                     }
+#endif
                 }
                 if(throughPane>0. && medium==IN_AIR)throughPane=scene.forwardFar.w;
             }
@@ -584,7 +609,12 @@ void main() {
             continue;
         }
         if ((hit.flags&LAVA)!=0u || (hit.flags&(FIRE_KIND|DYNAMIC|PARTICLE))==(FLAME|DYNAMIC|PARTICLE)) {
+#ifdef SHELTERED
+            if((hit.flags&LAVA)!=0u){retryPrimary(index);return;}
+            direct+=weight*hit.base;
+#else
             direct+=weight*((hit.flags&LAVA)!=0u?lavaSurface(hit,p,direction,travel):hit.base);
+#endif
             finished=true;
             break;
         }
@@ -622,10 +652,17 @@ void main() {
                 continue;
             }
             next=destination(hit,medium);
+#ifdef SHELTERED
+            if(iceFace || next==IN_ICE){retryPrimary(index);return;}
+            iceFace=false;
+#endif
             if(water || hit.waterline>=0. || next==IN_WATER) nearWater=true;
             float before=ior(medium),after=ior(next);
             if(segment==0 && water && !underwater && n.y>.72 && ((scene.water.x&RIPPLES)!=0u || farFoam>0.))
                 aeration(p,optical,index,hit.skyAccess,farFoam,direct,weight);
+#ifdef SHELTERED
+            if(needsFullTrace){retryPrimary(index);return;}
+#endif
             if(iceFace) {
                 // Retain the block texture and scatter light even on total internal reflection.
                 if(!ice) iceFill=iceLight(p-n*BIAS,rayMask);
@@ -680,7 +717,9 @@ void main() {
             if(conductor && !glossy && dryReceiver && pathDepth==1u && scene.sky.w>.5)
                 fill+=skyLight(n,false)*skyReach(hit.skyAccess);
             direct+=response*fill;
+#ifndef SHELTERED
             if(!underwater)direct+=response*lightningLight(offset,n,rayMask);
+#endif
             if(labScatter(hit)>0. && !underwater && (hit.flags&CUTOUT)!=0u) {
                 vec3 back=surfaceSun(offset-2.*BIAS*hit.face,-n,false,top,rayMask);
                 direct+=response*back*(.55*labScatter(hit));
@@ -695,6 +734,9 @@ void main() {
                 comparison=shadowCode(sunVisibility(offset,n,false,true,SCENE_MASK,irradiance));
                 irradiance*=sunFactor;
             } else direct+=response*surfaceSun(offset,n,underwater,top,rayMask)*sunFactor;
+#ifdef SHELTERED
+            if(needsFullTrace){retryPrimary(index);return;}
+#endif
             // Only axis-aligned, directly visible diffuse surfaces can be reconstructed
             // exactly from packed normals in the dense light pass.
             bool planar=segment==0 && hit.relief==0. && (packed&(MOVING_BIT|SPEC_BIT|HAND_BIT))==0u
@@ -716,7 +758,9 @@ void main() {
                 if(pendingReceiver!=0u)inlineLight=false;
             }
 #endif
+#ifndef TRACE_LAYERS
             if(inlineLight)nearby=localLight(offset,n,index,!dynamicHit,rayMask);
+#endif
             if(progressiveRendering() && pathDepth==1u && planar && !defer && scene.lightCount>0.)
                 packed=withLight(packed,n,nearby);
             traceReflection=metal>0. || film>.006 || any(greaterThan(specular,vec3(0)));
@@ -770,12 +814,7 @@ void main() {
             // before packing guide.w. Let the original tracer arbitrate it.
             bool fireMotion=fireGuide!=0u && (packed&SPEC_BIT)==0u;
             uint slot=fireMotion?grid.pathLimit:atomicAdd(rays.count,1u);
-            if(slot>=grid.pathLimit) {
-                atomicExchange(rays.retryX,gl_NumWorkGroups.x);
-                atomicExchange(rays.retryY,gl_NumWorkGroups.y);
-                noisy.data[index].w=RETRY_PRIMARY;
-                return;
-            }
+            if(slot>=grid.pathLimit){retryPrimary(index);return;}
             if((slot&1023u)==0u)atomicAdd(rays.groupsX,1u);
             uint tag=chain|(medium<<RAY_MEDIUM)|(waterReflection?MIRROR_WATER:0u)|
                     (dielectric && nearWater?MIRROR_WET:0u)|(rayMask==WORLD_MASK?MIRROR_WORLD:0u)|
@@ -815,7 +854,11 @@ void main() {
 #ifdef TRACE_LAYERS
         if(delayed) {
             pendingReceiver=reserveReflection(offset);
+#ifdef SHELTERED
+            if(pendingReceiver==0u && lightRange(offset).y!=0u){retryPrimary(index);return;}
+#else
             if(pendingReceiver==0u)nearby=localLight(offset,n,index,false,rayMask);
+#endif
         }
 #endif
 #ifdef TRACE_RR

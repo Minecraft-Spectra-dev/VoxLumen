@@ -14,7 +14,7 @@ final class LayeredReflections implements AutoCloseable {
     static final int ROW_SLOTS = 128;
     private final Gpu gpu;
     private final long layout;
-    private long primary, mirror, link, select, shade, gather, indirectProgram;
+    private long primary, sheltered, mirror, link, select, shade, gather, indirectProgram;
     private Gpu.Buffer work;
     private boolean active, failed;
     private int idle;
@@ -32,6 +32,11 @@ final class LayeredReflections implements AutoCloseable {
         } catch (RuntimeException ex) {
             disable(ex);
             return;
+        }
+        try {
+            sheltered = gpu.pipeline(layout, "trace_sheltered");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("Sheltered water path unavailable, using general layered reflections", ex);
         }
         try {
             indirectProgram = gpu.pipeline(layout, "indirect_beams");
@@ -111,8 +116,13 @@ final class LayeredReflections implements AutoCloseable {
         vkCmdDispatchIndirect(cmd, buffer, offset);
     }
 
-    void trace(VkCommandBuffer cmd, RenderSize size, long original) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, primary);
+    static boolean sheltered(SkyOcclusion sky, int flags, int strikes) {
+        int vanilla = Frame.VANILLA_FIRE | Frame.VANILLA_LAVA;
+        return strikes == 0 && (flags & vanilla) == vanilla && sky != null && sky.deepCover();
+    }
+
+    void trace(VkCommandBuffer cmd, RenderSize size, long original, boolean covered) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, covered && sheltered != 0 ? sheltered : primary);
         vkCmdDispatch(cmd, Math.ceilDiv(size.width(), 8), Math.ceilDiv(size.height(), 8), 1);
         Kernels.queueReady(cmd);
         indirect(cmd, mirror, work.handle, 0);
@@ -159,7 +169,7 @@ final class LayeredReflections implements AutoCloseable {
 
     @Override public void close() {
         if (work != null) work.close();
-        for (long program : new long[]{primary, mirror, link, select, shade, gather, indirectProgram})
+        for (long program : new long[]{primary, sheltered, mirror, link, select, shade, gather, indirectProgram})
             if (program != 0) vkDestroyPipeline(gpu.d, program, null);
     }
 }

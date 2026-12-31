@@ -171,6 +171,10 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
     uint blur=shadowBudget();
     float radius=scene.shadow.x;
     if(!reachesSky(p,l,min(130.,scene.forwardFar.w)) || terrainShadow(p,l))return vec3(0);
+#ifdef SHELTERED
+    needsFullTrace=true;
+    return vec3(0);
+#else
     float limit=sunRayExtent(p,l);
     mask=sunRayMask(mask);
     // The screen mesh can extend a step through its receiver. Keep the
@@ -208,4 +212,5 @@ vec3 sunDiskVisibilityMask(vec3 p,vec3 l,bool indirect,uint mask) {
         visibility+=v;
     }
     return visibility/float(taps);
+#endif
 }

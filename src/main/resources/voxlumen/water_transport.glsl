@@ -15,6 +15,13 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     float w=apron(local);
     vec4 cached=w>0.?sunAccess(local,top,t,n/nl):vec4(0);
     vec3 intensity=cached.rgb;
+#ifdef SHELTERED
+    // Even very dim cached light needs full shading. At the cache edge
+    // check the same live sunlight path as the ordinary optical pass.
+    if(any(notEqual(intensity,vec3(0))) ||
+            (w<1. && reachesSky(entry,scene.sun.xyz,min(scene.forwardFar.w,130.))))needsFullTrace=true;
+    return vec3(0);
+#else
     if(any(greaterThan(intensity,vec3(.001)))) {
         // Reuse the live actor test to include static submerged panes only
         // where the cached ray could have crossed one. Sky tint is cached.
@@ -44,6 +51,7 @@ vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top,uint mask) {
     if(any(greaterThan(intensity,vec3(.001))) && w>0. && causticStrength()>0. && (scene.water.x&WIND_ENABLED)!=0u)
         light*=caustics(local,top,depth,beam,length(p),w);
     return light;
+#endif
 }
 vec3 surfaceSun(vec3 p,vec3 n,bool wet,float top) {
     return surfaceSun(p,n,wet,top,SCENE_MASK);
@@ -152,7 +160,11 @@ void aeration(vec3 p,vec3 n,uint pixel,float access,float farFoam,inout vec3 dir
     if(fade>0.)sky=mix(sky,surfaceSky(local,y),farFoam>0.?fade:1.);
     vec3 light=sky*scene.sky.w*mix(vec3(.002,.0035,.006)*nightBrightness(),vec3(.206,.281,.351),daylight());
     light+=directSun(samplePos,foamN,false)*.76;
+#ifdef SHELTERED
+    if(scene.lightCount>0. && lightRange(samplePos).y>0u){needsFullTrace=true;return;}
+#else
     if(scene.lightCount>0.)light+=localLight(samplePos,foamN,pixel,false)*.85;
+#endif
     float surfaceRatio=whiteFoam/max(.001,whiteFoam+subsurface);
     vec3 tint=mix(vec3(.58,.86,.92),vec3(.96,.99,1.),surfaceRatio);
     direct+=weight*amount*tint*light;

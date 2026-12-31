@@ -73,6 +73,18 @@ public final class SkyOcclusion {
         active=true;
     }
 
+    // Scheduling hint only. Keep shallow water, shafts and missing chunks on
+    // the general shader. The sheltered shader checks each actual ray again.
+    boolean deepCover() {
+        if(!active || eyeSky!=0)return false;
+        int floor=(y+RADIUS+3)*16;
+        for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++) {
+            int source=lowest[AREA/2+dz*SIDE+dx];
+            if(source==Integer.MAX_VALUE || source<floor)return false;
+        }
+        return true;
+    }
+
     void mark(int[] ready,int bx,int by,int bz) {
         int dx=(bx>>4)-x,dy=(by>>4)-y,dz=(bz>>4)-z;
         if(dx>=0 && dx<SIDE && dz>=0 && dz<SIDE && dy>=0 && dy<32)ready[dz*SIDE+dx]|=1<<dy;
