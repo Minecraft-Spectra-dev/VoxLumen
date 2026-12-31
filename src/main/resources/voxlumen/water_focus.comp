@@ -19,21 +19,31 @@ vec2 refractedSlope(vec3 n,float eta) {
     vec3 ray=refract(-scene.waterSun,n,eta);
     return ray.xz/max(.28,-ray.y);
 }
+// Preserve the fine band's travelling phases but spread the fronts across
+// the wind. Integer wave vectors meet at the edges of the photon map.
 vec2 capillary(ivec2 p){
-    // Vary the energy of crossing wave trains with the swell. The directional
-    // component makes long folds; short ripples break only parts of the crests.
-    ivec2 side=ivec2(WIND-p.y+37,p.x+79)%WIND;
+    vec2 uv=vec2(p%WIND)/WIND;
+    vec2 slope=vec2(0);
+    for(int i=0;i<int(scene.water.w);i++){
+        vec4 wave=sea.waves[56+i];
+        float cycles=length(wave.xy)/(2.*PI);
+        float angle=.38+3.58*(fract(.618034*float(i)+.27)-.5);
+        vec2 k=round(cycles*vec2(cos(angle),sin(angle)))*(2.*PI);
+        float weight=1.-.91*smoothstep(13.,24.,cycles);
+        slope+=k*(wave.w*weight*cos(dot(k,uv)+wave.z));
+    }
     vec4 swell=windTexel(p,3);
-    vec2 along=mix(windTexel(p,5).xy,windTexel(p,2).xy,.124);
-    vec2 across=mix(windTexel(side,4).xy,windTexel(side,1).xy,.064);
-    vec2 small=windTexel(ivec2(p.x+p.y+83,p.y-p.x+WIND+23)%WIND,5).xy;
-    float gust=clamp(.94+6.5*swell.z,.38,1.73);
-    return along*gust+.22*vec2(across.y,-across.x)+.09*vec2(small.x-small.y,small.x+small.y)
-            +.76*swell.xy;
+    return slope*(sea.bands[2].z*sea.bands[2].w*clamp(1.06+3.8*swell.z,.65,1.48))
+          +.37*windTexel(p,4).xy+.18*swell.xy;
 }
+shared vec2 slopes[81];
 void fineFocus(ivec2 p){
-    vec2 a=capillary(p),b=capillary(p+ivec2(1,0));
-    vec2 c=capillary(p+ivec2(0,1)),d=capillary(p+1);
+    // A workgroup of 8x8 facets shares a 9x9 lattice of vertices.
+    for(int i=int(gl_LocalInvocationIndex);i<81;i+=64)
+        slopes[i]=capillary(ivec2(gl_WorkGroupID.xy)*8+ivec2(i%9,i/9));
+    barrier();
+    int vertex=int(gl_LocalInvocationID.y)*9+int(gl_LocalInvocationID.x);
+    vec2 a=slopes[vertex],b=slopes[vertex+1],c=slopes[vertex+9],d=slopes[vertex+10];
     vec3 sun=sunlightDirection();
     // Compensate for wavelength and the greater angular spread at low sun.
     // Compress high wind and storm gains so each fold remains resolved.

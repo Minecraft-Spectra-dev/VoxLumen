@@ -89,10 +89,11 @@ vec3 caustics(vec2 local,float top,float depth,vec3 beam,float distanceToEye,flo
     // Fragments of the much broader wind band displace the capillary folds.
     // Use integer wind periods here too, including at negative coordinates.
     vec4 wind=windSample(fract(entry*band.z+band.xy)*WIND,4);
-    vec2 uv=(entry-1.92*warp+3.9*wind.xy)*band.z+band.xy;
+    vec2 uv=(entry-.82*warp+1.68*wind.xy)*band.z+band.xy;
     vec3 swell=sea.bands[0].xyz;
     vec2 drift=windSample(fract(entry*swell.z+swell.xy)*WIND,0).xy;
-    vec2 q=fract(mat2(4.,2.,-1.,3.)*uv+drift*1.55)*FOCUS-.5;
+    // Orthogonal integer axes keep the projected cells round and periodic.
+    vec2 q=fract(mat2(4.,2.,-2.,4.)*uv+drift*.54)*FOCUS-.5;
     float blend=smoothstep(.9,2.4,depth);
     vec3 focus=blend<1.?focusAt(q,0):vec3(0);
     if(blend>0.)focus=mix(focus,focusAt(q,1),blend);
