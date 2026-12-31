@@ -1173,6 +1173,10 @@ public final class MenuChecks {
                 button.press();
                 awaitPreset(root, files, "imported");
                 var loaded = Config.parse(draft);
+                if (preset == BuiltinPreset.LOW)
+                    require(loaded.upscaler() == Upscaler.Backend.FSR && loaded.reconstruction() == Reconstruction.PERFORMANCE
+                            && loaded.frameGen() == FrameGen.Backend.OFF && loaded.denoise() == 2 && loaded.bounces() == 2,
+                            "Low uses FSR Performance and strong denoising without frame generation");
                 require(loaded.equals(preset.load()) && loaded.samples() == (preset == BuiltinPreset.HIGH ? 2 : 1)
                         && !loaded.effects().restirGI()
                         && loaded.specularBounces() == 3 && loaded.materialMode() == Config.MaterialMode.INTEGRATED

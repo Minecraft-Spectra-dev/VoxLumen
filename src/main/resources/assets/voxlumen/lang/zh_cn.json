@@ -66,7 +66,7 @@
   "voxlumen.apply": "应用并返回",
   "voxlumen.error": "保存失败，重试",
   "voxlumen.preset.high": "高画质",
-  "voxlumen.preset.low": "低画质",
+  "voxlumen.preset.low": "低画质（FSR 性能）",
   "voxlumen.preset.builtin": "%s · 内置只读",
   "voxlumen.preset.readOnly": "内置预设只读，请换个名称另存",
   "voxlumen.preset.import": "导入配置",

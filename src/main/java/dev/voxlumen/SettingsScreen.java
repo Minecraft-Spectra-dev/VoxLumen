@@ -113,10 +113,10 @@ public final class SettingsScreen extends OptionsSubScreen {
                 builtins.add(row.addChild(Button.builder(text(builtin.key), b -> {
                     files.drop(List.of(builtin.entry), Config.parse(draft));
                     refreshFiles();
-                }).width(70).build()));
+                }).width(builtin == BuiltinPreset.LOW ? 122 : 46).build()));
             }
-            loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(79).build());
-            savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(79).build());
+            loadPreset = row.addChild(Button.builder(text("preset.import"), b -> fileAction(false)).width(65).build());
+            savePreset = row.addChild(Button.builder(text("preset.export"), b -> fileAction(true)).width(65).build());
             fileStatus = header.addChild(new StringWidget(310, 10, Component.empty(), font));
             refreshFiles();
             return;
