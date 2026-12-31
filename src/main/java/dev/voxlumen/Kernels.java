@@ -20,7 +20,7 @@ final class Kernels implements AutoCloseable {
     private final WaterPass.Programs water;
     final LightingWork lighting;
     private final CloudHistory cloudHistory = new CloudHistory();
-    private final long orbitalTrace, traceRr, indirectRr, indirectOpen, shoreRr, indirectNative, shoreNative, airNative, traceNative;
+    private final long orbitalTrace, traceRr, indirectRr, indirectOpen, indirectOpenDense, shoreRr, indirectNative, shoreNative, airNative, traceNative;
     private boolean noiseReady;
 
     Kernels(Gpu gpu) {
@@ -80,6 +80,13 @@ final class Kernels implements AutoCloseable {
             specialized = 0;
         }
         indirectOpen = specialized;
+        try {
+            specialized = indirectOpen == 0 ? 0 : gpu.pipeline(layout, "indirect_open_dense");
+        } catch (RuntimeException ex) {
+            Config.LOG.warn("Opaque shadow pretest unavailable, using ordinary open-sky RR", ex);
+            specialized = 0;
+        }
+        indirectOpenDense = specialized;
         shoreRr = gpu.pipeline(layout, "shore_rr");
         indirectNative = gpu.pipeline(layout, "indirect_native");
         shoreNative = gpu.pipeline(layout, "shore_native");
@@ -706,6 +713,13 @@ final class Kernels implements AutoCloseable {
                 && view.getFloat(SkyOcclusion.INDEX) == 0 && view.getInt(Frame.HEIGHTS + 12) == 0;
     }
 
+    // Two traversals only pay off near dense emitters. Leave sparse views
+    // and frames without a dedicated shadow index on the original pipeline.
+    static boolean pretestOpaque(java.nio.ByteBuffer view) {
+        return view.getLong(Frame.SHADOWS) != 0 && view.getInt(Frame.LIGHT_GRID) != 0 &&
+                LightGrid.eyeCount(view) >= 24;
+    }
+
     private void paths(VkCommandBuffer cmd, long pipeline, Images images, boolean queued) {
         if (!queued) {
             dispatch(cmd, pipeline, images.input.width(), images.input.height());
@@ -798,7 +812,9 @@ final class Kernels implements AutoCloseable {
         boolean integratedRr = diffuseRr(view, flags);
         boolean integratedNative = diffuseNative(view, flags);
         boolean open = indirectOpen != 0 && openDiffuseRr(view, flags, integratedRr);
-        long indirectProgram = images.gi.program(layout, view, open ? indirectOpen : integratedRr ? indirectRr : integratedNative ? indirectNative : indirect);
+        long selected = open ? indirectOpen : integratedRr ? indirectRr : integratedNative ? indirectNative : indirect;
+        if (open && indirectOpenDense != 0 && pretestOpaque(view)) selected = indirectOpenDense;
+        long indirectProgram = images.gi.program(layout, view, selected);
         // A failed lazy compilation must also use ordinary primary flags and temporal filtering.
         int effects = view.getInt(Frame.EFFECTS);
         if ((effects & Frame.RESTIR_GI) != 0 && !images.gi.active) view.putInt(Frame.EFFECTS, effects & ~Frame.RESTIR_GI);
@@ -1023,6 +1039,7 @@ final class Kernels implements AutoCloseable {
         vkDestroyPipeline(gpu.d, indirect, null);
         vkDestroyPipeline(gpu.d, indirectRr, null);
         if (indirectOpen != 0) vkDestroyPipeline(gpu.d, indirectOpen, null);
+        if (indirectOpenDense != 0) vkDestroyPipeline(gpu.d, indirectOpenDense, null);
         vkDestroyPipeline(gpu.d, orbitalTrace, null);
         if (traceRr != 0) vkDestroyPipeline(gpu.d, traceRr, null);
         vkDestroyPipeline(gpu.d, trace, null);

@@ -370,11 +370,42 @@ uint shadowFlags(uint owner) {
     return flags;
 }
 
-// One unordered shadow query, shared by surface lights and participating
+#ifdef DENSE_OPEN_RR
+// A luminous solid can be hit by its own ray. Test the opaque geometry in
+// hardware first, but never treat the emitter itself as a blocker. A miss
+// proves the identical second ray only needs the programmable geometry.
+bool opaqueBlocker(vec3 p,vec3 d,float limit,uint owner,uint mask,inout uint remaining) {
+    rayQueryEXT q;
+    const uint flags=gl_RayFlagsCullNoOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT;
+    if(any(notEqual(scene.shadows.xy,uvec2(0))))
+        rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);
+    else rayQueryInitializeEXT(q,world,flags,mask,p,BIAS,d,limit);
+    while(rayQueryProceedEXT(q)){}
+    if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) {
+        remaining=gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsCullOpaqueEXT;
+        return false;
+    }
+    // An ambiguous hit must leave NoOpaque in place. The first intersection
+    // need not be the nearest, and another solid may still occlude this lamp.
+    uint id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,true);
+    uint group=rayQueryGetIntersectionGeometryIndexEXT(q,true);
+    if(group!=0u || scene.objects[id].z==0u || (scene.objects[id].z&0x80000000u)!=0u)return false;
+    uint prim=rayQueryGetIntersectionPrimitiveIndexEXT(q,true);
+    uint material=candidateMaterial(id,group,prim);
+    if((material&(DYNAMIC|GLASS|CUTOUT|SEALED))!=0u || (material&PORTAL_KIND)==NETHER_PORTAL)return false;
+    return ownerOf(id,material)!=owner;
+}
+#endif
+
+// Unordered shadow queries, shared by surface lights and participating
 // media. Glass is not a committed hit: a wall or cutout behind it must still
 // be able to block the entire beam. Geometry-only probes skip the tint.
 vec3 beamFilter(vec3 p,vec3 d,float limit,uint owner,uint mask,bool color,uint flags,float proxyMin) {
     if(limit<2*BIAS)return vec3(1);
+#ifdef DENSE_OPEN_RR
+    if((flags&gl_RayFlagsNoOpaqueEXT)!=0u && (mask&32u)==0u &&
+            opaqueBlocker(p,d,limit,owner,mask,flags))return vec3(0);
+#endif
     rayQueryEXT q;
     if(any(notEqual(scene.shadows.xy,uvec2(0))))
         rayQueryInitializeEXT(q,accelerationStructureEXT(scene.shadows.xy),flags,mask,p,BIAS,d,limit);

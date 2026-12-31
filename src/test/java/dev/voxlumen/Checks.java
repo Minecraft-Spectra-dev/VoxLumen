@@ -1826,6 +1826,10 @@ public final class Checks {
             check(LightGrid.largestCell(data)==near,"Incorrect peak receiver count for direct reuse");
             check(LightGrid.eyeCount(data)==near,"Stale or nonlocal light count for shadow acceleration");
             check(LightingWork.dense(data)==(near>=24),"Distant emitters must not start the reflection queue");
+            check(!Kernels.pretestOpaque(data),"Opaque pretest needs the shadow index");
+            data.putLong(Frame.SHADOWS,16);
+            check(Kernels.pretestOpaque(data)==(near>=24),"Opaque pretest uses nearby emitters only");
+            data.putLong(Frame.SHADOWS,0);
         }
         testCrowdedLights(lights,data);
     }
@@ -2179,7 +2183,7 @@ public final class Checks {
         System.out.println("  State light PASS: shared models, partial blocks, invisible light, hand bounds, 16 dyes");
     }
     static void testShaders() throws Exception {
-        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
+        for (String name : List.of("coverage", "refresh", "atmosphere", "clouds", "volumetric", "volume_sites", "volume_light", "trace", "trace_native", "trace_orbit", "trace_rr", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local", "resolve", "progressive", "lod_mesh", "exposure", "precipitation",
                 "shadow_bounds", "shadow_mark", "shadow_visibility", "indirect_cells", "reflection_cells", "reflection_order",
                     "trace_layers", "trace_mirror", "mirror_links", "beam_list", "beam_light", "reflection_gather", "indirect_beams", "scatter_cells",
                 "offline_resolve", "glare_source", "glare", "autofocus", "dof_reduce", "dof_blur", "dof_finish",
@@ -2220,7 +2224,7 @@ public final class Checks {
             }
             check(ray == Set.of("trace", "trace_native", "trace_orbit", "trace_rr", "trace_layers", "trace_mirror",
                     "beam_light", "reflection_gather", "indirect_beams", "air_primary", "air_primary_native", "shore", "shore_rr", "shore_native", "shore_dense", "reflection_light", "torch",
-                    "shadow_visibility", "indirect_cells", "reflection_cells", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_gi", "local",
+                    "shadow_visibility", "indirect_cells", "reflection_cells", "indirect", "indirect_rr", "indirect_native", "indirect_open", "indirect_open_dense", "indirect_gi", "local",
                     "volumetric", "volume_sites", "volume_light", "water_volume", "water_volume_grid", "water_light", "water_contact")
                     .contains(name) && traceOp == ray, "Missing or misplaced hardware ray query in " + name);
             var expected = switch (name) {
@@ -2237,7 +2241,7 @@ public final class Checks {
                 case "torch" -> Set.of(0, 1, 2, 3, 4, 8, 9, 10, 11, 12);
                 case "air_primary", "air_primary_native" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect", "indirect_gi" -> Set.of(0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13);
-                case "indirect_rr", "indirect_open", "indirect_cells", "indirect_beams" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
+                case "indirect_rr", "indirect_open", "indirect_open_dense", "indirect_cells", "indirect_beams" -> Set.of(0, 1, 2, 3, 4, 6, 8, 9, 12, 13);
                 case "indirect_native" -> Set.of(0, 1, 2, 3, 4, 6, 9, 12, 13);
                 case "nrd_prepare" -> Set.of(0, 1, 2, 3, 4, 5, 8);
                 case "nrd_finish" -> Set.of(1, 2, 5, 6);

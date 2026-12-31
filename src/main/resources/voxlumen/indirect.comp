@@ -7,6 +7,9 @@
 #ifdef DIFFUSE_BEAMS
 #define SHADOW_CELLS
 #endif
+#ifdef DENSE_OPEN_RR
+#define OPEN_RR
+#endif
 #if defined(SHADOW_CELLS) || defined(OPEN_RR)
 #define INTEGRATED_RR
 #endif
