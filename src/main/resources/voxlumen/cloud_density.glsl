@@ -22,22 +22,25 @@ float densityAt(vec3 p,float octaves,float cover) {
     }
     float bank=float(type==1.), tower=float(type==2.);
     float height=h*(1.+.85*bank);
-    float foot=1.-smoothstep(.0,.24,height);
-    float cap=smoothstep(.27+.17*tower,.99,height);
-    float profile=.42*foot+(.48-.11*tower)*cap;
-    vec2 xz=p.xz+vec2(.12,.05)*h;
+    vec2 xz=p.xz+vec2(.18,.073)*h;
     float region=noiseAt(vec3(mat2(.5,.25,-.25,.5)*xz,18.));
     float humid=noiseAt(vec3(mat2(1.,-.75,.75,1.)*xz,27.));
-    float weather=mix(region,humid,.29);
-    float base=1.18*(weather-.555)+.74*(cover-.5)+.07*bank-.035*tower-profile;
-    if(base<-.34 || height>=1.) return 0.;
+    // Humid pockets drive higher updrafts. Keep a shared condensation level
+    // but avoid a single ceiling cutting across the whole weather system.
+    float weather=mix(region,humid,.39);
+    float rise=smoothstep(.28,.83,.74*humid+.26*region);
+    float foot=1.-smoothstep(.04,.205,height);
+    float cap=smoothstep(.19+.13*tower+.16*rise,.81+.23*rise,height);
+    float profile=.42*foot+(.49-.09*tower)*cap;
+    float base=1.08*(weather-.563)+.74*(cover-.5)+.08*bank-.033*tower-profile;
+    if(base<-.42 || height>=1.) return 0.;
 
     // The three nearest-feature channels share one filtered lookup. A slow
     // distortion keeps the cell axes and regularly spaced rows out of the sky.
-    vec3 q=vec3(xz.x,height*(1.95-.67*tower),xz.y);
-    q+=vec3(.27*humid,1.2*weather,.24*region);
+    vec3 q=vec3(xz.x,height*(1.68-.50*tower),xz.y);
+    q+=vec3(.36*humid,.89*weather,.29*region);
     vec3 lobes=textureLod(sampler3D(volume,linearRepeat),q*.25+vec3(.1,.35,.42),0.).gba-.48;
-    float edge=base+lobes.x*.395+lobes.y*.22*clamp(octaves-1.,0.,1.);
+    float edge=base+lobes.x*.51+lobes.y*.25*clamp(octaves-1.,0.,1.);
     if(edge<-.145) return 0.;
     float skin=1.-smoothstep(.07,.28,edge);
     float detail=lobes.z*.13*clamp(octaves-2.,0.,1.);
@@ -45,8 +48,8 @@ float densityAt(vec3 p,float octaves,float cover) {
         vec3 small=textureLod(sampler3D(volume,linearRepeat),q.zxy*1.75+.21,0.).gba-.48;
         detail+=dot(small*vec3(.11,.05,.022),clamp(octaves-vec3(3,4,5),0.,1.));
     }
-    float body=smoothstep(-.035,.13,edge+detail*skin);
-    return body*smoothstep(.0,.12,height)*(1.-smoothstep(.83,1.,height));
+    float body=smoothstep(-.038,.116,edge+detail*skin);
+    return body*smoothstep(.04,.16,height)*(1.-smoothstep(.83,1.,height));
 }
 
 float lowOptical() {
@@ -63,7 +66,7 @@ float highDensity(vec3 p,float footprint) {
     float bank=noiseAt(vec3(xz,3.));
     float area=noiseAt(vec3(mat2(2,1,-1,2)*xz,51.));
     float field=mix(bank,area,.36)+scene.highCloud.z-.99+.14*veil;
-    if(field<-.34) return 0.;
+    if(field<-.14-.5*(1.12-.86*veil)) return 0.;
     // Skip unresolved bands on long grazing paths. Integer rotations retain
     // the periodic boundary, and each finer band depends only on coarser ones.
     vec3 pass=1.-smoothstep(vec3(.35),vec3(1.2),footprint*vec3(3,8,17));
@@ -71,13 +74,13 @@ float highDensity(vec3 p,float footprint) {
     if(pass.x>0.) {
         vec2 q=mat2(2,1,-1,2)*xz;
         float curl=noiseAt(vec3(mat2(2,-1,1,2)*q,31.));
-        q+=vec2(.42*area,.53*bank+.18*area+.067*curl);
-        float ridge=noiseAt(vec3(q*vec2(2,3),12.));
-        float wisps=pass.y>0.?noiseAt(vec3(q*vec2(3,8)+.32*ridge,24.)):.5;
-        float fine=pass.z>0.?noiseAt(vec3(q*vec2(5,17)+.39*wisps,44.)):.5;
+        q+=vec2(.42*area,.52*bank+.17*area+.055*curl);
+        float ridge=noiseAt(vec3(q*vec2(1,3),12.));
+        float wisps=pass.y>0.?noiseAt(vec3(q*vec2(1,8)+.32*ridge,24.)):.5;
+        float fine=pass.z>0.?noiseAt(vec3(q*vec2(2,17)+.39*wisps,44.)):.5;
         streak+=dot(vec3(.41,.37,.22)*pass,vec3(ridge,wisps,fine)-.5);
     }
-    float ice=smoothstep(-.16,.38,field+(.74-.54*veil)*(streak-.5));
+    float ice=smoothstep(-.14,.36,field+(1.12-.86*veil)*(streak-.5));
     return ice*(.45+streak)*smoothstep(.0,.34,h)*(1.-smoothstep(.54,1.,h));
 }
 float highOptical() {

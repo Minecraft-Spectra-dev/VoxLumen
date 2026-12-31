@@ -132,7 +132,8 @@ uint scatterSection(ivec3 g) {
 const ivec2 SKY_RES=ivec2(128,80);
 // Share the horizon texels between 64 elevation intervals and 15 below it.
 const float SKY_HORIZON=15.;
-const int SKY_BASE=0, CLOUD_BASE=SKY_RES.x*SKY_RES.y;
+const int SKY_BASE=0, BEAM_BASE=SKY_RES.x*SKY_RES.y;
+const int BEAM_COUNT=16, CLOUD_BASE=BEAM_BASE+BEAM_COUNT;
 
 bool atmosphereEnabled() { return (scene.effects&1u)==0u; }
 float fogDensity() { return 1.+scene.mistGain; }

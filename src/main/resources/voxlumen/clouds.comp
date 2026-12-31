@@ -2,7 +2,10 @@
 #include "common.glsl"
 #include "atmosphere.glsl"
 
-layout(set=0,binding=9,std430) writeonly buffer CloudMap { uvec2 pixels[]; } clouds;
+#define BUILD_AIR
+#include "cloud_map.glsl"
+#include "sky_lookup.glsl"
+#include "medium_light.glsl"
 layout(push_constant) uniform CloudPass { int focusBase; } cloudPass;
 
 float angularWidth(vec3 d) {
@@ -31,7 +34,7 @@ vec3 cloudFlash(vec3 point,vec3 pos,vec3 factor,float cover,float optical) {
     }
     return vec3(.83,1.05,1.85)*energy;
 }
-vec4 lowerLayer(vec3 d) {
+vec4 lowerLayer(vec3 d,vec3 dome) {
     float y=scene.cloudOrigin.z;
     float h=scene.cloudLayer.x, depth=scene.cloudLayer.y;
     float a=(h-y)/d.y,b=(h+depth-y)/d.y;
@@ -43,21 +46,8 @@ vec4 lowerLayer(vec3 d) {
     float cover=min(1,scene.cloudLayer.z+rain*.28+storm*.075);
     int steps=int(scene.cloudShape.w);
     int lightSteps=steps<16?2:steps<22?3:5;
-    float day=daylight(), dusk=twilight();
-    float moon=1-smoothstep(-.29,-.155,scene.sun.y);
-    vec3 sun=scene.sun.y>-.155?scene.sun.xyz:-scene.sun.xyz;
-    float angle=max(0,dot(d,sun));
-    vec3 ambient=mix(vec3(.0045,.0075,.017)*nightBrightness(),vec3(.54,.61,.73),day);
-    // A low sun outlines the cloud edge while the dense underside sees
-    // mostly skylight. Preserve the moon's highlights on clear nights.
-    float grazing=1.-smoothstep(.005,.37,scene.sun.y);
-    ambient*=1.-.64*dusk;
-    float rimLight=dusk*smoothstep(-.135,.0,scene.sun.y)*scene.sun.w;
-    ambient+=.033*solarBeam(.15+max(scene.sun.y,0.))*rimLight;
-    vec3 beam=vec3(1.62,1.56,1.43)*solarBeam(max(.04,scene.sun.y+.065));
-    beam=beam*smoothstep(-.035,.115,scene.sun.y)+vec3(.079,.094,.135)*(moon*nightBrightness());
-    beam*=scene.sun.w;
-    beam*=.82+.54*pow(angle,6)+2.3*pow(angle,45);
+    vec3 sun=mediumDirection();
+    MediumLight light=mediumLight(d,h+.48*depth,dome);
     vec3 factor=vec3(scene.cloudShape.x,1/depth,scene.cloudShape.x);
     vec3 entry=vec3(scene.cloudOrigin.x,(y-h)/depth,scene.cloudOrigin.y);
     vec3 dv=d*factor;
@@ -100,15 +90,15 @@ vec4 lowerLayer(vec3 d) {
             shadow+=(next-last)*densityAt(midpoint,min(3.,scene.cloudShape.y),cover);
             last=next;
         }
-        // A narrow direct lobe and a longer diffuse path give the
-        // illuminated rim a gradual transition to the shadowed interior.
+        // Successive orders illuminate progressively deeper into the bank.
         float tau=optical*shadow;
-        float sunlight=mix(.78,.96,grazing)*exp(-tau)+mix(.22,.04,grazing)*exp(-.32*tau);
-        float intercept=1-exp(-optical*density*width/depth);
-        vec3 scattering=beam*sunlight+ambient*(.24+.58*pos.y+.11*(1-density));
-        // Dense cloud bases get little light. Preserve the brighter, thinner
-        // folds of the deck even when the direct solar beam is extinguished.
-        scattering*=mix(vec3(1),vec3(.29,.35,.46)*(.58+1.6*sunlight+.7*(1.-density)),storm);
+        vec2 path=exp(-vec2(1.,.244)*tau);
+        float diffusion=exp(-.12*tau);
+        float intercept=1.-exp(-optical*density*width/depth);
+        float lit=dot(path*vec2(.69,.38),light.phase)+.145*diffusion;
+        float fill=.32+.60*pos.y+.21*diffusion+.13*(1.-density);
+        vec3 scattering=light.beam*lit+light.sky*fill;
+        scattering*=mix(1.,.49+.51*path.y,storm);
         if(scene.strikeCount>0u)
             scattering+=cloudFlash(d*((lo+hi)*.5),pos,factor,cover,optical);
         radiance+=scattering*intercept*trans;
@@ -120,7 +110,7 @@ vec4 lowerLayer(vec3 d) {
     return vec4(radiance*(1-.42*rain),1-trans)*(fade*air);
 }
 
-vec4 upperLayer(vec3 d) {
+vec4 upperLayer(vec3 d,vec3 dome) {
     float base=scene.cloudProfile.x, depth=scene.cloudProfile.y;
     float y=scene.cloudOrigin.z;
     float a=(base-y)/d.y, b=(base+depth-y)/d.y;
@@ -138,14 +128,11 @@ vec4 upperLayer(vec3 d) {
         mass+=highDensity(entry+dv*(start+dt*(float(i)+.5)),footprint);
     if(mass<=0.) return vec4(0);
     float alpha=1.-exp(-mass*highOptical()*dt/depth);
-    float sy=scene.sun.y;
-    float rim=pow(max(0.,dot(d,scene.sun.xyz)),13.);
-    vec3 light=mix(vec3(.009,.014,.028)*nightBrightness(),vec3(.58,.70,.86),daylight());
-    light+=solarBeam(max(.032,sy+.075))*vec3(1.52,1.43,1.27)*(.7+1.4*rim)
-            *smoothstep(-.16,.05,sy)*scene.sun.w;
-    light*=mix(.56,1.,scene.sun.w)*(1.-.65*scene.weather.y);
+    MediumLight light=mediumLight(d,base+.5*depth,dome);
+    vec3 ice=light.sky+light.beam*dot(light.phase,vec2(.43,.43));
+    ice*=mix(.73,1.,scene.sun.w)*(1.-.34*scene.weather.y);
     float air=atmosphereEnabled()?exp(-.24*airDensity()*start/base):1.;
-    return vec4(light,1.)*(alpha*fade*air);
+    return vec4(ice,1.)*(alpha*fade*air);
 }
 
 vec3 blockLight(vec3 p,BlockBank bank,float depth,vec3 d,float distance) {
@@ -262,10 +249,11 @@ void main() {
         }
     } else {
         vec3 d=cloudDirection(uv,down);
-        c=lowerLayer(d);
+        vec3 dome=diffuseDome();
+        c=lowerLayer(d,dome);
         if(scene.highCloud.w>0.) {
             // A zoom view can span both hemispheres. Composite in ray order.
-            vec4 high=upperLayer(d);
+            vec4 high=upperLayer(d,dome);
             vec4 visible=d.y>0. ? c+high*(1.-c.a) : high+c*(1.-high.a);
             if(cloudPass.focusBase==0) {
                 // Only the world map casts shadows. A high cloud behind

@@ -7,7 +7,8 @@ final class Volumetrics {
     private Volumetrics() {}
     static final int AIR=Frame.VOLUME_OFFSET, LIGHT=AIR+16, GRID=LIGHT+16;
     static final int SKY_WIDTH=128, SKY_HEIGHT=80;
-    static final int SKY_PIXELS=SKY_WIDTH*SKY_HEIGHT;
+    // The height-dependent direct beam follows the sky view table in binding 9.
+    static final int SKY_PIXELS=SKY_WIDTH*SKY_HEIGHT+16;
 
     static void write(ByteBuffer out,Config.Volumes v) {
         float gain=v.enabled()?.01f:0;

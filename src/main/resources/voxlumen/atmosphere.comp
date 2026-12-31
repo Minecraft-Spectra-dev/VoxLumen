@@ -25,9 +25,10 @@ float exitDistance(float h,float proj){
     return sqrt(proj*proj+c)-proj;
 }
 vec3 incident(float h,float proj){
-    // A negative projection places the tangent point ahead of the sample.
-    float tangent=h*(2.*EARTH+h)-min(proj,0.)*min(proj,0.);
-    if(tangent<0.)return vec3(0.);
+    // The limb drops below horizontal with altitude. The solar disc spans
+    // 0.53 degrees, including when the observer is close to sea level.
+    float limb=(proj+sqrt(max(0.,h*(2.*EARTH+h))))/(EARTH+h);
+    if(limb<=-.00465)return vec3(0.);
     float distance=exitDistance(h,proj);
     vec3 column=vec3(0.);
     float a=0.;
@@ -38,7 +39,7 @@ vec3 incident(float h,float proj){
         column+=airAt(max(alt,0.))*(b-a);
         a=b;
     }
-    return exp(-opacity(scaledColumn(column)))*smoothstep(0.,2.*EARTH*.85,tangent);
+    return exp(-opacity(scaledColumn(column)))*smoothstep(-.00465,.00465,limb);
 }
 vec3 scatter(float y,float mu,float sunY){
     if(sunY<-.32)return vec3(0.);
@@ -98,7 +99,10 @@ vec3 skyColor(float y,float mu,float sy,float haze) {
     // All angular work stays in the sky table, shared by every ray.
     float sunset=smoothstep(.005,.10,sy)*(1.-smoothstep(.25,.52,sy));
     vec3 response=mix(vec3(6.25,5.86,7.75),vec3(6.68,6.19,8.45),day*haze);
-    vec3 sky=scatter(y,mu,sy)*response;
+    // Long grazing paths lose part of the in-scattered light to absorption
+    // in the dense boundary layer. Its vertical optical depth is small.
+    float boundary=.012*airDensity()/(.085+y);
+    vec3 sky=scatter(y,mu,sy)*response*exp(-boundary);
     // As Earth's shadow climbs, the remaining illuminated layer subtends
     // a steadily thinner arc. Keep the aureole near the horizon.
     float shadow=smoothstep(.015,.15,-sy);
@@ -143,7 +147,17 @@ void main(){
     float mu=sy*y+sqrt(max(0.,(1.-sy*sy)*(1.-y*y)))*azimuth;
     float haze=exp2(-5.1*y);
     float ground=smoothstep(0.,.65,down);
-    vec3 sky=skyColor(y,mu,sy,haze)*(1.-.30*ground);
+    vec3 sky=skyColor(y,mu,sy,haze)*(1.-.49*ground);
     haze*=1.-.42*ground;
     skyMap.pixels[SKY_BASE+p.y*SKY_RES.x+p.x]=uvec2(packHalf2x16(sky.rg),packHalf2x16(vec2(sky.b,haze)));
+    // A denser spacing near sea level resolves the aerosol scale height.
+    // The same curved optical path serves suspended droplets and ice crystals.
+    if(p.y==0 && p.x<BEAM_COUNT) {
+        float z=4.*float(p.x)/float(BEAM_COUNT-1);
+        float h=.02+z*z;
+        float elevation=sy+.009*(1.-smoothstep(0.,.13,abs(sy)));
+        vec3 beam=atmosphereEnabled() ? incident(h,(EARTH+h)*elevation)
+                                     : solarBeam(elevation)*smoothstep(-.04,.08,sy);
+        skyMap.pixels[BEAM_BASE+p.x]=uvec2(packHalf2x16(beam.rg),packHalf2x16(vec2(beam.b,0.)));
+    }
 }

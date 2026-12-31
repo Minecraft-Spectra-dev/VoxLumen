@@ -26,7 +26,7 @@ void pathFog(vec3 origin,vec3 d,float travel,float distance,float sky,inout vec3
     float opacity=1.-trans;
     if(opacity>0.) {
         float local=max(0.,opacity-aerial);
-        vec3 light=local*fogColor(d,shade/max(local,1e-6));
+        vec3 light=local*fogColor(fogLight(d),shade/max(local,1e-6));
         if(aerial>0.)light+=aerial*skyRadiance(d);
         direct+=weight*outside*light;
         weight*=1.-opacity*outside;

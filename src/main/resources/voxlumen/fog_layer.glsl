@@ -38,17 +38,15 @@ float fogAbsorption() {
     return strength*sigma*(1.+scene.weather.x*.26+scene.weather.y*.34);
 }
 
-vec3 fogColor(vec3 d,float shade) {
-    float sunY=scene.sun.y,day=daylight(),dusk=twilight();
-    float mu=clamp(dot(scene.sun.xyz,d),-1.,1.);
-    float front=pow(max(mu,0.),6.);
-    float clear=scene.sun.w*(1.-.65*scene.weather.y);
-    vec3 night=vec3(.006,.010,.020)*nightBrightness();
-    vec3 ambient=mix(night,vec3(.39,.51,.68),day)*mix(.52,1.,clear);
-    vec3 light=mix(vec3(.012,.018,.031)*nightBrightness(),vec3(1.12,1.09,.99),day);
-    light*=mix(vec3(1.),vec3(1.45,.56,.20),dusk);
-    float sun=clear*shade*(.32+.50*smoothstep(-.06,.54,sunY)+.52*front);
-    vec3 c=ambient*(.62+.38*shade)+light*sun;
-    c+=dusk*clear*vec3(.31,.085,.012)*(.24+.76*front)*(.34+shade);
-    return skyChroma(c);
+MediumLight fogLight(vec3 d) {
+    return mediumLight(d,scene.fogLayer.x+.55*scene.fogLayer.y,diffuseDome());
+}
+vec3 fogColor(MediumLight light,float shade) {
+    // Repeated scattering in a deep bank returns part of the incident
+    // flux as diffuse light, losing the forward peak of the first event.
+    float column=scene.fogLayer.y*fogAbsorption();
+    float albedo=column/(column+2.);
+    float diffuse=albedo*(.26+.39*sqrt(max(0.,mediumDirection().y)));
+    vec2 lobes=vec2(.20*shade,.23*sqrt(shade));
+    return light.sky*(.79+.28*shade)+light.beam*(dot(lobes,light.phase)+diffuse*(1.-.55*shade));
 }

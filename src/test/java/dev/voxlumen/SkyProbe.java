@@ -9,10 +9,11 @@ final class SkyProbe {
     private enum Shot {
         CLEAR, THIN, DENSE, SIMPLE, MONO, NO_HALO, BANKS, THICK_FOG, SEA,
         SHELTERED, NO_FOG, NO_COVER, BELOW_LAYER, ABOVE_LAYER,
-        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON, AFTERGLOW
+        SUNLIT, MOONLIT, DARK, BRIGHT_NIGHT, NOON, BARE_NOON, AFTERGLOW,
+        DUSK_SEA, NIGHT_SEA
     }
     static final int FRAMES=Shot.values().length;
-    private static int clearUpper,clearRing,clearOuter,clearHorizon,bankFog,day,night,nightSky;
+    private static int clearUpper,clearRing,clearOuter,clearHorizon,bankFog,day,night,nightSky,daySea;
 
     static int mesh(Frame frame,int index) {
         Shot shot=Shot.values()[index];
@@ -24,7 +25,7 @@ final class SkyProbe {
         p.setProperty("atmosphere","true");
         switch(shot) {
             case BANKS, THICK_FOG, NO_FOG, NO_COVER, BELOW_LAYER, ABOVE_LAYER -> p.setProperty("fogMode","1");
-            case SEA, SHELTERED -> p.setProperty("fogMode","2");
+            case SEA, SHELTERED, DUSK_SEA, NIGHT_SEA -> p.setProperty("fogMode","2");
         }
         p.setProperty("fogCoverage","100");
         p.setProperty("fogHeight","60");
@@ -44,7 +45,7 @@ final class SkyProbe {
             case BELOW_LAYER -> p.setProperty("fogHeight","90");
             case ABOVE_LAYER -> p.setProperty("fogHeight","0");
             case THICK_FOG -> p.setProperty("fogDensity","200");
-            case DARK -> p.setProperty("nightBrightness","0");
+            case DARK, NIGHT_SEA -> p.setProperty("nightBrightness","0");
             case BRIGHT_NIGHT -> p.setProperty("nightBrightness","200");
         }
         if(shot==Shot.NOON || shot==Shot.BARE_NOON)p.setProperty("toneMap","REINHARD");
@@ -57,9 +58,9 @@ final class SkyProbe {
         float z=-1f/(float)Math.sqrt(1+.45*.45);
         float y=-.45f*z;
         switch(shot) {
-            case AFTERGLOW -> { y=-.137f; z=-(float)Math.sqrt(1-y*y); }
+            case AFTERGLOW, DUSK_SEA -> { y=-.137f; z=-(float)Math.sqrt(1-y*y); }
             case SUNLIT -> { y=.6f; z=.8f; }
-            case MOONLIT, DARK, BRIGHT_NIGHT -> { y=-.6f; z=-.8f; }
+            case MOONLIT, DARK, BRIGHT_NIGHT, NIGHT_SEA -> { y=-.6f; z=-.8f; }
             case NOON, BARE_NOON -> {
                 // Look straight up at a focal length of 4000 pixels. A
                 // 0.53 degree disc spans 37 pixels at this magnification.
@@ -84,6 +85,13 @@ final class SkyProbe {
                     .putFloat(0).putFloat(0).putInt(0xff000000).putInt(side==0?240<<12:0);
         for(int i=0;i<4;i++) vertices.putFloat(i==0||i==3?-1:1).putFloat(i<2?-2.8f:-1.25f).putFloat(-6)
                 .putFloat(0).putFloat(0).putInt(-1).putInt(0);
+        if(shot==Shot.SEA) {
+            // A short path across the horizon must not inherit the far
+            // exit plane's rapidly changing depth spacing.
+            for(int i=0;i<4;i++)vertices.putFloat(i==0||i==3?2:5).putFloat(i<2?-1:1).putFloat(-7)
+                    .putFloat(0).putFloat(0).putInt(0xff000000).putInt(240<<12);
+            return 4;
+        }
         return 3;
     }
 
@@ -150,8 +158,24 @@ final class SkyProbe {
             case THICK_FOG -> {
                 check(fog>bankFog+12,"Higher density did not increase extinction");
             }
-            case SEA -> check(fog>bankFog+12 && Math.abs(fog-green(horizon))<22,
-                    "Sea of clouds did not obscure distant cards");
+            case SEA -> {
+                check(fog>bankFog+12 && Math.abs(fog-green(horizon))<22,
+                        "Sea of clouds did not obscure distant cards");
+                double peak=0;
+                for(int y=H/2-12;y<=H/2+12;y++) {
+                    int curvature=0;
+                    for(int x=W/2+160;x<W/2+200;x++) {
+                        int i=y*W+x;
+                        curvature+=2*green(data[i])-green(data[i-4*W])-green(data[i+4*W]);
+                    }
+                    peak=Math.max(peak,Math.abs(curvature)/80.);
+                }
+                System.out.printf("Near fog | peak row deviation %.3f%n",peak);
+                check(peak<3 && green(data[H/2*W+W/2+180])>4,"Missing or banded foreground fog");
+                daySea=fog;
+            }
+            case DUSK_SEA -> check(fog>0 && fog<daySea/2,"Fog missed diffuse twilight or retained direct sunlight");
+            case NIGHT_SEA -> check(fog<3,"Fog remained luminous with night light off");
             case NO_FOG, NO_COVER -> check(fog<3 && upper==clearUpper && horizon==clearHorizon,
                     "An empty layer altered the terrain or sky");
             case BELOW_LAYER -> check(fog<3 && upper!=clearUpper,"Fog below its configured base or missing overhead");

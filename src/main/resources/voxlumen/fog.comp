@@ -6,6 +6,7 @@
 #define BUILD_AIR
 #include "cloud_map.glsl"
 #include "sky_lookup.glsl"
+#include "medium_light.glsl"
 #include "fog_layer.glsl"
 
 // Store integrated radiance and transmittance, starting at the actual
@@ -22,10 +23,10 @@ void main() {
     float width=span.y-span.x;
     uint slices=scene.fogGrid.z;
     float sigma=fogAbsorption();
-    vec3 l=scene.sun.y>=0.?scene.sun.xyz:-scene.sun.xyz;
+    vec3 l=mediumDirection();
     float up=scene.fogLayer.y/max(.28,abs(l.y));
     float attenuation=min(6.,up*sigma+1.2);
-    vec3 dim=fogColor(d,0.),bright=fogColor(d,1.);
+    MediumLight light=fogLight(d);
     vec3 aerial=span.y>384. && width>0.?skyRadiance(d):vec3(0.);
     vec4 sum=vec4(0.,0.,0.,1.);
     // The march is independent of the logarithmic storage planes. At a
@@ -62,7 +63,7 @@ void main() {
             float sunDepth;
             float occupied=fogBody(p+l*(up*.16),footprint,sunDepth);
             float shade=exp(-(.64*depth+.22*occupied+.58*sunDepth)*attenuation);
-            source=mix(mix(dim,bright,shade),aerial,smoothstep(384.,1740.,t));
+            source=mix(fogColor(light,shade),aerial,smoothstep(384.,1740.,t));
             float opacity=1.-exp(-sigmaT*(cursor-last));
             sum.rgb+=sum.a*opacity*source;
             sum.a*=1.-opacity;
