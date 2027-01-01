@@ -131,23 +131,13 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
            .putFloat(g.shadows() * .01f).putFloat(g.highlights() * .01f);
     }
 
-    // Keep the 33/67 ray budgets in sync with shadowBudget() and openDiffuseRr().
+    // Open-sky RR also supports a point sun. Keep the upper limit for its low-radius specialization.
     static final float LOW_SUN_RADIUS = .018f;
-    private static float footprint(int width, float standard, float low, float medium, float high) {
-        if (width <= 4) return standard * (width * .25f);
-        if (width < 33) return standard + (low - standard) * ((width - 4) / 29f);
-        if (width < 67) return low + (medium - low) * ((width - 33) / 34f);
-        if (width < 100) return medium + (high - medium) * ((width - 67) / 33f);
-        return high;
-    }
 
-    static void writeShadows(ByteBuffer out, int width, int smoothing) {
-        // Match the solar angular radius at 4%. Keep area samples on the
-        // emitter and point disks inside the shadow index padding.
-        out.putFloat(footprint(width, .00465f, LOW_SUN_RADIUS, .039f, .064f))
-           .putFloat(footprint(width, .20f, .52f, .82f, .998f))
-           .putFloat(footprint(width, .021f, .042f, .105f, .15f))
-           .putFloat(smoothing * .01f);
+    static void writeShadows(ByteBuffer out, int blur) {
+        // Keep the sun as a directional point source. Local emitter spread and
+        // radius stay at the bundled footprint while PCF handles visible blur.
+        out.putFloat(0f).putFloat(.20f).putFloat(.021f).putFloat(blur * .01f);
     }
 
     // Reduce in double precision so sub-block detail survives at the world border.
@@ -157,7 +147,7 @@ record View(Vec3 eye, Vector3f right, Vector3f up, Vector3f forward, float tanX,
 
     static void writeAtmosphere(ByteBuffer out, Vec3 eye, double seconds, Config cfg, boolean sky, boolean end) {
         writeGrading(out, cfg.grading());
-        writeShadows(out, cfg.shadowWidth(), cfg.sunShadowSmoothing());
+        writeShadows(out, cfg.shadowBlurStrength());
         // Scene fills this span after it knows which liquid surfaces are resident.
         for (int i = 0; i < Frame.WATER_BYTES; i += 8) out.putLong(0);
         writeEffects(out, cfg);

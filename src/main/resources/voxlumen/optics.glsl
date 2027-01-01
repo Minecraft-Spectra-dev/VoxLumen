@@ -54,7 +54,7 @@ vec4 lightTap(ivec2 p,float top,float t,vec2 q,vec3 plane) {
 vec4 sunAccess(vec2 local,float top,float t,vec3 plane) {
     vec2 q=local*LIGHT_SUB-.5;
     ivec2 a=ivec2(floor(q));vec2 f=fract(q);
-    f=mix(smoothstep(vec2(.4),vec2(.6),f),f,scene.shadow.w);
+    f=mix(smoothstep(vec2(.4),vec2(.6),f),f,clamp(scene.shadow.w,0.,1.));
     return mix(mix(lightTap(a,top,t,q,plane),lightTap(a+ivec2(1,0),top,t,q,plane),f.x),
                mix(lightTap(a+ivec2(0,1),top,t,q,plane),lightTap(a+1,top,t,q,plane),f.x),f.y);
 }

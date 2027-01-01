@@ -111,7 +111,7 @@ final class ShoreProbe {
         // Preserve the wide-shadow rain pair. Narrow shadows keep the
         // direct light in the two-sample diffuse pass.
         if(f>=OPEN)view.putInt(Frame.FLAGS_OFFSET,(view.getInt(Frame.FLAGS_OFFSET)&~0x7ff)|2|(2<<8));
-        View.writeShadows(view.position(Frame.SHADOW_OFFSET),f>=OPEN?4:67,100);
+        View.writeShadows(view.position(Frame.SHADOW_OFFSET),100);
         view.position(Frame.HEADER);
         boolean changed=water.map.begin(eye.x,eye.y,eye.z);
         if(changed)WaterChecks.patch(water.map,false,false);

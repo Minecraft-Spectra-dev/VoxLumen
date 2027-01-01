@@ -210,6 +210,9 @@ public final class ArchiveVerifier {
             List<String> defaults = Arrays.asList(new String(defaultsRaw, StandardCharsets.UTF_8).split("\\R"));
             Set<String> defaultSet = new HashSet<>(defaults);
             require(defaultSet.contains("leafCulling=false"), "Leaf culling must default to off");
+            require(defaultSet.contains("shadowBlurStrength=100")
+                    && !defaultSet.contains("shadowWidth=4") && !defaultSet.contains("sunShadowSmoothing=100"),
+                    "Unexpected legacy shadow defaults");
             require(defaultSet.contains("restirGI=false"), "Spatial ReSTIR GI must be opt-in");
             require(defaultSet.containsAll(Set.of("rtao=true","aoStrength=70","aoRadius=100")), "Missing RTAO defaults");
             require(defaultSet.containsAll(Set.of("depthOfField=false", "autoFocus=true", "focusDistance=6",
@@ -223,7 +226,7 @@ public final class ArchiveVerifier {
                     "dlssPreset=AUTO","rrPreset=AUTO","fsrVersion=AUTO",
                     "frameGenMultiplier=2","reflex=OFF",
                     "denoise=2","samples=2","bounces=2","specularBounces=3","diagnostics=false","stageDebug=false",
-                    "shadowWidth=4","subsurfaceScattering=100","celestialTilt=9","progressive=false","offlineSamples=1024",
+                    "shadowBlurStrength=100","subsurfaceScattering=100","celestialTilt=9","progressive=false","offlineSamples=1024",
                     "toneMap=REINHARD","autoExposure=CENTER_WEIGHTED","exposureTenths=0",
                     "contrast=103","saturation=94")), "Missing saved render and grading defaults");
             require(defaultSet.contains("rainPuddles=true") && defaultSet.contains("puddleDistance=32"),
@@ -284,11 +287,13 @@ public final class ArchiveVerifier {
                     }
                 }
             }
+            require(properties.contains("shadowBlurStrength") && !properties.contains("shadowWidth")
+                    && !properties.contains("sunShadowSmoothing"), "Unexpected shadow controls in Hyperion menu");
             var expectedProperties = new HashSet<String>();
             for (String line : defaults) {
                 if (!line.isBlank() && !line.startsWith("#")) expectedProperties.add(line.split("=", 2)[0]);
             }
-            require(properties.size() == 120 && !properties.contains("radius") && properties.equals(expectedProperties),
+            require(properties.size() == 119 && !properties.contains("radius") && properties.equals(expectedProperties),
                     "Incomplete Hyperion options");
             require(defaultSet.containsAll(Set.of("fogMode=1","fogDensity=100","fogCoverage=46","fogHeight=58",
                     "fogThickness=36","fogSize=80","fogSpeed=100")), "Missing fog bank defaults");

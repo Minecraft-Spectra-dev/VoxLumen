@@ -32,7 +32,7 @@ final class GlassProbe {
                 .putInt(Frame.FLAGS_OFFSET,(1<<8)|(lamp?1<<16:0))
                 .putFloat(13*16,Config.ToneMap.LINEAR.ordinal())
                 .putFloat(Frame.EFFECTS+44,shot==Shot.OFF?-1:0);
-        View.writeShadows(s.duplicate().order(s.order()).position(Frame.SHADOW_OFFSET),soft?100:0,soft?100:0);
+        View.writeShadows(s.duplicate().order(s.order()).position(Frame.SHADOW_OFFSET),soft?100:0);
         var b=frame.dynamicUpload.mapped.clear();
         wall(b,-4,-5,shot==Shot.SPLIT_VIEW?0xff000000:0xff969696,0);
         if(shot==Shot.SPLIT_VIEW) {

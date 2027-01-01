@@ -37,7 +37,7 @@ final class AoProbe {
         var cfg=Config.parse(p);
         var b=frame.sceneUpload.mapped;
         View.writeEffects(b.duplicate().order(b.order()).position(Frame.EFFECTS),cfg);
-        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),66,100);
+        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),100);
         float step=7.2f/W, x=moving?(t-PERIOD+1)*step:0;
         b.putFloat(96,moving?step:0).putFloat(108,t==0?0:1).putFloat(124,0).putFloat(140,1)
                 .putInt(160,t).putInt(Frame.PATH_DEPTH_OFFSET,cfg.bounces()).putInt(Frame.FLAGS_OFFSET,View.flags(cfg));

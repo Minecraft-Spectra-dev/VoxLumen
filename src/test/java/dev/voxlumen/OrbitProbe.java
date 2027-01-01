@@ -40,7 +40,7 @@ final class OrbitProbe {
         };
         var props=ProbeSettings.baseline();
         props.setProperty("cloudSpeed","0");
-        props.setProperty("shadowWidth","0");
+        props.setProperty("shadowBlurStrength","0");
         if(shot==Shot.NO_CLOUDS || shot==Shot.CLEAR_END) props.setProperty("volumetricClouds","false");
         var scene=frame.sceneUpload.mapped;
         scene.putFloat(108,0).putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,1<<8);

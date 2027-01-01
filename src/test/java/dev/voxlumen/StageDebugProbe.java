@@ -56,14 +56,14 @@ final class StageDebugProbe {
             p.setProperty("causticStrength", "90");
             if (shot == Shot.STILL) {
                 p.setProperty("rtao", "false");
-                p.setProperty("sunShadowSmoothing", "0");
+                p.setProperty("shadowBlurStrength", "0");
             }
         }
         var cfg = Config.parse(p);
         image.debugChinese = f != 0 && shot != Shot.BYPASS;
         var b = frame.sceneUpload.mapped;
         View.writeEffects(b.duplicate().order(b.order()).position(Frame.EFFECTS), cfg);
-        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET), 50, shot == Shot.BYPASS ? 0 : 100);
+        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET), shot == Shot.BYPASS ? 0 : 100);
         b.putFloat(108, f == 0 || sunEdge(image, f - 1) || shot != shot(f - 1) ? 0 : 1)
                 .putInt(Frame.PATH_DEPTH_OFFSET, cfg.bounces()).putInt(Frame.FLAGS_OFFSET, View.flags(cfg));
         if (sun) {
@@ -71,8 +71,7 @@ final class StageDebugProbe {
             // exercises the whole interleaved disk and its matched filter.
             b.putFloat(108, 0).putFloat(112, .6f).putFloat(116, .35f).putFloat(120, .8f)
                     .putInt(160, 0).putLong(176, 0).putLong(184, 0);
-            View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),
-                    f < 21 ? 0 : 100, (f & 1) == 0 ? 100 : 0);
+            View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET), (f & 1) == 0 ? 100 : 0);
             var out = frame.dynamicUpload.mapped.clear();
             wall(out, -3, 0xff808080, 0);
             quad(out, -1, 0, 1.5f,-4,-1, 6,-4,-1, 6,4,-1, 1.5f,4,-1);

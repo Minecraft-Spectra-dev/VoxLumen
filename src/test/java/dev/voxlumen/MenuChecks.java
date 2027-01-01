@@ -467,7 +467,7 @@ public final class MenuChecks {
             }
             pageProperties.add(widgets.keySet().stream().skip(start).toList());
         }
-        require(widgets.size() == 120 && new HashSet<>(widgets.values()).size() == 118
+        require(widgets.size() == 119 && new HashSet<>(widgets.values()).size() == 117
                 && widgets.keySet().equals(defaultProps.stringPropertyNames()), "Every setting has a native control");
         widgets.forEach((key, widget) -> require(widget.tooltip == null, "Unexpected setting tooltip on " + key));
         var material = (CycleButton)widgets.get("materialMode");
@@ -505,7 +505,7 @@ public final class MenuChecks {
             require(pageProperties.get(i).equals(actual), "Hyperion order on " + id + ": " + actual);
             checkSchemaPage(menu, widgets, bound);
         }
-        require(bound.size() == 120 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
+        require(bound.size() == 119 && widgets.isEmpty() && !bound.contains("radius"), "Every setting bound once");
 
         String prevLibDir = System.getProperty("voxlumen.libDir");
         Path tempLibDir = Files.createTempDirectory("vlmenu-libs");
@@ -643,7 +643,7 @@ public final class MenuChecks {
                 root.addOptions(); root.addFooter();
                 require(root.list.controls.size() == PAGES.size() && root.layout.footer.buttons.size() == 3, "two-level menu root");
                 var original = saved;
-                int[] expectedCounts = {6, 14, 11, 10, 9, 10, 10, 7, 13, 6, 14, 8};
+                int[] expectedCounts = {6, 14, 10, 10, 9, 10, 10, 7, 13, 6, 14, 8};
                 for (int page = 0; page < PAGES.size(); page++) {
                     var child = page(root, page);
                     require(child.list.controls.size() == expectedCounts[page] && child.layout.footer.buttons.size() == 1,
@@ -677,8 +677,7 @@ public final class MenuChecks {
                     require(saved.frameGenMultiplier()!=original.frameGenMultiplier(), "DLSS multiplier changed");
                 require(saved.handLighting() != original.handLighting() && saved.firstPersonPlayer() != original.firstPersonPlayer()
                         && saved.stainedGlassTexture() != original.stainedGlassTexture(), "toggles");
-                require(saved.shadowWidth() == 20 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadows");
-                require(saved.sunShadowSmoothing() == 20 * i, "PCF slider");
+                require(saved.shadowBlurStrength() == 40 * i && saved.celestialTilt() == 32 * i - 80, "orbit and shadow blur");
                 require(saved.effects().rtao()!=original.effects().rtao() && saved.effects().aoStrength()==20*i
                         && saved.effects().aoRadius()==25+45*i, "Ambient occlusion controls");
                 require(saved.effects().subsurfaceScattering()==40*i, "Subsurface scattering strength");
@@ -761,11 +760,10 @@ public final class MenuChecks {
                         && materials.get(2) instanceof CycleButton relief && relief.value.equals(saved.parallaxMode())
                         && relief.active == saved.labPbr() && materials.get(3).active == saved.labPbr()
                         && materials.get(3).text.endsWith(saved.parallaxDepth()+"%"), "Reopen material settings");
-                require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowWidth() + "%"), "reopen width");
-                require(lighting.get(1) instanceof AbstractSliderButton && lighting.get(1).text.endsWith(saved.sunShadowSmoothing() + "%"), "reopen PCF");
-                require(((CycleButton)lighting.get(3)).value.equals(saved.effects().rtao())
-                        && lighting.get(4).text.endsWith(saved.effects().aoStrength()+"%")
-                        && lighting.get(5).text.endsWith(saved.effects().aoRadius()+" cm"), "Reopen RTAO");
+                require(lighting.get(0) instanceof AbstractSliderButton && lighting.get(0).text.endsWith(saved.shadowBlurStrength() + "%"), "reopen shadow blur");
+                require(((CycleButton)lighting.get(2)).value.equals(saved.effects().rtao())
+                        && lighting.get(3).text.endsWith(saved.effects().aoStrength()+"%")
+                        && lighting.get(4).text.endsWith(saved.effects().aoRadius()+" cm"), "Reopen RTAO");
                 var fogControls = page(second, "fogBanks").list.controls;
                 require(fogControls.get(0) instanceof CycleButton mode && mode.value.equals(fog.fogMode())
                         && fogControls.get(3).text.endsWith("  "+fog.fogHeight()), "Reopen fog layer");
@@ -806,8 +804,7 @@ public final class MenuChecks {
                         c.name.translationKey().equals("voxlumen.leafCulling") && Boolean.FALSE.equals(c.value)), "Reset leaf culling");
                 var defaultLight = page(second, "shadows").list.controls;
                 var defaultSky = page(second, "sky").list.controls;
-                require(((AbstractSliderButton) defaultLight.get(0)).value == .04, "reset width");
-                require(((AbstractSliderButton) defaultLight.get(1)).value == 1, "reset PCF");
+                require(((AbstractSliderButton) defaultLight.get(0)).value == .5, "reset shadow blur");
                 require(((CycleButton)page(second, "fogBanks").list.controls.get(0)).value.equals(1), "Reset fog mode");
                 require(((AbstractSliderButton) defaultSky.get(2)).value == 89.0/160.0, "reset tilt");
                 require(((CycleButton) defaultSky.get(6)).value.equals(true)
@@ -1105,6 +1102,13 @@ public final class MenuChecks {
         expected.load(new java.io.StringReader(sample));
         require("1".equals(expected.remove("voxlumen.presetVersion")) && expected.size() == 95, "Frozen v1 settings");
         var loaded = PresetFormat.decode(sample, Config.defaults());
+        expected.remove("shadowWidth");
+        expected.remove("sunShadowSmoothing");
+        expected.setProperty("shadowBlurStrength", "60");
+        require(loaded.shadowBlurStrength() == 60 &&
+                PresetFormat.decode("voxlumen.presetVersion=1\nshadowWidth=76\nsunShadowSmoothing=100\n", loaded)
+                        .shadowBlurStrength() == 175,
+                "Legacy shadow settings migrate before preset merge");
         var gi = PresetFormat.decode("voxlumen.presetVersion=1\nrestirGI=true\n", loaded);
         require(!loaded.effects().restirGI() && gi.effects().restirGI()
                 && PresetFormat.decode(sample, gi).effects().restirGI()

@@ -30,7 +30,7 @@ final class CaveProbe {
         if(upward)data.putFloat(20,0).putFloat(24,1).putFloat(36,1).putFloat(40,0);
         if(shot==Shot.SPECTATOR_SKY || shot==Shot.SPECTATOR_WALL)
             data.putInt(Frame.EFFECTS,data.getInt(Frame.EFFECTS)|Frame.SPECTATOR);
-        View.writeShadows(data.duplicate().order(data.order()).position(Frame.SHADOW_OFFSET),0,0);
+        View.writeShadows(data.duplicate().order(data.order()).position(Frame.SHADOW_OFFSET),0);
         if(shaft)Volumetrics.write(data.duplicate().order(data.order()).position(Frame.VOLUME_OFFSET),
                 new Config.Volumes(true,0,64,100,55,100,100,0,0,0,0));
         var dst=frame.dynamicUpload.mapped.clear();

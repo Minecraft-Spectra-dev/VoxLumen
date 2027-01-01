@@ -34,7 +34,7 @@ final class DirectProbe {
         for(int offset:new int[]{0,48})view.putFloat(offset+12,.15f).putFloat(offset+28,.084375f);
         view.putFloat(96,0).putFloat(108,t==3?1:0).putFloat(124,0).putLong(128,0).putLong(136,0);
         view.putInt(160,t).putInt(Frame.FLAGS_OFFSET,2|256);
-        View.writeShadows(view.duplicate().order(view.order()).position(Frame.SHADOW_OFFSET),67,100);
+        View.writeShadows(view.duplicate().order(view.order()).position(Frame.SHADOW_OFFSET),100);
         var dst=frame.dynamicUpload.mapped.clear();
         quad(dst,-6,6,-4,4,-32,0xffa0a0a0,0);
 
@@ -89,7 +89,7 @@ final class DirectProbe {
         b.putFloat(96,t>=PAN && t<REVEAL?.016f:0).putFloat(108,t==0?0:1).putFloat(124,0).putFloat(140,0);
         for(int i=128;i<140;i+=4) b.putFloat(i,0);
         b.putInt(160,t).putInt(168,(nrd?3:2)|256|(mode==0 || nrd?0:NativeTiles.TRACK));
-        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),67,100);
+        View.writeShadows(b.duplicate().order(b.order()).position(Frame.SHADOW_OFFSET),100);
         var dst=frame.dynamicUpload.mapped.clear();
         quad(dst,-6-x,6-x,-4,4,-4,0xffa0a0a0,0);
         float shift=t<REVEAL?0:2;

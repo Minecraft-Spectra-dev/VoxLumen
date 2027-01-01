@@ -11,7 +11,7 @@ final class ProbeSettings {
         p.setProperty("samples","1");
         p.setProperty("frameGen","OFF");
         p.setProperty("reflex","ON");
-        p.setProperty("shadowWidth","67");
+        p.setProperty("shadowBlurStrength","100");
         p.setProperty("celestialTilt","0");
         p.setProperty("volumetricFire","true");
         p.setProperty("enhancedLava","true");

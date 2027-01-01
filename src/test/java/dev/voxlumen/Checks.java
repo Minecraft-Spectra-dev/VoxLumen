@@ -276,11 +276,13 @@ public final class Checks {
                 !Kernels.opticalRr(true,true,0) && !Kernels.opticalRr(true,false,DistantTerrain.ENABLED) &&
                 !Kernels.opticalRr(true,false,DistantTerrain.RAY_MESH),"RR optical pipeline exclusions");
         int open=View.RR_MODE_BIT|2|(2<<8);
+        view.putFloat(Frame.SHADOW_OFFSET,0);
+        check(Kernels.openDiffuseRr(view,open,true),"Point sun must keep the low-radius RR path");
         view.putFloat(Frame.SHADOW_OFFSET,View.LOW_SUN_RADIUS);
         check(Kernels.openDiffuseRr(view,open,true) && !Kernels.openDiffuseRr(view,open,false)
                 && !Kernels.openDiffuseRr(view,rr,true) && !Kernels.openDiffuseRr(view,open^3,true)
                 && !Kernels.openDiffuseRr(view,open+512,true),"Only specialize exact two-sample RR settings");
-        for(int[] change:new int[][]{{Frame.SHADOW_OFFSET,0},{Frame.SHADOW_OFFSET,Float.floatToIntBits(Math.nextUp(View.LOW_SUN_RADIUS))},
+        for(int[] change:new int[][]{{Frame.SHADOW_OFFSET,Float.floatToIntBits(Math.nextUp(View.LOW_SUN_RADIUS))},
                 {Frame.HEIGHTS+12,1},{SkyOcclusion.INDEX,Float.floatToIntBits(1)},
                 {Frame.EFFECTS,DistantTerrain.ENABLED},{Frame.EFFECTS,DistantTerrain.RAY_MESH},
                 {Frame.ORBIT+12,Float.floatToIntBits(1)}}) {
@@ -1068,7 +1070,7 @@ public final class Checks {
         p.setProperty("specularBounces", "0");
         check(Config.parse(p).specularBounces() == 1, "Single reflection lower bound");
         var cfg = Config.parse(new Properties());
-        check(cfg.celestialTilt() == 9 && cfg.shadowWidth() == 4 && cfg.sunShadowSmoothing() == 100
+        check(cfg.celestialTilt() == 9 && cfg.shadowBlurStrength() == 100
                 && cfg.handLighting() && cfg.firstPersonPlayer() && !cfg.stainedGlassTexture(), "Lighting defaults");
         check(!cfg.leafCulling(),"Leaf culling must be opt-in for existing worlds");
         var aoView=ByteBuffer.allocate(Frame.EFFECT_BYTES);
@@ -1115,29 +1117,26 @@ public final class Checks {
             legacy.setProperty("shadowBlur", Integer.toString(i));
             legacy.setProperty("pcfShadows", Boolean.toString(enabled));
             var migrated = Config.parse(legacy);
-            check(migrated.shadowWidth() == new int[]{0, 33, 67, 100}[i] &&
-                    migrated.sunShadowSmoothing() == (enabled && i > 0 ? 100 : 0), "Legacy shadows " + i + " " + enabled);
-            check(!migrated.properties().containsKey("shadowBlur") && !migrated.properties().containsKey("pcfShadows"),
+            check(migrated.shadowBlurStrength() == (enabled && i > 0 ? 100 : 0), "Legacy shadows " + i + " " + enabled);
+            check(!migrated.properties().containsKey("shadowBlur") && !migrated.properties().containsKey("pcfShadows")
+                            && !migrated.properties().containsKey("shadowWidth")
+                            && !migrated.properties().containsKey("sunShadowSmoothing"),
                     "Obsolete shadow settings");
         }
         legacy.setProperty("shadowWidth", "-4");
         legacy.setProperty("sunShadowSmoothing", "150");
-        check(Config.parse(legacy).shadowWidth() == 0 && Config.parse(legacy).sunShadowSmoothing() == 100, "Slider limits");
+        check(Config.parse(legacy).shadowBlurStrength() == 100, "Legacy shadow slider limits");
+        legacy.setProperty("shadowWidth", "100");
+        legacy.setProperty("sunShadowSmoothing", "100");
+        check(Config.parse(legacy).shadowBlurStrength() == 200, "Legacy wide shadow migration");
+        var blur = cfg.properties();
+        blur.setProperty("shadowBlurStrength", "250");
+        check(Config.parse(blur).shadowBlurStrength() == 200, "Shadow blur slider upper bound");
         var shadows = ByteBuffer.allocate(16).order(ByteOrder.nativeOrder());
-        float[] previous = {-1, -1, -1, -1};
-        for (int i = 0; i <= 100; i++) {
-            View.writeShadows(shadows.clear(), i, i);
-            float angle = shadows.getFloat(0);
-            check((angle <= View.LOW_SUN_RADIUS) == (i <= 33) && (angle <= .039f) == (i <= 67),
-                    "Shadow sampling budget " + i);
-            check(shadows.getFloat(4) < 1 && shadows.getFloat(8) <= .15f, "Bounded emitter disk");
-            if (i == 4) check(angle == .00465f && shadows.getFloat(8) < .03f, "Default daylight footprint");
-            if (i == 100) check(angle >= .06f, "Wide daylight penumbra");
-            for (int j = 0; j < 4; j++) {
-                float value = shadows.getFloat(4 * j);
-                check(value > previous[j] && value <= 1 && (i > 0 || value == 0), "Shadow slider " + i + " channel " + j);
-                previous[j] = value;
-            }
+        for (int i = 0; i <= 200; i++) {
+            View.writeShadows(shadows.clear(), i);
+            check(shadows.getFloat(0) == 0f && shadows.getFloat(4) == .20f && shadows.getFloat(8) == .021f
+                    && shadows.getFloat(12) == i * .01f, "Fixed sun angle and PCF blur " + i);
         }
         check(cfg.grading().equals(new Config.Grading(Config.ToneMap.REINHARD,Config.AutoExposure.CENTER_WEIGHTED,0,103,94,0,0,0,0,0,0,100,100,100)),"Current grading defaults");
         check(View.flags(cfg)>>>Frame.EXPOSURE_SHIFT==Config.AutoExposure.CENTER_WEIGHTED.ordinal(),"Default exposure flag");
@@ -1337,7 +1336,7 @@ public final class Checks {
                 var setting = new Config(upscaler, type, DlssPreset.K, DlssPreset.E, FsrVersion.FSR_2_3,
                         fg, mult, reflex, 1, 4, 3, 7, 5, 512, 4096, true, true,
                         (type.ordinal() & 1) != 0, true, false,
-                        (type.ordinal() & 1) == 0, 59, 26, -28, false, 7,
+                        (type.ordinal() & 1) == 0, 59, -28, false, 7,
                         (type.ordinal() & 1) == 0, (type.ordinal() & 2) == 0, Config.MaterialMode.values()[type.ordinal() & 1],
                         type.ordinal()&1,17+type.ordinal(),
                         new Config.Volumes(false, 2, 113, 76, 43, 166, 230, 12, 23, 77, 0),
@@ -2109,10 +2108,10 @@ public final class Checks {
             check(Math.abs(radius-Math.max(0,distance-15.05f))<.0001f, "Incorrect unlit radius "+distance);
         }
         for (int quality = 0; quality <= 2; quality++) for (int n : new int[]{7, 8, 64})
-            for (float radius : new float[]{0, .029f, .03f, .15f}) {
-                buffer.putInt(168, quality | (4 << 8)).putFloat(264, radius);
+            for (float blur : new float[]{0, .029f, .03f, .15f}) {
+                buffer.putInt(168, quality | (4 << 8)).putFloat(Frame.SHADOW_OFFSET + 12, blur);
                 LightSet.writeCount(buffer, n);
-                check((buffer.getInt(Frame.VIEW_BYTES - 8) != 0) == (quality == 2 && n >= 8 && radius >= .03f),
+                check((buffer.getInt(Frame.VIEW_BYTES - 8) != 0) == (quality == 2 && n >= 8 && blur >= .03f),
                         "Dense light threshold");
             }
     }

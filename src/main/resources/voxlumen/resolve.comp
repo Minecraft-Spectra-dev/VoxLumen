@@ -236,7 +236,9 @@ void main() {
     // bounces spatially, keeping the short wave history and direct reflection.
     bool pool=caveFilter && waterSurface && specular && !waterfall;
     int denoiseRadius=((strong || moving) && (!specular || waterfall || pool))?2:1;
-    int shadowRadius=shadowBudget()<=1u?1:2;
+    int baseShadowRadius=shadowBudget()<=1u?1:2;
+    float blurExpansion=baseShadowRadius==1?clamp(scene.shadow.w-1.,0.,1.):0.;
+    int shadowRadius=blurExpansion>0.?2:baseShadowRadius;
     int radius=max(denoise?denoiseRadius:0,pcf?shadowRadius:0);
     vec3 visibility=vec3(0);
     float shadowWeights=0;
@@ -253,7 +255,7 @@ void main() {
     float dynInvLimit=1/(.055+.015*center.depth);
     float gk=caveHistory?.115:moving?(strong?.16:.30):(strong?(ice?.075:.235):.58);
     float g1=exp2(-gk),g2=g1*g1,g4=g2*g2,g5=g4*g1,g8=g4*g4;
-    float sk=shadowRadius==1?.74:.40;
+    float sk=baseShadowRadius==1?mix(.74,.40,blurExpansion):.40;
     float s1=exp2(-sk),s2=s1*s1,s4=s2*s2,s5=s4*s1,s8=s4*s4;
 #define RESOLVE_TAP(i,j) { \
         int tSlot=slot+(i)+(j)*12; \
@@ -270,6 +272,7 @@ void main() {
                     int d2=(i)*(i)+(j)*(j); \
                     if(pcf && extent<=shadowRadius && tBa.y>=0. && ndot>=.94) { \
                         float sw=alignment*(d2==0?1.:d2==1?s1:d2==2?s2:d2==4?s4:d2==5?s5:s8); \
+                        if(baseShadowRadius==1 && extent==2)sw*=blurExpansion; \
                         visibility+=sw*transmission[tSlot]; \
                         shadowWeights+=sw; \
                     } \
@@ -308,7 +311,7 @@ void main() {
         vec3 response=vec3(db.y,unpackHalf2x16(g.z));
         vec3 direct=vec3(unpackHalf2x16(g.x),db.x);
         vec3 smoothed=visibility/max(shadowWeights,.0001);
-        vec3 light=uintBitsToFloat(g.w)*mix(transmission[slot],smoothed,scene.shadow.w);
+        vec3 light=uintBitsToFloat(g.w)*mix(transmission[slot],smoothed,clamp(scene.shadow.w,0.,1.));
         guides.data[idx]=guideData(direct+response*sunEnergy()*light,response);
     }
     if(!denoise) {

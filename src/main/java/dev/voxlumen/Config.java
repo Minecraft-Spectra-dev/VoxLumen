@@ -15,7 +15,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                      int denoise, int samples, int bounces, int specularBounces,
                      int sectionsPerFrame, int memoryMiB, int dynamicQuads, boolean diagnostics, boolean stageDebug, boolean leafCulling,
                      boolean stainedGlassTexture, boolean handLighting, boolean firstPersonPlayer,
-                     int shadowWidth, int sunShadowSmoothing, int celestialTilt,
+                     int shadowBlurStrength, int celestialTilt,
                      boolean rainPuddles, int puddleDistance, boolean volumetricFire, boolean enhancedLava, MaterialMode materialMode,
                      int parallaxMode, int parallaxDepth,
                      Volumes volumes, Water water, Clouds clouds, Effects effects, Lens lens, Grading grading) {
@@ -166,14 +166,18 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
         int fgMult = number(p,"frameGenMultiplier",2,4);
         var reflex = Reflex.Mode.parse(value(p,"reflex"));
         int spp = number(p,"samples",1,4);
-        int width = number(p,"shadowWidth",0,100);
-        int smoothing = number(p,"sunShadowSmoothing",0,100);
-        // Only migrate an existing preset. The old medium preset must not mask a missing slider.
-        if (p.getProperty("shadowBlur") != null || p.getProperty("pcfShadows") != null) {
-            int oldWidth = number(p,"shadowBlur",2,0,3);
-            boolean oldPcf = oldWidth != 0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
-            if (p.getProperty("shadowBlur") != null) width = number(p,"shadowWidth",(oldWidth*100+1)/3,0,100);
-            smoothing = number(p,"sunShadowSmoothing",oldPcf?100:0,0,100);
+        int shadowBlur = number(p,"shadowBlurStrength",0,200);
+        if (p.getProperty("shadowBlurStrength") == null) {
+            if (p.getProperty("sunShadowSmoothing") != null || p.getProperty("shadowWidth") != null) {
+                int oldSmoothing = number(p,"sunShadowSmoothing",100,0,100);
+                int oldWidth = number(p,"shadowWidth",4,0,100);
+                shadowBlur = oldSmoothing == 0 ? 0 : Math.min(200,
+                        oldSmoothing + Math.max(0, (oldWidth - 4) * 100 / 96));
+            } else if (p.getProperty("shadowBlur") != null || p.getProperty("pcfShadows") != null) {
+                int oldWidth = number(p,"shadowBlur",2,0,3);
+                boolean oldPcf = oldWidth != 0 && Boolean.parseBoolean(p.getProperty("pcfShadows","true").strip());
+                shadowBlur = oldPcf ? 100 : 0;
+            }
         }
         return new Config(upscaler,mode,dlss,rr,fsr,fg,fgMult,reflex,number(p,"denoise",0,4),spp==3?2:spp,
             number(p,"bounces",1,5),number(p,"specularBounces",1,8),number(p,"sectionsPerFrame",1,32),
@@ -183,7 +187,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
             enabled(p,"stainedGlassTexture"),
             enabled(p,"handLighting"),
             enabled(p,"firstPersonPlayer"),
-            width,smoothing,number(p,"celestialTilt",-80,80),
+            shadowBlur,number(p,"celestialTilt",-80,80),
             enabled(p,"rainPuddles"),
             number(p,"puddleDistance",1,32),
             enabled(p,"volumetricFire"),
@@ -287,9 +291,8 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     stainedGlassTexture=%s
                     handLighting=%s
                     firstPersonPlayer=%s
-                    # Independent penumbra width and sun/moon edge smoothing in percent.
-                    shadowWidth=%d
-                    sunShadowSmoothing=%d
+                    # Sun and moon shadow blur strength in percent. Values above 100 widen PCF filtering.
+                    shadowBlurStrength=%d
                     celestialTilt=%d
                     rainPuddles=%s
                     puddleDistance=%d
@@ -397,7 +400,7 @@ public record Config(Upscaler.Backend upscaler, Reconstruction reconstruction,
                     blueGain=%d
                     """, upscaler,reconstruction,dlssPreset,rrPreset,fsrVersion,frameGen,frameGenMultiplier,reflex,
                             denoise,samples,bounces,specularBounces,sectionsPerFrame,memoryMiB,dynamicQuads,
-                            diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowWidth,sunShadowSmoothing,celestialTilt,
+                            diagnostics,stageDebug,leafCulling,stainedGlassTexture,handLighting,firstPersonPlayer,shadowBlurStrength,celestialTilt,
                             rainPuddles,puddleDistance,volumetricFire,enhancedLava,materialMode,parallaxMode,parallaxDepth,
                             volumes.enabled,volumes.quality,volumes.distance,volumes.density,volumes.anisotropy,
                             volumes.sun,volumes.moon,volumes.local,volumes.lightning,volumes.cloudShadows,volumes.water,

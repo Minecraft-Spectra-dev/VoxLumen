@@ -37,8 +37,8 @@ final class LightingProbe {
     private static final int[] fullHands=new int[384*216];
     private static int[] prior;
     private static int edgeValue;
-    private static void shadows(ByteBuffer scene,int width,int smooth) {
-        View.writeShadows(scene.duplicate().order(scene.order()).position(16*16),width,smooth);
+    private static void shadows(ByteBuffer scene,int blur) {
+        View.writeShadows(scene.duplicate().order(scene.order()).position(16*16),blur);
     }
     private static int legacyJump,pcfWidth;
     private static int base,previousWidth,openWater;
@@ -72,7 +72,7 @@ final class LightingProbe {
             // Only the source can illuminate this receiver, fifty blocks from the camera.
             var scene=frame.sceneUpload.mapped;
             scene.putFloat(108,0).putFloat(140,0).putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,2|(1<<8));
-            shadows(scene,67,0);
+            shadows(scene,0);
             var shot=Range.values()[index-RANGE_FIRST];
             var dst=frame.dynamicUpload.mapped.clear();
             quad(dst,-5,5,shot==Range.BLOCKED?-12:-50,-1,shot==Range.BRIGHT?(15<<EMISSION)|(23<<12):0);
@@ -90,7 +90,7 @@ final class LightingProbe {
         if(index>=OWNER_FIRST) {
             var scene=frame.sceneUpload.mapped;
             scene.putFloat(108,0).putFloat(140,0).putInt(164,1).putInt(168,1<<8);
-            shadows(scene,0,0);
+            shadows(scene,0);
             var lights=new LightSet();
             lights.add(new Light(15.5f,15.5f,15.5f,1,1,0,0,0),-14.5f,-15.5f,-16.5f,0);
             lights.write(scene);
@@ -113,7 +113,7 @@ final class LightingProbe {
             scene.putFloat(112,0).putFloat(116,index==50?-1:1).putFloat(120,0)
                     .putFloat(124,1).putFloat(140,index==52?0:1);
             scene.putInt(164,index==51?1:2).putInt(168,4<<8);
-            shadows(scene,0,0);
+            shadows(scene,0);
             quad(dst,-3,3,-2,0xff909090,index==54?DYNAMIC:0);
             if(index<53) for(int i=1;i<=2;i++)dst.putInt(i*STRIDE+24,240<<12);
             selfBox(dst,6,index==55?0xff999999:0xff000000,index==55?210<<12:0);
@@ -123,7 +123,7 @@ final class LightingProbe {
             scene.putFloat(20,0).putFloat(24,-1).putFloat(36,-1).putFloat(40,0);
             scene.putFloat(112,0).putFloat(116,1).putFloat(120,0).putFloat(124,1).putFloat(140,1);
             scene.putInt(164,2).putInt(168,4<<8);
-            shadows(scene,0,0);
+            shadows(scene,0);
             boolean deck=index==DECK || index==OTHER_BOAT;
             int board=DYNAMIC|CUTOUT|WATER_BODY|(index==DECK?RIDDEN_BOAT:0);
             horizontal(dst,-1.62f,-1,deck?board:0);
@@ -155,7 +155,7 @@ final class LightingProbe {
             if(index==SPECTATOR_SHADOW) {
                 // The same back face still occludes the sunlight hitting the far wall.
                 scene.putFloat(112,0).putFloat(116,.45f).putFloat(120,.89303f).putFloat(140,1);
-                shadows(scene,0,0);
+                shadows(scene,0);
                 quad(dst,.42f,-.42f,-1,-1,0);
                 quad(dst,-5,5,-3,-1,0);
             } else {
@@ -189,7 +189,7 @@ final class LightingProbe {
         } else if(index==42) {
             // Sun behind player casts a first-person self shadow onto the wall ahead.
             scene.putFloat(112,0).putFloat(116,.05f).putFloat(120,.99875f).putFloat(124,1).putFloat(140,1);
-            shadows(scene,0,0);
+            shadows(scene,0);
             quad(dst,-5,5,-3,-1,0);
             selfBox(dst,.25f,-1,DYNAMIC);
             selfCount=6;
@@ -199,7 +199,7 @@ final class LightingProbe {
             // Foreground first-person hand sits inside the player's head box and must not be
             // shadowed by the self-player BLAS.
             scene.putFloat(112,0).putFloat(116,.05f).putFloat(120,.99875f).putFloat(124,1).putFloat(140,1);
-            shadows(scene,0,0);
+            shadows(scene,0);
             quad(dst,-5,5,-4,0xff000000,0);
             selfBox(dst,.25f,-1,DYNAMIC);
             selfCount=6;
@@ -209,7 +209,7 @@ final class LightingProbe {
         } else if(index==44) {
             // Green held light inside the head box shines out, while a red world light behind
             // the player casts a first-person shadow onto the center of the wall.
-            shadows(scene,0,0);
+            shadows(scene,0);
             quad(dst,-5,5,-3,-1,0);
             selfBox(dst,.25f,-1,DYNAMIC);
             selfCount=6;
@@ -237,7 +237,7 @@ final class LightingProbe {
             }
             return 1;
         } else if(index<=10) {
-            shadows(scene,new int[]{0,33,67,100}[index-7],0);
+            shadows(scene,new int[]{0,33,67,100}[index-7]);
             quad(dst,-5,5,-3,-1,0);
             light(lights,1,1,1,1);
             quad(dst,.5f,1.5f,-2,-1,CUTOUT);
@@ -259,7 +259,7 @@ final class LightingProbe {
             quad(dst,0,5,-2,0xff808080,0);
             quad(dst,-1.05f,-.35f,-1,-1,0);
             scene.putFloat(112,-.6f).putFloat(116,.35f).putFloat(120,.8f).putFloat(140,1);
-            shadows(scene,100,index==27?100:0);
+            shadows(scene,index==27?100:0);
         } else {
             // A vertical edge casts a shadow onto the receiver at x=0. The occluder
             // is outside the measured columns in camera space.
@@ -267,8 +267,8 @@ final class LightingProbe {
             quad(dst,1.5f,6,-1,-1,0);
             float side=index==24?-1:1;
             scene.putFloat(112,.6f*side).putFloat(116,.35f*side).putFloat(120,.8f*side).putFloat(140,1);
-            int width=index==18 || (index>=28 && index<=33)?0:index==20?33:index==21?67:100;
-            shadows(scene,width,index>=34?(index-34)*25:index>=28?(index-28)*20:index<=19?0:100);
+            int blur=index>=34?(index-34)*25:index>=28?(index-28)*20:index<=19?0:100;
+            shadows(scene,blur);
             scene.putInt(168,1<<8 | (index==23?2:0));
         }
         lights.write(scene);

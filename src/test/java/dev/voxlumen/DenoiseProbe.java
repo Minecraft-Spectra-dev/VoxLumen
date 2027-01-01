@@ -118,7 +118,7 @@ final class DenoiseProbe {
             float entWorldX=walk ? (step-18)*.01125f : 0f;
             b.putFloat(96,step==0?0:camDx).putFloat(108,step==0?0:1).putFloat(140,0);
             b.putFloat(128,.09f).putFloat(132,.09f).putFloat(136,.105f);
-            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100,100);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100);
             wall(dst,-6-camX,6-camX,-4,4,-4.5f,0xff3a3a3a,0);
             // Rare bright bounce source behind the camera.
             wall(dst,-.38f-camX,.38f-camX,-.38f,.38f,.4f,0xffb0d4ff,10<<8);
@@ -137,7 +137,7 @@ final class DenoiseProbe {
         wall(dst,-6,6,-4,4,-3,0xffb0b0b0,0);
         if(f>=SHADOW) {
             b.putFloat(108,f==SHADOW?0:1);
-            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100,100);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100);
             wall(dst,.6f,1.5f,-.8f,.8f,-2,0xff707070,0);
             var lights=new LightSet();
             lights.add(new Geometry.Light(1.2f,0,-1,.95f,1,.7f,.45f,0),0,0,0);
@@ -163,7 +163,7 @@ final class DenoiseProbe {
         } else if(f>=DENSE) {
             int phase=(f-DENSE)%PERIOD;
             b.putInt(160,phase).putInt(164,1).putFloat(108,phase==0?0:1);
-            View.writeShadows(b.duplicate().order(b.order()).position(16*16),67,100);
+            View.writeShadows(b.duplicate().order(b.order()).position(16*16),100);
             wall(dst,-.16f,.06f,-1.25f,.87f,-2.45f,0xffcdcdcd,0);
             wall(dst,.35f,.92f,-1.6f,-.95f,-2.75f,0xff8f8f8f,0);
             var lights=new LightSet();

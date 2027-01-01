@@ -214,7 +214,8 @@ public final class MockVk {
                     case 1 -> new int[]{9,0,12,1,2,4,7}[phase]; // clouds and fog without shafts
                     default -> new int[]{9,0,12,8,1,2,3,4,5,6,10,11,7}[phase]; // also run scattering, dense lighting, metering and precipitation
                 };
-                require(bound==programs.get(program),"Dispatch order");
+                require(bound==programs.get(program),"Dispatch order copies="+copies+" phase="+phase+
+                        " program="+program+" bound="+bound+" expected="+programs.get(program));
                 require(phase==0 || program==8 || computeBarrier,"Missing inter-dispatch visibility");
                 if (program==2) require(copies>0,"One bounce should skip indirect");
                 if (program==7) require((int)a[1]==(copies==2?81:40) && (int)a[2]==(copies==2?50:23),"Output group size");

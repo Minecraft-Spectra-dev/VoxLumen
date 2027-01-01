@@ -152,7 +152,7 @@ final class CausticProbe {
                 .putFloat(36,-s).putFloat(40,-c).putFloat(96,0).putFloat(108,0)
                 .putFloat(112,(float)Math.sqrt(1-sunY*sunY)).putFloat(116,sunY).putFloat(120,0)
                 .putInt(164,1).putInt(172,below?1:0).putLong(176,0).putLong(184,0);
-        View.writeShadows(view.position(Frame.SHADOW_OFFSET),67,100);
+        View.writeShadows(view.position(Frame.SHADOW_OFFSET),100);
         view.position(Frame.HEADER);
         if(index==0 || below)water.map.invalidate();
         boolean changed=water.map.begin(eye.x,eye.y,eye.z);

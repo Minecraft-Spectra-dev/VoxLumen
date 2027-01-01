@@ -80,8 +80,7 @@
     ]},
     {"id": "shadows", "label": "voxlumen.page.shadows", "groups": [
       {"id": "shadows", "label": "", "options": [
-        {"id": "shadowWidth", "property": "shadowWidth", "type": "slider", "label": "voxlumen.shadowWidth", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
-        {"id": "sunShadowSmoothing", "property": "sunShadowSmoothing", "type": "slider", "label": "voxlumen.sunShadowSmoothing", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"id": "shadowBlurStrength", "property": "shadowBlurStrength", "type": "slider", "label": "voxlumen.shadowBlurStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.fillLightStrength", "property": "fillLightStrength", "type": "slider", "label": "voxlumen.fillLightStrength", "preview": true, "min": 0, "max": 200, "step": 1, "unit": "%"},
         {"id": "effects.rtao", "property": "rtao", "type": "toggle", "label": "voxlumen.rtao", "preview": true},
         {"id": "effects.aoStrength", "property": "aoStrength", "type": "slider", "label": "voxlumen.aoStrength", "preview": true, "min": 0, "max": 100, "step": 1, "unit": "%"},

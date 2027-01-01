@@ -74,7 +74,7 @@ final class ProgressiveProbe implements AutoCloseable {
         var view=frame.sceneUpload.mapped;
         view.putLong(Frame.SKY_OFFSET,0).putLong(Frame.SKY_OFFSET+8,0);
         view.putFloat(Frame.SUN_OFFSET+12,0).putFloat(96,f==MOVE?.01f:0);
-        View.writeShadows(view.duplicate().order(view.order()).position(Frame.SHADOW_OFFSET),100,100);
+        View.writeShadows(view.duplicate().order(view.order()).position(Frame.SHADOW_OFFSET),100);
         if(f>=DIRECT) {
             view.putInt(Frame.PATH_DEPTH_OFFSET,1).putInt(Frame.FLAGS_OFFSET,1<<8);
             if(f==DIRECT)view.putFloat(108,0);

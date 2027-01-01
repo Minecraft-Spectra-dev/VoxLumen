@@ -427,8 +427,7 @@ public final class SettingsScreen extends OptionsSubScreen {
                 toggle("stageDebug");
             }
             case "shadows" -> {
-                slider("shadowWidth", 0, 100, 1, "%");
-                slider("sunShadowSmoothing", 0, 100, 1, "%");
+                slider("shadowBlurStrength", 0, 200, 1, "%");
                 slider("fillLightStrength", 0, 200, 1, "%");
                 toggle("rtao");
                 slider("aoStrength", 0, 100, 1, "%");

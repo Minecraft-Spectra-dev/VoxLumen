@@ -351,7 +351,7 @@ float verticalSpeed(uint tag){
 bool usePcf() { return scene.shadow.w>0; }
 // Fade in both the wider filter and its matching sample pattern. Only
 // the nine-ray budget covers three complete rings of three directions.
-float wideRrSun() { return smoothstep(.039,.051,scene.shadow.x)*smoothstep(.65,.95,scene.shadow.w); }
+float wideRrSun() { return smoothstep(.039,.051,scene.shadow.x)*smoothstep(.65,.95,clamp(scene.shadow.w,0.,1.)); }
 // PCF taps and the water cache each have one FP16 visibility word. Leave
 // neutral shadows exactly as before, including the negative non-PCF tags.
 // For colored transmission the 16,383 finite half values above 1 fit a

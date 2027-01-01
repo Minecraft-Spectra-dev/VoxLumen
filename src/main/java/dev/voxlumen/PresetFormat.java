@@ -2,6 +2,7 @@ package dev.voxlumen;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.List;
 import java.util.Properties;
 import java.util.TreeSet;
 
@@ -80,5 +81,17 @@ final class PresetFormat {
         String lab = (String)input.remove("labPbr");
         if (lab != null && !input.containsKey("materialMode"))
             input.setProperty("materialMode", Config.MaterialMode.legacy(lab).name());
+        if (!input.containsKey("shadowBlurStrength") &&
+                (input.containsKey("shadowWidth") || input.containsKey("sunShadowSmoothing") ||
+                        input.containsKey("shadowBlur") || input.containsKey("pcfShadows"))) {
+            var legacyShadows = new Properties();
+            for (String key : List.of("shadowWidth", "sunShadowSmoothing", "shadowBlur", "pcfShadows"))
+                if (input.containsKey(key)) legacyShadows.setProperty(key, input.getProperty(key));
+            input.setProperty("shadowBlurStrength", Integer.toString(Config.parse(legacyShadows).shadowBlurStrength()));
+        }
+        input.remove("shadowWidth");
+        input.remove("sunShadowSmoothing");
+        input.remove("shadowBlur");
+        input.remove("pcfShadows");
     }
 }
